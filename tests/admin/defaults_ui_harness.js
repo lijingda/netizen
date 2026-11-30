@@ -5,7 +5,7 @@ let discardConfirmed = true;
 const discardPrompts = [];
 confirmResponder = (message) => { discardPrompts.push(message); return discardConfirmed; };
 const settings = { turn_settings: { model_id: "retired", effort_id: "high", service_tier_id: "priority" },
-  reaction_pulse_enabled: false, progress_card_enabled: true, completion_mention_enabled: true, message_context_mode: "catch-up",
+  reaction_pulse_enabled: false, progress_card_enabled: true, process_enabled: true, completion_mention_enabled: true, message_context_mode: "catch-up",
   progress_card_settings: { show_commentary: false, show_operations: true, show_plan: false,
     commentary_limit: 6, operation_limit: 15, commentary_max_chars: 280, operation_max_chars: 210,
     organization: "time" } };
@@ -171,7 +171,9 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   defaultsInput("progress-show-commentary").dispatch("change");
   assert.equal(defaultsInput("progress-commentary-capacity").hidden, false);
   assert.equal(defaultsInput("progress-commentary-limit").value, 6);
-  defaultsInput("progress").value = "process";
+  defaultsInput("process").checked = false;
+  defaultsInput("process").dispatch("change");
+  defaultsInput("progress").value = "message";
   changeDefaultSettings("progress");
   await saveDefault({ preventDefault() {} });
   const saved = posts.at(-1);
@@ -179,6 +181,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   assert.equal(saved.body.definition.project, "missing-project");
   assert.equal(saved.body.definition.chat_id, "oc_exact");
   assert.deepEqual(saved.body.definition.session_settings.turn_settings, settings.turn_settings);
+  assert.equal(saved.body.definition.session_settings.process_enabled, false);
   assert.equal(saved.body.definition.session_settings.progress_card_enabled, false);
   assert.deepEqual(saved.body.definition.session_settings.progress_card_settings,
     { ...settings.progress_card_settings, organization: "content", operation_limit: 16, show_commentary: true });
@@ -266,7 +269,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   pendingOptions = null;
   await flush();
   assert.equal(defaultsInput("fields").disabled, false);
-  defaultsInput("progress").value = "process";
+  defaultsInput("progress").value = "message";
   changeDefaultSettings("progress");
   assert.equal(defaultsEditor.settings.progress_card_enabled, false);
   await closeDefaultEditor();
@@ -683,7 +686,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   pendingAvatar = null;
   await flush();
   assert.equal(defaultsInput("save").disabled, saveDisabledBefore);
-  defaultsInput("progress").value = defaultsEditor.settings.progress_card_enabled ? "process" : "card";
+  defaultsInput("progress").value = defaultsEditor.settings.progress_card_enabled ? "message" : "card";
   changeDefaultSettings("progress");
   const beforeSavingWithoutAvatar = posts.length;
   await saveDefault({ preventDefault() {} });
@@ -891,7 +894,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   assert.equal(defaultEditorHasChanges(), false);
   assert.equal(defaultsInput("progress-reset").hidden, true);
   defaultsInput("model").value = "available-model"; changeDefaultSettings("model");
-  defaultsInput("progress").value = "process"; changeDefaultSettings("progress");
+  defaultsInput("progress").value = "message"; changeDefaultSettings("progress");
   await saveDefault({ preventDefault() {} });
   assert.equal(posts.at(-1).body.definition.session_settings.progress_card_settings, null);
 
@@ -903,13 +906,13 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   await saveDefault({ preventDefault() {} });
   assert.deepEqual(posts.at(-1).body.definition.session_settings.progress_card_settings,
     { ...globalProgress, organization: "content" });
-  groupItems = [unsetRule, rules[1], { ...rules[2], session_settings: { ...settings, progress_card_enabled: false } }];
+  groupItems = [unsetRule, rules[1], { ...rules[2], session_settings: { ...settings, progress_card_enabled: false, process_enabled: false } }];
   chatItems = [{ ...exact, session_settings: unsetRule.session_settings }];
   await loadDefaults();
   assert.match(defaultsInput("chat-body").textContent, /展示细项：跟随全局/);
   const sourceRows = defaultsInput("rules-body").querySelectorAll("tr");
   assert.match(sourceRows[0].textContent, /展示细项：跟随全局/);
   assert.match(sourceRows[1].textContent, /展示细项：单独配置/);
-  assert.match(sourceRows[2].textContent, /过程消息 · 展示细项：单独配置/);
+  assert.match(sourceRows[2].textContent, /普通消息 · 过程展示：关闭/);
   assert.equal(defaultScheduleSessionSettings().progress_card_settings, null);
 })().catch((error) => { console.error(error); process.exitCode = 1; });

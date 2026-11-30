@@ -50,6 +50,8 @@ from netizen_cli.group_access import GroupAccessRule, GroupAccessService
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.session_settings import SessionSettings
 from netizen_cli.partial_answers import PartialAnswer
+from netizen_cli.activity_accumulator import ActivityAccumulator
+from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.process_activity import ObservedProcessItem
 from netizen_cli.turn_plan_observer import TurnPlanStepSnapshot, TurnPlanStepState
 
@@ -625,6 +627,69 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
 
         self.channel.reply = sdk_reply
         return driver
+
+    async def test_scheduled_first_turn_captures_process_display_and_preserves_delivery(self):
+        for card, enabled in itertools.product((True, False), repeat=2):
+            with self.subTest(card=card, enabled=enabled):
+                async with scheduled_channel_fixture() as fx, asyncio.timeout(5):
+                    feedback = BindingTaskFeedback(progress_card_enabled=card, process_enabled=enabled)
+                    plan = fx.store.schedules.create(workspace=WorkspacePolicy(), name="日报", instructions="报告",
+                        project_alias="work", app_id="app", chat_id="oc_group", request_id="create", now=100,
+                        schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
+                        session_settings=SessionSettings(task_feedback=feedback))
+                    claim = fx.store.schedules.claim_due(plan.plan_id, app_id="app", now=160)
+                    root = "om_root"
+                    topic = "omt_fresh"
+                    fx.channel.send_results.append(sent_result(root, chat_id="oc_group", thread_id=topic, root_id=root))
+                    fx.channel.reply_results.append(sent_result("om_content", chat_id="oc_group", thread_id=topic))
+                    wire = ProcessTransport([])
+                    fx.app._progress_cards._process_port = wire.port
+                    process_mid = "synthetic-process-1"
+                    for mid in (process_mid, "om_content"):
+                        fx.channel.fetched_messages[mid] = {"code": 0, "data": {"items": [{
+                            "message_id": mid, "chat_id": "oc_group", "thread_id": topic, "root_id": root,
+                            "parent_id": root, "deleted": False,
+                        }]}}
+                    async def start(**kwargs):
+                        initial = await fx.submit_initial(**kwargs)
+                        captured = initial.task_feedback.capture(ProgressCardSettings)
+                        activity = ActivityAccumulator()
+                        steps = (TurnPlanStepSnapshot("检查清单", TurnPlanStepState.IN_PROGRESS),)
+                        activity.apply_plan(steps, captured)
+                        snapshot = turn_activity_snapshot(binding_id=initial.binding_id, thread_id=initial.thread_id,
+                                                          turn_id=initial.turn_id, steps=steps)
+                        fx.runtime.turn_activity_values[initial.binding_id] = replace(snapshot,
+                            process_items=activity.process_items, progress_card_settings=captured.progress_card_settings)
+                        return replace(initial, task_feedback=captured)
+                    fx.runtime.submit_initial = start
+                    with patch.object(fx.channel, "fetch_message", wraps=fx.channel.fetch_message) as read:
+                        await fx.app.dispatch_scheduled_run(claim)
+                        request, = fx.submissions
+                        binding = request["binding"]
+                        self.assertEqual(binding.task_feedback, feedback)
+                        state = next(iter(fx.app._progress_cards._process.values()), None)
+                        if enabled and not card:
+                            await state.ready.wait()
+                        fx.store.schedules.release(claim.run.id)
+                        if card:
+                            fx.channel.card_update_results.append(SendResult(success=True, raw={"code": 0}))
+                        await fx.app.handle_completion(TurnOutcome(binding_id=binding.id, thread_id="native-" + claim.run.id,
+                            turn_id="turn-initial", origin=request["origin"], owner_id=request["owner_id"],
+                            result=completed_turn_result(final_response="日报正文"), activity=fx.runtime.turn_activity_values[binding.id],
+                            task_feedback=feedback.capture(ProgressCardSettings)))
+                        if state and state.task:
+                            await state.task
+                        self.assertEqual([args.args[0] for args in read.await_args_list].count(process_mid), int(enabled and not card))
+                    self.assertEqual(bool(wire.created), enabled and not card)
+                    self.assertEqual(wire.completed, set(wire.created))
+                    self.assertEqual(fx.receipts, [claim.run.id])
+                    self.assertEqual(fx.store.schedules.get_run(claim.run.id).delivery_state, "sent")
+                    self.assertEqual([mid for mid, _ in fx.channel.replies], [root])
+                    self.assertEqual([mid for mid, _ in fx.channel.updates], ["om_content"] if card else [])
+                    if card:
+                        self.assertEqual("执行过程" in str(fx.channel.replies[0][1]), enabled)
+                    self.assertIn("日报正文", str((fx.channel.updates or fx.channel.replies)[-1][1]))
+                    self.assertEqual(len(fx.channel.send_calls), 1)  # Only the scheduled topic root.
 
     async def test_confirmed_process_does_not_confirm_an_unverified_scheduled_answer(self):
         wire = ProcessTransport([])

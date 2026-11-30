@@ -23,7 +23,7 @@ class FakeDefaults:
         self.calls: list[dict] = []
         self.order_revision = 4
         settings = {"turn_settings": None, "reaction_pulse_enabled": False,
-                    "progress_card_enabled": True, "completion_mention_enabled": True,
+                    "progress_card_enabled": True, "process_enabled": True, "completion_mention_enabled": True,
                     "message_context_mode": "current-only",
                     "progress_card_settings": {
                         "show_commentary": True, "show_operations": True, "show_plan": True,
@@ -339,7 +339,7 @@ class AdminDefaultsTest(unittest.IsolatedAsyncioTestCase):
             chat_target_validator=FakeChatTargetDirectory(chat_info).validate_target,
         )
         session = await self.login()
-        settings = self.defaults.records[0]["session_settings"]
+        settings = {**self.defaults.records[0]["session_settings"], "process_enabled": False}
         created = []
         for keyword in ("oncall", "payments"):
             page = await self.page(session, "group_name")
@@ -352,6 +352,7 @@ class AdminDefaultsTest(unittest.IsolatedAsyncioTestCase):
         status, _, view = await self.json_get("/api/v1/defaults?mode=view&chat_id=oc_one", session)
         self.assertEqual(status, 200, view)
         self.assertEqual(view["effective"]["id"], created[0])
+        self.assertIs(view["effective"]["session_settings"]["process_enabled"], False)
         page = await self.page(session, "group_name")
         status, _, result = await self.json_post("/api/v1/defaults/reorder", session, {
             **fixture._action_payload(page["actions"]["reorder"]), "rule_ids": list(reversed(created)),

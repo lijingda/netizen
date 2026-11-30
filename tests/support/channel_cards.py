@@ -121,6 +121,7 @@ def new_form_values(
         "new_speed",
         "new_task_reactions",
         "new_progress_card",
+        "new_process",
         "new_completion_mention",
     ):
         if name in fields:
@@ -162,6 +163,7 @@ def config_form_values(
     values["config_task_reactions"] = fields["config_task_reactions"][
         "initial_option"
     ]
+    values["config_process"] = fields["config_process"]["initial_option"]
     values["config_progress_card"] = fields["config_progress_card"][
         "initial_option"
     ]
@@ -176,7 +178,7 @@ def config_form_values(
         if enabled is not None:
             label = "开启" if enabled else "关闭"
             if name == "config_progress_card":
-                label = "卡片" if enabled else "过程消息"
+                label = "卡片" if enabled else "普通消息"
             values[name] = next(
                 option["value"]
                 for option in fields[name]["options"]

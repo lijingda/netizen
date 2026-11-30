@@ -284,7 +284,7 @@ async function fetch(path) {
     sessionType: "message", pointerState: "inactive", catalogState: "unknown",
     nativeTitle: "Read summary", nativePreview: "", projectAlias: "netizen",
     sessionSettings: { turn_settings: null, message_context_mode: "current-only",
-      reaction_pulse_enabled: false, progress_card_enabled: false, completion_mention_enabled: true },
+      reaction_pulse_enabled: false, progress_card_enabled: false, process_enabled: true, completion_mention_enabled: true },
     runtime: { primaryStatus: "running", primaryStatusResolution: "local" },
     actions: Object.fromEntries(["stop", "archive"].map((kind) => [kind,
       fixtureAction(`sessions.${kind}`, { resource: "binding", targetId: "binding-unknown", scopeKey: "scope-unknown" })])),

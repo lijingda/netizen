@@ -2218,6 +2218,12 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.progress_card_defaults = first_settings
         binding = self.materialized_binding()
         _, first_record, _ = await self.open_side_for_binding(binding, source="first-side")
+        binding = self.store.set_configuration(
+            binding_id=binding.id, expected_settings_revision=binding.settings_revision,
+            expected_feedback_revision=binding.feedback_revision, expected_context_revision=binding.context_revision,
+            settings=binding.turn_settings, task_feedback=replace(binding.task_feedback, process_enabled=False),
+            message_context_mode=binding.message_context_mode, context_anchor=None,
+        )
         second_settings = ProgressCardSettings(commentary_limit=8)
         self.progress_card_defaults = second_settings
         for prompt in ("first turn", "second turn"):
@@ -2235,7 +2241,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         submission = await self.runtime.submit_side(
             side_id=second_record.id, input="new side", owner_id="ou_owner", origin=object(),
         )
-        self.assertEqual(submission.task_feedback.progress_card_settings, second_settings)
+        self.assertEqual(submission.task_feedback.progress_card_settings, second_settings.without_content())
         self.assertIsNone(self.store.get(binding.id).task_feedback.progress_card_settings)
         await self.finish_side_turn(submission)
 
@@ -6359,6 +6365,12 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         binding = self.binding()
         first = await self.submit(binding)
         self.assertEqual(first.task_feedback.progress_card_settings, first_settings)
+        binding = self.store.set_configuration(
+            binding_id=binding.id, expected_settings_revision=binding.settings_revision,
+            expected_feedback_revision=binding.feedback_revision, expected_context_revision=binding.context_revision,
+            settings=binding.turn_settings, task_feedback=replace(binding.task_feedback, process_enabled=False),
+            message_context_mode=binding.message_context_mode, context_anchor=None,
+        )
         second_settings = ProgressCardSettings(commentary_limit=8)
         self.progress_card_defaults = second_settings
         steered = await self.submit(binding, "adjust current turn")
@@ -6368,7 +6380,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.outcomes[-1].activity.progress_card_settings, first_settings)
 
         second = await self.submit(binding, "next turn")
-        self.assertEqual(second.task_feedback.progress_card_settings, second_settings)
+        self.assertEqual(second.task_feedback.progress_card_settings, second_settings.without_content())
         self.assertIsNone(self.store.get(binding.id).task_feedback.progress_card_settings)
         await self.finish(self.codex.handles[-1], second)
 
@@ -9140,6 +9152,12 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             while handle.activity_sink is None:
                 await asyncio.sleep(0)
         self.assertEqual(started.task_feedback.progress_card_settings, first_settings)
+        binding = self.store.set_configuration(
+            binding_id=binding.id, expected_settings_revision=binding.settings_revision,
+            expected_feedback_revision=binding.feedback_revision, expected_context_revision=binding.context_revision,
+            settings=binding.turn_settings, task_feedback=replace(binding.task_feedback, process_enabled=False),
+            message_context_mode=binding.message_context_mode, context_anchor=None,
+        )
         second_settings = ProgressCardSettings(operation_limit=16)
         self.progress_card_defaults = second_settings
         handle.rollover("next-physical-turn")
@@ -9154,7 +9172,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         resumed = await self.runtime.resume_goal(
             binding=self.store.get(binding.id), owner_id="ou_user", origin=object(),
         )
-        self.assertEqual(resumed.task_feedback.progress_card_settings, second_settings)
+        self.assertEqual(resumed.task_feedback.progress_card_settings, second_settings.without_content())
         self.assertIsNone(self.store.get(binding.id).task_feedback.progress_card_settings)
         resumed.release_receipt_attempt()
         control.handles[-1].finish()

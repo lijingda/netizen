@@ -484,7 +484,8 @@ class ScheduleServiceTest(unittest.IsolatedAsyncioTestCase):
     async def test_partial_settings_update_preserves_plan_and_null_explicitly_resets_model(self):
         self.session_catalog()
         source = self.configured_binding()
-        plan = await self.create(native_thread_id=source.native_thread_id)
+        plan = await self.create(native_thread_id=source.native_thread_id, session_settings={"process_enabled": False})
+        self.assertIs(plan["session_settings"]["process_enabled"], False)
         self.runtime.catalog = None
         calls = self.runtime.catalog_calls
         update = {"mode": "update", "plan_id": plan["id"], "expected_revision": 1,

@@ -747,15 +747,19 @@ def _render_reply_card_page(projection: ReplyCardProjection) -> OutboundCard:
         )
     if projection.activity is not None:
         activity = projection.activity
-        builder.raw(
-            _turn_progress_panel(
-                activity.progress,
-                terminal_status=activity.terminal_status,
-                expanded=not activity.collapsed,
-                hidden_steps=activity.hidden_steps,
-                goal=projection.goal is not None,
+        settings = activity.progress.progress_card_settings
+        if settings is None or settings.shows_content:
+            builder.raw(
+                _turn_progress_panel(
+                    activity.progress,
+                    terminal_status=activity.terminal_status,
+                    expanded=not activity.collapsed,
+                    hidden_steps=activity.hidden_steps,
+                    goal=projection.goal is not None,
+                )
             )
-        )
+        elif projection.result is None:
+            builder.markdown(_progress_status_label(activity.progress, activity.terminal_status))
     if projection.partial_answer is not None:
         builder.raw(_partial_answer_block(projection.partial_answer))
     if projection.result is not None:

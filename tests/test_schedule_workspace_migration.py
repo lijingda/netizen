@@ -39,7 +39,7 @@ class ScheduleWorkspaceMigrationTest(unittest.TestCase):
             before = {table: connection.execute(f"SELECT * FROM {table}").fetchall() for table in tables}
         plan = migrations.plan_channel_database(self.path)
         self.assertEqual(plan, {
-            "source_version": 16, "target_version": 22, "steps": [{"from_version": 16, "to_version": 17}, {"from_version": 17, "to_version": 18}, {"from_version": 18, "to_version": 19}, {"from_version": 19, "to_version": 20}, {"from_version": 20, "to_version": 21}, {"from_version": 21, "to_version": 22}],
+            "source_version": 16, "target_version": 23, "steps": [{"from_version": 16, "to_version": 17}, {"from_version": 17, "to_version": 18}, {"from_version": 18, "to_version": 19}, {"from_version": 19, "to_version": 20}, {"from_version": 20, "to_version": 21}, {"from_version": 21, "to_version": 22}, {"from_version": 22, "to_version": 23}],
         })
         self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=16), plan)
         with closing(sqlite3.connect(self.path)) as connection:
@@ -53,6 +53,7 @@ class ScheduleWorkspaceMigrationTest(unittest.TestCase):
                     for old, new in zip(rows, actual, strict=True):
                         if old[index] is not None:
                             settings = json.loads(new[index])
+                            self.assertIs(settings.pop("process_enabled"), True)
                             self.assertEqual(settings.pop("progress_card_settings"), ProgressCardSettings().to_dict())
                             self.assertEqual(settings, json.loads(old[index]))
                         self.assertEqual(new[:index] + new[index + 1:], old[:index] + old[index + 1:], table)
@@ -77,7 +78,7 @@ class ScheduleWorkspaceMigrationTest(unittest.TestCase):
             self.assertEqual(store.defaults.get("app", "default-group").workspace,
                              WorkspacePolicy("new", ref="refs/heads/main"))
         before_noop = self.contents()
-        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=22)["steps"], [])
+        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=23)["steps"], [])
         self.assertEqual(self.contents(), before_noop)
 
     def test_fresh_and_migrated_databases_have_equivalent_constraints_without_worktree_fk(self):

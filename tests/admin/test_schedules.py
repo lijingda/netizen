@@ -66,7 +66,7 @@ class FakeSchedules:
         if mode == "options":
             return {"ok": True, "models": self.models, "session_settings": {
                 "turn_settings": None, "reaction_pulse_enabled": False,
-                "progress_card_enabled": False, "completion_mention_enabled": True, "message_context_mode": "current-only",
+                "progress_card_enabled": False, "process_enabled": True, "completion_mention_enabled": True, "message_context_mode": "current-only",
                 "progress_card_settings": {
                     "show_commentary": True, "show_operations": True, "show_plan": True,
                     "commentary_limit": 4, "operation_limit": 8,
@@ -686,7 +686,7 @@ class AdminSchedulesTest(unittest.IsolatedAsyncioTestCase):
             **fixture._action_payload(page["actions"]["create"]), "definition": {
                 "name": "Report", "instructions": "One.\nTwo.", "project": "test",
                 "chat_id": "oc_explicit", "schedule": preview["schedule"], "enabled": False,
-                "auto_archive": True,
+                "auto_archive": True, "session_settings": {"process_enabled": False},
             },
         })
         self.assertEqual(status, 200, created)
@@ -696,7 +696,7 @@ class AdminSchedulesTest(unittest.IsolatedAsyncioTestCase):
         defaults = created["plan"]["session_settings"]
         self.assertEqual(defaults, {
             "turn_settings": {"model_id": "native-model", "effort_id": "medium", "service_tier_id": "default"},
-            "reaction_pulse_enabled": False, "progress_card_enabled": True, "completion_mention_enabled": True, "message_context_mode": "current-only",
+            "reaction_pulse_enabled": False, "progress_card_enabled": True, "process_enabled": False, "completion_mention_enabled": True, "message_context_mode": "current-only",
             "progress_card_settings": None,
         })
         plan = (await self.page(session))["plans"][0]

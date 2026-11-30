@@ -13,7 +13,7 @@ const windowListeners = new Map();
 window.addEventListener = (name, callback) => windowListeners.set(name, callback);
 const baseSettings = {
   turn_settings: { model_id: "model-one", effort_id: "high", service_tier_id: "priority" },
-  reaction_pulse_enabled: true, progress_card_enabled: false, completion_mention_enabled: true,
+  reaction_pulse_enabled: true, progress_card_enabled: false, process_enabled: true, completion_mention_enabled: true,
   message_context_mode: "catch-up",
   progress_card_settings: { show_commentary: true, show_operations: true, show_plan: true,
     commentary_limit: 4, operation_limit: 8, commentary_max_chars: 160, operation_max_chars: 120,
@@ -119,8 +119,8 @@ async function openFromList(id = "binding-exact") {
   return button;
 }
 function change(name, value) {
-  if (name === "progress") field(name).value = value ? "card" : "process";
-  else if (["reactions", "completion-mention"].includes(name) || name.startsWith("progress-show-")) field(name).checked = value;
+  if (name === "progress") field(name).value = value ? "card" : "message";
+  else if (["reactions", "process", "completion-mention"].includes(name) || name.startsWith("progress-show-")) field(name).checked = value;
   else field(name).value = value;
   field(name).dispatch("change");
 }
@@ -207,10 +207,19 @@ const cases = {
     assert.equal(field("effort").value, "high");
     assert.equal(field("tier").value, "priority");
     assert.equal(field("reactions").checked, true);
-    assert.equal(field("progress").value, "process");
+    assert.equal(field("progress").value, "message");
     assert.equal(field("completion-mention").checked, true);
     assert.equal(field("context").value, "catch-up");
     assert.deepEqual(gets.filter((path) => path === "/api/v1/sessions/options"), ["/api/v1/sessions/options"]);
+    change("process", false);
+    assert(sessionSettingsHasChanges());
+    assert(field("progress-settings").hidden);
+    assert(field("progress-source").hidden);
+    assert(field("progress-reset").hidden);
+    change("process", true);
+    assert(!sessionSettingsHasChanges());
+    assert(!field("progress-settings").hidden);
+    change("process", false);
     change("model", "model-two");
     assert.deepEqual(sessionSettingsEditor.settings.turn_settings,
       { model_id: "model-two", effort_id: "low", service_tier_id: "priority" });
@@ -225,7 +234,7 @@ const cases = {
     assert.equal(posts.length, 1);
     assert.deepEqual(posts[0].body, actionPayload(action, { sessionSettings: {
       turn_settings: { model_id: "model-two", effort_id: "high", service_tier_id: "default" },
-      reaction_pulse_enabled: false, progress_card_enabled: true, completion_mention_enabled: false,
+      reaction_pulse_enabled: false, progress_card_enabled: true, process_enabled: false, completion_mention_enabled: false,
       message_context_mode: "current-only", progress_card_settings: baseSettings.progress_card_settings,
     } }));
     assert.equal(field("drawer").open, false);
@@ -259,7 +268,10 @@ const cases = {
       for (const invalid of ["", "0", "1.5", String(maximum + 1)]) {
         change(`progress-${name}`, invalid);
         assert.equal(field("save").disabled, true);
+        change("process", false);
         assert.equal(field("progress-error").hidden, false);
+        assert.equal(field("save").disabled, true);
+        change("process", true);
         await submit();
         assert.equal(posts.length, 0, "invalid capacity never consumes the save action");
       }
@@ -361,6 +373,9 @@ const cases = {
     await openFromList();
     assert.equal(field("progress-commentary-limit").value, "", "an unavailable global value is not replaced by factory defaults");
     assert.equal(field("progress-commentary-limit").disabled, true);
+    assert.equal(field("progress-error").hidden, false);
+    change("process", false);
+    assert.equal(field("progress-error").hidden, true);
     assert.equal(sessionSettingsEditor.models.length, catalog.length, "independent model options remain usable");
     change("model", "model-one");
     await submit();

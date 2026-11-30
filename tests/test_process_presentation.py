@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, Mock, call, patch
 
 from lark_channel import OutboundPost
 
+from netizen_cli.activity_accumulator import ActivityAccumulator
 from netizen_cli.backends import Provider
 from netizen_cli.bindings import BindingTaskFeedback
 from netizen_cli.channel.codex_reply_events import CodexReplyEvents
@@ -127,6 +128,125 @@ def process_snapshot(revision, *, binding="binding"):
 def process_port():
     return SimpleNamespace(create=AsyncMock(return_value=Created("cot", "process-mid")),
                            update=AsyncMock(return_value=Ok()), complete=AsyncMock(return_value=Ok()))
+
+
+class ProcessDisplayDeliveryTest(unittest.IsolatedAsyncioTestCase):
+    async def trace(self, kind, card, enabled):
+        async with channel_fixture() as fx, asyncio.timeout(5):
+            origin = await fx.new()
+            binding = fx.store.active_binding(fx.app._scope(origin).key)
+            fx.runtime.materialize(binding.id, "native-one", cwd=fx.project)
+            feedback = BindingTaskFeedback(progress_card_enabled=card, process_enabled=enabled).capture(ProgressCardSettings)
+            presenter = fx.app._progress_cards
+            presenter._poll_seconds = 0.001
+            goal, side = kind == "goal", kind == "side"
+            if goal:
+                snapshot = goal_activity_snapshot(binding_id=binding.id)
+                snapshots = fx.runtime.goal_activity_values
+                key = PresentationKey(binding.id, snapshot.thread_id, snapshot.logical_turn_id)
+            elif side:
+                record = fx.store.create_side_topic(app_id="cli_test", chat_id="oc_direct",
+                    source_message_id=origin.id, parent_binding_id=binding.id, creator_id="ou_user", requires_mention=False)
+                fx.store.set_side_topic_root(record.id, "om_root")
+                fx.store.open_side_topic(record.id, "omt_side")
+                origin = FakeMessage("work", message_id="om_input", thread_id="omt_side")
+                fx.channel.fetched_messages["synthetic-process-1"] = {"code": 0, "data": {"items": [{
+                    "message_id": "synthetic-process-1", "chat_id": "oc_direct", "thread_id": "omt_side",
+                    "root_id": "om_root", "parent_id": origin.id, "deleted": False,
+                }]}}
+                snapshot = side_turn_activity_snapshot(side_id=record.id)
+                snapshots = fx.runtime.side_turn_activity_values
+                key = PresentationKey(record.id, snapshot.thread_id, snapshot.turn_id, True)
+            else:
+                snapshot = turn_activity_snapshot(binding_id=binding.id)
+                snapshots = fx.runtime.turn_activity_values
+                key = PresentationKey(binding.id, snapshot.thread_id, snapshot.turn_id)
+
+            def observe(physical, revision, parts):
+                activity = ActivityAccumulator()
+                activity.observe((TurnActivityEvent("reading", TurnActivityKind.TOOL,
+                    TurnActivityStatus.IN_PROGRESS, 1000, "Read"),), feedback)
+                return replace(snapshot, **({"physical_turn_id": physical} if goal else {}),
+                    revision=revision, partial_answers=parts,
+                    progress_card_settings=feedback.progress_card_settings, process_items=activity.process_items,
+                    operations=activity.operations(feedback.progress_card_settings))
+
+            physical = "physical-first" if goal else key.turn_id
+            part = PartialAnswer(key.thread_id, physical, "partial", "阶段正文")
+            parts = (part,)
+            snapshots[key.owner_id] = observe(physical, 1, parts)
+            fx.channel.reply_results.append(sent_result("om_content", chat_id="oc_direct"))
+            if card:
+                fx.channel.send_results.append(sent_result("om_reminder", chat_id="oc_direct",
+                    thread_id="omt_side" if side else None, root_id="om_root", parent_id="om_content"))
+            (fx.project / "output.txt").write_text("output")
+            item = file_change_item("output.txt")
+            with ExitStack() as stack:
+                events = delivery_recorder(fx.channel, stack, include_reads=True)
+                wire = ProcessTransport(events)
+                presenter._process_port = wire.port
+                reply = lambda content: fx.channel.reply(origin, content)
+                event = CodexReplyEvents(fx.runtime, fx.app._ordinary).opened(
+                    key, origin, feedback, goal=goal, reply=reply, reply_partial=reply,
+                    root_message_id="om_root" if side else None)
+                self.assertTrue(await presenter.open(event))
+                while not fx.channel.replies:
+                    await asyncio.sleep(0.001)
+                writer = presenter._process.get(key)
+                if not card and enabled:
+                    await writer.ready.wait()
+                    self.assertTrue(wire.created)
+                if goal:
+                    physical = "physical-final"
+                    parts += (PartialAnswer(key.thread_id, physical, "partial", "换轮后的答案"),)
+                    snapshots[key.owner_id] = observe(physical, 2, parts)
+                    while "换轮后的答案" not in str((fx.channel.replies, fx.channel.updates)):
+                        await asyncio.sleep(0.001)
+                common = dict(owner_id="ou_user", origin=origin, cwd=fx.project, activity=snapshots[key.owner_id],
+                              task_feedback=feedback, partial_answers=parts, thread_id=key.thread_id)
+                if goal:
+                    outcome = GoalOutcome(binding_id=binding.id, logical_turn_id=key.turn_id,
+                        final_physical_turn_id=physical, final_turn_status="completed", final_response="最终正文",
+                        final_items=(item,), **common)
+                else:
+                    result = completed_turn_result(item, final_response="最终正文")
+                    outcome = (SideTurnOutcome(side_id=key.owner_id, parent_binding_id=binding.id,
+                        turn_id=key.turn_id, result=result, **common) if side else TurnOutcome(
+                        binding_id=binding.id, turn_id=key.turn_id, result=result, **common))
+                await fx.app.handle_completion(outcome)
+                if writer and writer.task:
+                    await writer.task
+                if card or not enabled:
+                    self.assertFalse(any(name.startswith("process.") or name == "fetch_message" for name, _, _ in events))
+                else:
+                    self.assertEqual(wire.completed, set(wire.created))
+                if card:
+                    self.assertEqual(fx.channel.updates[-1][0], "om_content")
+                    self.assertEqual(fx.channel.send_calls[-1][2].reply_to, "om_content")
+                    self.assertEqual("执行过程" in str(fx.channel.replies[0]), enabled)
+                else:
+                    self.assertIn("<at id=ou_user></at>", str(fx.channel.replies[-1][1]))
+                trace = json.dumps(wire.content_trace(), ensure_ascii=False).replace(str(fx.project_root), "<root>")
+                self.assertIn("最终正文", trace)
+                self.assertIn("output.txt", trace)
+                self.assertIn("阶段正文", trace)
+                return json.loads(trace)
+
+    async def test_only_activity_differs_between_on_and_off(self):
+        def content(value):
+            if isinstance(value, list):
+                return [content(item) for item in value if not (isinstance(item, dict) and (
+                    item.get("element_id") == "turnprogressv1"
+                    or item.get("tag") == "markdown" and item.get("content") == "正在执行"))]
+            if isinstance(value, dict):
+                return {key: content(item) for key, item in value.items() if key not in ("progress", "activity")}
+            return value
+
+        for kind, card in itertools.product(("ordinary", "side", "goal"), (False, True)):
+            with self.subTest(kind=kind, card=card):
+                enabled = await self.trace(kind, card, True)
+                disabled = await self.trace(kind, card, False)
+                self.assertEqual(content(enabled), content(disabled))
 
 
 class OrdinaryProcessTest(unittest.IsolatedAsyncioTestCase):

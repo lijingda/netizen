@@ -31,12 +31,13 @@ class ScheduleAutoArchiveMigrationTest(unittest.TestCase):
                 "SELECT name FROM sqlite_master WHERE type='table' AND name!='schema_version'",
             )]
             before = {table: connection.execute(f"SELECT * FROM {table}").fetchall() for table in tables}
-        expected = {"source_version": 19, "target_version": 22,
-                    "steps": [{"from_version": 19, "to_version": 20}, {"from_version": 20, "to_version": 21}, {"from_version": 21, "to_version": 22}]}
-        original = self.contents()
-        self.assertEqual(migrations.plan_channel_database(self.path), expected)
-        self.assertEqual(self.contents(), original)
-        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=19), expected)
+        with patch.object(migrations, "SCHEMA_VERSION", 22), patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS[:8]):
+            expected = {"source_version": 19, "target_version": 22,
+                        "steps": [{"from_version": 19, "to_version": 20}, {"from_version": 20, "to_version": 21}, {"from_version": 21, "to_version": 22}]}
+            original = self.contents()
+            self.assertEqual(migrations.plan_channel_database(self.path), expected)
+            self.assertEqual(self.contents(), original)
+            self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=19), expected)
         with closing(sqlite3.connect(self.path)) as connection:
             for table, rows in before.items():
                 actual = connection.execute(f"SELECT * FROM {table}").fetchall()
@@ -47,12 +48,13 @@ class ScheduleAutoArchiveMigrationTest(unittest.TestCase):
                     self.assertTrue(all(row[-1] is None for row in actual))
                     actual = [row[:-1] for row in actual]
                 self.assertEqual(actual, rows, table)
+        migrations.migrate_channel_database(self.path, expected_source_version=22)
         validate_channel_database(self.path)
         with closing(BindingStore(self.path)) as store:
             for identifier in ("plan-topic", "plan-binding", "deleted-new_topic", "deleted-binding"):
                 self.assertIs(store.schedules.get(identifier, include_deleted=True).auto_archive, False)
         migrated = self.contents()
-        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=22)["steps"], [])
+        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=23)["steps"], [])
         self.assertEqual(self.contents(), migrated)
 
     def test_fresh_and_migrated_schema_and_policy_persistence_match(self):

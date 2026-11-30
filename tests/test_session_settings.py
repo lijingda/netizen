@@ -40,7 +40,7 @@ class SessionSettingsTest(unittest.TestCase):
         for partial in (
             {"turn_settings": {}}, {"turn_settings": {"model_id": "m"}},
             {"turn_settings": {"model_id": "m", "effort_id": "low", "service_tier_id": 2}},
-            {"reaction_pulse_enabled": 1}, {"progress_card_enabled": "false"},
+            {"process_enabled": 1}, {"process_enabled": None}, {"reaction_pulse_enabled": 1}, {"progress_card_enabled": "false"},
             {"completion_mention_enabled": 1}, {"completion_mention_enabled": None},
             {"message_context_mode": "all-history"}, {"message_context_mode": None},
             {"sandbox": "none"}, {"context_anchor": {"message_id": "old"}},
@@ -105,6 +105,24 @@ class SessionSettingsTest(unittest.TestCase):
                 SessionSettings().merge({"progress_card_settings": invalid})
         with self.assertRaises(ValueError):
             BindingTaskFeedback(progress_card_settings={})
+
+    def test_capture_masks_only_display_content_and_preserves_source(self):
+        details = ProgressCardSettings(show_operations=False, commentary_limit=5, organization="time")
+        for explicit in (None, details):
+            with self.subTest(explicit=explicit):
+                source = BindingTaskFeedback(progress_card_settings=explicit, process_enabled=False)
+                captured = source.capture(lambda: details)
+                self.assertFalse(captured.process_enabled)
+                self.assertEqual(captured.progress_card_settings, dataclasses.replace(
+                    details, show_commentary=False, show_operations=False, show_plan=False))
+                self.assertIs(captured.capture(lambda: self.fail("unexpected fallback")), captured)
+                self.assertIs(source.progress_card_settings, explicit)
+                enabled = dataclasses.replace(source, process_enabled=True)
+                fallback = dataclasses.replace(details, commentary_limit=7)
+                restored = enabled.capture(lambda: fallback)
+                self.assertIs(restored.progress_card_settings, explicit or fallback)
+                self.assertTrue(restored.process_enabled)
+                self.assertIs(restored.capture(lambda: self.fail("unexpected fallback")), restored)
 
     def test_new_defaults_resolve_catalog_but_source_inherit_remains_inherit(self):
         catalog = self.catalog()

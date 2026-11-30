@@ -326,7 +326,7 @@
                                       "elements": [
                                         {
                                           "tag": "markdown",
-                                          "content": "回复消息类型\n<font color='grey'>选择在卡片中展示过程，或用独立过程消息展示活动。</font>"
+                                          "content": "回复消息类型\n<font color='grey'>卡片在同一条回复里展示过程和答案；普通消息分开发送答案，过程用独立的过程消息展示。</font>"
                                         }
                                       ]
                                     },
@@ -349,7 +349,7 @@
                                             {
                                               "text": {
                                                 "tag": "plain_text",
-                                                "content": "过程消息"
+                                                "content": "普通消息"
                                               },
                                               "value": "progress-card:v1:[false,null]"
                                             },
@@ -362,6 +362,62 @@
                                             }
                                           ],
                                           "initial_option": "progress-card:v1:[true,null]",
+                                          "width": "fill"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "tag": "column_set",
+                                  "flex_mode": "none",
+                                  "horizontal_spacing": "8px",
+                                  "columns": [
+                                    {
+                                      "tag": "column",
+                                      "width": "weighted",
+                                      "weight": 3,
+                                      "vertical_spacing": "8px",
+                                      "vertical_align": "center",
+                                      "elements": [
+                                        {
+                                          "tag": "markdown",
+                                          "content": "过程展示\n<font color='grey'>关闭后只展示答案和必要的状态；重新开启后恢复原来的展示细项。</font>"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "tag": "column",
+                                      "width": "weighted",
+                                      "weight": 1,
+                                      "vertical_spacing": "8px",
+                                      "vertical_align": "center",
+                                      "elements": [
+                                        {
+                                          "tag": "select_static",
+                                          "name": "new_process",
+                                          "required": true,
+                                          "placeholder": {
+                                            "tag": "plain_text",
+                                            "content": "选择是否展示过程"
+                                          },
+                                          "options": [
+                                            {
+                                              "text": {
+                                                "tag": "plain_text",
+                                                "content": "开启（默认）"
+                                              },
+                                              "value": "task-feedback:v2:on"
+                                            },
+                                            {
+                                              "text": {
+                                                "tag": "plain_text",
+                                                "content": "关闭"
+                                              },
+                                              "value": "task-feedback:v2:off"
+                                            }
+                                          ],
+                                          "initial_option": "task-feedback:v2:on",
                                           "width": "fill"
                                         }
                                       ]
@@ -819,7 +875,7 @@
                                       "elements": [
                                         {
                                           "tag": "markdown",
-                                          "content": "回复消息类型\n<font color='grey'>选择在卡片中展示过程，或用独立过程消息展示活动。</font>"
+                                          "content": "回复消息类型\n<font color='grey'>卡片在同一条回复里展示过程和答案；普通消息分开发送答案，过程用独立的过程消息展示。</font>"
                                         }
                                       ]
                                     },
@@ -842,7 +898,7 @@
                                             {
                                               "text": {
                                                 "tag": "plain_text",
-                                                "content": "过程消息"
+                                                "content": "普通消息"
                                               },
                                               "value": "progress-card:v1:[false,null]"
                                             },
@@ -855,6 +911,62 @@
                                             }
                                           ],
                                           "initial_option": "progress-card:v1:[true,null]",
+                                          "width": "fill"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "tag": "column_set",
+                                  "flex_mode": "none",
+                                  "horizontal_spacing": "8px",
+                                  "columns": [
+                                    {
+                                      "tag": "column",
+                                      "width": "weighted",
+                                      "weight": 3,
+                                      "vertical_spacing": "8px",
+                                      "vertical_align": "center",
+                                      "elements": [
+                                        {
+                                          "tag": "markdown",
+                                          "content": "过程展示\n<font color='grey'>关闭后只展示答案和必要的状态；重新开启后恢复原来的展示细项。</font>"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "tag": "column",
+                                      "width": "weighted",
+                                      "weight": 1,
+                                      "vertical_spacing": "8px",
+                                      "vertical_align": "center",
+                                      "elements": [
+                                        {
+                                          "tag": "select_static",
+                                          "name": "defaults_session_process",
+                                          "required": true,
+                                          "placeholder": {
+                                            "tag": "plain_text",
+                                            "content": "选择是否展示过程"
+                                          },
+                                          "options": [
+                                            {
+                                              "text": {
+                                                "tag": "plain_text",
+                                                "content": "开启（默认）"
+                                              },
+                                              "value": "task-feedback:v2:on"
+                                            },
+                                            {
+                                              "text": {
+                                                "tag": "plain_text",
+                                                "content": "关闭"
+                                              },
+                                              "value": "task-feedback:v2:off"
+                                            }
+                                          ],
+                                          "initial_option": "task-feedback:v2:on",
                                           "width": "fill"
                                         }
                                       ]
@@ -1105,7 +1217,14 @@
                       "tag": "div",
                       "text": {
                         "tag": "plain_text",
-                        "content": "回复消息类型：过程消息"
+                        "content": "回复消息类型：普通消息"
+                      }
+                    },
+                    {
+                      "tag": "div",
+                      "text": {
+                        "tag": "plain_text",
+                        "content": "过程展示：开启"
                       }
                     },
                     {
@@ -1166,7 +1285,8 @@
                                       ],
                                       "context_window_line": "上下文窗口：暂无（首条消息后生成）",
                                       "context_mode_lines": [
-                                        "回复消息类型：过程消息"
+                                        "回复消息类型：普通消息",
+                                        "过程展示：开启"
                                       ],
                                       "model_lines": [
                                         "Model：继承 Codex",
@@ -1219,7 +1339,8 @@
                                       ],
                                       "context_window_line": "上下文窗口：暂无（首条消息后生成）",
                                       "context_mode_lines": [
-                                        "回复消息类型：过程消息"
+                                        "回复消息类型：普通消息",
+                                        "过程展示：开启"
                                       ],
                                       "model_lines": [
                                         "Model：继承 Codex",
@@ -1272,7 +1393,8 @@
                                       ],
                                       "context_window_line": "上下文窗口：暂无（首条消息后生成）",
                                       "context_mode_lines": [
-                                        "回复消息类型：过程消息"
+                                        "回复消息类型：普通消息",
+                                        "过程展示：开启"
                                       ],
                                       "model_lines": [
                                         "Model：继承 Codex",
@@ -1325,7 +1447,8 @@
                                       ],
                                       "context_window_line": "上下文窗口：暂无（首条消息后生成）",
                                       "context_mode_lines": [
-                                        "回复消息类型：过程消息"
+                                        "回复消息类型：普通消息",
+                                        "过程展示：开启"
                                       ],
                                       "model_lines": [
                                         "Model：继承 Codex",
@@ -1378,7 +1501,8 @@
                                       ],
                                       "context_window_line": "上下文窗口：暂无（首条消息后生成）",
                                       "context_mode_lines": [
-                                        "回复消息类型：过程消息"
+                                        "回复消息类型：普通消息",
+                                        "过程展示：开启"
                                       ],
                                       "model_lines": [
                                         "Model：继承 Codex",
@@ -1683,7 +1807,7 @@
                                       "elements": [
                                         {
                                           "tag": "markdown",
-                                          "content": "回复消息类型\n<font color='grey'>选择在卡片中展示过程，或用独立过程消息展示活动。</font>"
+                                          "content": "回复消息类型\n<font color='grey'>卡片在同一条回复里展示过程和答案；普通消息分开发送答案，过程用独立的过程消息展示。</font>"
                                         }
                                       ]
                                     },
@@ -1706,7 +1830,7 @@
                                             {
                                               "text": {
                                                 "tag": "plain_text",
-                                                "content": "过程消息"
+                                                "content": "普通消息"
                                               },
                                               "value": "progress-card:v1:[false,null]"
                                             },
@@ -1719,6 +1843,62 @@
                                             }
                                           ],
                                           "initial_option": "progress-card:v1:[false,null]",
+                                          "width": "fill"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "tag": "column_set",
+                                  "flex_mode": "none",
+                                  "horizontal_spacing": "8px",
+                                  "columns": [
+                                    {
+                                      "tag": "column",
+                                      "width": "weighted",
+                                      "weight": 3,
+                                      "vertical_spacing": "8px",
+                                      "vertical_align": "center",
+                                      "elements": [
+                                        {
+                                          "tag": "markdown",
+                                          "content": "过程展示\n<font color='grey'>关闭后只展示答案和必要的状态；重新开启后恢复原来的展示细项。</font>"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "tag": "column",
+                                      "width": "weighted",
+                                      "weight": 1,
+                                      "vertical_spacing": "8px",
+                                      "vertical_align": "center",
+                                      "elements": [
+                                        {
+                                          "tag": "select_static",
+                                          "name": "config_process",
+                                          "required": true,
+                                          "placeholder": {
+                                            "tag": "plain_text",
+                                            "content": "选择是否展示过程"
+                                          },
+                                          "options": [
+                                            {
+                                              "text": {
+                                                "tag": "plain_text",
+                                                "content": "开启（默认）"
+                                              },
+                                              "value": "task-feedback:v2:on"
+                                            },
+                                            {
+                                              "text": {
+                                                "tag": "plain_text",
+                                                "content": "关闭"
+                                              },
+                                              "value": "task-feedback:v2:off"
+                                            }
+                                          ],
+                                          "initial_option": "task-feedback:v2:on",
                                           "width": "fill"
                                         }
                                       ]
@@ -2892,7 +3072,14 @@
                       "tag": "div",
                       "text": {
                         "tag": "plain_text",
-                        "content": "回复消息类型：过程消息"
+                        "content": "回复消息类型：普通消息"
+                      }
+                    },
+                    {
+                      "tag": "div",
+                      "text": {
+                        "tag": "plain_text",
+                        "content": "过程展示：开启"
                       }
                     },
                     {
@@ -2953,7 +3140,8 @@
                                       ],
                                       "context_window_line": "上下文窗口：暂不可用（下次可观测 Turn 完成后更新）",
                                       "context_mode_lines": [
-                                        "回复消息类型：过程消息"
+                                        "回复消息类型：普通消息",
+                                        "过程展示：开启"
                                       ],
                                       "model_lines": [
                                         "Model：继承 Codex",
@@ -3006,7 +3194,8 @@
                                       ],
                                       "context_window_line": "上下文窗口：暂不可用（下次可观测 Turn 完成后更新）",
                                       "context_mode_lines": [
-                                        "回复消息类型：过程消息"
+                                        "回复消息类型：普通消息",
+                                        "过程展示：开启"
                                       ],
                                       "model_lines": [
                                         "Model：继承 Codex",
@@ -3059,7 +3248,8 @@
                                       ],
                                       "context_window_line": "上下文窗口：暂不可用（下次可观测 Turn 完成后更新）",
                                       "context_mode_lines": [
-                                        "回复消息类型：过程消息"
+                                        "回复消息类型：普通消息",
+                                        "过程展示：开启"
                                       ],
                                       "model_lines": [
                                         "Model：继承 Codex",
@@ -3112,7 +3302,8 @@
                                       ],
                                       "context_window_line": "上下文窗口：暂不可用（下次可观测 Turn 完成后更新）",
                                       "context_mode_lines": [
-                                        "回复消息类型：过程消息"
+                                        "回复消息类型：普通消息",
+                                        "过程展示：开启"
                                       ],
                                       "model_lines": [
                                         "Model：继承 Codex",
@@ -3165,7 +3356,8 @@
                                       ],
                                       "context_window_line": "上下文窗口：暂不可用（下次可观测 Turn 完成后更新）",
                                       "context_mode_lines": [
-                                        "回复消息类型：过程消息"
+                                        "回复消息类型：普通消息",
+                                        "过程展示：开启"
                                       ],
                                       "model_lines": [
                                         "Model：继承 Codex",
@@ -3783,7 +3975,14 @@
                       "tag": "div",
                       "text": {
                         "tag": "plain_text",
-                        "content": "回复消息类型：过程消息"
+                        "content": "回复消息类型：普通消息"
+                      }
+                    },
+                    {
+                      "tag": "div",
+                      "text": {
+                        "tag": "plain_text",
+                        "content": "过程展示：开启"
                       }
                     },
                     {
@@ -3844,7 +4043,8 @@
                                       ],
                                       "context_window_line": "上下文窗口：暂无（首条消息后生成）",
                                       "context_mode_lines": [
-                                        "回复消息类型：过程消息"
+                                        "回复消息类型：普通消息",
+                                        "过程展示：开启"
                                       ],
                                       "model_lines": [
                                         "Model：gpt-future-codex",
@@ -3897,7 +4097,8 @@
                                       ],
                                       "context_window_line": "上下文窗口：暂无（首条消息后生成）",
                                       "context_mode_lines": [
-                                        "回复消息类型：过程消息"
+                                        "回复消息类型：普通消息",
+                                        "过程展示：开启"
                                       ],
                                       "model_lines": [
                                         "Model：gpt-future-codex",
@@ -3950,7 +4151,8 @@
                                       ],
                                       "context_window_line": "上下文窗口：暂无（首条消息后生成）",
                                       "context_mode_lines": [
-                                        "回复消息类型：过程消息"
+                                        "回复消息类型：普通消息",
+                                        "过程展示：开启"
                                       ],
                                       "model_lines": [
                                         "Model：gpt-future-codex",
@@ -4003,7 +4205,8 @@
                                       ],
                                       "context_window_line": "上下文窗口：暂无（首条消息后生成）",
                                       "context_mode_lines": [
-                                        "回复消息类型：过程消息"
+                                        "回复消息类型：普通消息",
+                                        "过程展示：开启"
                                       ],
                                       "model_lines": [
                                         "Model：gpt-future-codex",
@@ -4056,7 +4259,8 @@
                                       ],
                                       "context_window_line": "上下文窗口：暂无（首条消息后生成）",
                                       "context_mode_lines": [
-                                        "回复消息类型：过程消息"
+                                        "回复消息类型：普通消息",
+                                        "过程展示：开启"
                                       ],
                                       "model_lines": [
                                         "Model：gpt-future-codex",
@@ -4289,6 +4493,7 @@
             "sessionSettings": {
               "completion_mention_enabled": true,
               "message_context_mode": "current-only",
+              "process_enabled": true,
               "progress_card_enabled": false,
               "progress_card_settings": null,
               "reaction_pulse_enabled": false,
@@ -4370,6 +4575,7 @@
             "sessionSettings": {
               "completion_mention_enabled": true,
               "message_context_mode": "current-only",
+              "process_enabled": true,
               "progress_card_enabled": false,
               "progress_card_settings": null,
               "reaction_pulse_enabled": false,
@@ -4475,6 +4681,7 @@
             "sessionSettings": {
               "completion_mention_enabled": true,
               "message_context_mode": "current-only",
+              "process_enabled": true,
               "progress_card_enabled": false,
               "progress_card_settings": null,
               "reaction_pulse_enabled": false,

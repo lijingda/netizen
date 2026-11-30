@@ -896,7 +896,7 @@ Scheduler/MCP 的进程归属、环境继承、ready 前准入、停机排空及
 与[完成后策略](design.md#新话题完成后自动归档)。以下列出验证要求，实际结果另记于本节
 末尾；既有手动归档或旧调度探针的结果不能直接证明该策略已验收。本轮不包含部署或发布。
 
-- 数据与三个管理入口：冻结 v19 → v20、完整 v14 → v22 路径、新库等价、重复启动与
+- 数据与三个管理入口：冻结 v19 → v20、完整 v14 → v23 路径、新库等价、重复启动与
   失败回滚；旧计划和墓碑默认关闭。`auto_archive` 为独立严格布尔值，创建省略关闭、
   更新省略保留，原会话显式设置拒绝；Admin、`/cron` 和 MCP 查询、编辑、草稿恢复一致。
 - 认领与交接：自动到期和立即运行均从 `Claim.plan` 捕获选项，之后修改、暂停或删除
@@ -1047,14 +1047,14 @@ timeout 90s .venv/bin/python scripts/probe_worktree_cwd.py --output /tmp/worktre
 ### 数据库迁移与中断恢复验收
 
 [ADR 0076](adr/0076-separate-cli-installations-from-instance-data.md) 将迁移移到每次实际
-启动，保留 ADR 0075 的 v14 基线与冻结步骤。当前 schema 为 v22，冻结转换为
+启动，保留 ADR 0075 的 v14 基线与冻结步骤。当前 schema 为 v23，冻结转换为
 v14 → v15 Worktree 元数据、v15 → v16 默认工作区策略与 v16 → v17 定时工作区策略/Run
 资源回执、v17 → v18 过程卡展示设置、v18 → v19 可空过程卡配置意图，以及 v19 → v20
 新话题计划自动归档选项。v18 → v19 不改表结构或已有值，仅允许既有 JSON 中表示未配置；
 已有默认值一律保留为显式值。v19 → v20 新增 `schedule_plans.auto_archive`，所有旧计划和
 墓碑默认关闭，不增加 Run 归档状态或执行结果历史。v20 → v21 仅创建五个非唯一索引，
 覆盖 TTL 到期、Binding-target Run/Plan 和 Project 未决 Run 查询；保留全部行与已有含义。
-v21 → v22 增加 Run 可空自评枚举，旧 Run 保持 NULL。相邻 v21 → v22、完整 v14 → v22 与已经 v22 的启动均需验收，缺失或错误的必要索引拒绝启动。
+v21 → v22 增加 Run 可空自评枚举，旧 Run 保持 NULL。v22 → v23 为 Binding、默认配置和新话题计划补上默认开启的过程展示。相邻 v22 → v23、完整 v14 → v23 与已经 v23 的启动均需验收，缺失或错误的必要索引拒绝启动。
 v13 及更早 schema／旧布局不因此自动得到支持。
 以下为新 CLI 的验收要求，不是通过记录：
 
@@ -1746,7 +1746,7 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
 
    | 场景／注入 | 预期观察 | 证据类型 | 当前契约 |
    | --- | --- | --- | --- |
-   | F01 保持 Pulse 关闭、选择过程消息后发送首条 prompt 并 steer；覆盖三种终态 | accepted 后原消息常驻 `Typing`，有可见活动时发送独立过程消息，零 `THINKING`、进度卡、心跳；steer 成功消息有 `OnIt` 且锚点不迁移。终态先加 completed/failed/interrupted 对应 `DONE`/`ERROR`/`CrossMark` 再移除 `Typing`；无文件用富文本/静态文本，有文件仅现有“最终回复＋本轮文件”卡。手机少量独立生命周期表情消息是接受的取舍。 | 原生结果＋桌面/手机飞书 | [表情][验收13] |
+   | F01 保持 Pulse 关闭、选择普通消息并开启过程展示后发送首条 prompt 并 steer；覆盖三种终态 | accepted 后原消息常驻 `Typing`，有可见活动时发送独立过程消息，零 `THINKING`、进度卡、心跳；steer 成功消息有 `OnIt` 且锚点不迁移。终态先加 completed/failed/interrupted 对应 `DONE`/`ERROR`/`CrossMark` 再移除 `Typing`；无文件用富文本/静态文本，有文件仅现有“最终回复＋本轮文件”卡。手机少量独立生命周期表情消息是接受的取舍。 | 原生结果＋桌面/手机飞书 | [表情][验收13] |
    | F02 使 `OnIt` 失败；`/config` 只开 Pulse 后启动长 Turn | 仅 native steer 成功后有文字 fallback；Lifecycle Reaction 同关闭组，`THINKING` 低频显隐，终态与 `Typing` 一起清理。 | 投递故障注入＋真实长 Turn | [表情][验收13] |
    | F03 只开 Progress，产生 checklist、无 plan、observer unavailable | accepted 后除表情外仅一张运行卡、顶部过程展开；status/checklist `✓/→/○` 更新同一 message ID；无 plan 为“尚未生成”，不可观察为“暂不可用”。无耗时/百分比/ETA、reasoning、raw command/tool output、arguments、MCP server。 | 原生 Activity＋真实卡；故障注入 | [投影][验收14]、[呈现][验收15] |
    | F04 至少一条最近进展和操作；操作 started→completed | Card 2.0 本地化日期/分钟正确，完成后切 exact completion 时间，checklist 无时间；进展最多四条，正文直接跟 `·`、无额外 `•`。 | 原生时间证据＋客户端渲染 | [投影][验收14] |

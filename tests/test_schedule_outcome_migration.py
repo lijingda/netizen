@@ -24,13 +24,15 @@ class OutcomeMigrationTest(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             before = {name: db.execute(f"SELECT * FROM {name}").fetchall() for (name,) in
                       db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name!='schema_version'")}
-        plan = migrations.migrate_channel_database(self.path, expected_source_version=21)
-        self.assertEqual(plan["steps"], [{"from_version": 21, "to_version": 22}])
+        with patch.object(migrations, "SCHEMA_VERSION", 22), patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS[:8]):
+            plan = migrations.migrate_channel_database(self.path, expected_source_version=21)
+            self.assertEqual(plan["steps"], [{"from_version": 21, "to_version": 22}])
         with closing(sqlite3.connect(self.path)) as db:
             for table, rows in before.items():
                 if table == "schedule_runs":
                     rows = [(*row, None) for row in rows]
                 self.assertEqual(db.execute(f"SELECT * FROM {table}").fetchall(), rows)
+        migrations.migrate_channel_database(self.path, expected_source_version=22)
         with closing(BindingStore(self.path, wall_clock=lambda: 12345)) as store:
             schedules = store.schedules
             run = schedules.new_topic_run_for_binding("binding")
@@ -95,7 +97,7 @@ class OutcomeMigrationTest(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             before = tuple(db.iterdump())
         step = migrations.Migration(21, 22, v22.apply, fail)
-        with patch.object(migrations, "MIGRATIONS", (*migrations.MIGRATIONS[:-1], step)):
+        with patch.object(migrations, "MIGRATIONS", (*migrations.MIGRATIONS[:7], step, *migrations.MIGRATIONS[8:])):
             with self.assertRaisesRegex(RuntimeError, "interrupted outcome validation"):
                 migrations.migrate_channel_database(self.path, expected_source_version=21)
         with closing(sqlite3.connect(self.path)) as db:

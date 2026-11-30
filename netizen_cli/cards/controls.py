@@ -91,6 +91,8 @@ _PROGRESS_CARD_FIELDS = (
     "operation_limit", "commentary_max_chars", "operation_max_chars", "organization",
 )
 _PROGRESS_CARD_REFERENCE_PREFIX = "progress-card:v1:"
+_REPLY_TYPE_HINT = "卡片在同一条回复里展示过程和答案；普通消息分开发送答案，过程用独立的过程消息展示。"
+_PROCESS_DISPLAY_HINT = "关闭后只展示答案和必要的状态；重新开启后恢复原来的展示细项。"
 _RENAME_NAME_FIELD = re.compile(
     r"rename_name_v1__([A-Za-z0-9][A-Za-z0-9-]{0,127})"
 )
@@ -527,7 +529,8 @@ def _session_settings_sections(
         sections.append(_form_section("消息上下文", context))
     feedback_hints = (
         "执行时闪烁；关闭仍保留状态表情。部分移动端会显示为消息。",
-        "选择在卡片中展示过程，或用独立过程消息展示活动。",
+        _REPLY_TYPE_HINT,
+        _PROCESS_DISPLAY_HINT,
         "完成或失败时 @ 发起人；主动停止、定时自动首轮不提醒。",
     )
     sections.append(_form_section("任务反馈", [
@@ -535,7 +538,7 @@ def _session_settings_sections(
             "content": label["text"]["content"] + "\n<font color='grey'>" + hint + "</font>"}]), (1, [select]))
         for label, select, hint in zip(
             feedback_fields[::3], feedback_fields[1::3], feedback_hints, strict=True,
-        ) if form_view.progress_editable or not select["name"].endswith("_progress_card")
+        ) if form_view.progress_editable or not select["name"].endswith(("_progress_card", "_process"))
     ]))
     return sections
 
@@ -790,16 +793,25 @@ def _task_feedback_form_elements(
             name=f"{prefix}_progress_card",
             placeholder="选择回复消息类型",
             options=(
-                ("过程消息", _progress_card_reference(False, initial.progress_card_settings)),
+                ("普通消息", _progress_card_reference(False, initial.progress_card_settings)),
                 ("卡片（默认）", _progress_card_reference(True, initial.progress_card_settings)),
             ),
             initial_option=_progress_card_reference(
                 initial.progress_card_enabled, initial.progress_card_settings,
             ),
         ),
-        _form_hint(
-            "卡片在同一条回复里展示过程和答案；过程消息单独展示活动，答案按普通消息发送。"
+        _form_hint(_REPLY_TYPE_HINT),
+        _form_label("过程展示"),
+        _static_select(
+            name=f"{prefix}_process",
+            placeholder="选择是否展示过程",
+            options=(
+                ("开启（默认）", _task_feedback_reference(True)),
+                ("关闭", _task_feedback_reference(False)),
+            ),
+            initial_option=_task_feedback_reference(initial.process_enabled),
         ),
+        _form_hint(_PROCESS_DISPLAY_HINT),
         _form_label("结束时 @ 提醒"),
         _static_select(
             name=f"{prefix}_completion_mention",
@@ -843,12 +855,13 @@ def _decode_progress_card_reference(value: Any, field: str) -> tuple[bool, Progr
 
 def _decode_task_feedback_fields(payload: Mapping[str, Any], *, prefix: str) -> BindingTaskFeedback:
     progress_field = f"{prefix}_progress_card"
-    progress_enabled, settings = _decode_progress_card_reference(payload[progress_field], progress_field)
+    card_enabled, settings = _decode_progress_card_reference(payload[progress_field], progress_field)
     return BindingTaskFeedback(
         _decode_task_feedback_reference(payload[f"{prefix}_task_reactions"], f"{prefix}_task_reactions"),
-        progress_enabled,
+        card_enabled,
         _decode_task_feedback_reference(payload[f"{prefix}_completion_mention"], f"{prefix}_completion_mention"),
         settings,
+        _decode_task_feedback_reference(payload[f"{prefix}_process"], f"{prefix}_process"),
     )
 
 
@@ -959,7 +972,7 @@ def _require_completion_mention_field(payload: Mapping[str, Any], *, prefix: str
 
 def decode_session_settings_form(payload: Mapping[str, Any], *, prefix: str) -> SessionSettings:
     _require_completion_mention_field(payload, prefix=prefix)
-    fields = {f"{prefix}_{name}" for name in ("model", "task_reactions", "progress_card", "completion_mention")}
+    fields = {f"{prefix}_{name}" for name in ("model", "task_reactions", "progress_card", "process", "completion_mention")}
     context = {f"{prefix}_context_mode"} if f"{prefix}_context_mode" in payload else set()
     catalog = {f"{prefix}_effort", f"{prefix}_speed"}
     if frozenset(payload) not in {frozenset(fields | context), frozenset(fields | context | catalog)}:
@@ -1997,7 +2010,7 @@ def _context_mode_summary(mode: MentionContextMode, backend_name: str = "Codex")
 def _task_feedback_summary(feedback: BindingTaskFeedback) -> str:
     pulse = "开启" if feedback.reaction_pulse_enabled else "关闭"
     mention = "开启" if feedback.completion_mention_enabled else "关闭"
-    return f"执行中表情闪烁：{pulse}\n回复消息类型：{feedback.reply_type_label}\n结束时 @ 提醒：{mention}"
+    return f"执行中表情闪烁：{pulse}\n回复消息类型：{feedback.reply_type_label}\n过程展示：{feedback.process_label}\n结束时 @ 提醒：{mention}"
 
 
 def error_card(message: str, *, scope: FeishuScope | None = None) -> OutboundCard:
@@ -2305,6 +2318,7 @@ def permitted_form_fields(payload: Mapping[str, Any], prefix: str, form_view: Se
     enabled, settings = _decode_progress_card_reference(fields[progress], progress) if progress in fields else (False, None)
     form_view.validate(has_model, BindingTaskFeedback(progress_card_enabled=enabled, progress_card_settings=settings))
     if not form_view.progress_editable:
+        fields[f"{prefix}_process"] = _task_feedback_reference(True)
         fields.setdefault(progress, _progress_card_reference(False, None))
     _require_completion_mention_field(fields, prefix=prefix)
     return fields
@@ -2400,6 +2414,7 @@ def _decode_new_binding_form(
         "new_model",
         "new_task_reactions",
         "new_progress_card",
+        "new_process",
         "new_completion_mention",
     }
     context_fields = (
@@ -2436,6 +2451,7 @@ def _decode_new_binding_form(
         message_context_mode=settings.message_context_mode,
         reaction_pulse_enabled=settings.task_feedback.reaction_pulse_enabled,
         progress_card_enabled=settings.task_feedback.progress_card_enabled,
+        process_enabled=settings.task_feedback.process_enabled,
         completion_mention_enabled=settings.task_feedback.completion_mention_enabled,
         progress_card_settings=settings.task_feedback.progress_card_settings,
         worktree_id=worktree_id,
@@ -2503,6 +2519,7 @@ def _decode_config_form(
         "config_model",
         "config_task_reactions",
         "config_progress_card",
+        "config_process",
         "config_completion_mention",
     }
     context_fields = (
@@ -2540,6 +2557,7 @@ def _decode_config_form(
         message_context_mode=settings.message_context_mode,
         reaction_pulse_enabled=settings.task_feedback.reaction_pulse_enabled,
         progress_card_enabled=settings.task_feedback.progress_card_enabled,
+        process_enabled=settings.task_feedback.process_enabled,
         completion_mention_enabled=settings.task_feedback.completion_mention_enabled,
     )
 
