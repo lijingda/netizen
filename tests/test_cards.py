@@ -899,6 +899,7 @@ class CardCodecTest(unittest.TestCase):
                     "config-model:v4:11111111-0000-0000-0000-000000000001:1:1:1:inherit"
                 ),
                 f"{prefix}_task_reactions": "task-feedback:v2:off",
+                f"{prefix}_process": "task-feedback:v2:on",
                 f"{prefix}_progress_card": "task-feedback:v2:off",
             }
             if prefix == "new":
@@ -930,6 +931,7 @@ class CardCodecTest(unittest.TestCase):
                 "new_effort": "ultra",
                 "new_speed": "priority-v2",
                 "new_task_reactions": "task-feedback:v2:on",
+                "new_process": "task-feedback:v2:on",
                 "new_progress_card": "task-feedback:v2:off",
                 "new_completion_mention": "task-feedback:v2:on",
             },
@@ -962,6 +964,7 @@ class CardCodecTest(unittest.TestCase):
                 "config_effort": "ultra",
                 "config_speed": "default",
                 "config_task_reactions": "task-feedback:v2:off",
+                "config_process": "task-feedback:v2:on",
                 "config_progress_card": "task-feedback:v2:on",
                 "config_completion_mention": "task-feedback:v2:on",
             },
@@ -997,6 +1000,7 @@ class CardCodecTest(unittest.TestCase):
                 "new_context_mode": "context-mode:v1:current-only",
                 "new_model": "new-model:v1:inherit",
                 "new_task_reactions": "task-feedback:v2:off",
+                "new_process": "task-feedback:v2:on",
                 "new_progress_card": "task-feedback:v2:off",
                 "new_completion_mention": "task-feedback:v2:on",
             },
@@ -1013,6 +1017,7 @@ class CardCodecTest(unittest.TestCase):
                 "new_effort": "rendered-effort",
                 "new_speed": "rendered-speed",
                 "new_task_reactions": "task-feedback:v2:on",
+                "new_process": "task-feedback:v2:on",
                 "new_progress_card": "task-feedback:v2:on",
                 "new_completion_mention": "task-feedback:v2:on",
             },
@@ -1029,6 +1034,7 @@ class CardCodecTest(unittest.TestCase):
                 ),
                 "config_context_mode": "context-mode:v1:catch-up",
                 "config_task_reactions": "task-feedback:v2:off",
+                "config_process": "task-feedback:v2:on",
                 "config_progress_card": "task-feedback:v2:on",
                 "config_completion_mention": "task-feedback:v2:on",
             },
@@ -1107,6 +1113,7 @@ class CardCodecTest(unittest.TestCase):
                 "new_project": "project:v1:test:3",
                 "new_model": "new-model:v1:inherit",
                 "new_task_reactions": "task-feedback:v1:off",
+                "new_process": "task-feedback:v2:on",
                 "new_progress_card": "task-feedback:v1:off",
                 "new_completion_mention": "task-feedback:v2:on",
             },
@@ -1114,6 +1121,7 @@ class CardCodecTest(unittest.TestCase):
                 "new_project": "project:v1:test:3",
                 "new_model": "new-model:v1:inherit",
                 "new_task_reactions": True,
+                "new_process": "task-feedback:v2:on",
                 "new_progress_card": "task-feedback:v2:off",
                 "new_completion_mention": "task-feedback:v2:on",
             },
@@ -1123,6 +1131,7 @@ class CardCodecTest(unittest.TestCase):
                     "11111111-0000-0000-0000-000000000001:1:1:1:inherit"
                 ),
                 "config_task_reactions": "task-feedback:v2:off",
+                "config_process": "task-feedback:v2:on",
                 "config_progress_card": "on",
                 "config_completion_mention": "task-feedback:v2:on",
             },
@@ -2670,7 +2679,7 @@ class CardRendererTest(unittest.TestCase):
         self.assertIn("执行中表情闪烁", serialized)
         self.assertIn("关闭仍保留状态表情", serialized)
         self.assertNotIn("开启后会用表情反馈接收、运行和终态", serialized)
-        self.assertIn("@ 时读取的消息范围", serialized)
+        self.assertIn("消息上下文", serialized)
         self.assertIn("机器人始终只响应", serialized)
         self.assertIn("未 @ 机器人", serialized)
 
@@ -2689,6 +2698,7 @@ class CardRendererTest(unittest.TestCase):
                 "new_context_mode",
                 "new_task_reactions",
                 "new_progress_card",
+                "new_process",
                 "new_completion_mention",
                 "new_binding_submit_v6",
             ],
@@ -2927,6 +2937,7 @@ class CardRendererTest(unittest.TestCase):
                 "new_task_reactions": p2p_fields["new_task_reactions"][
                     "initial_option"
                 ],
+                "new_process": "task-feedback:v2:on",
                 "new_progress_card": p2p_fields["new_progress_card"][
                     "initial_option"
                 ],
@@ -2981,6 +2992,7 @@ class CardRendererTest(unittest.TestCase):
                 "config_context_mode",
                 "config_task_reactions",
                 "config_progress_card",
+                "config_process",
                 "config_completion_mention",
                 "binding_config_submit_v6",
             ],
@@ -3040,7 +3052,7 @@ class CardRendererTest(unittest.TestCase):
                 expected = [["config_model", "config_effort", "config_speed"]]
                 if allow_context:
                     expected.append(["config_context_mode"])
-                expected.append(["config_task_reactions", "config_progress_card", "config_completion_mention"])
+                expected.append(["config_task_reactions", "config_progress_card", "config_process", "config_completion_mention"])
                 self.assertEqual(groups, expected)
                 fields = form_controls(form)
                 values = {item["name"]: item["initial_option"] for item in fields if item["tag"] == "select_static"}
@@ -3101,7 +3113,7 @@ class CardRendererTest(unittest.TestCase):
         self.assertIn("继承 Codex", inherited)
         self.assertIn("仅这条 @ 消息", inherited)
         self.assertIn("执行中表情闪烁：关闭", inherited)
-        self.assertIn("回复消息类型：过程消息", inherited)
+        self.assertIn("回复消息类型：普通消息", inherited)
 
         created = str(
             binding_created_card(
@@ -3165,6 +3177,7 @@ class CardRendererTest(unittest.TestCase):
                 "new_model",
                 "new_task_reactions",
                 "new_progress_card",
+                "new_process",
                 "new_completion_mention",
                 "new_binding_submit_v6",
             },
@@ -3202,6 +3215,7 @@ class CardRendererTest(unittest.TestCase):
                 "config_model",
                 "config_task_reactions",
                 "config_progress_card",
+                "config_process",
                 "config_completion_mention",
                 "binding_config_submit_v6",
             },

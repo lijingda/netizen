@@ -1012,7 +1012,7 @@ def refresh_schedule_workspace(
 
 
 def _read_draft_settings(fields: dict[str, str]) -> SessionSettings:
-    core = {"cron_session_" + key for key in ("model", "task_reactions", "progress_card", "completion_mention")}
+    core = {"cron_session_" + key for key in ("model", "task_reactions", "progress_card", "process", "completion_mention")}
     context = {"cron_session_context_mode"} if "cron_session_context_mode" in fields else set()
     tuning = {"cron_session_effort", "cron_session_speed"}
     if not core <= fields.keys() or fields.keys() - core - context - tuning:

@@ -292,6 +292,7 @@ class CardControlIntent:
     service_tier_id: str | None = None
     reaction_pulse_enabled: bool | None = None
     progress_card_enabled: bool | None = None
+    process_enabled: bool | None = None
     completion_mention_enabled: bool | None = None
     progress_card_settings: ProgressCardSettings | None = None
     message_context_mode: MentionContextMode | None = None

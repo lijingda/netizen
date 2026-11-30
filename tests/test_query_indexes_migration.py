@@ -31,12 +31,13 @@ class QueryIndexesMigrationTest(unittest.TestCase):
                 "SELECT name FROM sqlite_master WHERE type='table' AND name!='schema_version'",
             )]
             before = {table: connection.execute(f"SELECT * FROM {table}").fetchall() for table in tables}
-        expected = {"source_version": 20, "target_version": 22,
-                    "steps": [{"from_version": 20, "to_version": 21}, {"from_version": 21, "to_version": 22}]}
-        original = self.contents()
-        self.assertEqual(migrations.plan_channel_database(self.path), expected)
-        self.assertEqual(self.contents(), original)
-        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=20), expected)
+        with patch.object(migrations, "SCHEMA_VERSION", 22), patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS[:8]):
+            expected = {"source_version": 20, "target_version": 22,
+                        "steps": [{"from_version": 20, "to_version": 21}, {"from_version": 21, "to_version": 22}]}
+            original = self.contents()
+            self.assertEqual(migrations.plan_channel_database(self.path), expected)
+            self.assertEqual(self.contents(), original)
+            self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=20), expected)
         with closing(sqlite3.connect(self.path)) as upgraded, closing(BindingStore()) as fresh:
             upgraded.row_factory = sqlite3.Row
             for table, rows in before.items():
@@ -44,7 +45,6 @@ class QueryIndexesMigrationTest(unittest.TestCase):
                     rows = [(*row, None) for row in rows]
                 self.assertEqual([tuple(row) for row in upgraded.execute(f"SELECT * FROM {table}")], rows, table)
             v22.validate(upgraded)
-            v22.validate(fresh._connection)
             require_schema(upgraded, v22.SCHEMA)
             for statement in v21.INDEXES:
                 name = statement.split()[2]
@@ -53,11 +53,12 @@ class QueryIndexesMigrationTest(unittest.TestCase):
                         [tuple(row)[0:1] + tuple(row)[2:] for row in upgraded.execute(f"PRAGMA {pragma}({name})")],
                         [tuple(row)[0:1] + tuple(row)[2:] for row in fresh._connection.execute(f"PRAGMA {pragma}({name})")],
                     )
+        migrations.migrate_channel_database(self.path, expected_source_version=22)
         validate_channel_database(self.path)
         with closing(BindingStore(self.path, create=False)) as store:
             self.assertTrue(store.schedules.get("plan-topic").auto_archive)
         migrated = self.contents()
-        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=22)["steps"], [])
+        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=23)["steps"], [])
         self.assertEqual(self.contents(), migrated)
 
     def test_index_failure_rolls_back_all_indexes_and_version(self):
@@ -68,7 +69,7 @@ class QueryIndexesMigrationTest(unittest.TestCase):
 
         before = self.contents()
         step = migrations.Migration(20, 21, fail, v21.validate)
-        with patch.object(migrations, "MIGRATIONS", (*migrations.MIGRATIONS[:-2], step, migrations.MIGRATIONS[-1])):
+        with patch.object(migrations, "MIGRATIONS", (*migrations.MIGRATIONS[:6], step, *migrations.MIGRATIONS[7:])):
             with self.assertRaisesRegex(RuntimeError, "interrupted index creation"):
                 migrations.migrate_channel_database(self.path, expected_source_version=20)
         self.assertEqual(self.contents(), before)

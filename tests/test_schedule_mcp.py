@@ -261,7 +261,10 @@ class ScheduleMcpTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_partial_session_settings_preserve_explicit_null_and_options_identity(self):
         self.runner.open_admission()
-        for settings in ({}, {"turn_settings": None}, {"progress_card_enabled": False}, {"completion_mention_enabled": False}, {
+        create = {**CREATE_EXAMPLE, "session_settings": {"process_enabled": False}}
+        self.assertFalse((await self.call(create, {"threadId": "exact-settings-thread"}))["isError"])
+        self.assertEqual(self.requests[-1], (create, "exact-settings-thread"))
+        for settings in ({}, {"process_enabled": False}, {"turn_settings": None}, {"progress_card_enabled": False}, {"completion_mention_enabled": False}, {
             "turn_settings": {"model_id": "model-a", "effort_id": "low", "service_tier_id": "default"},
             "reaction_pulse_enabled": True, "message_context_mode": "catch-up",
         }):
@@ -478,7 +481,7 @@ class ScheduleMcpSchemaTests(unittest.TestCase):
 
     def test_session_settings_schema_requires_strict_values_and_complete_model_triple(self):
         validator = Draft202012Validator(_tool_schema())
-        for settings in ({}, {"turn_settings": None}, {"progress_card_enabled": False}, {"completion_mention_enabled": False}, {
+        for settings in ({}, {"process_enabled": False}, {"turn_settings": None}, {"progress_card_enabled": False}, {"completion_mention_enabled": False}, {
             "turn_settings": {"model_id": "model-a", "effort_id": "low", "service_tier_id": "default"},
             "message_context_mode": "catch-up",
         }):

@@ -176,7 +176,7 @@ class ProgressCardPresentationTest(unittest.TestCase):
                     self.assertIn("已完成", json.dumps(card.card, ensure_ascii=False))
         hidden = ProgressCardSettings(show_commentary=False, show_operations=False, show_plan=False)
         unavailable = self.render(self.snapshot(hidden, plan_available=False))
-        self.assertIn("过程信息：暂不可用", self.visible(unavailable))
+        self.assertNotIn("过程信息：暂不可用", self.visible(unavailable))
         # A terminal page carries only its displayed content. Hidden runtime
         # windows/segment boundaries do not need a callback history copy.
         intent = self.decode(self.page_value(self.render(
@@ -185,6 +185,46 @@ class ProgressCardPresentationTest(unittest.TestCase):
         self.assertEqual(intent.progress.commentary, ())
         self.assertEqual(intent.progress.operations, ())
         self.assertEqual(intent.progress.steps, ())
+
+    def test_hidden_activity_shows_status_only_without_result(self):
+        settings = ProgressCardSettings().without_content()
+        for state, terminal, status in (
+            ("running", None, "正在执行"), ("stopping", None, "正在停止"),
+            ("turn-observation-unavailable", None, "Turn 观测不可用"),
+            ("running", "completed", "已完成"), ("running", "failed", "未完成"),
+        ):
+            for result in ((False, True) if terminal else (False,)):
+                with self.subTest(state=state, terminal=terminal, result=result):
+                    card = turn_progress_card(
+                        snapshot=self.snapshot(settings, state=state, steer_count=1, plan_available=False),
+                        terminal_status=terminal, include_result=result,
+                        final_response="答案" if result else None,
+                    )
+                    body = card.card["body"]["elements"]
+                    self.assertTrue(body)
+                    self.assertEqual(card.card["config"]["summary"]["content"], card.card["header"]["title"]["content"])
+                    self.assertEqual([el["content"] for el in body if el["tag"] == "markdown" and el["content"] == status],
+                                     [] if result else [status])
+                    self.assertNotIn("执行过程", self.visible(card))
+                    self.assertNotIn("已接收调整", self.visible(card))
+                    self.assertNotIn("暂不可用", self.visible(card))
+
+    def test_hidden_activity_with_partial_answer_and_files_survives_paging(self):
+        card = turn_progress_card(
+            snapshot=self.snapshot(ProgressCardSettings().without_content()), terminal_status="completed",
+            partial_answers=(SimpleNamespace(text="阶段答案"),), final_response="最终答案", files=self.files,
+            scope=self.scope, binding_id="binding-123", turn_id="turn-123",
+        )
+        intent = self.decode(self.page_value(card))
+        self.assertFalse(intent.reply.activity.progress.progress_card_settings.shows_content)
+        rebuilt = reply_card_from_manifest(scope=intent.scope, binding_id=intent.binding_id,
+            turn_id=intent.turn_id, manifest=intent.files, page=intent.page, reply=intent.reply)
+        for page in (card, rebuilt):
+            visible = self.visible(page)
+            self.assertNotIn("执行过程", visible)
+            self.assertIn("阶段答案", visible)
+            self.assertIn("最终答案", visible)
+        self.assertIn("result-8.txt", self.visible(rebuilt))
 
     def test_maximum_capacity_is_not_recut_to_legacy_defaults(self):
         settings = ProgressCardSettings(

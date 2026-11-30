@@ -1722,7 +1722,7 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
                 show_commentary=False, show_plan=False, commentary_limit=8,
                 operation_limit=16, commentary_max_chars=320,
                 operation_max_chars=240, organization="time",
-            )),
+            ), process_enabled=False),
         )
         payload = _action_payload(item["actions"]["configure"], sessionSettings=settings.to_dict())
 

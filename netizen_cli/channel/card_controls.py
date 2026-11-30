@@ -361,6 +361,7 @@ class CardControlChannel(TurnFileChannel):
         assert intent.expected_revision is not None
         assert intent.reaction_pulse_enabled is not None
         assert intent.progress_card_enabled is not None
+        assert intent.process_enabled is not None
         assert intent.completion_mention_enabled is not None
         message_context_mode = (
             intent.message_context_mode or MentionContextMode.CURRENT_ONLY
@@ -376,6 +377,7 @@ class CardControlChannel(TurnFileChannel):
         task_feedback = BindingTaskFeedback(
             reaction_pulse_enabled=bool(intent.reaction_pulse_enabled),
             progress_card_enabled=bool(intent.progress_card_enabled),
+            process_enabled=intent.process_enabled,
             completion_mention_enabled=bool(intent.completion_mention_enabled),
             progress_card_settings=intent.progress_card_settings,
         )
@@ -418,7 +420,7 @@ class CardControlChannel(TurnFileChannel):
                 f"{context_mode_display(binding.message_context_mode)}。"
                 f"执行中表情闪烁："
                 f"{'开启' if binding.task_feedback.reaction_pulse_enabled else '关闭'}；"
-                f"回复消息类型：{binding.task_feedback.reply_type_label}；"
+                f"回复消息类型：{binding.task_feedback.reply_type_label}；过程展示：{binding.task_feedback.process_label}；"
                 f"结束时 @ 提醒：{'开启' if binding.task_feedback.completion_mention_enabled else '关闭'}。"
                 "现在可以直接发送任务，例如：梳理这个项目的结构。"
                 "如果刚才的任务因没有会话而未执行，请重新发送。"
@@ -433,6 +435,7 @@ class CardControlChannel(TurnFileChannel):
         assert intent.message_context_mode is not None
         assert intent.reaction_pulse_enabled is not None
         assert intent.progress_card_enabled is not None
+        assert intent.process_enabled is not None
         assert intent.completion_mention_enabled is not None
         settings = await self._resolve_card_model_settings(intent)
         before = self._bindings.get(intent.binding_id)
@@ -440,6 +443,7 @@ class CardControlChannel(TurnFileChannel):
             before.task_feedback,
             reaction_pulse_enabled=bool(intent.reaction_pulse_enabled),
             progress_card_enabled=bool(intent.progress_card_enabled),
+            process_enabled=intent.process_enabled,
             completion_mention_enabled=bool(intent.completion_mention_enabled),
         )
         context_anchor = None
@@ -501,7 +505,7 @@ class CardControlChannel(TurnFileChannel):
                 f"{context_mode_display(binding.message_context_mode)}。"
                 f"执行中表情闪烁："
                 f"{'开启' if binding.task_feedback.reaction_pulse_enabled else '关闭'}；"
-                f"回复消息类型：{binding.task_feedback.reply_type_label}；"
+                f"回复消息类型：{binding.task_feedback.reply_type_label}；过程展示：{binding.task_feedback.process_label}；"
                 f"结束时 @ 提醒：{'开启' if binding.task_feedback.completion_mention_enabled else '关闭'}。"
                 "会话后续每条新 Turn 都会应用。",
             )

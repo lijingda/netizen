@@ -2818,7 +2818,7 @@ function sessionSettingsFingerprint(settings) {
   const turn = settings.turn_settings;
   return JSON.stringify([turn ? [turn.model_id, turn.effort_id, turn.service_tier_id] : null,
     settings.message_context_mode, settings.reaction_pulse_enabled,
-    settings.progress_card_enabled, settings.completion_mention_enabled,
+    settings.progress_card_enabled, settings.process_enabled, settings.completion_mention_enabled,
     settings.progress_card_settings === null ? null
       : progressCardFields.map((field) => settings.progress_card_settings[field.replaceAll("-", "_")])]);
 }
@@ -3384,7 +3384,7 @@ function resetScheduleEndOffset() {
 }
 
 function defaultScheduleSessionSettings() {
-  return { turn_settings: null, reaction_pulse_enabled: false, progress_card_enabled: !replyCardUnavailable, completion_mention_enabled: true,
+  return { turn_settings: null, reaction_pulse_enabled: false, progress_card_enabled: !replyCardUnavailable, process_enabled: true, completion_mention_enabled: true,
     message_context_mode: "current-only", progress_card_settings: null };
 }
 
@@ -3413,15 +3413,18 @@ function renderProgressCardSettings(input, settings) {
   const container = input("progress-settings");
   if (!container) return;
   const progress = progressCardSettings(settings);
-  container.hidden = false;
+  // Keep an invalid detail visible: it still blocks saving.
+  const invalid = progress ? progressCardSettingsError(settings) : "";
+  const hidden = settings.process_enabled === false && !invalid;
+  container.hidden = hidden;
   const source = input("progress-source");
   if (source) {
-    source.hidden = false;
+    source.hidden = hidden;
     source.textContent = settings.progress_card_settings === null
       ? "跟随全局配置。修改细项后将保存为独立配置。" : "当前使用单独配置的展示细项。";
   }
   const reset = input("progress-reset");
-  if (reset) reset.hidden = settings.progress_card_settings === null;
+  if (reset) reset.hidden = hidden || settings.progress_card_settings === null;
   for (const node of container.querySelectorAll("input, select")) {
     const field = node.id.split("-progress-").at(-1);
     const key = field.replaceAll("-", "_");
@@ -3434,7 +3437,7 @@ function renderProgressCardSettings(input, settings) {
   for (const [kind, shown] of [["commentary", progress?.show_commentary], ["operation", progress?.show_operations]]) {
     input(`progress-${kind}-capacity`).hidden = !shown;
   }
-  const error = progress ? progressCardSettingsError(settings) : "读取全局配置后可编辑展示细项。";
+  const error = invalid || (progress || hidden ? "" : "读取全局配置后可编辑展示细项。");
   const note = input("progress-error");
   note.textContent = error;
   note.hidden = !error;
@@ -3464,7 +3467,9 @@ function sessionConfigurationSummary(settings, models = []) {
 }
 
 function progressCardSourceLabel(settings) {
-  return `${settings.progress_card_enabled ? "卡片" : "过程消息"} · 展示细项：${settings.progress_card_settings === null ? "跟随全局" : "单独配置"}`;
+  const reply = settings.progress_card_enabled ? "卡片" : "普通消息";
+  if (!settings.process_enabled) return `${reply} · 过程展示：关闭`;
+  return `${reply} · 展示细项：${settings.progress_card_settings === null ? "跟随全局" : "单独配置"}`;
 }
 
 async function restoreGlobalProgress(editor, isCurrent, render) {
@@ -3483,7 +3488,8 @@ async function restoreGlobalProgress(editor, isCurrent, render) {
 function sessionFeedbackLabels(settings, { progressSource = false } = {}) {
   const labels = [];
   if (settings.reaction_pulse_enabled) labels.push("表情反馈");
-  labels.push(progressSource ? progressCardSourceLabel(settings) : (settings.progress_card_enabled ? "卡片" : "过程消息"));
+  labels.push(progressSource ? progressCardSourceLabel(settings) : (settings.progress_card_enabled ? "卡片" : "普通消息"));
+  if (!progressSource && !settings.process_enabled) labels.push("过程展示：关闭");
   if (settings.completion_mention_enabled) labels.push("结束时 @ 提醒");
   return labels;
 }
@@ -3528,9 +3534,11 @@ function renderSessionSettingsFields(input, settings, models, contextAvailable) 
   }
   input("reactions").checked = settings.reaction_pulse_enabled;
   input("completion-mention").checked = settings.completion_mention_enabled;
-  input("progress").value = settings.progress_card_enabled ? "card" : "process";
+  input("process").checked = settings.process_enabled;
+  input("progress").value = settings.progress_card_enabled ? "card" : "message";
   if (replyCardUnavailable) hideProviderElement(input("progress").closest("label"));
   if (progressUnavailable) {
+    hideProviderElement(input("process").closest("label"));
     hideProviderElement(input("progress-settings"));
     hideProviderElement(input("progress-reset"));
   } else {
@@ -3551,6 +3559,7 @@ function changeSessionSettingsField(input, settings, models, field, baseTurn = n
   else if (field === "tier" && settings.turn_settings) settings.turn_settings.service_tier_id = input("tier").value;
   else if (field === "context") settings.message_context_mode = input("context").value;
   else if (field === "reactions") settings.reaction_pulse_enabled = input("reactions").checked;
+  else if (field === "process") settings.process_enabled = input("process").checked;
   else if (field === "progress") settings.progress_card_enabled = input("progress").value === "card";
   else if (field === "completion-mention") settings.completion_mention_enabled = input("completion-mention").checked;
   else if (field.startsWith("progress-") && progressCardFields.includes(field.slice(9))) {
@@ -4828,7 +4837,7 @@ sessionSettingsInput("drawer").addEventListener("cancel", (event) => {
   closeSessionSettingsEditor();
 });
 sessionSettingsInput("editor").addEventListener("submit", saveSessionSettings);
-for (const field of ["model", "effort", "tier", "context", "reactions", "progress", "completion-mention",
+for (const field of ["model", "effort", "tier", "context", "reactions", "progress", "process", "completion-mention",
   ...progressCardFields.map((name) => `progress-${name}`)]) {
   sessionSettingsInput(field).addEventListener("change", () => changeSessionSettings(field));
 }
@@ -4856,7 +4865,7 @@ for (const field of ["workspace", "worktree"]) {
   defaultsInput(field).addEventListener("change", () => changeDefaultWorkspace(field));
 }
 defaultsInput("workspace-ref").addEventListener("input", () => changeDefaultWorkspace("workspace-ref"));
-for (const field of ["model", "effort", "tier", "context", "reactions", "progress", "completion-mention",
+for (const field of ["model", "effort", "tier", "context", "reactions", "progress", "process", "completion-mention",
   ...progressCardFields.map((name) => `progress-${name}`)]) {
   defaultsInput(field).addEventListener("change", () => changeDefaultSettings(field));
 }
@@ -4934,7 +4943,7 @@ for (const direction of ["previous", "next"]) {
   });
 }
 document.querySelector("#session-schedule-view").addEventListener("click", () => selectTab("schedules"));
-for (const field of ["model", "effort", "tier", "context", "reactions", "progress", "completion-mention"]) {
+for (const field of ["model", "effort", "tier", "context", "reactions", "progress", "process", "completion-mention"]) {
   scheduleInput(field).addEventListener("change", () => changeScheduleSessionSettings(field));
 }
 scheduleInput("cancel").addEventListener("click", () => closeScheduleEditor());

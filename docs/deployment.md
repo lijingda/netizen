@@ -896,7 +896,7 @@ Scheduler/MCP 的进程归属、环境继承、ready 前准入、停机排空及
 与[完成后策略](design.md#新话题完成后自动归档)。以下列出验证要求，实际结果另记于本节
 末尾；既有手动归档或旧调度探针的结果不能直接证明该策略已验收。本轮不包含部署或发布。
 
-- 数据与三个管理入口：冻结 v19 → v20、完整 v14 → v22 路径、新库等价、重复启动与
+- 数据与三个管理入口：冻结 v19 → v20、完整 v14 → v23 路径、新库等价、重复启动与
   失败回滚；旧计划和墓碑默认关闭。`auto_archive` 为独立严格布尔值，创建省略关闭、
   更新省略保留，原会话显式设置拒绝；Admin、`/cron` 和 MCP 查询、编辑、草稿恢复一致。
 - 认领与交接：自动到期和立即运行均从 `Claim.plan` 捕获选项，之后修改、暂停或删除
@@ -1047,14 +1047,14 @@ timeout 90s .venv/bin/python scripts/probe_worktree_cwd.py --output /tmp/worktre
 ### 数据库迁移与中断恢复验收
 
 [ADR 0076](adr/0076-separate-cli-installations-from-instance-data.md) 将迁移移到每次实际
-启动，保留 ADR 0075 的 v14 基线与冻结步骤。当前 schema 为 v22，冻结转换为
+启动，保留 ADR 0075 的 v14 基线与冻结步骤。当前 schema 为 v23，冻结转换为
 v14 → v15 Worktree 元数据、v15 → v16 默认工作区策略与 v16 → v17 定时工作区策略/Run
 资源回执、v17 → v18 过程卡展示设置、v18 → v19 可空过程卡配置意图，以及 v19 → v20
 新话题计划自动归档选项。v18 → v19 不改表结构或已有值，仅允许既有 JSON 中表示未配置；
 已有默认值一律保留为显式值。v19 → v20 新增 `schedule_plans.auto_archive`，所有旧计划和
 墓碑默认关闭，不增加 Run 归档状态或执行结果历史。v20 → v21 仅创建五个非唯一索引，
 覆盖 TTL 到期、Binding-target Run/Plan 和 Project 未决 Run 查询；保留全部行与已有含义。
-v21 → v22 增加 Run 可空自评枚举，旧 Run 保持 NULL。相邻 v21 → v22、完整 v14 → v22 与已经 v22 的启动均需验收，缺失或错误的必要索引拒绝启动。
+v21 → v22 增加 Run 可空自评枚举，旧 Run 保持 NULL。v22 → v23 为 Binding、默认配置和新话题计划补上默认开启的过程展示。相邻 v22 → v23、完整 v14 → v23 与已经 v23 的启动均需验收，缺失或错误的必要索引拒绝启动。
 v13 及更早 schema／旧布局不因此自动得到支持。
 以下为新 CLI 的验收要求，不是通过记录：
 
@@ -1746,7 +1746,7 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
 
    | 场景／注入 | 预期观察 | 证据类型 | 当前契约 |
    | --- | --- | --- | --- |
-   | F01 保持 Pulse 关闭、选择过程消息后发送首条 prompt 并 steer；覆盖三种终态 | accepted 后原消息常驻 `Typing`，有可见活动时发送独立过程消息，零 `THINKING`、进度卡、心跳；steer 成功消息有 `OnIt` 且锚点不迁移。终态先加 completed/failed/interrupted 对应 `DONE`/`ERROR`/`CrossMark` 再移除 `Typing`；无文件用富文本/静态文本，有文件仅现有“最终回复＋本轮文件”卡。手机少量独立生命周期表情消息是接受的取舍。 | 原生结果＋桌面/手机飞书 | [表情][验收13] |
+   | F01 保持 Pulse 关闭、选择普通消息并开启过程展示后发送首条 prompt 并 steer；覆盖三种终态 | accepted 后原消息常驻 `Typing`，有可见活动时发送独立过程消息，零 `THINKING`、进度卡、心跳；steer 成功消息有 `OnIt` 且锚点不迁移。终态先加 completed/failed/interrupted 对应 `DONE`/`ERROR`/`CrossMark` 再移除 `Typing`；无文件用富文本/静态文本，有文件仅现有“最终回复＋本轮文件”卡。手机少量独立生命周期表情消息是接受的取舍。 | 原生结果＋桌面/手机飞书 | [表情][验收13] |
    | F02 使 `OnIt` 失败；`/config` 只开 Pulse 后启动长 Turn | 仅 native steer 成功后有文字 fallback；Lifecycle Reaction 同关闭组，`THINKING` 低频显隐，终态与 `Typing` 一起清理。 | 投递故障注入＋真实长 Turn | [表情][验收13] |
    | F03 只开 Progress，产生 checklist、无 plan、observer unavailable | accepted 后除表情外仅一张运行卡、顶部过程展开；status/checklist `✓/→/○` 更新同一 message ID；无 plan 为“尚未生成”，不可观察为“暂不可用”。无耗时/百分比/ETA、reasoning、raw command/tool output、arguments、MCP server。 | 原生 Activity＋真实卡；故障注入 | [投影][验收14]、[呈现][验收15] |
    | F04 至少一条最近进展和操作；操作 started→completed | Card 2.0 本地化日期/分钟正确，完成后切 exact completion 时间，checklist 无时间；进展最多四条，正文直接跟 `·`、无额外 `•`。 | 原生时间证据＋客户端渲染 | [投影][验收14] |
@@ -1755,6 +1755,7 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
    | F07 initial、中间一次及连续三次 card update 失败；失败期多 revision，随后恢复 | native Turn 始终继续；initial 直接回退；单次中间失败下一轮更新原卡，仅最新快照，成功清零失败计数；连续三次停轮询，恢复后终态仍独立更新原卡且不新增回复。 | 投递故障注入 | [呈现][验收15] |
    | F08 单次/连续终态更新失败，或终态/关闭发生于轮询等待 | 单次重试原卡，成功只发一次结束提醒；连续失败最多三次、间隔 0.5 秒、整组≤5 秒，再标准回退；终态/关闭立即唤醒，不等剩余重试，零重试风暴。 | 投递故障及等待竞态注入 | [呈现][验收15] |
    | F09 两项同时开，在 P2P、群主线、普通话题各一次 | 两套 presenter 并存且最终结果不重复。 | 三类真实飞书入口 | [反馈设置](design.md#反馈设置与结束提及) |
+   | F09a 过程展示关闭，分别选择卡片和普通消息；运行中追加、产生 partial，覆盖有/无文件及静默结束 | 卡片：开始即发同一张卡，正文仅一行状态和 partial，无折叠框；终态更新原卡并另发引用该卡的 @。普通消息：零过程消息，最终回复内 @。重新开启后恢复原细项。 | 真实飞书桌面/手机 | [反馈设置](design.md#反馈设置与结束提及)（ADR 0113） |
    | F10 普通、持久 fork、Side 分别开/关 Progress，产生多个 completed partial | 初始无空模块，按原生顺序同卡更新或逐条富文本，零完成 @/DONE/提前槽释放；终态 partial 始终展开，保留 final 自身复述、不机械重发片段；partial-only 仅确认交付后相应收尾。 | 分列原生生成、真实发送、客户端显示；未生成不可用合成冒充 | [阶段性答案][验收18]（ADR 0079） |
    | F11 partial 重复事件、终态补读、明确失败/未知发送、观察降级、failed/interrupted；阻塞更新后终态/Side close | 沿 F10 交付判据；Side 降级后 failed `run()` 抛错仍保留已观察片段，不虚构未取得 items 的恢复；容量超限沿既有规则、无 partial 专用兜底；Goal logical reply 同判据，管理卡成功不算答案交付。 | 故障/竞态注入＋原生及投递分层记录 | [阶段性答案][验收18] |
    | F12 running `/status`；可观测完成并排空 usage，再新 Turn、快速 Turn、无新 usage | running 显示完整 native ID、已接受 steer 次数及同一 checklist；完成显示窗口已用 tokens/上限/百分比。下一轮 running 保留标注“上一轮完成时”，完成覆盖；快速完成也读原 handle 保留通知，无新 usage 则清旧值、显示暂不可用。inherit 路径零模型目录读取、零 Model/Effort/Speed override。 | 原生 usage/请求记录＋飞书状态 | [状态用量](design.md#状态查询与用量) |
@@ -1767,15 +1768,15 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
    mutation。准备 13 个以上 enabled Projects 验证没有 12 项截断、分页控件或命令兜底，
    disabled 项不出现。P2P 表单不显示
    @ 时读取的消息范围；群主线和普通群话题显示“仅这条 @ 消息（默认）”与“自动带上期间
-   的群聊讨论”，下拉框下方有灰色说明。三个 Task Feedback 控件在所有普通 Scope 都显示
-   且 Reaction Pulse 默认关闭、Progress Card 和结束提及默认开启。选择 inherit Codex 时不保存
+   的群聊讨论”，下拉框下方有灰色说明。四个 Task Feedback 控件在所有普通 Scope 都显示
+   且 Reaction Pulse 默认关闭、回复消息类型默认卡片、过程展示和结束提及默认开启。选择 inherit Codex 时不保存
    Model/Effort/Speed override；选择实际 Model 时三项必须与本机 `models` phase 一致并
    全部保存。模型目录不可用时仍显示可提交的
    Project + inherit + Task Feedback 表单。成功卡片显示 Project、会话短 ID、Model 来源、
-   三项 Task Feedback 与 @ 时读取的消息范围；即使原卡更新失败，同一 Scope 也应收到等价
+   四项 Task Feedback 与 @ 时读取的消息范围；即使原卡更新失败，同一 Scope 也应收到等价
    兜底回复。再用足够大的 Registry 触发真实平台容量错误，必须明确说明没有截断、分页或
    快捷创建，且零 Binding mutation。
-4. 在 idle active Binding 上发送 `/config`，选择三项、三个 Task Feedback 和群聊 @ 时读取
+4. 在 idle active Binding 上发送 `/config`，选择三项、四个 Task Feedback 和群聊 @ 时读取
    的消息范围后原子保存；
    不得要求任务或立即启动 Turn，也不得显示目标会话；配置其他会话必须先 `/resume`。
    后续每条需要启动新 Turn 的普通消息都在 exact native Thread 重新校验并显式应用，
@@ -1902,12 +1903,12 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
     对 root 与 seed 各重放一次相同 UUID，必须返回原消息的 exact message/chat/root/thread
     identity，且只产生一个话题；不同 root/seed UUID 必须互异。这个对账门禁失败时 Side
     必须保持 unavailable，因为 FakeChannel 只能证明本地复用了 UUID，不能证明飞书的响应
-    形状。在 Parent 关闭三项反馈后创建 Side，确认无文件终态为富文本/静态文本，
+    形状。在 Parent 选择普通消息、关闭其余三项反馈后创建 Side，确认无文件终态为富文本/静态文本，
     accepted/steer/终态 Lifecycle Reaction 与 ordinary Turn 相同，且零 `THINKING` 与 Activity
-    卡；阶段性答案和问题仍从同一观察链提取。再创建同时开启三项的 Side，确认 Reaction
+    卡；阶段性答案和问题仍从同一观察链提取。再创建选择卡片并开启其余三项反馈的 Side，确认 Reaction
     Pulse 与 ordinary Turn 相同，Activity/Partial Answer/Result/Files 始终更新同一个回复卡
     message ID。随后修改 Parent 的
-    Model/Effort/Speed 与三项 Task Feedback，既有 Side 后续 Turn 必须继续使用创建时快照；
+    Model/Effort/Speed 与四项 Task Feedback，既有 Side 后续 Turn 必须继续使用创建时快照；
     新建 Side 才使用新值。Side 内 `/goal` 必须零 mutation 拒绝，根卡 close/expiry 更新仍
     独立于 Turn 回复。Side 根卡另验收原会话名称、人员头像/姓名和客户端本地时间，以及
     默认折叠的“会话详情”原生展开/收起；来源链接在桌面/移动端打开 exact 原话题或聊天，

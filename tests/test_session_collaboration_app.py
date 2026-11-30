@@ -48,7 +48,7 @@ class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
             turn_settings=BindingTurnSettings("future-model", "low", "priority-v2"),
             task_feedback=BindingTaskFeedback(True, True, True, ProgressCardSettings(
                 organization="time", commentary_limit=8, show_operations=False,
-            )),
+            ), process_enabled=False),
         )
         self.runtime.materialize(self.source.id, "native-source", cwd=self.project)
         self.source = self.store.get(self.source.id)
@@ -324,7 +324,7 @@ class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(binding.project_alias, self.source.project_alias)
         self.assertEqual(binding.turn_settings, self.source.turn_settings)
         self.assertEqual(binding.task_feedback, BindingTaskFeedback(
-            False, True, False, self.source.task_feedback.progress_card_settings,
+            False, True, False, self.source.task_feedback.progress_card_settings, process_enabled=False,
         ))
         self.assertEqual(result["threadId"], "native-created")
         self.assertTrue(result["netizen"]["accepted"])

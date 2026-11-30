@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from netizen_cli.cards.callbacks import CardActionError
-from netizen_cli.cards.controls import decode_card_form, new_binding_card
+from netizen_cli.cards.controls import decode_card_form, new_binding_card, session_settings_form_elements
 from netizen_cli.cards.defaults import defaults_card, decode_defaults_action
 from netizen_cli.cards.scheduled import (
     decode_schedule_action, read_schedule_form, schedule_draft_card, schedule_form_card,
@@ -16,7 +16,7 @@ from netizen_cli.domain import FeishuScope, GoalOperationState, ScopeKind
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.projects import Project
 from netizen_cli.runtime.contracts import GoalActivitySnapshot
-from netizen_cli.session_settings import BindingTaskFeedback, SessionSettings
+from netizen_cli.session_settings import BindingTaskFeedback, SessionFormView, SessionSettings
 from tests.support.channel_cards import direct_card_event, elements, form_values, new_form_values
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_messages import FakeMessage
@@ -33,13 +33,13 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
         self.scope = FeishuScope("app", "oc_group", ScopeKind.GROUP)
         self.projects = (Project("work", Path("/tmp/work"), True, 1),)
         self.settings = SessionSettings(task_feedback=BindingTaskFeedback(
-            progress_card_enabled=True, progress_card_settings=CUSTOM,
+            progress_card_enabled=True, process_enabled=False, progress_card_settings=CUSTOM,
         ))
 
     @staticmethod
     def toggle(card, field, *, enabled):
         select = next(item for item in elements(card.card, "select_static") if item["name"] == field)
-        label = "卡片（默认）" if enabled else "过程消息"
+        label = "卡片（默认）" if enabled else "普通消息"
         return next(option["value"] for option in select["options"] if option["text"]["content"] == label)
 
     def defaults_card(self):
@@ -60,6 +60,7 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
                 fields["defaults_session_progress_card"] = self.toggle(card, "defaults_session_progress_card", enabled=enabled)
                 result = decode_defaults_action(self.scope, {}, fields)
                 actual = SessionSettings.from_dict(result["session_settings"])
+                self.assertFalse(actual.task_feedback.process_enabled)
                 self.assertEqual(actual.task_feedback.progress_card_settings, CUSTOM)
                 self.assertEqual(actual.task_feedback.progress_card_enabled, enabled)
 
@@ -84,6 +85,7 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
                 redrawn = schedule_draft_card(draft, projects=self.projects)
                 result = decode_schedule_action(scope=self.scope, value=None, form=form_values(redrawn))
                 actual = SessionSettings.from_dict(result.payload["session_settings"])
+                self.assertFalse(actual.task_feedback.process_enabled)
                 self.assertEqual(actual.task_feedback.progress_card_settings, CUSTOM)
                 self.assertFalse(actual.task_feedback.progress_card_enabled)
 
@@ -95,6 +97,7 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
                 fields = form_values(card)
                 intent = decode_card_form(scope=self.scope, message_id="om_form", sender_id="ou_user",
                     tag="button", form_value=fields)
+                self.assertFalse(intent.process_enabled)
                 self.assertEqual(intent.progress_card_settings, settings)
                 self.assertTrue(intent.progress_card_enabled)
                 self.assertFalse(any("organization" in name or "limit" in name for name in fields))
@@ -107,8 +110,40 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
                 self.assertTrue(fields["new_progress_card"].startswith("progress-card:v1:"))
                 intent = decode_card_form(scope=self.scope, message_id="om_redrawn", sender_id="ou_user",
                     tag="button", form_value=fields)
+                self.assertFalse(intent.process_enabled)
                 self.assertEqual(intent.progress_card_settings, settings)
                 self.assertFalse(intent.progress_card_enabled)
+
+    def test_unavailable_progress_controls_are_hidden_and_decode_neutral_values(self):
+        view = SessionFormView(progress_editable=False)
+        card = new_binding_card(scope=self.scope, projects=self.projects, initial_project_alias="work", form_view=view)
+        fields = form_values(card)
+        self.assertNotIn("new_progress_card", fields)
+        self.assertNotIn("new_process", fields)
+        result = decode_card_form(scope=self.scope, message_id="om_form", sender_id="ou_user", tag="button",
+                                  form_value=fields, form_view=view)
+        self.assertFalse(result.progress_card_enabled)
+        self.assertTrue(result.process_enabled)
+        explicit = decode_card_form(scope=self.scope, message_id="om_form", sender_id="ou_user", tag="button",
+                                    form_value={**fields, "new_process": "task-feedback:v2:off"}, form_view=view)
+        self.assertFalse(explicit.process_enabled)
+        view.validate(False, BindingTaskFeedback(process_enabled=False))
+
+    def test_selects_carry_a_placeholder_only_without_a_selection(self):
+        # Hidden placeholders still count toward Feishu's component limit.
+        fields = session_settings_form_elements(prefix="cron_session", settings=self.settings, catalog=None,
+            allow_context_mode=True, settings_draft={"cron_session_process": ""})
+        selects = [item for item in fields if item["tag"] == "select_static"]
+        self.assertEqual([item["name"] for item in selects if "placeholder" in item], ["cron_session_process"])
+        self.assertEqual([item["name"] for item in selects if "initial_option" not in item], ["cron_session_process"])
+        self.assertGreater(len(selects), 1)
+
+    def test_old_configuration_card_requires_the_process_field(self):
+        card = new_binding_card(scope=self.scope, projects=self.projects, initial_project_alias="work")
+        fields = form_values(card)
+        del fields["new_process"]
+        with self.assertRaisesRegex(CardActionError, "字段不完整或包含未知字段"):
+            decode_card_form(scope=self.scope, message_id="om_form", sender_id="ou_user", tag="button", form_value=fields)
 
     def test_legacy_feedback_values_keep_default_presentation(self):
         card = new_binding_card(scope=self.scope, projects=self.projects, initial_project_alias="work")
@@ -182,7 +217,7 @@ class ProgressCardConfigurationChannelTest(unittest.IsolatedAsyncioTestCase):
     async def test_new_form_saves_complete_feedback_without_starting_turn(self):
         fixture = await self.enterAsyncContext(channel_fixture())
         scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
-        feedback = BindingTaskFeedback(progress_card_enabled=True, progress_card_settings=CUSTOM)
+        feedback = BindingTaskFeedback(progress_card_enabled=True, process_enabled=False, progress_card_settings=CUSTOM)
         card = new_binding_card(scope=scope, projects=fixture.projects.list(enabled_only=True),
             initial_project_alias="test", task_feedback=feedback, allow_context_mode=False)
         await fixture.app.handle_card_action(direct_card_event(fixture.channel, form_values(card)))
@@ -199,6 +234,8 @@ class ProgressCardConfigurationChannelTest(unittest.IsolatedAsyncioTestCase):
                 await fixture.app.handle_message(FakeMessage("/config", message_id=f"om_config_{legacy}"))
                 card = fixture.channel.replies[-1][1]
                 fields = form_values(card)
+                if not legacy:
+                    fields["config_process"] = "task-feedback:v2:off"
                 fields["config_task_reactions"] = "task-feedback:v2:on"
                 fields["config_progress_card"] = (
                     "task-feedback:v2:off" if legacy else
@@ -209,5 +246,5 @@ class ProgressCardConfigurationChannelTest(unittest.IsolatedAsyncioTestCase):
                 ))
                 updated = fixture.store.get(binding.id)
                 self.assertEqual(updated.task_feedback, replace(binding.task_feedback,
-                    reaction_pulse_enabled=True, progress_card_enabled=False))
+                    reaction_pulse_enabled=True, progress_card_enabled=False, process_enabled=False))
                 self.assertEqual(fixture.runtime.submit_calls, [])

@@ -747,15 +747,18 @@ def _render_reply_card_page(projection: ReplyCardProjection) -> OutboundCard:
         )
     if projection.activity is not None:
         activity = projection.activity
-        builder.raw(
-            _turn_progress_panel(
-                activity.progress,
-                terminal_status=activity.terminal_status,
-                expanded=not activity.collapsed,
-                hidden_steps=activity.hidden_steps,
-                goal=projection.goal is not None,
+        if _shows_process(activity):
+            builder.raw(
+                _turn_progress_panel(
+                    activity.progress,
+                    terminal_status=activity.terminal_status,
+                    expanded=not activity.collapsed,
+                    hidden_steps=activity.hidden_steps,
+                    goal=projection.goal is not None,
+                )
             )
-        )
+        elif projection.result is None:
+            builder.markdown(_progress_status_label(activity.progress, activity.terminal_status))
     if projection.partial_answer is not None:
         builder.raw(_partial_answer_block(projection.partial_answer))
     if projection.result is not None:
@@ -805,6 +808,11 @@ def _render_reply_card_page(projection: ReplyCardProjection) -> OutboundCard:
     return OutboundCard(card=card)
 
 
+def _shows_process(activity: ReplyCardActivityModule) -> bool:
+    settings = activity.progress.progress_card_settings
+    return settings is None or settings.shows_content
+
+
 def _reply_card_chrome(
     projection: ReplyCardProjection,
 ) -> tuple[str, str | None, str, str]:
@@ -838,7 +846,8 @@ def _reply_card_chrome(
         )
     if projection.activity is not None:
         title, template, summary = _progress_card_chrome(projection.activity.terminal_status)
-        return title, None, template, summary
+        # Without process content there is no progress for the summary to promise.
+        return title, None, template, summary if _shows_process(projection.activity) else title
     if projection.files is not None:
         files = projection.files
         visible = paginate_turn_files(_reply_turn_files(files.items), files.page)

@@ -111,7 +111,7 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.submissions[0]["binding"].scope_key, scope.key)
 
     async def test_group_name_rule_uses_parent_name_and_saved_settings(self):
-        settings = SessionSettings(task_feedback=BindingTaskFeedback(completion_mention_enabled=False))
+        settings = SessionSettings(task_feedback=BindingTaskFeedback(completion_mention_enabled=False, process_enabled=False))
         self.save(keyword="ONCALL", settings=settings)
         with patch.object(self.channel, "get_chat_info", AsyncMock(return_value=SimpleNamespace(
             chat_mode="group", name="支付 oncall 值班群",
@@ -472,7 +472,7 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         form = form_values(card)
         form.update(defaults_session_model=_new_model_reference("future-model"),
                     defaults_session_effort="ultra", defaults_session_speed="future-speed",
-                    defaults_session_progress_card="task-feedback:v2:off")
+                    defaults_session_progress_card="task-feedback:v2:off", defaults_session_process="task-feedback:v2:off")
         worktrees.options.side_effect = WorktreeError("unavailable", "目录查询失败")
         with patch.object(self.runtime, "model_catalog", AsyncMock(side_effect=RuntimeError("catalog offline"))):
             await self.app.handle_card_action(self.card_event(value=callback(card, "加载 worktree 选项"), form=form))
@@ -483,6 +483,7 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request["session_settings"]["turn_settings"], {
             "model_id": "future-model", "effort_id": "ultra", "service_tier_id": "future-speed",
         })
+        self.assertFalse(request["session_settings"]["process_enabled"])
         self.assertFalse(request["session_settings"]["progress_card_enabled"])
         self.assertIn("目录查询失败", str(refreshed.card))
         await self.app.handle_card_action(self.card_event(value=callback(refreshed, "删除默认配置")))

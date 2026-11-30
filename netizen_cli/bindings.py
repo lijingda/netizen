@@ -40,7 +40,7 @@ from .worktrees.models import WorktreeRecord, WorktreeConflict
 from .worktrees.store import WorktreeStore, create_schema as create_worktree_schema, _record as _worktree_record
 
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 # Includes the running query and all submitted queries waiting for the reader.
 _ADMIN_QUERY_CAPACITY = 32
@@ -477,7 +477,7 @@ def _require_current_schema(connection: sqlite3.Connection) -> None:
     _require_project_metadata_schema(connection)
     require_schema(connection)
     require_defaults_schema(connection)
-    from .migrations.v22 import validate
+    from .migrations.v23 import validate
     validate(connection)
 
 
@@ -536,6 +536,7 @@ def _require_binding_columns(connection: sqlite3.Connection) -> None:
         "context_revision",
         "task_reactions_enabled",
         "progress_card_enabled",
+        "process_enabled",
         "completion_mention_enabled",
         "progress_card_settings_json",
         "feedback_revision",
@@ -704,6 +705,7 @@ class BindingStore:
                             typeof(progress_card_enabled) = 'integer'
                             AND progress_card_enabled IN (0, 1)
                         ),
+                    process_enabled INTEGER NOT NULL DEFAULT 1 CHECK(typeof(process_enabled) = 'integer' AND process_enabled IN (0, 1)),
                     completion_mention_enabled INTEGER NOT NULL DEFAULT 1
                         CHECK(
                             typeof(completion_mention_enabled) = 'integer'
@@ -1138,12 +1140,12 @@ class BindingStore:
                     message_context_mode, context_anchor_message_id,
                     context_anchor_create_time_ms, context_revision,
                     task_reactions_enabled, progress_card_enabled,
-                    completion_mention_enabled, progress_card_settings_json,
+                    completion_mention_enabled, process_enabled, progress_card_settings_json,
                     feedback_revision,
                     creator_id, created_at, activated_at, ever_activated,
                     working_cwd, worktree_id
                 ) VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 1, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 1, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?
                 )
                 """,
                 (
@@ -1307,7 +1309,7 @@ class BindingStore:
                     b.context_anchor_message_id,
                     b.context_anchor_create_time_ms, b.context_revision,
                     b.task_reactions_enabled, b.progress_card_enabled,
-                    b.completion_mention_enabled, b.progress_card_settings_json,
+                    b.completion_mention_enabled, b.process_enabled, b.progress_card_settings_json,
                     b.feedback_revision,
                     s.kind AS scope_kind
                 FROM bindings b
@@ -1357,10 +1359,11 @@ class BindingStore:
                 row["task_reactions_enabled"],
                 row["progress_card_enabled"],
                 row["completion_mention_enabled"],
+                row["process_enabled"],
                 _progress_card_settings(row["progress_card_settings_json"]),
             )
             feedback_changed = current_feedback != (
-                *feedback_values[:3], task_feedback.progress_card_settings,
+                *feedback_values[:4], task_feedback.progress_card_settings,
             )
             if (
                 not settings_changed
@@ -1381,6 +1384,7 @@ class BindingStore:
                     task_reactions_enabled = ?,
                     progress_card_enabled = ?,
                     completion_mention_enabled = ?,
+                    process_enabled = ?,
                     progress_card_settings_json = ?,
                     feedback_revision = feedback_revision + ?
                 WHERE binding_id = ?
@@ -2864,7 +2868,7 @@ _BINDING_SELECT = """
         b.context_revision,
         b.task_reactions_enabled,
         b.progress_card_enabled,
-        b.completion_mention_enabled, b.progress_card_settings_json,
+        b.completion_mention_enabled, b.process_enabled, b.progress_card_settings_json,
         b.feedback_revision,
         b.creator_id,
         b.created_at,
@@ -2908,7 +2912,7 @@ _BINDING_INVENTORY_SELECT = """
         b.context_revision,
         b.task_reactions_enabled,
         b.progress_card_enabled,
-        b.completion_mention_enabled, b.progress_card_settings_json,
+        b.completion_mention_enabled, b.process_enabled, b.progress_card_settings_json,
         b.feedback_revision,
         b.creator_id,
         b.created_at,
@@ -3000,6 +3004,7 @@ def _binding(row: sqlite3.Row) -> ThreadBinding:
         row["task_reactions_enabled"],
         row["progress_card_enabled"],
         row["completion_mention_enabled"],
+        row["process_enabled"],
     )
     if not all(
         isinstance(value, int) and value in {0, 1}
@@ -3010,6 +3015,7 @@ def _binding(row: sqlite3.Row) -> ThreadBinding:
         reaction_pulse_enabled=bool(feedback_values[0]),
         progress_card_enabled=bool(feedback_values[1]),
         completion_mention_enabled=bool(feedback_values[2]),
+        process_enabled=bool(feedback_values[3]),
         progress_card_settings=_progress_card_settings(row["progress_card_settings_json"]),
     )
     feedback_revision = row["feedback_revision"]
@@ -3068,13 +3074,14 @@ def _settings_values(
 
 def _feedback_values(
     feedback: BindingTaskFeedback,
-) -> tuple[int, int, int, str]:
+) -> tuple[int, int, int, int, str]:
     if not isinstance(feedback, BindingTaskFeedback):
         raise ValueError("task feedback must be a BindingTaskFeedback")
     return (
         int(feedback.reaction_pulse_enabled),
         int(feedback.progress_card_enabled),
         int(feedback.completion_mention_enabled),
+        int(feedback.process_enabled),
         json.dumps(
             feedback.progress_card_settings.to_dict() if feedback.progress_card_settings is not None else None,
             separators=(",", ":"),

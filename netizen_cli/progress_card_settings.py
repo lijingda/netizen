@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any, Literal
 
 
@@ -35,6 +35,13 @@ class ProgressCardSettings:
                 raise ValueError(f"{name} 必须是 1 到 {maximum} 之间的整数。")
         if self.organization not in ("content", "time"):
             raise ValueError("过程卡组织方式必须是 content 或 time。")
+
+    @property
+    def shows_content(self) -> bool:
+        return self.show_commentary or self.show_operations or self.show_plan
+
+    def without_content(self) -> ProgressCardSettings:
+        return replace(self, show_commentary=False, show_operations=False, show_plan=False)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

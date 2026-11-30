@@ -42,6 +42,7 @@ def values(choice: str = "project", **extra) -> dict:
         "new_project": "project:v1:test:1", "new_model": "new-model:v1:inherit",
         "new_task_reactions": "task-feedback:v2:off",
         "new_progress_card": "task-feedback:v2:on",
+        "new_process": "task-feedback:v2:off",
         "new_completion_mention": "task-feedback:v2:on",
         "new_workspace": "workspace:v1:test:1:" + choice,
         "new_worktree_mode": "detached", "new_worktree_ref": "HEAD",
@@ -423,7 +424,7 @@ class WorktreeNewChannelTest(unittest.IsolatedAsyncioTestCase):
                     card = f.channel.updates[-1][1]
                     refreshed = fields(card)
                     for name in ("new_model", "new_effort", "new_speed", "new_context_mode",
-                                 "new_task_reactions", "new_progress_card", "new_completion_mention"):
+                                 "new_task_reactions", "new_progress_card", "new_process", "new_completion_mention"):
                         self.assertEqual(refreshed[name]["initial_option"], draft[name])
                     self.assertEqual(refreshed["new_workspace"]["initial_option"], "workspace:v1:test:1:project")
                     self.assertNotEqual(_card_button_value(OutboundCard(card=card), "加载 worktree 选项")["nonce"], event.action.value["nonce"])
@@ -445,6 +446,7 @@ class WorktreeNewChannelTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(binding.turn_settings.effort_id, "low")
             self.assertTrue(binding.task_feedback.reaction_pulse_enabled)
             self.assertFalse(binding.task_feedback.progress_card_enabled)
+            self.assertFalse(binding.task_feedback.process_enabled)
             self.assertFalse(binding.task_feedback.completion_mention_enabled)
             self.assertIsNone(binding.native_thread_id)
 

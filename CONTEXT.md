@@ -265,7 +265,7 @@ Binding-scoped intent。Netizen 后续每次启动新 Turn 前都按 live 模型
 Turn 上重复应用的客户端意图，不是 Codex 已生效配置、默认值快照或可反查的原生状态。
 模型目录失效或读取失败时保留；running Turn 的 steer 不解析也不应用。
 
-**Binding Task Feedback / 会话任务反馈**：Binding 上对 Reaction Pulse、Progress Card
+**Binding Task Feedback / 会话任务反馈**：Binding 上对 Reaction Pulse、回复消息类型、过程展示
 与 Completion Mention 的独立展示选择，包括可选的过程卡展示设置。Side 创建时冻结 Parent 当时的有效选择；
 它们不是 Codex 原生设置或 Turn/Goal 状态事实。
 

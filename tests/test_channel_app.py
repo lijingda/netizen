@@ -6875,6 +6875,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
                 "new_task_reactions": fields["new_task_reactions"][
                     "initial_option"
                 ],
+                "new_process": fields["new_process"]["initial_option"],
                 "new_progress_card": fields["new_progress_card"][
                     "initial_option"
                 ],
@@ -7107,7 +7108,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(values["new_progress_card"].startswith("progress-card:v1:[true,"))
         control = next(item for item in form_controls(card.card) if item["name"] == "new_progress_card")
         values["new_progress_card"] = next(
-            option["value"] for option in control["options"] if option["text"]["content"] == "过程消息"
+            option["value"] for option in control["options"] if option["text"]["content"] == "普通消息"
         )
 
         await self.app.handle_card_action(direct_card_event(self.channel, values))

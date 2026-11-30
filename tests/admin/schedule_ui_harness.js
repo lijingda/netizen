@@ -24,7 +24,7 @@ const workspaceErrors = new Map();
 let runRecords = null;
 let unavailableProject = null;
 const defaultSessionSettings = { turn_settings: { model_id: "native-default", effort_id: "medium", service_tier_id: "default" },
-  reaction_pulse_enabled: false, progress_card_enabled: false, completion_mention_enabled: true, message_context_mode: "current-only",
+  reaction_pulse_enabled: false, progress_card_enabled: false, process_enabled: true, completion_mention_enabled: true, message_context_mode: "current-only",
   progress_card_settings: { show_commentary: false, show_operations: true, show_plan: true,
     commentary_limit: 8, operation_limit: 16, commentary_max_chars: 320, operation_max_chars: 240,
     organization: "time" } };
@@ -555,6 +555,8 @@ async function chooseScheduleTarget(value) {
   changeScheduleSessionSettings("effort");
   scheduleInput("tier").value = "priority";
   changeScheduleSessionSettings("tier");
+  scheduleInput("process").checked = false;
+  scheduleInput("process").dispatch("change");
   scheduleInput("reactions").checked = true;
   changeScheduleSessionSettings("reactions");
   scheduleInput("progress").value = "card";
@@ -567,7 +569,7 @@ async function chooseScheduleTarget(value) {
   await previewSchedule();
   const previewQuery = new URL(gets.at(-1), "http://localhost").searchParams;
   const selectedSettings = { turn_settings: { model_id: "native-default", effort_id: "high", service_tier_id: "priority" },
-    reaction_pulse_enabled: true, progress_card_enabled: true, completion_mention_enabled: false, message_context_mode: "catch-up",
+    reaction_pulse_enabled: true, progress_card_enabled: true, process_enabled: false, completion_mention_enabled: false, message_context_mode: "catch-up",
     progress_card_settings: defaultSessionSettings.progress_card_settings };
   assert.deepEqual(JSON.parse(previewQuery.get("session_settings")), selectedSettings);
   await saveSchedule({ preventDefault() {} });
@@ -1688,7 +1690,7 @@ async function chooseScheduleTarget(value) {
 
   defaultSessionSettings.progress_card_settings = null;
   await openNewScheduleEditor();
-  scheduleInput("progress").value = defaultSessionSettings.progress_card_enabled ? "process" : "card";
+  scheduleInput("progress").value = defaultSessionSettings.progress_card_enabled ? "message" : "card";
   changeScheduleSessionSettings("progress");
   await previewSchedule();
   assert.equal(JSON.parse(new URL(gets.at(-1), "http://localhost").searchParams.get("session_settings"))

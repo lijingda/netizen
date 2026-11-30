@@ -436,7 +436,7 @@ handle 回报不同 ID，关闭 admission 且不对不可信 handle 执行 inter
    关键词不得为空，使用 `casefold()` 忽略大小写，不支持正则或类别兜底；仅群聊适用。
 
 一次采用命中规则的完整配置，不跨规则拼字段。配置保存 Project alias、独立工作区策略、
-可选 Model/Effort/Speed、Task Feedback 的两项开关、回复消息类型、展示设置与 Mention Context Mode；Project 必填，
+可选 Model/Effort/Speed、Task Feedback 的三项开关、回复消息类型、展示设置与 Mention Context Mode；Project 必填，
 会话设置沿用现有创建默认值及 inherit Codex 语义，P2P 固定 current-only。它不是 effective Codex
 配置，也不含 Prompt 或业务流程。创建意图应用于新 Binding，后续修改或删除默认值、修改
 规则顺序或群名，都不改变已创建的 Binding，包括尚未物化的 Lazy Binding。
@@ -1329,7 +1329,7 @@ rename/archive/unarchive 使用公开高层 API；名称、归档状态、plan �
 
 | 适配／用途 | 固定方法或观察面 | 本项门禁与限制 | 替代／移除触发器 |
 | --- | --- | --- | --- |
-| 飞书过程消息（[0107](adr/0107-present-process-in-feishu-process-messages.md)） | 通用回复展示层在过程消息类型下调用 `ProcessMessages`，借用实例的 `lark-oapi` 客户端，通过公开 `BaseRequest` / `arequest` 仅创建、更新和完成 `message_cot`。 | 更新发送安全 Activity 条目及其成对事件。每项文字最多 300 字符，每个内层事件 JSON 最多 1,800 个 Unicode 字符，每次最多 60 项，优先保留最早开始的运行中条目。创建只返回两个 ID，明确拒绝保留数值码，传输或回执未知由调用方处理。门禁包含形状测试、已安装客户端的回环测试和[飞书实测](deployment.md#代码门禁与按需实时兼容性验证)。 | 固定的 `lark-channel-sdk` 或 `lark-oapi` 提供 typed `message_cot` 接口并通过相同行为与实机门禁后切换，删除本适配层。 |
+| 飞书过程消息（[0107](adr/0107-present-process-in-feishu-process-messages.md)） | 通用回复展示层在普通消息模式下调用 `ProcessMessages`，借用实例的 `lark-oapi` 客户端，通过公开 `BaseRequest` / `arequest` 仅创建、更新和完成 `message_cot`。 | 更新发送安全 Activity 条目及其成对事件。每项文字最多 300 字符，每个内层事件 JSON 最多 1,800 个 Unicode 字符，每次最多 60 项，优先保留最早开始的运行中条目。创建只返回两个 ID，明确拒绝保留数值码，传输或回执未知由调用方处理。门禁包含形状测试、已安装客户端的回环测试和[飞书实测](deployment.md#代码门禁与按需实时兼容性验证)。 | 固定的 `lark-channel-sdk` 或 `lark-oapi` 提供 typed `message_cot` 接口并通过相同行为与实机门禁后切换，删除本适配层。 |
 | Terminal cleanup（[0009](adr/0009-use-version-gated-experimental-terminal-cleanup.md)） | `thread/backgroundTerminals/clean`，exact `threadId`，空 object 响应 | **精确 SDK 版本、整个源码包指纹、内部持有类型、initialized client、`experimentalApi`**；失败拒绝服务启动。只清理官方登记的 background terminal，空响应不证明 foreground 退出。 | 公开等价 cleanup 通过同一 fake contract 与 Linux marker/resume 探针后，删除适配、指纹及运行时例外。 |
 | `GoalControl`（[0014](adr/0014-use-removable-sdk-gap-adapters.md)） | 固定 `thread/goal/get`、`thread/goal/set`、`thread/goal/clear` 及 SDK 原有 route/start/logical stream 编排 | 能力门禁；保留唯一 `next_notification` 消费链的受限 Tap，Goal 不读普通 event store。 | 公开等价 Goal facade，独立迁移。 |
 | `SkillCatalog`（0014） | 固定 `skills/list`；实际输入仍用公开 typed Skill input | 能力门禁。 | 公开等价 Skills facade，独立于 Goal 迁移。 |
@@ -1571,8 +1571,9 @@ Turn、投递目标与任务反馈设置。`ActivityChanged`、`PartialAnswer` �
 Codex 普通 Turn 与 Side 一一映射。Goal 当前仍共用一条回复链和一张任务卡，阶段性答案按
 原物理身份去重，Files 仅取已核实的最终物理 Turn。
 
-Binding 的“回复消息类型”可选卡片或过程消息。卡片沿用原卡的活动、阶段性答案、结果和文件。
-过程消息只显示可见的安全 Activity。阶段性答案单独用有标识的富文本发送；无文件的结果通过
+Binding 的“回复消息类型”可选卡片或普通消息。“过程展示”默认开启，关闭后仍交付阶段性答案、结果和文件。
+卡片从开始到结束使用同一张回复卡。详见 [ADR 0113](adr/0113-switch-process-display-independently-of-reply-type.md)。
+普通消息模式在开启过程展示时用独立的过程消息显示可见的安全 Activity。阶段性答案单独用有标识的富文本发送；无文件的结果通过
 普通消息交付，有文件的结果通过 Result+Files 卡交付。结束提及和定时首轮回执以承载内容的回复为依据。
 
 仅在运行中的初始观察或轮询发现可见条目时创建过程消息。终态只收尾运行中已启动的写入者，
@@ -1621,7 +1622,7 @@ Agent 可按最新上下文再次调用，包括原生输入提交期间；迟�
 final 为空时，省略 final、正文图片上传、Files 模块/文件卡/发送入口及空回复兜底。
 阶段性答案完全沿用既有发送、重绘、去重和终态补投逻辑；工具调用后 Agent 继续生成
 的阶段性答案仍正常展示。原始执行结果不变，不增加答案过滤、已展示内容记录或执行
-控制。静默生效时，已有过程卡仍按真实终态停止更新并折叠，
+控制。静默生效时，已有卡片仍按真实终态停止更新：有过程区时折叠，三项内容全关时只显示一行状态；
 不追加 Result/Files，没有原卡时不为静默新建卡。完成表情、运行态清理和符合既有资格
 的结束提及保留；
 无卡提及使用原输入消息为锚点，见 [ADR 0063](adr/0063-mention-task-initiators-in-terminal-results.md)。
@@ -1671,7 +1672,7 @@ SDK `0.154.0` 的合法空目标 mailbox wait 不建立工作归属边；有目�
 Project 仅作为相对路径解析基准，不是文件授权边界；子任务使用自己的 cwd，absolute
 或 `..` 路径同样规范化，其他 Project 的任务内修改同样计入。执行时的文件访问权限由所选原生后端决定。canonical 重复、缺失、目录和设备文件不进入发送列表；不扫描
 工作区、不从最终文本发现 Files 条目，也不推断没有进入受支持 native 事实的 shell/MCP/第三方工具
-输出。选择过程消息时，没有文件条目仍发送原富文本/静态文本；存在
+输出。选择普通消息时，没有文件条目仍发送原富文本/静态文本；存在
 条目（含已删除文件）时只发送一张包含最终回复与“本轮文件”的 Card 2.0。选择卡片时，completed 结果与文件条目进入已发送的同一张卡。
 
 Goal 复用普通任务的回复形态；满足四项终态证据后，只从 exact 最终成功 physical Turn 及其本轮
@@ -1751,7 +1752,7 @@ Database 或进程内保存 card session。删除卡片、错误 230071 或任�
 单张上传被取消时，该图提示等待已取消，其他图片继续处理。同次回复不重试。
 整批到期则标明尚未完成的图片当时在排队、读取还是上传；上层取消整条回复时，终止整批并向上传播取消。
 
-图片处理只改变正文，不参与消息类型选择：选择过程消息且无 Files 时仍走原富文本路径，
+图片处理只改变正文，不参与消息类型选择：选择普通消息且无 Files 时仍走原富文本路径，
 由 SDK 默认 native `post/tag:md` 承载图片引用；原有卡片仍是卡片。
 富文本回退和 v4/v5 分页复用含 image key 的正文，重启或本地文件删除不触发重传。
 不新增 post AST 转换或发送循环，分段、提及、话题路由与投递回执继续由原流程负责。
@@ -1770,14 +1771,14 @@ Markdown 正文中将它显示为文件名，可附页码、幻灯片、工作�
 普通 Binding 每个新 Turn，以及 Goal 新 logical run，在 exact admission 中捕获当时的 Binding
 Task Feedback；Side 则在创建时一次性冻结 Parent 当时的 Task Feedback 并供所有 Side Turn
 沿用。运行中或 Side 创建后修改 Parent 配置不会改变已经捕获的 operation。新建会话默认
-关闭 Reaction Pulse、选择卡片并开启 Completion Mention。原有布尔值 true 选择卡片，false 选择过程消息。
+关闭 Reaction Pulse、选择卡片，并开启过程展示和 Completion Mention。`progress_card_enabled` 为 true 时选择卡片，为 false 时选择普通消息。
 Reaction Pulse 单独控制 `THINKING` 闪烁。普通、Side 与 Goal 的生命周期表情始终尽力展示。
 Goal 管理卡独立于任务反馈。Completion Mention 在普通/Side 终态和 Goal 逻辑终态
 提及 admission 捕获的发起人；停止、执行状态未知和系统定时输入新建的 Turn 不提及，
 定时 steer 不改变原轮提及归属。提及只随
 终态投递，不进入运行卡、文件分页或 Goal 管理卡。新发送的最终回复在消息内 @；
 已有过程卡的更新不带 @，确认更新后另发一次引用结果卡的 @ 回复。Goal 同样按实际
-回复形态处理，选择过程消息时无文件结果可直接使用富文本。
+回复形态处理，选择普通消息时无文件结果可直接使用富文本。
 普通私聊和群主线使用普通引用回复，不创建话题；已有话题仍在原话题内发送新提醒。
 原卡不可用而另发最终回复（包括 Goal 超大正文）时，复用新回复内
 的 @，不为提醒造卡；已尝试提及后的回退不重复 @。客户端通知效果需要实测，完整边界见
@@ -1795,14 +1796,14 @@ Goal 管理卡独立于任务反馈。Completion Mention 在普通/Side 终态�
 进展和操作各自的条数与摘要长度，以及 `content`/`time` 组织方式。默认三个内容均显示、
 按内容组织，进展 4 条/160 字符、操作 8 条/120 字符；四个容量值均为正整数，上限分别为
 8/320、16/240。任务清单的 12 项/160 字符限制不变。关闭内容保留其容量值，三个内容
-全关时卡片仍显示状态与异常提示，过程消息没有可见条目时跳过创建。组织方式只影响卡片。
+全关时隐藏卡片过程区，普通消息跳过过程消息创建。组织方式只影响卡片。
 
 Admin 在“会话配置 → 任务反馈 → 回复消息类型”和默认会话配置中复用同一组控件，无预设、
 排版、操作类别筛选或卡片预览。完整 SessionSettings 的 `progress_card_settings` 为显式
 八字段对象或 null；null 表示未配置。聊天默认规则在自动创建时复制该意图，之后会话
 独立维护；更改默认规则不改变已有 Binding，手动 `/new` 不套用聊天规则且默认未配置。
 普通新 Turn、Goal 新 logical run 和 Side 创建时优先使用会话显式值，否则读取本实例
-全局值并随 Task Feedback 冻结；steer、Goal 换物理 Turn 和已有 Side 后续输入不重新解析。
+全局值。若过程展示关闭，将本次执行的三个内容开关全部关闭，再随 Task Feedback 冻结；steer、Goal 换物理 Turn 和已有 Side 后续输入不重新解析。
 有效值不回写 Binding、默认规则或定时计划，既有终态卡片继续使用自身 manifest。
 
 “默认配置 → 全局过程卡”页面提供同样八项控件、保存与放弃修改，说明
@@ -1816,7 +1817,7 @@ Admin 会话及默认配置表单未配置时显示全局值供编辑参考；�
 和定时计划表单不增加细项控件，保存与重绘保留完整对象或 null。
 Admin 会话及默认配置表单对显式值提供“恢复跟随全局”：点击后草稿改为 null，
 读取并显示当前全局值；仅保存后才清除原显式设置，放弃则保留原值。未配置时不显示该按钮。
-会话与默认配置列表显示所选类型和“展示细项：跟随全局”或“展示细项：单独配置”，
+关闭过程展示时保留原细项，表单隐藏细项及其来源，列表显示“过程展示：关闭”。开启时列表显示所选类型和“展示细项：跟随全局”或“展示细项：单独配置”，
 仅依据现有配置意图投影，不为列表解析有效值或另发请求。
 历史值全部保留为显式选择，包括与旧默认值相同的配置，不追溯来源；全局兜底边界见
 [ADR 0087](adr/0087-use-instance-progress-card-settings-for-missing-session-intent.md)。
@@ -2017,7 +2018,8 @@ nonce 沿用 transport-only 解析。交接后的错误直接复用普通消息�
 每次变化都重绘完整 Projection，模块不能各自持有或更新飞书消息。Activity 或 Files
 存在时使用卡片；没有运行卡的 Partial Answer 与 Result 各按上述规则走富文本/静态文本。
 初始卡片发送前即登记展示会话，即使 Turn 在发送期间结束，终态仍更新这张卡，除非会话已停止更新或被清理。
-初始没有片段不渲染 Partial Answer，出现后运行中及终态都不折叠。Activity 运行时顶部
+三个内容开关全关时，卡片隐藏过程区。有 Result 时由标题显示状态，没有 Result 时正文显示一行状态。文件翻页沿用当次设置。
+初始没有片段不渲染 Partial Answer，出现后运行中及终态都不折叠。有内容可显示时，Activity 运行时顶部
 `collapsible_panel` 展开，状态统一显示在“执行过程 · 状态”标题中，正文显示进展、通用操作
 与 checklist；进展和操作行使用同一
 毫秒时间戳的 Card 2.0 Markdown `date_num` 与 `time` 两个 `local_datetime` 标签，由查看者
@@ -2281,7 +2283,7 @@ Thread → Binding → Scope。可选 header 身份存在时须核对一致，�
 会话列表查询忙碌或超时只返回该组选项的错误，不丢弃已取得的模型和会话配置；
 管理界面明确提示列表暂不可用，不将查询失败解释为没有会话。
 
-新话题目标的会话配置与 `/new` 共用 Model/Effort/Speed、Reaction Pulse、回复消息类型、Completion Mention 和 Mention
+新话题目标的会话配置与 `/new` 共用 Model/Effort/Speed、Reaction Pulse、回复消息类型、过程展示、Completion Mention 和 Mention
 Context Mode。创建时复制 exact 来源 Binding 的选择，显式覆盖后独立保存；继承仍存 null，
 不复制有效 Codex 配置。无来源采用 `/new` 默认值，每次认领冻结设置用于新 Binding。
 私聊及私聊话题固定 current-only；群话题 catch-up 从本次真实 root/seed 建立边界，自动
@@ -2478,7 +2480,7 @@ wait 最多八个不同的其他目标，使用独立的 `afterCursor` 状态快
 来源取自原生 MCP `_meta.threadId`，不接受参数或正文冒充来源。新建继承来源 Project
 和原生 Thread 实际 cwd，仅在来源 chat 新建普通 sibling topic；匹配受管 Worktree 时关联
 同一资源。`create_thread` 不增加 cwd/worktree 参数；可选模型覆盖遵循原生规则。
-新会话关闭 Reaction Pulse 和 Completion Mention，复制回复消息类型，之后独立。
+新会话关闭 Reaction Pulse 和 Completion Mention，复制回复消息类型和过程展示选择，之后独立。
 新建标题沿用 Netizen 的 120 字符限制，接口 schema 同步注明；提示词遵循原生 1,000
 UTF-8 字节限制。模型目录 ID 在 SDK 提交前解析为实际 model，不直接混用两者。
 普通话题发布、缺 topic 时的 seed、exact 发送响应核对和空目标原子登记与已有创建路径
@@ -2494,7 +2496,7 @@ UTF-8 字节限制。模型目录 ID 在 SDK 提交前解析为实际 model，�
 向 exact Thread 提交，由 Codex 在接收时选择 start/join。普通飞书、问题卡和定时输入
 保留原有 exact Turn 准入。Runtime 按实际返回的 Turn ID 复用既有消费者或建立新一轮
 消费者，不启动重复 `handle.run()`，不把旧轮结果改归属到新来信。原生确认加入运行中
-普通 Turn 时，与已确认的 steer 一样计入该轮“已接收调整”次数（过程卡与 `/status`）；
+普通 Turn 时，与已确认的 steer 一样计入该轮“已接收调整”次数（`/status` 与显示过程区的卡片）；
 加入失败或返回新 Turn 不计入原轮。
 
 Side 来信保留其真实 native Thread ID，飞书来源展示、origin 与执行归属均表达 Side，
@@ -2562,7 +2564,7 @@ MCP 连接；来源只能是可信 `_meta.threadId` 映射的普通 Binding，Pr
 
 ### Channel 数据库与结构校验
 
-`channel.sqlite3` 的 schema v22 包含 `schema_version`、`scopes`、`bindings`、`projects`、
+`channel.sqlite3` 的 schema v23 包含 `schema_version`、`scopes`、`bindings`、`projects`、
 `side_topics`、`dedup_keys`、`session_defaults`、`session_defaults_order`，以及
 `schedule_plans`、`schedule_runs`、`schedule_requests`、`managed_worktrees`。
 v15 为 Project 增加登记 `generation`，为 Binding 增加可选 `working_cwd`/`worktree_id`。
@@ -2590,12 +2592,13 @@ v21 仅增加五个非唯一查询索引，不改变记录或解释：`dedup_key
 的记录不能继续去重或重放。mark 的清理与 upsert 共用一个同步事务，不跨 await。
 v22 为 `schedule_runs` 增加可空 `self_reported_outcome`。只保存已建立新话题 Binding 的
 Run 最近一次自评枚举（`succeeded`、`failed`），旧行保持 NULL。原因、调用历史和正文不入库。
+v23 为 Binding、默认规则和新话题计划的会话设置增加 `process_enabled`，默认开启。
 受管资源只保存 ID、Project alias/登记代次、checkout 根与 cwd、Git 身份证据、创建来源、
 创建状态/revision/时间；HEAD、分支、dirty 和原生历史不落库。Project 删除而保留的资源
 不会因同 alias 重建挂回新代次。已物化 Thread 的 cwd 仍以原生读取为准，本地字段不是第二份原生真值。
 `dedup_keys` 直接实现 Channel SDK 冻结的 `seen/mark` DedupStore 协议。
 `bindings` 保存全空或全有的三个 Binding-scoped catalog
-ID、settings revision、三个显式保存的 Binding Task Feedback 布尔值、过程卡展示设置及 feedback revision、
+ID、settings revision、四个显式保存的 Binding Task Feedback 布尔值、过程卡展示设置及 feedback revision、
 `current-only|catch-up`、全空或全有的 exact Context Boundary、context revision，以及
 `ever_activated` 标记；默认值为 1，历史 Admin 仅创建且从未设为
 当前的 Lazy Binding 为 0，第一次 active-pointer 提交由 trigger 原子改为 1。
@@ -2612,7 +2615,7 @@ Codex 配置或卡片 session，也不与 Project 或 Worktree 删除级联。
 Runtime 只接受当前完整 schema；只有显式 `netizen setup` 可以初始化新库。
 [ADR 0076](adr/0076-separate-cli-installations-from-instance-data.md) 将迁移从安装器移到
 每次实际启动：入口先取得实例 lifetime lock，检查初始化证据、配置和数据库，再按
-数据格式版本选取完整迁移路径。当前冻结转换为 v14 → v15 → v16 → v17 → v18 → v19 → v20 → v21 → v22；基线仍为 v14，沿用
+数据格式版本选取完整迁移路径。当前冻结转换为 v14 → v15 → v16 → v17 → v18 → v19 → v20 → v21 → v22 → v23；基线仍为 v14，沿用
 [ADR 0075](adr/0075-migrate-channel-databases-during-installation.md) 的冻结 SQL／转换与
 历史夹具规则；应用版本变化不自动增加 schema。迁移步骤、版本推进及最终完整性校验
 在同一个 SQLite 事务内完成。只在需要迁移时保存私有恢复备份；无变化不重复迁移。
@@ -3442,7 +3445,7 @@ Web 仍不注册 Prompt/Turn、完整 history、Goal mutation、Compact、Side r
 Admin 专属生命周期、恢复、归档或删除 Side 墓碑操作。
 
 会话的“配置”使用完整会话设置抽屉，回填 Model/Effort/Speed、Reaction Pulse、
-回复消息类型及其展示设置、Completion Mention 和消息上下文；未配置的过程卡细项读取全局值
+回复消息类型、过程展示及其细项、Completion Mention 和消息上下文；未配置的过程卡细项读取全局值
 供编辑参考，未编辑细项则仍保存 null。显式设置可点击“恢复跟随全局”，保存时提交 null；
 放弃不改变已存配置。单聊不显示上下文选择。它与飞书
 `/config` 复用同一个 Runtime/Store 原子保存入口，grant 同时固定 settings、feedback、
@@ -3595,8 +3598,8 @@ UUID 保证重复点击不重复发消息，这些动作不加 nonce。SDK 改�
 条件不显示。定时任务表单继续使用共享字段生成器的平铺布局。
 
 `/new` 卡片只保留一个 form 和一个 Project 下拉框，包含全部 enabled Projects，以及
-Model、Effort、Speed、Reaction Pulse、回复消息类型和 Completion Mention；群聊和群话题再增加 Mention
-Context Mode。Reaction Pulse 默认关闭，回复消息类型默认为卡片，Completion Mention 默认开启，三项可独立修改。
+Model、Effort、Speed、Reaction Pulse、回复消息类型、过程展示和 Completion Mention；群聊和群话题再增加 Mention
+Context Mode。Reaction Pulse 默认关闭，回复消息类型默认为卡片，过程展示和 Completion Mention 默认开启，四项可独立修改。
 已有 Binding 保留各自的选择；
 结束提及的默认值与升级见 ADR 0063。默认 mode 是
 `current-only`，P2P 不显示 mode 字段。Model 下拉包含稳定的 `inherit Codex` sentinel；
@@ -3638,7 +3641,7 @@ Binding，两者不受默认值回填影响。
 
 `/config` 是独立的会话配置卡片，与实例级 `/projects` 项目管理入口分开；它用同一组
 Model inherit/explicit 语义更新当前 active Binding 的持久设置，并允许独立切换
-Reaction Pulse、回复消息类型与 Completion Mention；群聊/群话题还可切换 Mention Context Mode。不要求任务、不创建
+Reaction Pulse、回复消息类型、过程展示与 Completion Mention；群聊/群话题还可切换 Mention Context Mode。不要求任务、不创建
 Turn。配置其他 Binding 必须先 `/resume` 切换。完整 Binding ID、settings revision、
 feedback revision 与 context revision 编码在版本化 option reference 中；三类设置在一笔
 Store transaction 内校验和保存，即使 active Binding 已切换、另一张卡先提交或 catch-up

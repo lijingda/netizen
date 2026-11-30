@@ -350,7 +350,7 @@ class DefaultsCardsTest(unittest.TestCase):
             [self.project_field(card)["name"]],
             ["defaults_session_model", "defaults_session_effort", "defaults_session_speed"],
             ["defaults_session_context_mode"],
-            ["defaults_session_task_reactions", "defaults_session_progress_card", "defaults_session_completion_mention"],
+            ["defaults_session_task_reactions", "defaults_session_progress_card", "defaults_session_process", "defaults_session_completion_mention"],
             ["defaults_workspace_load", "defaults_workspace", "defaults_worktree_ref"],
         ])
         self.assertEqual([item["name"] for item in form_controls(form["elements"][-1])], ["defaults_save"])

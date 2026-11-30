@@ -14,7 +14,7 @@ const session = {
   chatLabelResolved: true, chatLabel: "研发群", chatMode: "group", topicOpenUrl: "https://applink.feishu.cn/topic",
   scopeKey: "group:exact", catalogState: "active", actions: {},
   sessionSettings: { message_context_mode: "current-only", turn_settings: null,
-    reaction_pulse_enabled: true, progress_card_enabled: true, completion_mention_enabled: true,
+    reaction_pulse_enabled: true, progress_card_enabled: true, process_enabled: true, completion_mention_enabled: true,
     progress_card_settings: { show_commentary: true, show_operations: true, show_plan: true,
       commentary_limit: 8, operation_limit: 16, commentary_max_chars: 320,
       operation_max_chars: 240, organization: "time" } },
