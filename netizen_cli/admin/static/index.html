@@ -430,7 +430,7 @@
             <div id="session-settings-progress-settings" class="progress-settings" hidden>
               <p id="session-settings-progress-source" class="session-settings-help" hidden>当前未单独配置，显示全局展示细项。修改细项后将保存为独立配置。</p>
               <label>卡片组织方式（仅卡片生效）<select id="session-settings-progress-organization"><option value="content">按内容</option><option value="time">按时间</option></select></label>
-              <p class="session-settings-help">按时间交错显示进展与操作，任务清单固定在底部。执行状态和异常提示始终保留。</p>
+              <p class="session-settings-help">按时间交错显示进展与操作，任务清单固定在底部。三项内容全部关闭时，卡片不显示过程区，只保留执行状态。</p>
               <div class="defaults-feedback"><label><input id="session-settings-progress-show-commentary" type="checkbox">最近进展</label></div>
               <div id="session-settings-progress-commentary-capacity" class="schedule-form-grid">
                 <label>进展条数（1–8）<input id="session-settings-progress-commentary-limit" type="number" min="1" max="8" step="1" required></label>
@@ -519,7 +519,7 @@
             <div id="defaults-progress-settings" class="progress-settings" hidden>
               <p id="defaults-progress-source" class="session-settings-help" hidden>当前未单独配置，显示全局展示细项。修改细项后将保存为独立配置。</p>
               <label>卡片组织方式（仅卡片生效）<select id="defaults-progress-organization"><option value="content">按内容</option><option value="time">按时间</option></select></label>
-              <p class="session-settings-help">按时间交错显示进展与操作，任务清单固定在底部。执行状态和异常提示始终保留。</p>
+              <p class="session-settings-help">按时间交错显示进展与操作，任务清单固定在底部。三项内容全部关闭时，卡片不显示过程区，只保留执行状态。</p>
               <div class="defaults-feedback"><label><input id="defaults-progress-show-commentary" type="checkbox">最近进展</label></div>
               <div id="defaults-progress-commentary-capacity" class="schedule-form-grid">
                 <label>进展条数（1–8）<input id="defaults-progress-commentary-limit" type="number" min="1" max="8" step="1" required></label>
@@ -836,7 +836,7 @@
           <fieldset id="global-card-fields" disabled>
             <div id="global-card-progress-settings" class="progress-settings" hidden>
               <label>卡片组织方式（仅卡片生效）<select id="global-card-progress-organization"><option value="content">按内容</option><option value="time">按时间</option></select></label>
-              <p class="session-settings-help">按时间交错显示进展与操作，任务清单固定在底部。执行状态和异常提示始终保留。</p>
+              <p class="session-settings-help">按时间交错显示进展与操作，任务清单固定在底部。三项内容全部关闭时，卡片不显示过程区，只保留执行状态。</p>
               <div class="defaults-feedback"><label><input id="global-card-progress-show-commentary" type="checkbox">最近进展</label></div>
               <div id="global-card-progress-commentary-capacity" class="schedule-form-grid">
                 <label>进展条数（1–8）<input id="global-card-progress-commentary-limit" type="number" min="1" max="8" step="1" required></label>

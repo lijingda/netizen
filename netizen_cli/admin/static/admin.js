@@ -3413,7 +3413,9 @@ function renderProgressCardSettings(input, settings) {
   const container = input("progress-settings");
   if (!container) return;
   const progress = progressCardSettings(settings);
-  const hidden = settings.process_enabled === false;
+  // Keep an invalid detail visible: it still blocks saving.
+  const invalid = progress ? progressCardSettingsError(settings) : "";
+  const hidden = settings.process_enabled === false && !invalid;
   container.hidden = hidden;
   const source = input("progress-source");
   if (source) {
@@ -3435,7 +3437,7 @@ function renderProgressCardSettings(input, settings) {
   for (const [kind, shown] of [["commentary", progress?.show_commentary], ["operation", progress?.show_operations]]) {
     input(`progress-${kind}-capacity`).hidden = !shown;
   }
-  const error = progress ? progressCardSettingsError(settings) : (hidden ? "" : "读取全局配置后可编辑展示细项。");
+  const error = invalid || (progress || hidden ? "" : "读取全局配置后可编辑展示细项。");
   const note = input("progress-error");
   note.textContent = error;
   note.hidden = !error;

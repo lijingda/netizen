@@ -2679,7 +2679,7 @@ class CardRendererTest(unittest.TestCase):
         self.assertIn("执行中表情闪烁", serialized)
         self.assertIn("关闭仍保留状态表情", serialized)
         self.assertNotIn("开启后会用表情反馈接收、运行和终态", serialized)
-        self.assertIn("@ 时读取的消息范围", serialized)
+        self.assertIn("消息上下文", serialized)
         self.assertIn("机器人始终只响应", serialized)
         self.assertIn("未 @ 机器人", serialized)
 

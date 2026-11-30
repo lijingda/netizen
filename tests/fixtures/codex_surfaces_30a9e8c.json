@@ -126,10 +126,6 @@
                                   "tag": "select_static",
                                   "name": "new_model",
                                   "required": true,
-                                  "placeholder": {
-                                    "tag": "plain_text",
-                                    "content": "选择 Model"
-                                  },
                                   "options": [
                                     {
                                       "text": {
@@ -169,10 +165,6 @@
                                           "tag": "select_static",
                                           "name": "new_effort",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择 Effort"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -209,10 +201,6 @@
                                           "tag": "select_static",
                                           "name": "new_speed",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择 Speed"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -285,10 +273,6 @@
                                           "tag": "select_static",
                                           "name": "new_task_reactions",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择是否显示执行中表情闪烁"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -341,10 +325,6 @@
                                           "tag": "select_static",
                                           "name": "new_progress_card",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择回复消息类型"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -397,10 +377,6 @@
                                           "tag": "select_static",
                                           "name": "new_process",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择是否展示过程"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -453,10 +429,6 @@
                                           "tag": "select_static",
                                           "name": "new_completion_mention",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择是否在任务结束时 @ 提醒"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -623,10 +595,6 @@
                                   "tag": "select_static",
                                   "name": "defaults_session_model",
                                   "required": true,
-                                  "placeholder": {
-                                    "tag": "plain_text",
-                                    "content": "选择 Model"
-                                  },
                                   "options": [
                                     {
                                       "text": {
@@ -666,10 +634,6 @@
                                           "tag": "select_static",
                                           "name": "defaults_session_effort",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择 Effort"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -706,10 +670,6 @@
                                           "tag": "select_static",
                                           "name": "defaults_session_speed",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择 Speed"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -757,10 +717,6 @@
                                   "tag": "select_static",
                                   "name": "defaults_session_context_mode",
                                   "required": true,
-                                  "placeholder": {
-                                    "tag": "plain_text",
-                                    "content": "选择 @ 时读取的消息范围"
-                                  },
                                   "options": [
                                     {
                                       "text": {
@@ -834,10 +790,6 @@
                                           "tag": "select_static",
                                           "name": "defaults_session_task_reactions",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择是否显示执行中表情闪烁"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -890,10 +842,6 @@
                                           "tag": "select_static",
                                           "name": "defaults_session_progress_card",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择回复消息类型"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -946,10 +894,6 @@
                                           "tag": "select_static",
                                           "name": "defaults_session_process",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择是否展示过程"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -1002,10 +946,6 @@
                                           "tag": "select_static",
                                           "name": "defaults_session_completion_mention",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择是否在任务结束时 @ 提醒"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -1607,10 +1547,6 @@
                                   "tag": "select_static",
                                   "name": "config_model",
                                   "required": true,
-                                  "placeholder": {
-                                    "tag": "plain_text",
-                                    "content": "选择 Model"
-                                  },
                                   "options": [
                                     {
                                       "text": {
@@ -1650,10 +1586,6 @@
                                           "tag": "select_static",
                                           "name": "config_effort",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择 Effort"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -1690,10 +1622,6 @@
                                           "tag": "select_static",
                                           "name": "config_speed",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择 Speed"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -1766,10 +1694,6 @@
                                           "tag": "select_static",
                                           "name": "config_task_reactions",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择是否显示执行中表情闪烁"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -1822,10 +1746,6 @@
                                           "tag": "select_static",
                                           "name": "config_progress_card",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择回复消息类型"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -1878,10 +1798,6 @@
                                           "tag": "select_static",
                                           "name": "config_process",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择是否展示过程"
-                                          },
                                           "options": [
                                             {
                                               "text": {
@@ -1934,10 +1850,6 @@
                                           "tag": "select_static",
                                           "name": "config_completion_mention",
                                           "required": true,
-                                          "placeholder": {
-                                            "tag": "plain_text",
-                                            "content": "选择是否在任务结束时 @ 提醒"
-                                          },
                                           "options": [
                                             {
                                               "text": {

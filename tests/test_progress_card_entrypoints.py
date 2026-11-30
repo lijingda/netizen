@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from netizen_cli.cards.callbacks import CardActionError
-from netizen_cli.cards.controls import decode_card_form, new_binding_card
+from netizen_cli.cards.controls import decode_card_form, new_binding_card, session_settings_form_elements
 from netizen_cli.cards.defaults import defaults_card, decode_defaults_action
 from netizen_cli.cards.scheduled import (
     decode_schedule_action, read_schedule_form, schedule_draft_card, schedule_form_card,
@@ -124,7 +124,19 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
                                   form_value=fields, form_view=view)
         self.assertFalse(result.progress_card_enabled)
         self.assertTrue(result.process_enabled)
+        explicit = decode_card_form(scope=self.scope, message_id="om_form", sender_id="ou_user", tag="button",
+                                    form_value={**fields, "new_process": "task-feedback:v2:off"}, form_view=view)
+        self.assertFalse(explicit.process_enabled)
         view.validate(False, BindingTaskFeedback(process_enabled=False))
+
+    def test_selects_carry_a_placeholder_only_without_a_selection(self):
+        # Hidden placeholders still count toward Feishu's component limit.
+        fields = session_settings_form_elements(prefix="cron_session", settings=self.settings, catalog=None,
+            allow_context_mode=True, settings_draft={"cron_session_process": ""})
+        selects = [item for item in fields if item["tag"] == "select_static"]
+        self.assertEqual([item["name"] for item in selects if "placeholder" in item], ["cron_session_process"])
+        self.assertEqual([item["name"] for item in selects if "initial_option" not in item], ["cron_session_process"])
+        self.assertGreater(len(selects), 1)
 
     def test_old_configuration_card_requires_the_process_field(self):
         card = new_binding_card(scope=self.scope, projects=self.projects, initial_project_alias="work")

@@ -239,7 +239,7 @@ class ProcessDisplayDeliveryTest(unittest.IsolatedAsyncioTestCase):
                     item.get("element_id") == "turnprogressv1"
                     or item.get("tag") == "markdown" and item.get("content") == "正在执行"))]
             if isinstance(value, dict):
-                return {key: content(item) for key, item in value.items() if key not in ("progress", "activity")}
+                return {key: content(item) for key, item in value.items() if key not in ("progress", "activity", "summary")}
             return value
 
         for kind, card in itertools.product(("ordinary", "side", "goal"), (False, True)):

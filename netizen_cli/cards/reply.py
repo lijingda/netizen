@@ -747,8 +747,7 @@ def _render_reply_card_page(projection: ReplyCardProjection) -> OutboundCard:
         )
     if projection.activity is not None:
         activity = projection.activity
-        settings = activity.progress.progress_card_settings
-        if settings is None or settings.shows_content:
+        if _shows_process(activity):
             builder.raw(
                 _turn_progress_panel(
                     activity.progress,
@@ -809,6 +808,11 @@ def _render_reply_card_page(projection: ReplyCardProjection) -> OutboundCard:
     return OutboundCard(card=card)
 
 
+def _shows_process(activity: ReplyCardActivityModule) -> bool:
+    settings = activity.progress.progress_card_settings
+    return settings is None or settings.shows_content
+
+
 def _reply_card_chrome(
     projection: ReplyCardProjection,
 ) -> tuple[str, str | None, str, str]:
@@ -842,7 +846,8 @@ def _reply_card_chrome(
         )
     if projection.activity is not None:
         title, template, summary = _progress_card_chrome(projection.activity.terminal_status)
-        return title, None, template, summary
+        # Without process content there is no progress for the summary to promise.
+        return title, None, template, summary if _shows_process(projection.activity) else title
     if projection.files is not None:
         files = projection.files
         visible = paginate_turn_files(_reply_turn_files(files.items), files.page)

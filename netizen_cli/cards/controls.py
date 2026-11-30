@@ -452,6 +452,7 @@ def _restore_settings_draft(
         value = draft[element["name"]]
         if not value:
             element.pop("initial_option", None)
+            element.setdefault("placeholder", _plain_text("请选择"))
             continue
         if element["name"].endswith("_progress_card"):
             # /new redraws start from defaults; both toggle choices must keep
@@ -1003,13 +1004,16 @@ def _static_select(
         "tag": "select_static",
         "name": name,
         "required": True,
-        "placeholder": _plain_text(placeholder),
         "options": [
             {"text": _plain_text(label), "value": value}
             for label, value in options
         ],
     }
-    if initial_option is not None:
+    # A selected option hides the placeholder, which still counts toward
+    # Feishu's per-card component limit.
+    if initial_option is None:
+        select["placeholder"] = _plain_text(placeholder)
+    else:
         select["initial_option"] = initial_option
     return select
 
@@ -2318,7 +2322,7 @@ def permitted_form_fields(payload: Mapping[str, Any], prefix: str, form_view: Se
     enabled, settings = _decode_progress_card_reference(fields[progress], progress) if progress in fields else (False, None)
     form_view.validate(has_model, BindingTaskFeedback(progress_card_enabled=enabled, progress_card_settings=settings))
     if not form_view.progress_editable:
-        fields[f"{prefix}_process"] = _task_feedback_reference(True)
+        fields.setdefault(f"{prefix}_process", _task_feedback_reference(True))
         fields.setdefault(progress, _progress_card_reference(False, None))
     _require_completion_mention_field(fields, prefix=prefix)
     return fields

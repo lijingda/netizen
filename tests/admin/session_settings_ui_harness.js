@@ -211,7 +211,9 @@ const cases = {
     assert.equal(field("completion-mention").checked, true);
     assert.equal(field("context").value, "catch-up");
     assert.deepEqual(gets.filter((path) => path === "/api/v1/sessions/options"), ["/api/v1/sessions/options"]);
+    assert.equal(field("process").checked, true);
     change("process", false);
+    assert.equal(field("process").checked, false, "rendering shows the saved choice");
     assert(sessionSettingsHasChanges());
     assert(field("progress-settings").hidden);
     assert(field("progress-source").hidden);
@@ -270,6 +272,7 @@ const cases = {
         assert.equal(field("save").disabled, true);
         change("process", false);
         assert.equal(field("progress-error").hidden, false);
+        assert.equal(field("progress-settings").hidden, false, "an invalid detail stays editable");
         assert.equal(field("save").disabled, true);
         change("process", true);
         await submit();

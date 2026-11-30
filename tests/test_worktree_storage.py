@@ -415,6 +415,7 @@ class WorktreeMigrationTest(unittest.TestCase):
                         else:
                             settings = json.loads(new[index])
                             self.assertEqual(settings.pop("progress_card_settings"), ProgressCardSettings().to_dict())
+                            self.assertIs(settings.pop("process_enabled"), True)
                             self.assertEqual(settings, json.loads(old[index]))
                         self.assertEqual(new[:index] + new[index + 1:], old[:index] + old[index + 1:], name)
                 else:

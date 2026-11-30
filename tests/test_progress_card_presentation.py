@@ -202,6 +202,7 @@ class ProgressCardPresentationTest(unittest.TestCase):
                     )
                     body = card.card["body"]["elements"]
                     self.assertTrue(body)
+                    self.assertEqual(card.card["config"]["summary"]["content"], card.card["header"]["title"]["content"])
                     self.assertEqual([el["content"] for el in body if el["tag"] == "markdown" and el["content"] == status],
                                      [] if result else [status])
                     self.assertNotIn("执行过程", self.visible(card))
