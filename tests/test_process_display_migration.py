@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from netizen_cli import database_migrations as migrations
 from netizen_cli.bindings import BindingStore, validate_channel_database
-from netizen_cli.migrations import v23
+from netizen_cli.migrations import v23, v24
 
 
 class ProcessDisplayMigrationTest(unittest.TestCase):
@@ -31,15 +31,15 @@ class ProcessDisplayMigrationTest(unittest.TestCase):
             runs = db.execute("SELECT * FROM schedule_runs ORDER BY run_id").fetchall()
             bindings = db.execute("SELECT * FROM bindings").fetchall()
         result = migrations.migrate_channel_database(self.path, expected_source_version=22)
-        self.assertEqual(result["steps"], [{"from_version": 22, "to_version": 23}])
+        self.assertEqual(result["steps"], [{"from_version": 22, "to_version": 23}, {"from_version": 23, "to_version": 24}])
         with closing(sqlite3.connect(self.path)) as db, closing(BindingStore()) as fresh:
             self.assertEqual(db.execute("SELECT * FROM schedule_runs ORDER BY run_id").fetchall(), runs)
             self.assertEqual(db.execute("SELECT * FROM bindings").fetchall(), [(*row, 1) for row in bindings])
             self.assertEqual(settings(db), {k: None if v is None else {**v, "process_enabled": True}
                                             for k, v in before.items()})
             db.row_factory = sqlite3.Row
-            v23.validate(db)
-            v23.validate(fresh._connection)
+            v24.validate(db)
+            v24.validate(fresh._connection)
         validate_channel_database(self.path)
 
     def test_invalid_settings_rejected_by_current_and_migration_validators(self):

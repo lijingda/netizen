@@ -16,6 +16,7 @@ from .backends import DEFAULT_BACKEND, BackendError, instance_backend
 from .lark_app import LARK_APP_RELATIVE_PATH, LarkAppConfigError, load_lark_app
 from .admin.port_config import ConfigFileSnapshot
 from .group_access import GroupAccessRule, GroupAccessError
+from .work_items.settings import WorkItemSettings
 from .sessions.policy import SessionAccessPolicy, SessionPolicyError
 from .worktrees.settings import WorktreeSettings, WorktreeSettingsError
 from .progress_card_settings import ProgressCardSettings
@@ -50,6 +51,7 @@ class Settings:
     config_path: Path | None = None
     config_snapshot: ConfigFileSnapshot | None = field(default=None, repr=False)
     backend: str = DEFAULT_BACKEND
+    work_items: WorkItemSettings = WorkItemSettings()
 
     @classmethod
     def from_file(
@@ -92,6 +94,7 @@ class Settings:
         except WorktreeSettingsError as error:
             raise SettingsError(str(error)) from error
         try:
+            work_items = WorkItemSettings.from_mapping(loaded.get("workItems", {}))
             progress_card = (ProgressCardSettings.from_dict(loaded["progressCard"])
                              if "progressCard" in loaded else ProgressCardSettings())
             question_notifications = (
@@ -145,6 +148,7 @@ class Settings:
             security_mode=security_mode,
             admin_web=admin_web,
             session_tools=session_tools,
+            work_items=work_items,
             group_access=group_access,
             worktrees=worktrees,
             progress_card=progress_card,

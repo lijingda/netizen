@@ -96,6 +96,9 @@ from .settings import Settings
 from .schedules.mcp import ScheduleMcpRunner
 from .schedules.outcome_mcp import OutcomeMcpRunner
 from .schedules.scheduler import Scheduler
+from .work_items.mcp import WorkItemMcpRunner
+from .work_items.service import WorkItemService
+from .work_items.settings import WorkItemConfigService
 from .sessions.mcp import SessionMcpRunner
 from .sessions.policy import SessionPolicyService
 from .sessions.service import SessionService
@@ -216,6 +219,7 @@ class ServiceCore:
         self._feishu_read_client: Any | None = None
         self._admin: AdminWebRunner | None = None
         self._schedule_mcp: ScheduleMcpRunner | None = None
+        self._item_mcp: WorkItemMcpRunner | None = None
         self._session_mcp: SessionMcpRunner | None = None
         self._outcome_mcp: OutcomeMcpRunner | None = None
         self._session_service: SessionService | None = None
@@ -259,6 +263,13 @@ class ServiceCore:
         except Exception as error:
             logger.warning("scheduled outcome MCP bind failed: %s", type(error).__name__)
             self._outcome_mcp = None
+        if self._settings.work_items.enabled:
+            self._item_mcp = WorkItemMcpRunner()
+            try:
+                await self._item_mcp.bind()
+            except Exception as error:
+                logger.warning("work-item MCP bind failed: %s", type(error).__name__[:80])
+                self._item_mcp = None
         stage_started_at = _log_startup_timing("Schedule MCP listener", stage_started_at)
 
         expired_sides = self._store.expire_live_side_topics()
@@ -273,11 +284,13 @@ class ServiceCore:
                     *_CODEX_SERVICE_CONFIG_OVERRIDES,
                     *self._schedule_mcp.config_overrides,
                     *self._session_mcp.config_overrides,
+                    *(self._item_mcp.config_overrides if self._item_mcp else ()),
                 ),
                 env={
                     **os.environ,
                     **self._schedule_mcp.app_server_env,
                     **self._session_mcp.app_server_env,
+                    **(self._item_mcp.app_server_env if self._item_mcp else {}),
                     **(self._outcome_mcp.app_server_env if self._outcome_mcp else {}),
                     "NETIZEN_ROOT": str(self._instance_root),
                 },
@@ -454,6 +467,14 @@ class ServiceCore:
                 worktrees=worktrees,
             )
             self._session_mcp.attach(self._session_service.call)
+            items = WorkItemService(
+                self._store, self._settings.app_id,
+                WorkItemConfigService(self._settings.work_items, editor=config_editor, tools_loaded=self._item_mcp is not None),
+                self._session_policy, self._management.policy, self._runtime,
+            )
+            self._management.work_items = items
+            if self._item_mcp is not None:
+                self._item_mcp.attach(items.call)
             if self._outcome_mcp is not None:
                 self._outcome_mcp.attach(self.application.report_run_outcome)
             self._scheduler = Scheduler(
@@ -487,6 +508,8 @@ class ServiceCore:
             self._outcome_mcp.open_admission()
         if self._scheduler is not None:
             self._scheduler.start()
+        if self._item_mcp is not None:
+            self._item_mcp.open_admission()
 
     @property
     def _session_shutdown(self) -> SessionShutdownPort | None:
@@ -538,6 +561,11 @@ class ServiceCore:
                 "partial scheduled dispatch drain", lambda: self._scheduler.drain(deadline),
                 deadline=deadline, cap=10,
             )
+        if self._item_mcp is not None:
+            self._item_mcp.close_admission()
+            await _cleanup_with_budget("partial work-item MCP drain", lambda: self._item_mcp.drain(deadline),
+                                       deadline=deadline, cap=5)
+            await _cleanup_with_budget("partial work-item MCP close", self._item_mcp.close, deadline=deadline, cap=5)
         if self._schedule_mcp is not None:
             self._schedule_mcp.close_admission()
             await _cleanup_with_budget(
@@ -599,6 +627,8 @@ class ServiceCore:
                 self._scheduler.close_admission()
             if self._schedule_mcp is not None:
                 self._schedule_mcp.close_admission()
+            if self._item_mcp is not None:
+                self._item_mcp.close_admission()
             if self._session_mcp is not None:
                 self._session_mcp.close_admission()
             if self._outcome_mcp is not None:
@@ -651,6 +681,9 @@ class ServiceCore:
                     "session MCP handler drain", lambda: self._session_mcp.drain(deadline),
                     deadline=deadline, cap=10,
                 )
+            if self._item_mcp is not None:
+                await _cleanup_with_budget("work-item MCP handler drain", lambda: self._item_mcp.drain(deadline),
+                                           deadline=deadline, cap=10)
             if self._outcome_mcp is not None:
                 await _cleanup_with_budget(
                     "outcome MCP handler drain", lambda: self._outcome_mcp.drain(deadline),
@@ -718,6 +751,9 @@ class ServiceCore:
                             "session MCP transport close", self._session_mcp.close,
                             deadline=deadline, cap=5,
                         )
+                    if self._item_mcp is not None:
+                        await _cleanup_with_budget("work-item MCP transport close", self._item_mcp.close,
+                                                   deadline=deadline, cap=5)
                     if self._outcome_mcp is not None:
                         await _cleanup_with_budget(
                             "outcome MCP transport close", self._outcome_mcp.close,

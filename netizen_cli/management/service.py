@@ -11,6 +11,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Literal, NoReturn, TypeVar
 
+from ..work_items.service import WorkItemService
 from ..backends import BackendPolicy, BackendUnsupported as BackendUnsupported, OperationId, Provider
 from ..session_providers import CodexPersistentForks, CodexStatusSource, ManualTitleWriter, PersistentForkProvider, SessionListReads, SessionNames, StatusSource
 from ..session_views import (
@@ -801,6 +802,7 @@ class InstanceManagementService:
         self._summary_reads_closed = False
         self.schedules: ScheduleService | None = None
         self.defaults: SessionDefaultsService | None = None
+        self.work_items: WorkItemService | None = None
         self.worktrees: WorktreeService | None = None
         self.file_reads = BoundedBlockingIOExecutor(
             max_workers=2, capacity=4, thread_name_prefix="netizen-file-preview",

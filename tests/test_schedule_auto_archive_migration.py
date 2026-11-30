@@ -54,7 +54,7 @@ class ScheduleAutoArchiveMigrationTest(unittest.TestCase):
             for identifier in ("plan-topic", "plan-binding", "deleted-new_topic", "deleted-binding"):
                 self.assertIs(store.schedules.get(identifier, include_deleted=True).auto_archive, False)
         migrated = self.contents()
-        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=23)["steps"], [])
+        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=24)["steps"], [])
         self.assertEqual(self.contents(), migrated)
 
     def test_fresh_and_migrated_schema_and_policy_persistence_match(self):
