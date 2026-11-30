@@ -95,6 +95,7 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 | --- | --- | --- | --- | --- |
 | [0081](0081-coordinate-ordinary-sessions-with-native-external-messages.md) | 普通会话协作使用原生工具形态与 ExternalMessage | 架构决策 | 有效 | 被 [0083](0083-page-native-session-history-through-a-narrow-read-adapter.md)、[0092](0092-restrict-execution-to-enabled-group-chats-on-demand.md) 修订 |
 | [0085](0085-manage-worktrees-independently-of-sessions.md) | Worktree 作为独立受管资源，会话使用实际工作目录 | 架构决策 | 有效 |  |
+| [0114](0114-link-work-items-to-ordinary-sessions.md) | 用与普通会话关联的事项跟踪跨会话工作 | 架构决策 | 草案 | 拟修订 [0008](0008-use-python-sdk-for-native-turn-control.md)、[0023](0023-keep-service-environment-authoritative-for-tools.md) |
 
 ## 消息输入
 
@@ -206,4 +207,4 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 
 ## 统计
 
-共 112 个 ADR：架构决策 79 个，功能契约 31 个，升级记录 2 个；其中 102 个有效，10 个已被取代。
+共 114 个 ADR：架构决策 81 个，功能契约 31 个，升级记录 2 个；其中 103 个有效，10 个已被取代，1 个草案。
