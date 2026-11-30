@@ -1274,6 +1274,7 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
         self.runner.open_admission()
         for target in (
             "/?binding_id=binding-1", "/system", "/admins", "/attachments",
+            "/items?view=list&status=done&status=cancelled&keyword=%E8%99%9A%E6%9E%84&partOf=T-1&pageSize=50",
             "/progress-card", "/question-notifications", "/group-access", "/session-tools",
             "/sessions/ordinary?project=R%26D&project=%E7%A0%94%E7%A9%B6&sortDirection=asc",
         ):

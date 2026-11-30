@@ -3,7 +3,7 @@
 
 const { spawn } = require("node:child_process");
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
+const { readFileSync, writeFileSync } = require("node:fs");
 const { setTimeout: poll } = require("node:timers/promises");
 
 const config = JSON.parse(readFileSync(0, "utf8"));
@@ -20,6 +20,7 @@ const landmarks = {
   "/projects": "#projects-body [data-project-alias]",
   "/sessions/ordinary": "#sessions-ordinary #sessions-body [data-binding-id]",
   "/sessions/temporary": "#sessions-temporary #sides-body td",
+  "/items": "#items-board .item-title",
   "/schedules": "#schedules-body .schedule-target .chat-link",
   "/defaults": "#defaults-refreshed-at",
   "/maintenance": "#updates-refreshed-at",
@@ -272,6 +273,56 @@ async function run() {
           await click("#project-delete-cancel");
           await settled(phoneWidth);
           result.interactions.push(step + " · deletion preview");
+        }
+        if (path === "/items") {
+          const capture = async name => {
+            await settled(phoneWidth);
+            if (config.screenshots) {
+              const options = { format: "png" };
+              if (mobile && name.startsWith("board")) {
+                const { cssContentSize } = await page("Page.getLayoutMetrics");
+                options.clip = { ...cssContentSize, scale:1 };
+                options.captureBeyondViewport = true;
+              }
+              const shot = await page("Page.captureScreenshot", options);
+              writeFileSync(require("node:path").join(config.screenshots, `items-${viewport}-${name}.png`), Buffer.from(shot.data, "base64"));
+            }
+          };
+          const columns = () => evaluate('[...document.querySelectorAll("#items-board .items-column")].map(e => e.getBoundingClientRect().toJSON())');
+          const collapsed = await columns();
+          assert.equal(collapsed.length, 5);
+          if (mobile) assert(collapsed.every((r, i) => !i || r.top >= collapsed[i - 1].bottom));
+          else {
+            assert(collapsed.slice(0, 3).every(r => Math.abs(r.width - collapsed[0].width) < 1));
+            assert(collapsed.slice(3).every(r => r.width < collapsed[0].width));
+          }
+          await capture("board");
+          for (let i = 0; i < 2; i++) await click('#items-board button[aria-expanded="false"]');
+          await until("five populated columns", () => evaluate('document.querySelectorAll("#items-board .items-column .item-title").length === 5'));
+          const expanded = await columns();
+          assert(expanded.every(r => Math.abs(r.width - expanded[0].width) < 1));
+          if (mobile) assert(expanded.every((r, i) => !i || r.top >= expanded[i - 1].bottom));
+          else assert(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"));
+          await capture("board-expanded");
+          await click("#items-list-view");
+          await until("filtered work item list", () => evaluate(visible("#items-rows .item-title")));
+          if (mobile) {
+            assert.equal(await evaluate("getComputedStyle(" + element("#items-rows tr") + ").display"), "grid");
+            await evaluate(element("#items-list-view") + '.scrollIntoView({block:"start"})');
+          }
+          await capture("list");
+          await click("#items-rows .item-title");
+          await until("linked ordinary session", () => evaluate(visible("#items-sessions a")));
+          await capture("detail");
+          await click("#items-close");
+          await click("#items-enabled");
+          await click("#items-save");
+          await until("work items disabled", () => evaluate(element("#items-content") + ".hidden && !" + element("#items-enabled") + ".checked"));
+          await capture("off");
+          await click("#items-enabled");
+          await click("#items-save");
+          await until("work items enabled", () => evaluate(visible("#items-rows .item-title")));
+          result.interactions.push(step + " · board, list, detail, switch");
         }
         if (path === "/maintenance") {
           await click(".service-restart summary");

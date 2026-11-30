@@ -177,6 +177,9 @@ from ..session_settings import SessionSettings, SessionSettingsError
 from ..group_access import GroupAccessRule, GroupAccessService
 from ..sessions.policy import SessionAccessPolicy, SessionPolicyService
 from ..worktrees.errors import WorktreeError
+from ..work_items.errors import WorkItemError
+from ..work_items.models import RelationType, Status, item_number
+from ..work_items.settings import WorkItemSettings
 from ..progress_card_settings import ProgressCardSettings
 from ..question_notifications import QuestionNotificationSettings
 
@@ -198,6 +201,7 @@ _MAX_JSON_FIELDS = 20
 _RUNTIME_SNAPSHOT_BATCH_SIZE = 50
 _AUTO_PORTS = range(8787, 8887)
 _CONTENT_VIEWER_ASSETS = (
+    "work-items.js",
     "content-preview.js", "content-preview.css", "file-browser.js", "project-files.js", "attachment-files.js", "path-files.js", "conversation.js", "time-range.js", "session-lists.js", "session-batch.js",
     "vendor/ace/ace.js",
     "vendor/ace/ext-diff.js",
@@ -208,7 +212,7 @@ _ADMIN_PAGE_PATHS = frozenset({
     "/", "/projects", "/sessions/ordinary", "/sessions/temporary",
     "/schedules", "/defaults", "/maintenance", "/system", "/worktrees",
     "/attachments", "/progress-card", "/question-notifications", "/admins",
-    "/group-access", "/session-tools",
+    "/group-access", "/session-tools", "/items",
 })
 
 _SECURITY_HEADERS = (
@@ -283,6 +287,7 @@ class AdminActionPreconditions:
     attachment_file_version: ExpectedValue[str] = ExpectedValue.dont_check()
     question_notification_revision: ExpectedValue[str] = ExpectedValue.dont_check()
     group_access_revision: ExpectedValue[str] = ExpectedValue.dont_check()
+    work_items_revision: ExpectedValue[str] = ExpectedValue.dont_check()
 
 
 @dataclass(frozen=True, slots=True)
@@ -737,6 +742,12 @@ class AdminWebApplication:
             return await self._worktree_creation_options(context)
         if route == ("GET", "/api/v1/worktrees/settings"):
             return self._worktree_settings(context)
+        if route == ("GET", "/api/v1/work-items/settings"):
+            return self._work_item_settings(context)
+        if route == ("GET", "/api/v1/work-items"):
+            return await self._work_item_list(context)
+        if route == ("GET", "/api/v1/work-items/detail"):
+            return await self._work_item_detail(context)
         if route == ("GET", "/api/v1/progress-card/settings"):
             return self._progress_card_settings(context)
         if route == ("GET", "/api/v1/question-notifications/settings"):
@@ -791,6 +802,7 @@ class AdminWebApplication:
         mutations: dict[str, Callable[[_RequestContext], Awaitable[Response]]] = {
             "/api/v1/worktrees/create": self._worktree_create,
             "/api/v1/worktrees/settings": self._worktree_save_settings,
+            "/api/v1/work-items/settings": self._work_item_save_settings,
             "/api/v1/progress-card/settings": self._progress_card_save_settings,
             "/api/v1/question-notifications/settings": self._question_notification_save_settings,
             "/api/v1/worktrees/delete-preview": self._worktree_delete_preview,
@@ -1443,6 +1455,62 @@ class AdminWebApplication:
                 fetch_before_create=_required_bool(payload, "fetchBeforeCreate"),
                 expected_revision=_expected_value(conditions.worktree_settings_revision, "Worktree settings revision"),
             ))
+        return _json_response(200, {**result, "requestId": context.request.request_id})
+
+    def _work_item_settings(self, context: _RequestContext) -> Response:
+        _require_query_keys(context.query, set())
+        config = self._management.work_item_service().config
+        view = config.view()
+        save = self._config_action(context, "work-items.settings", "work-item-settings", config.editable,
+            _empty_preconditions(work_items_revision=ExpectedValue.expect(view["revision"])))
+        return _json_response(200, {**view, "editable": config.editable,
+            "actions": {"save": save} if save else {}, "requestId": context.request.request_id,
+            "statuses": [{"value": s.value, "label": s.label, "ended": s.ended, "order": s.order} for s in Status],
+            "relationTypes": [{"value": r.value, "forwardLabel": r.forward_label,
+                               "reverseLabel": r.reverse_label, "directed": r.directed,
+                               "acyclic": r.acyclic} for r in RelationType]})
+
+    async def _work_item_save_settings(self, context: _RequestContext) -> Response:
+        _require_query_keys(context.query, set())
+        config = self._management.work_item_service().config
+        await self._save_config(context, action="work-items.settings", resource="work-item-settings",
+            fields={"enabled"}, invalid="invalid_work_item_settings",
+            stale=("stale_work_item_settings", "事项配置已变化，请刷新后再保存。"),
+            unavailable="无法保存事项配置。",
+            prepare=lambda payload, conditions: partial(self._management.submit_config_write,
+                config.update, WorkItemSettings(_required_bool(payload, "enabled")),
+                expected_revision=_expected_value(conditions.work_items_revision, "work item settings revision"),
+            ))
+        return self._work_item_settings(context)
+
+    async def _work_item_list(self, context: _RequestContext) -> Response:
+        query = context.query
+        _require_query_keys(query, {"status", "keyword", "partOf", "cursor", "pageSize"})
+        values = _text_set_query(query, "status")
+        statuses = [s for s in Status if s.value in values] if values else [s for s in Status if not s.ended]
+        if values and len(values) != len(statuses):
+            raise AdminWebError(400, "invalid_status", "事项状态无效。")
+        size = _optional_one(query, "pageSize") or "20"
+        if size not in {"20", "50"}:
+            raise AdminWebError(400, "invalid_page_size", "每页可显示 20 或 50 项。")
+        part_of = _optional_one(query, "partOf")
+        if part_of is not None:
+            _validate_work_item_id(part_of)
+        result = await self._management.work_item_service().list_items(
+            statuses=statuses,
+            keyword=_optional_text_query(query, "keyword"), part_of=part_of,
+            cursor=_optional_one(query, "cursor"), limit=int(size),
+        )
+        return _json_response(200, {**result, "requestId": context.request.request_id})
+
+    async def _work_item_detail(self, context: _RequestContext) -> Response:
+        query = context.query
+        _require_query_keys(query, {"itemId", "relationCursor", "sessionCursor"})
+        item_id = _optional_one(query, "itemId") or ""
+        _validate_work_item_id(item_id)
+        result = await self._management.work_item_detail(item_id,
+            relation_cursor=_optional_one(query, "relationCursor"), session_cursor=_optional_one(query, "sessionCursor"),
+            deadline=asyncio.get_running_loop().time() + _SESSION_QUERY_DEADLINE_SECONDS)
         return _json_response(200, {**result, "requestId": context.request.request_id})
 
     def _progress_card_settings(self, context: _RequestContext) -> Response:
@@ -3516,6 +3584,7 @@ def _empty_preconditions(
     attachment_file_version: ExpectedValue[str] | None = None,
     question_notification_revision: ExpectedValue[str] | None = None,
     group_access_revision: ExpectedValue[str] | None = None,
+    work_items_revision: ExpectedValue[str] | None = None,
 ) -> AdminActionPreconditions:
     return AdminActionPreconditions(
         active_binding_id or ExpectedValue.dont_check(),
@@ -3543,6 +3612,7 @@ def _empty_preconditions(
         attachment_file_version or ExpectedValue.dont_check(),
         question_notification_revision or ExpectedValue.dont_check(),
         group_access_revision or ExpectedValue.dont_check(),
+        work_items_revision or ExpectedValue.dont_check(),
     )
 
 
@@ -3608,6 +3678,21 @@ def _runtime_precondition(grant: object) -> RuntimePrecondition:
     return RuntimePrecondition(activity_revision, physical_turn_id)
 
 
+def _validate_work_item_id(value: str) -> None:
+    try:
+        item_number(value)
+    except ValueError:
+        raise AdminWebError(400, "invalid_input", "事项编号应为 T- 加不带前导零的正整数，例如 T-12，最大为 T-9223372036854775807。") from None
+
+
+_WORK_ITEM_HTTP_ERRORS = {
+    "work_items_disabled": (409, "本实例已关闭事项。"),
+    "item_not_found": (404, "未找到该事项。"),
+    "invalid_cursor": (400, "事项分页游标无效，请刷新后从第一页查看。"),
+    "unavailable": (503, "事项服务暂时不可用。"),
+}
+
+
 _UPDATE_HTTP_ERRORS = {
     "diagnostics_unavailable": (
         503, "diagnostics_unavailable", "无法确认当前实例状态，请检查服务管理器或稍后手动刷新。",
@@ -3643,6 +3728,9 @@ def _map_error(error: BaseException) -> AdminWebError | None:
             "preview_too_large": 413, "unsupported_file": 415, "invalid_encoding": 415,
             "invalid_image": 415}.get(error.code, 503)
         return AdminWebError(status, error.code, str(error))
+    if isinstance(error, WorkItemError):
+        status, message = _WORK_ITEM_HTTP_ERRORS.get(error.code, (503, "暂时无法读取事项。"))
+        return AdminWebError(status, error.code, message)
     if isinstance(error, WorktreeError):
         status = {"invalid_arguments": 400, "not_git": 400, "not_found": 404,
             "unavailable": 503, "outcome_unknown": 503, "configuration_unavailable": 503}.get(error.code, 409)

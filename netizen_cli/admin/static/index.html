@@ -26,6 +26,7 @@
   <script src="/static/time-range.js" defer></script>
   <script src="/static/session-lists.js" defer></script>
   <script src="/static/session-batch.js" defer></script>
+  <script src="/static/work-items.js" defer></script>
   <script src="/static/admin.js" defer></script>
 </head>
 <body>
@@ -50,6 +51,7 @@
       <a id="nav-ordinary" class="tab" data-tab="sessions" data-session-tab="ordinary" href="/sessions/ordinary">普通会话</a>
       <a id="nav-temporary" class="tab" data-tab="sessions" data-session-tab="temporary" href="/sessions/temporary">临时会话</a>
       <a id="nav-schedules" class="tab" data-tab="schedules" href="/schedules">定时任务</a>
+      <a id="nav-items" class="tab" data-tab="items" href="/items">事项</a>
     </div>
     <div class="nav-group"><h2>资源</h2>
       <a id="nav-projects" class="tab" data-tab="projects" href="/projects">Project</a>
@@ -538,6 +540,48 @@
         </div>
         <div class="drawer-footer"><button id="defaults-cancel" class="drawer-cancel" type="button">取消</button><button id="defaults-save" type="submit">保存</button></div>
       </form>
+    </dialog>
+    <section id="items" class="panel" aria-labelledby="items-heading" hidden>
+      <div class="section-head"><h2 id="items-heading">事项</h2><button class="refresh" data-refresh="items">刷新</button></div>
+      <div id="items-error" class="list-error" role="status" hidden></div>
+      <form id="items-form" class="items-settings" hidden>
+        <fieldset id="items-fields" disabled><label><input id="items-enabled" type="checkbox"> 启用事项</label></fieldset>
+        <span id="items-state" role="status"></span>
+        <a id="items-maintenance" href="/maintenance" hidden>服务与诊断</a>
+        <span id="items-unsaved" class="hint" hidden>尚未保存</span>
+        <button id="items-save" class="action" type="submit" disabled>保存配置</button>
+        <button id="items-cancel" class="action" type="button" disabled>撤销修改</button>
+        <span id="items-note" class="hint" role="status"></span>
+      </form>
+      <div id="items-content" hidden>
+        <form id="items-filter" class="filter-bar">
+          <label>关键词<input id="items-keyword" type="search"></label>
+          <label>直接属于<input id="items-part-of" placeholder="T-12" pattern="T-[1-9][0-9]{0,18}"></label>
+          <label>每页<select id="items-size"><option value="20">20</option><option value="50">50</option></select></label>
+          <fieldset class="items-statuses"><legend>状态（不选则显示未结束事项）</legend><div id="items-statuses"></div></fieldset>
+          <button type="submit">筛选</button>
+        </form>
+        <div class="actions items-view" role="group" aria-label="事项视图">
+          <button id="items-board-view" class="action" type="button">看板</button>
+          <button id="items-list-view" class="action" type="button">列表</button>
+        </div>
+        <div id="items-board" class="items-board"></div>
+        <div id="items-list" hidden>
+          <div class="table-wrap card-table"><table><thead><tr><th data-card-title="">事项</th><th data-card-status="">状态</th><th>直接所属</th><th>从属进度</th><th>未满足依赖</th><th>关联会话</th><th>更新时间</th></tr></thead><tbody id="items-rows"></tbody></table></div>
+          <div id="items-list-status" role="status"></div>
+          <nav class="pagination" aria-label="事项分页"><button id="items-prev" class="next">上一页</button><span id="items-page"></span><button id="items-next" class="next">下一页</button></nav>
+        </div>
+      </div>
+    </section>
+    <dialog id="items-detail" class="editor-drawer" aria-labelledby="items-detail-title">
+      <div class="card-form drawer-form">
+        <div class="drawer-head"><h3 id="items-detail-title">事项详情</h3><button id="items-close" class="drawer-close" type="button" aria-label="关闭事项详情">×</button></div>
+        <div class="drawer-body">
+          <div id="items-detail-info"></div>
+          <section><h4>直接关系</h4><div id="items-relations"></div></section>
+          <section><h4>关联会话</h4><div id="items-sessions"></div></section>
+        </div>
+      </div>
     </dialog>
     <section id="schedules" class="panel" aria-labelledby="schedules-heading" hidden>
       <div class="section-head">

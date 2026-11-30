@@ -47,6 +47,12 @@ async def seed(fixture):
         NativeAnswerImage, NativeConversationPage, NativeConversationTurn, NativeThreadMetadata,
     )
     from netizen_cli.schedules.models import ScheduleRule
+    from netizen_cli.admin.port_config import ConfigFileEditor, ConfigFileSnapshot
+    from netizen_cli.sessions.policy import SessionPolicyService
+    from netizen_cli.work_items.models import Status
+    from netizen_cli.work_items.schema import CreateItem, InitialRelation
+    from netizen_cli.work_items.service import WorkItemService
+    from netizen_cli.work_items.settings import WorkItemConfigService, WorkItemSettings
     from netizen_cli.worktrees.policy import WorkspacePolicy
     from netizen_cli.worktrees.settings import WorktreeSettingsService
 
@@ -67,6 +73,19 @@ async def seed(fixture):
     )
     fixture.runtime.thread_conversation = AsyncMock(return_value=NativeConversationPage(thread, (turn,)))
 
+    config_path = fixture.project_root / "config.yaml"
+    config_path.write_text("instance: {}\n")
+    config = WorkItemConfigService(WorkItemSettings(), editor=ConfigFileEditor(ConfigFileSnapshot.read(config_path)),
+                                   tools_loaded=False)
+    fixture.management.work_items = WorkItemService(fixture.store, "cli_test", config, SessionPolicyService(),
+                                                    fixture.management.policy, fixture.runtime)
+    for i, (title, status) in enumerate([
+        ("秋季展览导览", Status.TODO), ("核对展品标签", Status.IN_PROGRESS), ("审阅导览手稿", Status.NEEDS_USER),
+        ("确认展览标题", Status.DONE), ("印刷旧版导览", Status.CANCELLED),
+    ]):
+        relations = [InitialRelation.model_validate({"type": "part_of", "targetItemId": "T-1"})] if i else []
+        fixture.store.work_items.create("cli_test", created.binding.id, thread, CreateItem(
+            requestId=str(i), title=title, description="整理展品资料。\n确认展厅顺序和导览文字。", status=status, relations=relations))
     fixture.store.schedules.create(
         name="Smoke schedule", instructions="Inspect the local fixture.", project_alias="test",
         app_id="cli_test", chat_id="oc_group", workspace=WorkspacePolicy(), request_id="smoke",
@@ -206,6 +225,7 @@ class BrowserSmokeTest(unittest.IsolatedAsyncioTestCase):
             "paths": ["/sessions/ordinary"] if manual_only else ["/projects"] if delete_limited else sorted(_ADMIN_PAGE_PATHS),
             "manualOnly": manual_only, "deleteLimited": delete_limited,
             "materializedId": materialized_id,
+            "screenshots": os.environ.get("NETIZEN_ITEMS_SCREENSHOTS"),
         })
         output = report(result)
         self.assertEqual(status, 0, output)

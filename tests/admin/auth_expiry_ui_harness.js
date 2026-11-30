@@ -17,6 +17,12 @@ fetch = async (path, options = {}) => {
     await gate.promise;
     return { ok: true, status: 200, json: async () => ({}) };
   }
+  if (path === "/api/v1/work-items/settings") return { ok:true, status:200, json:async () => ({
+    enabled:true, toolsLoaded:true, editable:false, statuses:[{value:"todo", label:"待开始", ended:false}], relationTypes:[],
+  }) };
+  if (path.startsWith("/api/v1/work-items?")) return { ok:true, status:200, json:async () => ({
+    items:[{itemId:"T-1", title:"fixture", parents:[]}], total:1, nextCursor:null,
+  }) };
   return originalFetch(path, options);
 };
 document.createDocumentFragment = () => new Element('fragment');
@@ -41,6 +47,7 @@ document.createDocumentFragment = () => new Element('fragment');
     'session-answer-drawer': () => clickConversationMenu(ordinary.bindingId),
     'session-settings-drawer': () => openSessionSettingsEditor(ordinary, trigger),
     'defaults-drawer': () => openDefaultEditor('chat'),
+    'items-detail': () => document.querySelector('#items-board .item-title').click(),
     'schedule-detail': () => showSchedule('plan-one', trigger),
     'schedule-drawer': () => openScheduleEditor(),
     'navigation-drawer': () => trigger.click(),
@@ -65,6 +72,7 @@ document.createDocumentFragment = () => new Element('fragment');
     ordinary.nativeThreadId = 'native-parent';
     await selectTab('sessions', 'ordinary');
   }
+  if (testDialog === 'items-detail') await selectTab('items');
   holdReads = true;
   const opening = openings[testDialog]();
   await flush();
