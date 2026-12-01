@@ -973,6 +973,7 @@ class BindingStoreTest(unittest.TestCase):
                 "work_items",
                 "work_item_sessions",
                 "work_item_relations",
+                "work_item_labels",
                 "scopes",
                 "bindings",
                 "projects",
