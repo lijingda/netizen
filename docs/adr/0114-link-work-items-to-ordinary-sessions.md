@@ -257,8 +257,9 @@ Admin 使用同一个应用服务查询和修改事项，不直接写 SQLite，�
 
 接受前还要用项目固定的 SDK 及其内置的 0.172.0 App Server 验证工具挂载。如果公开的高层 SDK 以后提供跨 Thread 的任务对象，重新评估本决定。
 
-接受并实施时，把本文改为 `accepted`，在 ADR 0008 和 0023 中补上 `amended_by`，并更新 ADR 索引、AGENTS.md、design.md、
-CONTEXT.md 和用户手册。
+接受并实施时，把本文改为 `accepted`，在 ADR 0008 和 0023 中补上 `amended_by`，并更新 ADR 索引、AGENTS.md、design.md
+和 CONTEXT.md。用户手册随试用版提供，只说明当前已有的功能；接受前再核对一遍。手册教用户如何使用，
+不重复 agent 的工具规则。
 
 ## 备选方案
 

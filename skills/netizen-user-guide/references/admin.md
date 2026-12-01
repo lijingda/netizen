@@ -22,9 +22,10 @@
 默认会话规则与表单见[会话默认配置](sessions.md#默认会话配置与自动创建)，
 计划的创建和运行见[定时任务](scheduled-tasks.md)。
 会话协作的“发现”和“读取与发送”范围见[会话协作](session-collaboration.md#管理可访问范围)。
+查看和筛选事项、关闭或开启事项见[用事项跟踪工作](work-items.md#在-admin-中查看)。
 
 实例提供必备的 Admin Web，用于跨聊天和话题集中筛选和管理 Project、普通会话、
-Side Topics、受管 worktree、会话默认配置、全局过程卡配置、提问通知、输入附件与定时计划。它与飞书入口共用同一套服务和数据，通过飞书
+Side Topics、受管 worktree、会话默认配置、全局过程卡配置、提问通知、输入附件与定时计划，并查看事项。它与飞书入口共用同一套服务和数据，通过飞书
 登录并核对当前应用的管理员名单；聊天参与者或会话创建者不会自动取得管理权限。
 发送 `/admin` 可找回当前实例实际绑定的管理 URL 和根目录，无需先登记 Project 或创建
 会话，也不会调用模型。有效的 Side 话题同样支持；关闭或过期的 Side 仍返回原有结束提示。
@@ -94,7 +95,7 @@ Cookie 后需重新登录；服务器保存飞书凭证不等于浏览器自动�
 
 | 分组 | 页面与地址 |
 | --- | --- |
-| 会话 | 普通会话 `/sessions/ordinary`、临时会话 `/sessions/temporary`、定时任务 `/schedules` |
+| 会话 | 普通会话 `/sessions/ordinary`、临时会话 `/sessions/temporary`、定时任务 `/schedules`、事项 `/items` |
 | 资源 | Project `/projects`、worktree `/worktrees`、文件附件 `/attachments` |
 | 默认配置 | 会话默认配置 `/defaults`、全局过程卡 `/progress-card`、提问通知 `/question-notifications` |
 | 访问控制 | 管理员 `/admins`、群聊准入 `/group-access`、跨会话工具权限 `/session-tools` |
