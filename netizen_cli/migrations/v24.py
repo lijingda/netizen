@@ -39,12 +39,19 @@ TABLES = (
         CHECK(source_item_id != target_item_id),
         CHECK(type != 'related_to' OR source_item_id < target_item_id)
     )""",
+    """CREATE TABLE work_item_labels (
+    item_id INTEGER NOT NULL REFERENCES work_items(item_id) CHECK(typeof(item_id)='integer'),
+    label_key TEXT NOT NULL CHECK(typeof(label_key)='text' AND length(label_key)>0),
+    spelling TEXT NOT NULL CHECK(typeof(spelling)='text' AND length(spelling) BETWEEN 1 AND 40),
+    PRIMARY KEY(item_id,label_key)
+)""",
 )
 ITEM_INDEXES = (
     "CREATE INDEX work_items_updated ON work_items(app_id,updated_at DESC,item_id DESC)",
     "CREATE INDEX work_items_status_updated ON work_items(app_id,status,updated_at DESC,item_id DESC)",
     "CREATE INDEX work_item_binding ON work_item_sessions(binding_id,item_id)",
     "CREATE INDEX work_item_target ON work_item_relations(target_item_id,type,source_item_id)",
+    "CREATE INDEX work_item_label_key ON work_item_labels(label_key,item_id)",
 )
 SCHEMA = (*V23_SCHEMA, *TABLES)
 INDEXES = (*V23_INDEXES, *ITEM_INDEXES)

@@ -53,7 +53,7 @@ class DeploymentAssetsTest(unittest.TestCase):
         )
 
         self.assertEqual(
-            set(config), {"instance", "projects", "channel", "adminWeb", "sessionTools", "worktrees", "questionNotifications", "groupAccess"}
+            set(config), {"instance", "projects", "channel", "adminWeb", "sessionTools", "worktrees", "questionNotifications", "groupAccess", "workItems"}
         )
         self.assertEqual(set(config["instance"]), {"backend", "dataDir", "projectRoot"})
         self.assertEqual(config["instance"]["backend"], "codex")
@@ -63,6 +63,7 @@ class DeploymentAssetsTest(unittest.TestCase):
         self.assertEqual(config["worktrees"], {"fetchBeforeCreate": False})
         self.assertEqual(config["questionNotifications"], {"mentionInitiator": False})
         self.assertEqual(config["groupAccess"], {"mode": "all", "chatIds": []})
+        self.assertEqual(config["workItems"], {"enabled": True})
         self.assertEqual(config["sessionTools"], {
             "discovery": {"mode": "all", "chatIds": []},
             "readSend": {"mode": "all", "chatIds": []},

@@ -121,11 +121,7 @@ class Router:
             entry["reply"] = "unrouted-final"
             return _final("UNROUTED", idx)
         if role == "child" or action == "call":
-            if mounted:
-                entry["reply"] = "outcome_call"
-                return _call(idx, f"outcome-{label}-{idx}", mounted[0], TOOL, {"outcome": "succeeded"})
-            entry["reply"] = "notool-final"
-            return _final(f"NOTOOL[{label}]", idx)
+            return self.tool_call(entry, tools)
         if action == "spawn":
             entry["reply"] = "spawn_agent"
             return _call(idx, f"spawn-{label}-{idx}", "multi_agent_v1", "spawn_agent",
@@ -133,6 +129,15 @@ class Router:
                           "fork_context": label == "delegated-full"})
         entry["reply"] = "final"
         return _final(f"DONE[{label}]", idx)
+
+    def tool_call(self, entry, tools):
+        label, idx = entry["label"], entry["idx"]
+        mounted = entry["outcome_tool_namespaces"]
+        if mounted:
+            entry["reply"] = "outcome_call"
+            return _call(idx, f"outcome-{label}-{idx}", mounted[0], TOOL, {"outcome": "succeeded"})
+        entry["reply"] = "notool-final"
+        return _final(f"NOTOOL[{label}]", idx)
 
 
 class RoutingServer(ThreadingHTTPServer):

@@ -58,7 +58,7 @@ class QueryIndexesMigrationTest(unittest.TestCase):
         with closing(BindingStore(self.path, create=False)) as store:
             self.assertTrue(store.schedules.get("plan-topic").auto_archive)
         migrated = self.contents()
-        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=25)["steps"], [])
+        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=24)["steps"], [])
         self.assertEqual(self.contents(), migrated)
 
     def test_index_failure_rolls_back_all_indexes_and_version(self):
