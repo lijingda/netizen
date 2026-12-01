@@ -41,6 +41,12 @@ sessionTools:
 questionNotifications:
   mentionInitiator: false
 
+# Work items that agents can record and link to sessions. On by default.
+# Admin -> Work items (事项) can change this. Turning it off rejects new operations at
+# once and keeps the data. Agents stop seeing the tools after a restart.
+workItems:
+  enabled: true
+
 # Required management UI, using this app's Feishu administrator identities.
 # It listens on all interfaces for direct access inside the trusted private network.
 adminWeb:

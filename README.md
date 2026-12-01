@@ -51,6 +51,8 @@
   [Goal](skills/netizen-user-guide/references/fork-side-goal.md#goal)让 Codex 围绕目标持续推进。
 - **让任务按时开始。** 用自然语言或 `/cron` 创建
   [定时任务](skills/netizen-user-guide/references/scheduled-tasks.md#定时任务)，可每次在独立话题执行，也可在原会话定时继续。
+- **记录和跟踪跨会话的工作。** 用[事项](skills/netizen-user-guide/references/work-items.md)记录待办、依赖和参与的会话，
+  并在 Admin 中查看看板或列表。事项默认开启；使用其他任务系统时，可以在 Admin 关闭。
 
 普通会话的历史由 Codex 保存，可在 Codex App/CLI 中继续使用；App/CLI 中新增的消息不会
 自动回填飞书。多个会话可以并行，同一项目的文件目录共享，修改会相互可见。

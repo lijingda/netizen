@@ -38,7 +38,7 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 | [0002](0002-separate-control-and-execution-planes.md) | 飞书控制面与 Codex 执行面分离 | 架构决策 | 已被 [0007](0007-use-official-typescript-sdk-as-codex-boundary.md) 取代 |  |
 | [0003](0003-codex-gateway-sdk-and-app-server.md) | 使用 Codex App Server 支持原生活动 Turn steering | 架构决策 | 已被 [0007](0007-use-official-typescript-sdk-as-codex-boundary.md) 取代 |  |
 | [0007](0007-use-official-typescript-sdk-as-codex-boundary.md) | 使用官方 TypeScript SDK 作为唯一 Codex 后端边界 | 架构决策 | 已被 [0008](0008-use-python-sdk-for-native-turn-control.md) 取代 |  |
-| [0008](0008-use-python-sdk-for-native-turn-control.md) | 使用官方 Python SDK 获得原生 Turn 控制 | 架构决策 | 有效 | 被 [0009](0009-use-version-gated-experimental-terminal-cleanup.md)、[0010](0010-correct-stop-and-background-cleanup-semantics.md)、[0012](0012-use-native-turn-model-settings.md)、[0013](0013-map-public-native-compaction-safely.md)、[0014](0014-use-removable-sdk-gap-adapters.md)、[0016](0016-store-binding-turn-settings.md)、[0017](0017-manage-native-thread-lifecycle.md)、[0020](0020-observe-active-turn-plans-with-a-pinned-read-only-adapter.md)、[0021](0021-support-multi-turn-ephemeral-side-topics.md)、[0026](0026-upgrade-and-requalify-python-sdk-0147.md)、[0040](0040-make-new-card-only-and-show-all-projects.md)、[0049](0049-bound-turn-observation-and-delegate-thread-removal.md)、[0055](0055-upgrade-and-requalify-lark-channel-sdk-140.md)、[0061](0061-schedule-ordinary-threads-in-feishu-topics.md)、[0102](0102-record-agent-self-assessment-for-scheduled-topic-runs.md)、[0104](0104-host-native-agent-backends-per-instance.md) 修订 |
+| [0008](0008-use-python-sdk-for-native-turn-control.md) | 使用官方 Python SDK 获得原生 Turn 控制 | 架构决策 | 有效 | 被 [0009](0009-use-version-gated-experimental-terminal-cleanup.md)、[0010](0010-correct-stop-and-background-cleanup-semantics.md)、[0012](0012-use-native-turn-model-settings.md)、[0013](0013-map-public-native-compaction-safely.md)、[0014](0014-use-removable-sdk-gap-adapters.md)、[0016](0016-store-binding-turn-settings.md)、[0017](0017-manage-native-thread-lifecycle.md)、[0020](0020-observe-active-turn-plans-with-a-pinned-read-only-adapter.md)、[0021](0021-support-multi-turn-ephemeral-side-topics.md)、[0026](0026-upgrade-and-requalify-python-sdk-0147.md)、[0040](0040-make-new-card-only-and-show-all-projects.md)、[0049](0049-bound-turn-observation-and-delegate-thread-removal.md)、[0055](0055-upgrade-and-requalify-lark-channel-sdk-140.md)、[0061](0061-schedule-ordinary-threads-in-feishu-topics.md)、[0102](0102-record-agent-self-assessment-for-scheduled-topic-runs.md)、[0104](0104-host-native-agent-backends-per-instance.md)、[0114](0114-link-work-items-to-ordinary-sessions.md) 修订 |
 | [0009](0009-use-version-gated-experimental-terminal-cleanup.md) | 用版本锁定的实验接口清理 Thread 后台终端 | 架构决策 | 有效 | 被 [0010](0010-correct-stop-and-background-cleanup-semantics.md)、[0014](0014-use-removable-sdk-gap-adapters.md)、[0026](0026-upgrade-and-requalify-python-sdk-0147.md)、[0028](0028-release-idle-persistent-thread-subscriptions.md) 修订 |
 | [0014](0014-use-removable-sdk-gap-adapters.md) | 用可逐项移除的薄 Adapter 补齐 Python SDK 高层能力缺口 | 架构决策 | 有效 | 被 [0017](0017-manage-native-thread-lifecycle.md)、[0018](0018-remove-skills-command.md)、[0021](0021-support-multi-turn-ephemeral-side-topics.md)、[0047](0047-compose-typed-reply-cards-and-finalize-complete-goals.md)、[0069](0069-steer-the-current-physical-goal-turn.md)、[0074](0074-deploy-independent-instances-by-root.md)、[0083](0083-page-native-session-history-through-a-narrow-read-adapter.md)、[0084](0084-separate-goal-controls-from-logical-turn-replies.md) 修订 |
 | [0020](0020-observe-active-turn-plans-with-a-pinned-read-only-adapter.md) | 用精确锁定的只读 Adapter 观察运行中 Turn 的原生 Plan | 架构决策 | 有效 | 被 [0026](0026-upgrade-and-requalify-python-sdk-0147.md)、[0046](0046-add-opt-in-binding-task-feedback.md)、[0052](0052-project-safe-turn-activity-with-one-consumer.md)、[0071](0071-answer-native-questions-through-binding-input.md) 修订 |
@@ -95,7 +95,7 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 | --- | --- | --- | --- | --- |
 | [0081](0081-coordinate-ordinary-sessions-with-native-external-messages.md) | 普通会话协作使用原生工具形态与 ExternalMessage | 架构决策 | 有效 | 被 [0083](0083-page-native-session-history-through-a-narrow-read-adapter.md)、[0092](0092-restrict-execution-to-enabled-group-chats-on-demand.md) 修订 |
 | [0085](0085-manage-worktrees-independently-of-sessions.md) | Worktree 作为独立受管资源，会话使用实际工作目录 | 架构决策 | 有效 |  |
-| [0114](0114-link-work-items-to-ordinary-sessions.md) | 用与普通会话关联的事项跟踪跨会话工作 | 架构决策 | 草案 | 拟修订 [0008](0008-use-python-sdk-for-native-turn-control.md)、[0023](0023-keep-service-environment-authoritative-for-tools.md) |
+| [0114](0114-link-work-items-to-ordinary-sessions.md) | 用与普通会话关联的事项跟踪跨会话工作 | 架构决策 | 有效 | 修订 [0008](0008-use-python-sdk-for-native-turn-control.md)、[0023](0023-keep-service-environment-authoritative-for-tools.md) |
 
 ## 消息输入
 
@@ -176,7 +176,7 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 | ADR | 标题 | 类型 | 状态 | 修订 |
 | --- | --- | --- | --- | --- |
 | [0022](0022-load-account-shell-environment-at-service-start.md) | 每次服务启动时加载账号 Shell 环境 | 架构决策 | 有效 |  |
-| [0023](0023-keep-service-environment-authoritative-for-tools.md) | 让服务启动环境成为工具子进程的基线 | 架构决策 | 有效 | 被 [0061](0061-schedule-ordinary-threads-in-feishu-topics.md)、[0081](0081-coordinate-ordinary-sessions-with-native-external-messages.md) 修订 |
+| [0023](0023-keep-service-environment-authoritative-for-tools.md) | 让服务启动环境成为工具子进程的基线 | 架构决策 | 有效 | 被 [0061](0061-schedule-ordinary-threads-in-feishu-topics.md)、[0081](0081-coordinate-ordinary-sessions-with-native-external-messages.md)、[0114](0114-link-work-items-to-ordinary-sessions.md) 修订 |
 | [0066](0066-share-lark-app-credentials-with-optional-cli.md) | 用单一应用凭据文件与可选 Lark CLI 共享机器人身份 | 架构决策 | 有效 | 被 [0074](0074-deploy-independent-instances-by-root.md)、[0080](0080-authenticate-admins-with-feishu-identities.md) 修订 |
 | [0075](0075-migrate-channel-databases-during-installation.md) | 在安装事务中维护 Channel 数据库的前向迁移 | 架构决策 | 有效 | 被 [0076](0076-separate-cli-installations-from-instance-data.md) 修订 |
 
@@ -207,4 +207,4 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 
 ## 统计
 
-共 114 个 ADR：架构决策 81 个，功能契约 31 个，升级记录 2 个；其中 103 个有效，10 个已被取代，1 个草案。
+共 114 个 ADR：架构决策 81 个，功能契约 31 个，升级记录 2 个；其中 104 个有效，10 个已被取代。
