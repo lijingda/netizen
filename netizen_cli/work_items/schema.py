@@ -63,10 +63,11 @@ def label_set(values: Sequence[str]) -> dict[str, str]:
 
 Label = Annotated[str, AfterValidator(lambda value: normalize_label(value)[1])]
 Labels = Annotated[list[Label], Field(max_length=10)]
-LABEL_HELP = ("Up to 10 labels of 1–40 characters each. Check list_labels and reuse existing labels that clearly apply. "
+LABEL_HELP = ("Up to 10 labels of 1–40 characters each. Check list_labels without a keyword first and reuse existing labels "
+              "that clearly apply. "
               "Create a new label only if the user asks for it or project conventions define it. For categories such as "
-              "project or priority, use category:value in the user's language, such as 项目:netizen or priority:high; "
-              "otherwise use a short label.")
+              "project or priority, use category:value in the language of the existing labels, or else the user's language, "
+              "such as 项目:netizen or 优先级:高; otherwise use a short label.")
 
 
 ItemId = Annotated[str, Field(pattern=r"^T-[1-9][0-9]{0,18}$"), AfterValidator(_item_id)]

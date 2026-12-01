@@ -60,7 +60,8 @@ def _linked(db: sqlite3.Connection, number: int, binding_id: str | None) -> bool
 _LINKED_NEXT_STEPS = {
     Status.TODO.value: ("If you start working on this item, set in_progress first. If you need the user's input first, "
                         "set needs_user before you ask."),
-    Status.IN_PROGRESS.value: "Before you ask the user to confirm, decide or provide anything, set needs_user.",
+    Status.IN_PROGRESS.value: ("When the work is ready to check or you need anything from the user, set needs_user "
+                               "before you reply. Don't leave it in_progress."),
     Status.NEEDS_USER.value: "Set in_progress if you resume work, or done once the user confirms.",
 }
 
