@@ -47,6 +47,12 @@ async def seed(fixture):
         NativeAnswerImage, NativeConversationPage, NativeConversationTurn, NativeThreadMetadata,
     )
     from netizen_cli.schedules.models import ScheduleRule
+    from netizen_cli.admin.port_config import ConfigFileEditor, ConfigFileSnapshot
+    from netizen_cli.sessions.policy import SessionAccessRule, SessionPolicyService
+    from netizen_cli.work_items.models import Status
+    from netizen_cli.work_items.schema import CreateItem, InitialRelation
+    from netizen_cli.work_items.service import WorkItemService
+    from netizen_cli.work_items.settings import WorkItemConfigService, WorkItemSettings
     from netizen_cli.worktrees.policy import WorkspacePolicy
     from netizen_cli.worktrees.settings import WorktreeSettingsService
 
@@ -57,9 +63,13 @@ async def seed(fixture):
 
     now = int(time.time())
     thread = "smoke-thread"
+    editorial = await fixture.create_binding(FeishuScope("cli_test", "oc_editorial", ScopeKind.GROUP))
+    fixture.runtime.materialize(editorial.binding.id, "editorial-thread", cwd=project)
+    fixture.runtime.thread_metadata_values["editorial-thread"] = NativeThreadMetadata(
+        "editorial-thread", "展签编辑", "", now, now)
     created = await fixture.create_binding(FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT))
     fixture.runtime.materialize(created.binding.id, thread, cwd=project)
-    fixture.runtime.thread_metadata_values[thread] = NativeThreadMetadata(thread, "Browser smoke", "", now, now)
+    fixture.runtime.thread_metadata_values[thread] = NativeThreadMetadata(thread, "展览导览编校", "", now, now)
     image = str(project / "pixel.png")
     turn = NativeConversationTurn(
         "smoke-turn", "completed", latest=True, images=(NativeAnswerImage(image, _PIXEL),),
@@ -67,6 +77,32 @@ async def seed(fixture):
     )
     fixture.runtime.thread_conversation = AsyncMock(return_value=NativeConversationPage(thread, (turn,)))
 
+    config_path = fixture.project_root / "config.yaml"
+    config_path.write_text("instance: {}\n")
+    config = WorkItemConfigService(WorkItemSettings(), editor=ConfigFileEditor(ConfigFileSnapshot.read(config_path)),
+                                   tools_loaded=False)
+    fixture.management.work_items = WorkItemService(fixture.store, "cli_test", config, SessionPolicyService(),
+                                                    fixture.management.policy, fixture.runtime)
+    ids = []
+    labels = ["项目:秋季展览", "优先:高"]
+    for title, status in [("编排秋季展览导览", Status.TODO), ("校对展品标签", Status.IN_PROGRESS),
+                          ("确定展厅顺序", Status.DONE), ("印刷旧版折页", Status.CANCELLED)]:
+        result = fixture.store.work_items.create("cli_test", created.binding.id, thread,
+            CreateItem(requestId=title, title=title, status=status, labels=labels))
+        ids.append(result["item"]["itemId"])
+    description = ("请按参观顺序审阅手稿，确认展签与导览一致。\n"
+                   "东厅入口已调整，请先核对下表，再将修订稿交给展签编辑。\n\n"
+                   "- 校对作品名称与编号\n- 标出需要策展人确认的段落\n\n"
+                   "| 展厅 | 校对内容 |\n| --- | --- |\n| 东厅 | 入口导语与第一组展签 |\n\n"
+                   "```\nproof_id = \"" + "ac082e7f" * 8 + "\"\n```")
+    relations = [InitialRelation.model_validate(dict(type=kind, targetItemId=target, note=note))
+                 for kind, target, note in zip(["part_of", "depends_on", "related_to", "depends_on"], ids,
+                     ["导览手稿交付件", "以最终展签文字为准", None, "旧版折页已撤下"], strict=True)]
+    result = fixture.store.work_items.create("cli_test", created.binding.id, thread, CreateItem(
+        requestId="guide-proof", title="审阅秋季展览导览手稿", description=description,
+        status=Status.NEEDS_USER, relations=relations, labels=[*labels, "AutumnExhibitionGalleryGuideProofreading"]))
+    fixture.store.work_items.link_session("cli_test", created.binding.id, result["item"]["itemId"],
+                                          editorial.binding.id, link=True, read_send=SessionAccessRule())
     fixture.store.schedules.create(
         name="Smoke schedule", instructions="Inspect the local fixture.", project_alias="test",
         app_id="cli_test", chat_id="oc_group", workspace=WorkspacePolicy(), request_id="smoke",
@@ -206,6 +242,7 @@ class BrowserSmokeTest(unittest.IsolatedAsyncioTestCase):
             "paths": ["/sessions/ordinary"] if manual_only else ["/projects"] if delete_limited else sorted(_ADMIN_PAGE_PATHS),
             "manualOnly": manual_only, "deleteLimited": delete_limited,
             "materializedId": materialized_id,
+            "screenshots": os.environ.get("NETIZEN_ITEMS_SCREENSHOTS"),
         })
         output = report(result)
         self.assertEqual(status, 0, output)

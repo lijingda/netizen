@@ -33,6 +33,14 @@ class ParsedHTML(HTMLParser):
 
 
 class FilePreviewsTest(unittest.TestCase):
+    def test_preserving_soft_breaks_is_local_to_a_render(self):
+        source = "soft\nline  \nhard\n\n- one\n- two\n\n```\na\nb\n```"
+        common = ("<p>soft\nline<br />\nhard</p>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n"
+                  "<pre><code>a\nb\n</code></pre>\n")
+        self.assertEqual(render_markdown(source, preserve_line_breaks=True), common.replace("soft\n", "soft<br />\n"))
+        self.assertEqual(render_markdown(source), common)
+        self.assertEqual(render_markdown(source, path="README.md"), common)
+
     def test_markdown_file_keeps_file_citations_literal(self):
         text = ':codex-file-citation{path="/tmp/f.txt" purpose="source"}'
         preview = self.render(text)

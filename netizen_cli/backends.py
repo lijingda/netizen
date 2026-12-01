@@ -77,6 +77,7 @@ class OperationId(str, Enum):
     GENERATE_NAME = "generate_name"
     ARCHIVED = "archived"
     HISTORY = "history"
+    WORK_ITEM_TOOLS = "work_item_tools"
     COLLABORATION = "collaboration"
     REPLY_CARD = "reply_card"
     PROGRESS = "progress"
@@ -267,6 +268,7 @@ OPERATIONS = {
         Provider.CODEX_RUNTIME,
         routes=(("GET", "/sessions/conversation"),),
     ),
+    OperationId.WORK_ITEM_TOOLS: Operation("事项工具", Provider.CODEX_RUNTIME),
     OperationId.COLLABORATION: Operation(
         "会话协作权限",
         Provider.CODEX_RUNTIME,

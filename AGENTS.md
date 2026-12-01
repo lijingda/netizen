@@ -41,6 +41,7 @@ The usage guides are not implementation guides.
 - [Auto-creation](docs/design.md#聊天默认配置与自动创建): chat defaults and creation when no current Binding exists.
 - [Collaboration](docs/design.md#普通会话协作): native Thread identity, access ranges and ExternalMessage delivery.
 - [Directory/history](docs/design.md#工具与可访问目录): session discovery, read/wait tools and cursor pagination.
+- [Work items](docs/design.md#事项): items linked to sessions, relations, labels, tools and the instance switch.
 
 ### Inputs and replies
 
@@ -133,7 +134,7 @@ The usage guides are not implementation guides.
   App/CLI worktrees.
 - Channel SQLite may store only the metadata and narrow exceptions explicitly listed
   in the [current data contract](docs/design.md#channel-数据库与结构校验), including the
-  scheduled topic Run self-assessment enum (ADR 0102).
+  scheduled topic Run self-assessment enum (ADR 0102) and work-item data (ADR 0114).
   Do not persist Git state or duplicate native cwd authority. Never store prompts
   beyond those exceptions, message bodies, responses, Turn history/activity, card
   sessions, effective agent configuration, or Admin sessions/tokens/indexes/audit records.
@@ -163,11 +164,17 @@ The usage guides are not implementation guides.
 - On Codex instances, Codex controls model, tools, Skills, MCP, sandboxing, and
   environment policy except the documented Binding Model/Effort/Speed intent,
   non-login tool boundary, and dedicated temporary
-  Scheduler/session collaboration MCP server entries (ADR 0061/0081) and the
+  Scheduler/session collaboration/work-item MCP server entries (ADR 0061/0081/0114) and the
   Thread-level entry for a scheduled new-topic Run (ADR 0102).
   These public overrides must not write user configuration, replace user
   MCP entries, or override developer/base instructions. Fresh Codex Threads use the public SDK's `auto_review` default;
   persistent forks retain native inherited permissions without client overrides.
+- Work items describe work and link to Bindings (ADR 0114). They never start, stop or
+  authorize work. Only item creation auto-links the calling session. Derive caller identity
+  only from native call metadata. Subagents can't use the tools, and Sides have limited
+  read-only access. Keep the saved switch separate from whether this process loaded the
+  tools, and never restart when saving it. Before changing the tool texts, evaluate them
+  with real models as ADR 0114 requires.
 - Message-history access remains the narrow, public, typed, read-only
   `lark-oapi` port using the same app credentials (ADR 0039). Preserve chat-main
   versus thread-topic semantics, inert historical context, and its rollout gate.

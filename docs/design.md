@@ -294,10 +294,11 @@ release/venv 或增加常驻总控。模块地图、公共导入兼容与分层�
 | 定时派发 | 由唯一 Scheduler 认领计划；派发到已有会话、派发到新话题分别声明 | `SCHEDULE` | 部分（新话题提交、管理侧精读原首轮） |
 | 协作读取 | 按访问范围发现会话，读取轮次与历史 | 会话工具 MCP、`COLLABORATION`、`HISTORY` | 直连 |
 | 协作写入 | 以可证明的来源新建话题或向会话发送，返回三值接受结果 | 会话工具 MCP、`COLLABORATION` | 直连 |
+| 事项工具 | 提供进程级 MCP，并给出可信的调用方会话身份和子 agent 标识；缺少任何一项都不提供工具 | 事项 MCP | 直连 |
 | 受管 worktree | 查询准确 cwd、占用和临时会话关联 | `WORKTREES` | 直连 |
 | Project 删除交接 | 盘点在途分支和临时会话，按显式清单调用已有的关闭与删除 | Project 删除 | 直连 |
 
-帮助与菜单、Project 登记、聊天默认规则、管理入口、群聊启用、输入上下文和附件属于宿主服务，不需要后端方法。
+帮助与菜单、Project 登记、聊天默认规则、管理入口、群聊启用、输入上下文、附件、事项数据及其 Admin 页面属于宿主服务，不需要后端方法。
 它们可以使用已开放的能力项，但不因此增加后端的必选能力。
 
 ## 核心模型
@@ -2555,18 +2556,73 @@ MCP 连接；来源只能是可信 `_meta.threadId` 映射的普通 Binding，Pr
 分支规则，无可解析默认时须指定 ref；人工入口默认 HEAD。新建 detached 工作区不改变
 调用会话 cwd，因此随后调用 `create_thread` 仍继承原来源目录，不能自动采用“刚创建”的工作区。
 
+## 事项
+
+事项记录要跟踪的工作，并与普通会话建立多对多关联。决策、边界和备选方案见
+[ADR 0114](adr/0114-link-work-items-to-ordinary-sessions.md)，用户说明见
+[用户指南](../skills/netizen-user-guide/references/work-items.md)。事项、关联、关系、标签和状态的变化，都不启动、停止或归档会话，
+不投递输入，也不授予权限。
+
+### 事项数据与查询
+
+`WorkItemStore` 使用 `BindingStore` 的写事务和有界只读查询。编号由 SQLite 自增主键分配，不重用。状态、三种关系和依赖筛选项
+只在[后端](../netizen_cli/work_items/models.py)定义一次，Admin 从接口读取名称，不在前端重复定义。
+
+- 创建使用 `requestId` 和规范化参数的摘要。重放返回当前事项，不恢复之后移除的关联、关系或标签；参数不同则拒绝。
+  内容、状态和标签修改检查 revision；会话关联和事项关系不改变 revision 或更新时间。
+- `part_of` 与 `depends_on` 各自禁止成环，`related_to` 按编号顺序只存一份。进度和依赖只看直接关系，依赖筛选与未完成依赖数
+  使用同一个 SQL 条件。
+- 标签由共用函数校验和规范化。同一应用内正在使用的同一标签只有一种写法；修改时只添加或移除指定标签。
+- 关键词最多 200 字符，按 Unicode 空白拆成词；每个词都必须出现在标题或描述中，或等于完整编号。
+- 列表总数、分页和所有筛选使用同一组条件，游标绑定应用和全部筛选条件。读取使用同一 SQLite 快照；工具结果有大小上限。
+- 创建事项会自动关联当前 Binding；查询和其他创建会话的入口不会。归档保留关联，`BindingStore.delete_binding` 在同一事务中
+  清除关联并保留事项，即使事项已关闭。
+
+事项内容在同一飞书应用内可见，不按聊天或 Project 隔离。agent 查看关联会话时应用会话协作的“发现”范围，
+关联或取消关联其他会话时应用“读取与发送”范围。结果只说明是否有会话未显示，不返回隐藏数量或关联总数。
+
+### 事项工具与开关
+
+事项 MCP 是独立的进程级入口，与会话、定时任务工具共用传输和鉴权实现，在 AsyncCodex 之前绑定，服务 ready 后开放调用。
+它提供 `list_items`、`list_labels`、`view_item`、`create_item`、`update_item`、`link_session` 和 `relate_items`，
+默认审批方式为 `approve`。绑定失败只停用本次启动的事项工具，不阻止服务启动。
+
+调用方身份只取自原生调用 metadata，不接受参数指定。普通 Binding 可以使用全部工具；有效的 Side 只能列出事项和标签、查看事项，
+不能查询当前会话，也不继承 Parent 身份；子 agent 和未登记 Thread 会被拒绝。普通调用方的单事项结果可以带 `nextStep`，
+它只由事项状态和调用方是否已关联决定，并计入结果大小。
+
+工具说明不使用 developer 或 base instructions。instructions 第一行说明何时使用事项及何时使用其他系统，多个工具共同遵守的流程
+写在 instructions 中，只影响单个参数的规则和 agent 必须遵守的限制写在参数说明中。Codex 0.172.0 在 code mode 下可能先只显示
+第一行的前 250 个字符，并在查看每个工具时重复完整 instructions；这不是后端契约。修改说明后按 ADR 0114 用真实模型评测。
+
+实例 YAML 的 `workItems.enabled` 默认开启，只能在 Admin 修改。保存的开关与本次启动是否加载工具是两个独立状态：
+
+- 关闭后立即拒绝新的工具、列表和详情请求，保留数据；重启后不再注册工具。
+- 本次启动未加载工具时，开启后需要重启。保存开关不会自动重启服务。
+- Admin 始终保留事项页面和开关，并根据两个状态说明是否需要重启。Admin 查看不依赖后端能力项，或本次启动是否加载了工具。
+
+### 事项页面
+
+Admin 首版只能查看事项和修改开关。看板与列表共用查询接口、筛选条件和 URL，每个看板列单独请求一种状态并显示准确总数。
+默认显示未结束状态；未选择状态时，已结束列展开后才加载。筛选条件无效时显示错误，不显示未筛选的结果。筛选不变时，读取失败保留该列或列表上次
+成功的数据；筛选改变后立即清空，旧请求不能覆盖新结果。标签建议单独读取，失败不影响事项。
+
+描述由共享的 Markdown 安全渲染器输出，并通过专用选项保留软换行；渲染失败时显示原文。标题、标签和关系说明只作为纯文本显示。
+详情每页最多读取 20 个关联会话，共用 10 秒时限；名称、最近活动和运行状态分别读取，失败时只把对应内容标为不可用，不修改事项。
+
 ## 数据与配置
 
-实例内可编辑的过程卡、提问通知、Worktree、群聊准入与会话协作权限配置共用 `ConfigFileEditor`
+实例内可编辑的过程卡、提问通知、Worktree、群聊准入、会话协作权限与事项开关共用 `ConfigFileEditor`
 和有界 blocking-I/O executor 写入既有 YAML；共享的 `ConfigSection` 为各服务串行化写操作，将配置与 revision
 作为一个不可变快照发布；写入期间读取继续取得旧快照，不等待文件 I/O。持久化成功后
 一次替换整个快照，失败时不发布新值；同 revision 的竞争写入仍只有一次可成功。
 
 ### Channel 数据库与结构校验
 
-`channel.sqlite3` 的 schema v23 包含 `schema_version`、`scopes`、`bindings`、`projects`、
+`channel.sqlite3` 的 schema v24 包含 `schema_version`、`scopes`、`bindings`、`projects`、
 `side_topics`、`dedup_keys`、`session_defaults`、`session_defaults_order`，以及
-`schedule_plans`、`schedule_runs`、`schedule_requests`、`managed_worktrees`。
+`schedule_plans`、`schedule_runs`、`schedule_requests`、`managed_worktrees`、`work_items`、`work_item_sessions`、
+`work_item_relations`、`work_item_labels`。
 v15 为 Project 增加登记 `generation`，为 Binding 增加可选 `working_cwd`/`worktree_id`。
 v16 为 `session_defaults` 增加独立的 `workspace_json`，保存 `project`、带 exact
 `worktree_id` 的 `existing` 或带可选 `ref` 的 `new` 策略；旧规则迁移为 `project`。
@@ -2593,6 +2649,7 @@ v21 仅增加五个非唯一查询索引，不改变记录或解释：`dedup_key
 v22 为 `schedule_runs` 增加可空 `self_reported_outcome`。只保存已建立新话题 Binding 的
 Run 最近一次自评枚举（`succeeded`、`failed`），旧行保持 NULL。原因、调用历史和正文不入库。
 v23 为 Binding、默认规则和新话题计划的会话设置增加 `process_enabled`，默认开启。
+v24 只增加事项、会话关联、关系和标签四张表及其索引，不改变已有记录。
 受管资源只保存 ID、Project alias/登记代次、checkout 根与 cwd、Git 身份证据、创建来源、
 创建状态/revision/时间；HEAD、分支、dirty 和原生历史不落库。Project 删除而保留的资源
 不会因同 alias 重建挂回新代次。已物化 Thread 的 cwd 仍以原生读取为准，本地字段不是第二份原生真值。
@@ -2615,7 +2672,7 @@ Codex 配置或卡片 session，也不与 Project 或 Worktree 删除级联。
 Runtime 只接受当前完整 schema；只有显式 `netizen setup` 可以初始化新库。
 [ADR 0076](adr/0076-separate-cli-installations-from-instance-data.md) 将迁移从安装器移到
 每次实际启动：入口先取得实例 lifetime lock，检查初始化证据、配置和数据库，再按
-数据格式版本选取完整迁移路径。当前冻结转换为 v14 → v15 → v16 → v17 → v18 → v19 → v20 → v21 → v22 → v23；基线仍为 v14，沿用
+数据格式版本选取完整迁移路径。当前冻结转换为 v14 → v15 → v16 → v17 → v18 → v19 → v20 → v21 → v22 → v23 → v24；基线仍为 v14，沿用
 [ADR 0075](adr/0075-migrate-channel-databases-during-installation.md) 的冻结 SQL／转换与
 历史夹具规则；应用版本变化不自动增加 schema。迁移步骤、版本推进及最终完整性校验
 在同一个 SQLite 事务内完成。只在需要迁移时保存私有恢复备份；无变化不重复迁移。
@@ -2629,7 +2686,8 @@ Project 删除 intent、
 确认清单、fingerprint 和结果只在进程内，不保存解析后的 wire value 或已生效配置。
 ADR 0061/0070 的窄例外仅保存当前计划指令、执行目标、时间规则与游标、最小调度交接证据、
 独立工作区策略、exact 资源/接收 Turn ID 引用和有界管理请求去重。ADR 0102 另保存新话题 Run
-最近一次 Agent 自评枚举，不保存原因或调用历史。Run 通过 Binding 获取 native Thread ID，不保存第二份
+最近一次 Agent 自评枚举，不保存原因或调用历史。ADR 0114 只保存事项的标题、简短描述、状态、标签、关系和关系说明、
+会话关联、revision、时间，以及创建请求的 ID 和摘要，不保存请求正文、回复、执行历史或会话运行状态。Run 通过 Binding 获取 native Thread ID，不保存第二份
 映射或原生终态历史。计划删除清空指令并保留不可复活墓碑；最近已释放 Run 有界保留。
 除此以外，数据库没有 prompt、补充消息正文/发送者投影、当前消息发送者投影、回复、ephemeral
 native Thread ID、Turn、Goal、
@@ -2970,7 +3028,7 @@ type 为 user 后仍须管理员确认及服务端授权校验。当前用户资
 
 | 分组 | 页面与路径 |
 | --- | --- |
-| 会话 | 普通会话 `/sessions/ordinary`、临时会话 `/sessions/temporary`、定时任务 `/schedules` |
+| 会话 | 普通会话 `/sessions/ordinary`、临时会话 `/sessions/temporary`、定时任务 `/schedules`、[事项](#事项页面) `/items` |
 | 资源 | Project `/projects`、worktree `/worktrees`、文件附件 `/attachments` |
 | 默认配置 | 会话默认配置 `/defaults`、全局过程卡 `/progress-card`、提问通知 `/question-notifications` |
 | 访问控制 | 管理员 `/admins`、群聊准入 `/group-access`、跨会话工具权限 `/session-tools` |
@@ -3855,7 +3913,7 @@ MCP namespace instructions 与工具 description 提供管理指引；全新 Thr
 `auto_review`，不提供 Ask/Custom 宿主选择器；持久 fork 保留原生继承权限，其余配置不由
 Netizen 覆盖。
 
-除定时管理和会话协作两个进程级入口外，新话题自评专用 runner 也在 AsyncCodex 之前
+除定时管理、会话协作和[事项](#事项工具与开关)三个进程级入口外，新话题自评专用 runner 也在 AsyncCodex 之前
 绑定并注入随机 bearer 环境变量，业务 ready 后开放。仅 Thread 加载时通过公开 `config`
 追加单个非 required entry，服务停机时随其他传输关闭准入、排空并释放。
 

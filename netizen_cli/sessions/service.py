@@ -15,7 +15,7 @@ from typing import Any
 from ..runtime.codex_session_reads import CodexSessionReads
 
 from ..bindings import BindingCursor, BindingNotFound, BindingQuery, BindingStore, ProjectNotFound, ScopeNotFound
-from ..feishu_links import chat_open_url, topic_open_url
+from .location import session_location
 from ..thread_history import ThreadHistory
 from ..session_inventory import NativeSessionCursor, query_native_sessions
 from ..worktrees.errors import WorktreeError
@@ -93,11 +93,8 @@ class SessionService:
 
     @staticmethod
     def _metadata(binding: Any, scope: Any) -> dict[str, Any]:
-        url = topic_open_url(scope.chat_id, scope.topic_id) if scope.topic_id else chat_open_url(scope.chat_id)
-        return {"bindingId": binding.id, "chatId": scope.chat_id, "topicId": scope.topic_id,
-                "topicUrl": url,
-                "projectAlias": binding.project_alias, "isCurrent": scope.active_binding_id == binding.id,
-                "materialized": binding.native_thread_id is not None}
+        return session_location(binding.id, binding.native_thread_id, binding.project_alias,
+                                scope.chat_id, scope.topic_id, scope.active_binding_id)
 
     async def call(self, tool_name: str, arguments: Mapping[str, Any], native_thread_id: str | None,
                    *, source_turn_id: str | None = None) -> dict[str, Any]:

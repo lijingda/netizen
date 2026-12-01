@@ -74,6 +74,19 @@ class SettingsTest(unittest.TestCase):
                         Settings.from_file(config, {})
                     self.assertLess(len(str(error.exception)), 200)
 
+    def test_work_items_switch_from_instance_yaml(self):
+        with tempfile.TemporaryDirectory() as raw:
+            path = self.write_config(Path(raw))
+            base = path.read_text()
+            for section, enabled in (("", True), ("workItems: {}", True),
+                                     ("workItems: {enabled: false}", False)):
+                path.write_text(base + section)
+                self.assertEqual(Settings.from_file(path, {}).work_items.enabled, enabled)
+            for section in ("null", "{enabled: 0}", "{other: true}", "{enabled: 'true'}"):
+                path.write_text(base + "workItems: " + section)
+                with self.assertRaises(SettingsError):
+                    Settings.from_file(path, {})
+
     def test_project_root_is_required(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             directory = Path(raw)

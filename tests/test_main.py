@@ -25,6 +25,7 @@ from openai_codex import CodexConfig
 from netizen_cli.admin.port_config import ConfigFileSnapshot
 from netizen_cli.admin.users import AdminUsers
 from netizen_cli.bindings import BindingStore, SideTopicState
+from netizen_cli.work_items.settings import WorkItemSettings
 from netizen_cli.chat_avatars import CHAT_AVATAR_HOSTS
 from netizen_cli.cli_data import (
     StartupRejected,
@@ -797,6 +798,11 @@ class FakeSessionMcpRunner(FakeScheduleMcpRunner):
     app_server_env = {"NETIZEN_SESSION_MCP_TOKEN_TEST": "temporary-session-token"}
 
 
+class FakeItemMcpRunner(FakeScheduleMcpRunner):
+    config_overrides = ('mcp_servers.netizen_items_test={enabled=true}',)
+    app_server_env = {"NETIZEN_ITEMS_MCP_TOKEN_TEST": "temporary-items-token"}
+
+
 class FakeOutcomeMcpRunner(FakeScheduleMcpRunner):
     app_server_env = {"NETIZEN_RUN_OUTCOME_TOKEN_TEST": "temporary-outcome-token"}
 
@@ -882,6 +888,8 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
             self.session_mcp_runners.append(runner)
             return runner
 
+        self.item_runner = FakeItemMcpRunner([])
+        self.item_constructor = self.enterContext(patch("netizen_cli.main.WorkItemMcpRunner", return_value=self.item_runner))
         self.outcome_runner = FakeOutcomeMcpRunner([])
         self.enterContext(patch("netizen_cli.main.OutcomeMcpRunner", return_value=self.outcome_runner))
         self.enterContext(patch("netizen_cli.main.ScheduleMcpRunner", make_mcp))
@@ -966,6 +974,30 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.schedulers, [])
         self.assertEqual(self.schedule_events.count("mcp:close"), 1)
         self.assertNotIn("mcp:open", self.schedule_events)
+
+    async def test_work_item_switch_off_and_bind_failure_skip_mount_and_continue_startup(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), tempfile.TemporaryDirectory() as raw:
+                core = self._make_core(Path(raw))
+                core._settings = replace(core._settings, work_items=WorkItemSettings(enabled))
+                self.item_runner.bind_error = OSError("private diagnostic")
+                codex = SimpleNamespace(close=AsyncMock(), __aenter__=AsyncMock())
+                cleanup = SimpleNamespace(clean_thread=AsyncMock(), has_running=AsyncMock(), unsubscribe=AsyncMock())
+                with (patch("netizen_cli.main.AsyncCodex", return_value=codex) as constructor,
+                      patch("netizen_cli.main.PinnedExperimentalTerminalCleanup", return_value=cleanup),
+                      patch("netizen_cli.main.AppServerThreadSubscriptionControl", return_value=cleanup),
+                      self.assertLogs("netizen_cli.main") as logs):
+                    await core.start()
+                    core.open_admission()
+                    view = core._management.work_items.config.view()
+                    self.assertEqual((view["enabled"], view["toolsLoaded"]), (enabled, False))
+                    self.assertIsNone(core._item_mcp)
+                    config = constructor.call_args.args[0]
+                    self.assertTrue(set(FakeItemMcpRunner.app_server_env).isdisjoint(config.env))
+                    self.assertTrue(set(FakeItemMcpRunner.config_overrides).isdisjoint(config.config_overrides))
+                    await core.close()
+                self.assertEqual(len([r for r in logs.records if "work-item MCP bind" in r.getMessage()]), int(enabled))
+                self.assertEqual(self.item_constructor.call_count, int(enabled))
 
     async def test_outcome_bind_failure_starts_without_thread_mount(self):
         self.outcome_runner.bind_error = OSError("private diagnostic")
@@ -1065,6 +1097,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "not ready"):
                 core.open_admission()
 
+        self.assertEqual(self.item_runner.events[-3:], ["mcp:admission", "mcp:drain", "mcp:close"])
         self.assertEqual(events.count("mcp:close"), 1)
         self.assertEqual(events.count("scheduler:close"), 1)
         self.assertEqual(events.count("scheduler:drain"), 1)
@@ -1795,13 +1828,13 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             config.config_overrides,
             ("allow_login_shell=false",) + FakeScheduleMcpRunner.config_overrides
-            + FakeSessionMcpRunner.config_overrides,
+            + FakeSessionMcpRunner.config_overrides + FakeItemMcpRunner.config_overrides,
         )
         self.assertIsNone(config.codex_bin)
         self.assertEqual(
             config.env,
             captured_environment | FakeScheduleMcpRunner.app_server_env
-            | FakeSessionMcpRunner.app_server_env | FakeOutcomeMcpRunner.app_server_env
+            | FakeSessionMcpRunner.app_server_env | FakeOutcomeMcpRunner.app_server_env | FakeItemMcpRunner.app_server_env
             | {"NETIZEN_ROOT": str(root.resolve())},
         )
         self.assertEqual(len(cleanup_codex), 1)

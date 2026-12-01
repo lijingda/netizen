@@ -11,6 +11,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Literal, NoReturn, TypeVar
 
+from ..work_items.errors import WorkItemError
+from ..work_items.service import WorkItemService
 from ..backends import BackendPolicy, BackendUnsupported as BackendUnsupported, OperationId, Provider
 from ..session_providers import CodexPersistentForks, CodexStatusSource, ManualTitleWriter, PersistentForkProvider, SessionListReads, SessionNames, StatusSource
 from ..session_views import (
@@ -801,6 +803,7 @@ class InstanceManagementService:
         self._summary_reads_closed = False
         self.schedules: ScheduleService | None = None
         self.defaults: SessionDefaultsService | None = None
+        self.work_items: WorkItemService | None = None
         self.worktrees: WorktreeService | None = None
         self.file_reads = BoundedBlockingIOExecutor(
             max_workers=2, capacity=4, thread_name_prefix="netizen-file-preview",
@@ -825,6 +828,56 @@ class InstanceManagementService:
             operation, *args, **kwargs,
             deadline=asyncio.get_running_loop().time() + _CONFIG_WRITE_SECONDS,
         )
+
+    def work_item_service(self) -> WorkItemService:
+        if self.work_items is None:
+            raise WorkItemError("unavailable", "事项服务不可用。")
+        return self.work_items
+
+    async def work_item_detail(
+        self, item_id: str, *, relation_cursor: str | None, session_cursor: str | None,
+        deadline: float,
+    ) -> dict[str, Any]:
+        result = await self.work_item_service().view_item(
+            item_id, relation_cursor=relation_cursor, session_cursor=session_cursor, limit=20,
+        )
+
+        bindings = {}
+        for session in result["sessions"]:
+            binding_id = session["netizen"]["bindingId"]
+            session.update(summaryAvailable=False, displayName=None, lastActivity=None, runtimeStatus=None)
+            try:
+                bindings[binding_id] = self._bindings.get(binding_id)
+            except BindingNotFound:
+                continue
+
+        async def resolve_status(binding_id: str) -> str | None:
+            try:
+                status, = await self.binding_statuses_exact(binding_ids=(binding_id,), deadline=deadline)
+            except BindingNotFound:
+                return None
+            except Exception as error:
+                logger.warning("work item session status unavailable",
+                               extra={"binding_id": binding_id, "error_type": type(error).__name__[:80]})
+                return None
+            return status.primary_status
+
+        views, primary = await asyncio.gather(
+            self._session_native_views(tuple(bindings.values()), native=None, deadline=deadline),
+            asyncio.gather(*(resolve_status(key) for key in bindings)),
+        )
+        statuses = dict(zip(bindings, primary, strict=True))
+        for session in result["sessions"]:
+            binding_id = session["netizen"]["bindingId"]
+            try:
+                self._bindings.get(binding_id)
+            except BindingNotFound:
+                continue
+            view = views.get(session["id"])
+            if view and view.metadata:
+                session.update(summaryAvailable=True, displayName=view.metadata.name, lastActivity=view.metadata.updated_at)
+            session["runtimeStatus"] = statuses.get(binding_id)
+        return result
 
     def progress_card_settings(self) -> dict[str, Any]:
         self.policy.require(OperationId.PROGRESS)

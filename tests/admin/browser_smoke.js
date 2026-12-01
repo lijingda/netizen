@@ -3,7 +3,7 @@
 
 const { spawn } = require("node:child_process");
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
+const { readFileSync, writeFileSync } = require("node:fs");
 const { setTimeout: poll } = require("node:timers/promises");
 
 const config = JSON.parse(readFileSync(0, "utf8"));
@@ -20,6 +20,7 @@ const landmarks = {
   "/projects": "#projects-body [data-project-alias]",
   "/sessions/ordinary": "#sessions-ordinary #sessions-body [data-binding-id]",
   "/sessions/temporary": "#sessions-temporary #sides-body td",
+  "/items": "#items-board .item-title",
   "/schedules": "#schedules-body .schedule-target .chat-link",
   "/defaults": "#defaults-refreshed-at",
   "/maintenance": "#updates-refreshed-at",
@@ -220,7 +221,7 @@ async function run() {
     }
     async function checkRename() {
       await clickInViewport(`[data-binding-id="${config.materializedId}"] [aria-haspopup="menu"]`);
-      await click('[role="menuitem"]', "重命名");
+      await click('[role="menu"]:not([hidden]) [role="menuitem"]', "重命名");
       const input = element("#session-rename-name");
       const save = element("#session-rename-save");
       const enter = async text => {
@@ -267,11 +268,113 @@ async function run() {
             assert.doesNotMatch(summary, /undefined/);
           } else {
             assert.match(summary, /Codex 会话、派生子会话、Codex App\/CLI 历史和本地会话登记将永久删除，无法恢复。/);
-            assert.match(summary, /未开始 0，已创建 1/);
+            assert.match(summary, /未开始 0，已创建 2/);
           }
           await click("#project-delete-cancel");
           await settled(phoneWidth);
           result.interactions.push(step + " · deletion preview");
+        }
+        if (path === "/items") {
+          const capture = async name => {
+            await settled(phoneWidth);
+            if (config.screenshots) {
+              const options = { format: "png" };
+              if (mobile && (name.startsWith("board") || name === "list")) {
+                const { cssContentSize } = await page("Page.getLayoutMetrics");
+                options.clip = { ...cssContentSize, scale:1 };
+                options.captureBeyondViewport = true;
+              }
+              const shot = await page("Page.captureScreenshot", options);
+              writeFileSync(require("node:path").join(config.screenshots, `items-${viewport}-${name}.png`), Buffer.from(shot.data, "base64"));
+            }
+          };
+          const columns = () => evaluate('[...document.querySelectorAll("#items-board .items-column")].map(e => e.getBoundingClientRect().toJSON())');
+          const collapsed = await columns();
+          assert.equal(collapsed.length, 5);
+          if (mobile) assert(collapsed.every((r, i) => !i || r.top >= collapsed[i - 1].bottom));
+          else {
+            assert(collapsed.slice(0, 3).every(r => Math.abs(r.width - collapsed[0].width) < 1));
+            assert(collapsed.slice(3).every(r => r.width < collapsed[0].width));
+          }
+          for (let i = 0; i < 2; i++) await click('#items-board button[aria-expanded="false"]');
+          await until("five populated columns", () => evaluate('document.querySelectorAll("#items-board .items-column .item-title").length === 5'));
+          const expanded = await columns();
+          assert(expanded.every(r => Math.abs(r.width - expanded[0].width) < 1));
+          if (mobile) assert(expanded.every((r, i) => !i || r.top >= expanded[i - 1].bottom));
+          else assert(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"));
+          await capture("board-expanded");
+          const enterLabel = async value => evaluate(`(() => {
+            const input = document.querySelector("#items-label-input");
+            input.focus(); input.value = ${JSON.stringify(value)};
+            input.dispatchEvent(new Event("input", {bubbles:true})); })()`);
+          await enterLabel("秋季");
+          await until("server label suggestion", () => evaluate(visible("#items-label-suggestions button")));
+          await click("#items-label-suggestions button", "项目:秋季展览 (5)");
+          await enterLabel("优先:高");
+          if (mobile) {
+            await evaluate(element("#items-keyword") + ".focus()");
+            await page("Input.dispatchKeyEvent", {type:"rawKeyDown", key:"Enter", code:"Enter", windowsVirtualKeyCode:13});
+            await page("Input.dispatchKeyEvent", {type:"char", text:"\r", key:"Enter", windowsVirtualKeyCode:13});
+            await page("Input.dispatchKeyEvent", {type:"keyUp", key:"Enter", code:"Enter", windowsVirtualKeyCode:13});
+          } else await click('#items-filter button[type="submit"]');
+          await settled(phoneWidth);
+          assert.deepEqual(await evaluate('new URL(location.href).searchParams.getAll("label")'), ["项目:秋季展览", "优先:高"]);
+          const labelsFit = selector => evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})]
+            .every(el => el.scrollWidth <= el.clientWidth + 1)`);
+          const filter = async (value, keyword = "") => {
+            await evaluate(`(() => { const select = document.querySelector("#items-dependencies");
+              document.querySelector("#items-keyword").value = ${JSON.stringify(keyword)};
+              select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event("change", {bubbles:true}));
+              select.form.requestSubmit(); })()`);
+            await settled(phoneWidth);
+            assert.equal(await evaluate('new URL(location.href).searchParams.get("dependencies")'), value);
+            assert.equal(await evaluate('new URL(location.href).searchParams.get("keyword") || ""'), keyword);
+          };
+          await filter("unmet", "东厅 审阅");
+          assert.equal(await evaluate('document.querySelectorAll("#items-board .item-title").length'), 1);
+          assert.deepEqual(await evaluate('new URL(location.href).searchParams.getAll("label")'), ["项目:秋季展览", "优先:高"]);
+          assert.equal(await evaluate('document.querySelectorAll("#items-board .item-labels .badge").length'), 3);
+          assert(await labelsFit("#items-board .item-labels, #items-board .item-labels .badge"));
+          await capture("board");
+          await click("#items-list-view");
+          await until("filtered work item list", () => evaluate(visible("#items-rows .item-title")));
+          if (mobile) {
+            assert.equal(await evaluate("getComputedStyle(" + element("#items-rows tr") + ").display"), "grid");
+            await evaluate(element("#items-list-view") + '.scrollIntoView({block:"start"})');
+          }
+          await filter("met");
+          assert.equal(await evaluate('document.querySelectorAll("#items-rows .item-title").length'), 2);
+          await filter("unmet", "东厅 审阅");
+          assert.equal(await evaluate('document.querySelectorAll("#items-rows .item-title").length'), 1);
+          await capture("list");
+          assert.equal(await evaluate('document.querySelectorAll("#items-rows .item-labels .badge").length'), 3);
+          assert(await labelsFit("#items-rows .item-labels, #items-rows .item-labels .badge"));
+          await click("#items-rows .item-title");
+          await until("linked ordinary session", () => evaluate(visible("#items-sessions a")));
+          for (const selector of ["ul", "pre", "table"]) assert(await evaluate(visible("#items-description " + selector)));
+          assert.equal(await evaluate('document.querySelectorAll("#items-relations .item-prerequisite").length'), 2);
+          assert.equal(await evaluate('document.querySelectorAll("#items-sessions article").length'), 2);
+          const drawerFits = () => evaluate('[...document.querySelectorAll("#items-detail, #items-detail .drawer-head, #items-detail .drawer-body, #items-description")].every(el => el.scrollWidth <= el.clientWidth + 1)');
+          assert(await drawerFits());
+          assert.equal(await evaluate('document.querySelectorAll("#items-detail-labels .badge").length'), 3);
+          assert(await labelsFit("#items-detail-labels, #items-detail-labels .badge"));
+          await capture("detail");
+          for (const section of ["relations", "sessions"]) {
+            await evaluate(element("#items-" + section) + '.parentElement.scrollIntoView({block:"start"})');
+            await capture("detail-" + section);
+          }
+          await evaluate(element("#items-detail-title") + '.textContent = "W".repeat(120)');
+          assert(await drawerFits());
+          assert(await evaluate(element("#items-close") + ".getBoundingClientRect().right <= innerWidth"));
+          await click("#items-close");
+          await click("#items-enabled");
+          await click("#items-save");
+          await until("work items disabled", () => evaluate(element("#items-content") + ".hidden && !" + element("#items-enabled") + ".checked"));
+          await capture("off");
+          await click("#items-enabled");
+          await click("#items-save");
+          await until("work items enabled", () => evaluate(visible("#items-rows .item-title")));
+          result.interactions.push(step + " · board, list, detail, switch");
         }
         if (path === "/maintenance") {
           await click(".service-restart summary");

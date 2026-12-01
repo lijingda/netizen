@@ -969,6 +969,11 @@ class BindingStoreTest(unittest.TestCase):
             tables,
             {
                 "schema_version",
+                "sqlite_sequence",
+                "work_items",
+                "work_item_sessions",
+                "work_item_relations",
+                "work_item_labels",
                 "scopes",
                 "bindings",
                 "projects",

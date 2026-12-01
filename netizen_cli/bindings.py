@@ -38,9 +38,11 @@ from .progress_card_settings import ProgressCardSettings
 from .session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettings
 from .worktrees.models import WorktreeRecord, WorktreeConflict
 from .worktrees.store import WorktreeStore, create_schema as create_worktree_schema, _record as _worktree_record
+from .work_items.store import WorkItemStore
+from .migrations.v24 import apply as create_work_item_schema
 
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 
 # Includes the running query and all submitted queries waiting for the reader.
 _ADMIN_QUERY_CAPACITY = 32
@@ -477,7 +479,7 @@ def _require_current_schema(connection: sqlite3.Connection) -> None:
     _require_project_metadata_schema(connection)
     require_schema(connection)
     require_defaults_schema(connection)
-    from .migrations.v23 import validate
+    from .migrations.v24 import validate
     validate(connection)
 
 
@@ -623,6 +625,7 @@ class BindingStore:
         self.schedules = ScheduleStore(self)
         self.defaults = DefaultsStore(self)
         self.worktrees = WorktreeStore(self)
+        self.work_items = WorkItemStore(self)
         try:
             self._initialize(create=create)
             if not self._is_memory:
@@ -874,6 +877,7 @@ class BindingStore:
                     create_schema(self._connection)
                     create_defaults_schema(self._connection)
                     create_worktree_schema(self._connection)
+                    create_work_item_schema(self._connection)
                 if not rows:
                     self._connection.execute(
                         "INSERT INTO schema_version(version) VALUES (?)",
@@ -1541,6 +1545,7 @@ class BindingStore:
                 """,
                 (_now(), binding.scope_key, binding.id),
             )
+            self.work_items._release_binding(binding.id)
             cursor = self._connection.execute(
                 "DELETE FROM bindings WHERE binding_id = ?",
                 (binding.id,),

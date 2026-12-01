@@ -27,7 +27,7 @@ const state = {
 // Explicit page participants own their resources; hooks are optional and synchronous.
 // Keep batch cleanup and list invalidation at their original points, separately from drawers.
 const pageParticipants = { lists: [window.NetizenSessionLists], batch: [window.NetizenSessionBatch],
-  views: [window.NetizenConversation, window.NetizenTimeRange] };
+  views: [window.NetizenConversation, window.NetizenTimeRange, window.NetizenWorkItems] };
 
 /** @param {"leave" | "expire" | "pageHide"} event */
 function dispatchPageLifecycle(event, stage = "views", target) {
@@ -2830,7 +2830,7 @@ function confirmDiscardChanges(changed) {
 function hasUnsavedEditors({ includePageDrafts = true } = {}) {
   return projectEditorHasChanges() || sessionSettingsHasChanges() || defaultEditorHasChanges() || scheduleEditorHasChanges()
     || (includePageDrafts && (Boolean(window.NetizenSessionAccess?.dirty()) || Boolean(window.NetizenGroupAccess?.dirty())
-    || Boolean(window.NetizenProgressCard?.dirty() || window.NetizenQuestionNotifications?.dirty())))
+    || Boolean(window.NetizenWorkItems?.dirty() || window.NetizenProgressCard?.dirty() || window.NetizenQuestionNotifications?.dirty())))
     || Boolean(window.NetizenWorktrees?.dirty());
 }
 
@@ -2838,7 +2838,7 @@ function hasUnsavedEditors({ includePageDrafts = true } = {}) {
 // existing fail-closed boundary; this helper never cancels or repeats a POST.
 async function confirmDiscardEditors({ preservePageDrafts = false } = {}) {
   if (projectEditor?.saving || sessionSettingsEditor?.saving || sessionRenameEditor?.saving || defaultsBusy || (scheduleEditor && scheduleInput("fields").disabled)
-      || (!preservePageDrafts && (window.NetizenSessionAccess?.busy() || window.NetizenGroupAccess?.busy() || window.NetizenProgressCard?.busy() || window.NetizenQuestionNotifications?.busy()))
+      || (!preservePageDrafts && (window.NetizenWorkItems?.busy() || window.NetizenSessionAccess?.busy() || window.NetizenGroupAccess?.busy() || window.NetizenProgressCard?.busy() || window.NetizenQuestionNotifications?.busy()))
       || window.NetizenWorktrees?.busy()) return false;
   if ((hasUnsavedEditors({ includePageDrafts: !preservePageDrafts }) && !(await confirmDiscardChanges(true)))) return false;
   if (state.authExpired) return false;
@@ -2851,6 +2851,7 @@ async function confirmDiscardEditors({ preservePageDrafts = false } = {}) {
   if (scheduleEditor) closeScheduleEditor({ confirmed: true });
   scheduleEditorSerial += 1;
   if (!preservePageDrafts) {
+    window.NetizenWorkItems?.discard();
     window.NetizenSessionAccess?.discard();
     window.NetizenGroupAccess?.discard();
     window.NetizenProgressCard?.discard();
@@ -4348,7 +4349,7 @@ async function moveScheduleRunsPage(direction) {
 
 // Only durable query intent belongs in URLs. Grants, editor drafts and live
 // keyset cursors stay in this document and are never restored as server facts.
-const adminPagePaths = { projects: "/projects", worktrees: "/worktrees", schedules: "/schedules", defaults: "/defaults",
+const adminPagePaths = { projects: "/projects", worktrees: "/worktrees", schedules: "/schedules", items: "/items", defaults: "/defaults",
   updates: "/maintenance", admins: "/admins", "group-access": "/group-access", "session-tools": "/session-tools",
   "progress-card": "/progress-card", "question-notifications": "/question-notifications", attachments: "/attachments" };
 const configPageEditors = { "group-access": () => window.NetizenGroupAccess, "session-tools": () => window.NetizenSessionAccess,
@@ -4381,6 +4382,7 @@ async function confirmPageNavigation(route, targetIndex) {
 }
 
 function pageQuery(tab, sessionTab, raw = "") {
+  if (tab === "items") return window.NetizenWorkItems.urlQuery(raw);
   const input = new URLSearchParams(raw);
   const query = new URLSearchParams();
   const allowed = tab === "sessions" ? sessionTab === "temporary" ? sideUrlKeys : sessionUrlKeys
@@ -4461,6 +4463,7 @@ function currentPageUrl(tab = state.tab, sessionTab = state.sessionTab) {
     query = new URLSearchParams(scheduleListQuery || "");
     if (scheduleListQuery !== null && !query.has("ended")) query.set("ended", "all");
   }
+  else if (tab === "items") query = window.NetizenWorkItems.applied();
   else if (tab === "defaults") query = `kind=${defaultsTab}`;
   return pageUrl(tab, sessionTab, query);
 }
@@ -4515,7 +4518,8 @@ function restoreSessionFilterControls(kind, query) {
 
 function restorePageFilters(route) {
   const { tab, sessionTab, query } = route;
-  if (tab === "sessions") {
+  if (tab === "items") window.NetizenWorkItems.restore(query);
+  else if (tab === "sessions") {
     const kind = sessionTab === "temporary" ? "side" : "session";
     sessionLists[kind].restore(query);
   } else if (tab === "schedules") {
@@ -4590,6 +4594,7 @@ async function refresh(tab, cursor = undefined, { entering = false } = {}) {
   try {
     if (tab === "projects" && await loadProjects(cursor) === false) return false;
     if (tab === "worktrees" && await window.NetizenWorktrees.load() === false) return false;
+    if (tab === "items") return await window.NetizenWorkItems.load({ entering });
     if (tab === "updates") await loadUpdates();
     if (tab === "schedules" && await loadSchedules(cursor) === false) return false;
     if (tab === "defaults") await loadDefaults();

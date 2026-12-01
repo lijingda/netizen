@@ -18,6 +18,7 @@
 | 让 Agent 做完后省略结果回复 | [静默结束本轮](feedback-and-files.md#静默结束本轮) |
 | 查看状态、账号额度，压缩或停止任务 | [状态与控制](status-and-control.md) |
 | 创建、修改、暂停或立即运行定时计划 | [定时任务](scheduled-tasks.md) |
+| 用事项记录、查找和跟踪跨会话的工作 | [用事项跟踪工作](work-items.md) |
 | 创建持久分支、临时讨论或持续推进目标 | [持久分支、Side 与 Goal](fork-side-goal.md) |
 | 搜索和分组会话、查看对话记录、管理输入附件、管理员登录和实例维护 | [Admin Web](admin.md) |
 | 使用 Skills、登录 MCP 或比较 Codex App/CLI | [原生能力与宿主差异](native-capabilities.md) |
@@ -52,6 +53,8 @@ Project，先通过 `/projects` 登记已有工作目录或创建项目并启用
 
 需要按时间重复执行时可创建[定时任务](scheduled-tasks.md)。新话题计划独立选择项目目录、
 已有 worktree 或每次执行新建 worktree；原会话计划沿用目标会话的实际目录。
+
+需要记录和跟踪工作，或让多个会话接力完成时，可以使用[事项](work-items.md)。
 
 没有匹配的默认配置时，机器人会给出原有下一步：没有已启用项目时先去 `/projects`，有
 项目时通过 `/new` 创建会话；当前聊天或话题已有会话记录时，还会提示 `/sessions` 和

@@ -171,6 +171,7 @@ def render_markdown(
     answer_link: Callable[[str], Mapping[str, str] | None] | None = None,
     max_images: int = MAX_MARKDOWN_IMAGES,
     inert_image_reason: str = "此处不加载图片",
+    preserve_line_breaks: bool = False,
 ) -> str:
     """Render safe HTML; image_url maps a root-relative file to its Admin endpoint.
 
@@ -196,7 +197,9 @@ def render_markdown(
 
     images = 0
     for token in _tokens(tokens):
-        if token.type in {"th_open", "td_open"}:
+        if preserve_line_breaks and token.type == "softbreak":
+            token.type = "hardbreak"
+        elif token.type in {"th_open", "td_open"}:
             # The Admin CSP forbids inline style attributes; table alignment
             # uses fixed classes from the shared preview stylesheet instead.
             alignment = token.attrs.pop("style", None)

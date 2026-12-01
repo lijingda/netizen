@@ -210,6 +210,9 @@ container 两类 live probe。probe 要同时证明 lower/upper exact endpoint �
 每次升级都运行[定时话题挂载探针](../scripts/probe_scheduled_outcome_mount.py)完整矩阵
 （[ADR 0102](adr/0102-record-agent-self-assessment-for-scheduled-topic-runs.md)）。若点号键合并、
 隔离、冷恢复挂载或原生调用身份退化，先停用该挂载再升级，保留正常任务执行。
+同时运行[事项工具挂载探针](../scripts/probe_work_item_mount.py)
+（[ADR 0114](adr/0114-link-work-items-to-ordinary-sessions.md)）。若调用方身份、子 agent 识别或工具隔离退化，
+先停用事项工具再升级，保留会话、定时任务和事项数据。
 
 1. **确定比较基线。** 记录升级前实际锁定的 SDK/CLI 版本与目标版本；请求“最新版”时
    核实最新稳定发布，区分 SDK 包、随附 CLI/App Server 与模型目录的变化。阅读对应官方更新
@@ -479,6 +482,13 @@ interrupt 和 cleanup；同时复验 `goal_partial_rollover` 与受影响的取�
 选取场景、`--output` 保存证据，完整验收运行全部场景。它使用生产自评 runner 与挂载构造函数、
 临时 HOME/CODEX_HOME 和本地 mock provider，覆盖点号键隔离、整表反例、冷暖恢复、重启、
 fork、子 agent 拒绝与不可达端点；不替代真实模型的自评时机或飞书展示验收。
+
+事项工具、进程级 MCP、调用方身份或事项开关变化时，运行
+`timeout 300 .venv/bin/python scripts/probe_work_item_mount.py`，可用 `--case` 选取场景、`--output` 保存证据，
+完整验收运行全部场景。它使用生产事项 runner、临时 HOME/CODEX_HOME 和本地 mock provider，检查工具可见性、调用身份、
+会话关联、标签、fork、子 agent 拒绝，以及开关在重启前后的行为。默认 `auto_review` 下创建事项不应触发审核；
+同一服务上的反向对照必须能观察到审核，拒绝后不写入数据。启动时是否加载工具由 ServiceCore 启动测试覆盖。它不替代真实模型评测，也不验证真实的 `create_thread` 审批、会话协作
+或飞书送达。修改工具说明时，另按 ADR 0114 用真实模型评测。
 
 取消、incomplete response 或冷恢复权限变化时，另运行
 `scripts/probe_sdk_cancellation.py`（外部 180 秒 deadline）和
@@ -1047,14 +1057,15 @@ timeout 90s .venv/bin/python scripts/probe_worktree_cwd.py --output /tmp/worktre
 ### 数据库迁移与中断恢复验收
 
 [ADR 0076](adr/0076-separate-cli-installations-from-instance-data.md) 将迁移移到每次实际
-启动，保留 ADR 0075 的 v14 基线与冻结步骤。当前 schema 为 v23，冻结转换为
+启动，保留 ADR 0075 的 v14 基线与冻结步骤。当前 schema 为 v24，冻结转换为
 v14 → v15 Worktree 元数据、v15 → v16 默认工作区策略与 v16 → v17 定时工作区策略/Run
 资源回执、v17 → v18 过程卡展示设置、v18 → v19 可空过程卡配置意图，以及 v19 → v20
 新话题计划自动归档选项。v18 → v19 不改表结构或已有值，仅允许既有 JSON 中表示未配置；
 已有默认值一律保留为显式值。v19 → v20 新增 `schedule_plans.auto_archive`，所有旧计划和
 墓碑默认关闭，不增加 Run 归档状态或执行结果历史。v20 → v21 仅创建五个非唯一索引，
 覆盖 TTL 到期、Binding-target Run/Plan 和 Project 未决 Run 查询；保留全部行与已有含义。
-v21 → v22 增加 Run 可空自评枚举，旧 Run 保持 NULL。v22 → v23 为 Binding、默认配置和新话题计划补上默认开启的过程展示。相邻 v22 → v23、完整 v14 → v23 与已经 v23 的启动均需验收，缺失或错误的必要索引拒绝启动。
+v21 → v22 增加 Run 可空自评枚举，旧 Run 保持 NULL。v22 → v23 为 Binding、默认配置和新话题计划补上默认开启的过程展示。
+v23 → v24 只增加事项、会话关联、关系和标签表及索引，保留已有数据。相邻 v23 → v24、完整 v14 → v24 与已经 v24 的启动均需验收，缺失或错误的必要索引拒绝启动。
 v13 及更早 schema／旧布局不因此自动得到支持。
 以下为新 CLI 的验收要求，不是通过记录：
 

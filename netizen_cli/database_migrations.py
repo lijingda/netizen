@@ -25,6 +25,7 @@ from .migrations.v20 import apply as apply_v20, validate as validate_v20
 from .migrations.v21 import apply as apply_v21, validate as validate_v21
 from .migrations.v22 import apply as apply_v22, validate as validate_v22
 from .migrations.v23 import apply as apply_v23, validate as validate_v23
+from .migrations.v24 import apply as apply_v24, validate as validate_v24
 
 
 MIN_SUPPORTED_SCHEMA_VERSION = 14
@@ -50,6 +51,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(20, 21, apply_v21, validate_v21),
     Migration(21, 22, apply_v22, validate_v22),
     Migration(22, 23, apply_v23, validate_v23),
+    Migration(23, 24, apply_v24, validate_v24),
 )
 
 
