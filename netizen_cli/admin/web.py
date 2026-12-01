@@ -1508,7 +1508,7 @@ class AdminWebApplication:
                 raise AdminWebError(400, "invalid_dependencies", f"依赖条件只能指定一次，可选值为 {options}。")
         result = await self._management.work_item_service().list_items(
             statuses=statuses, dependencies=dependencies, labels=query.get("label", []),
-            keyword=_optional_text_query(query, "keyword"), part_of=part_of,
+            keyword=None if query.get("keyword") == [""] else _optional_one(query, "keyword"), part_of=part_of,
             cursor=_optional_one(query, "cursor"), limit=int(size),
         )
         return _json_response(200, {**result, "requestId": context.request.request_id})
@@ -3712,6 +3712,7 @@ def _validate_work_item_id(value: str) -> None:
 
 
 _WORK_ITEM_HTTP_ERRORS = {
+    "invalid_keyword": (400, "事项关键词最多可包含 200 个字符。"),
     "invalid_arguments": (400, "最多可选 10 个标签。每个标签规范化后须为 1 至 40 个字符，且不能包含控制字符或换行。"),
     "work_items_disabled": (409, "本实例已关闭事项。"),
     "item_not_found": (404, "未找到该事项。"),

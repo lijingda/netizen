@@ -209,15 +209,15 @@ const typed = async text => { field("label-input").value = text; field("label-in
     assert(!href().includes("dependencies")); assert(!reads().at(-1).q.has("dependencies"));
     assert(!href().includes("cursor"));
     listResponse = () => { throw Error("first page failed"); };
-    field("keyword").value = "different"; await apply();
-    assert(href().includes("keyword=different"));
+    field("keyword").value = " different "; await apply();
+    assert.equal(new URL(href(), "https://admin").searchParams.get("keyword"), " different ");
     assert.equal(field("rows").textContent, "");
     assert.equal(field("page").textContent, "");
     assert(field("prev").disabled && field("next").disabled);
     assert.match(field("list-status").textContent, /first page failed/);
     listResponse = () => pageData("todo","first page recovered");
     await click(buttons(field("list-status"),"重试")[0]);
-    assert(!reads().at(-1).q.has("cursor")); assert.equal(reads().at(-1).q.get("keyword"),"different");
+    assert(!reads().at(-1).q.has("cursor")); assert.equal(reads().at(-1).q.get("keyword")," different ");
     assert.match(field("rows").textContent, /first page recovered/);
   } else if (scenario === "invalid-label") {
     assert.deepEqual(reads().at(-1).q.getAll("label"), ["exhibit", ""]);

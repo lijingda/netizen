@@ -555,7 +555,8 @@
       </form>
       <div id="items-content" hidden>
         <form id="items-filter" class="filter-bar">
-          <label>关键词<input id="items-keyword" type="search"></label>
+          <div><label>关键词<input id="items-keyword" type="search" aria-describedby="items-keyword-help"></label>
+            <small id="items-keyword-help" class="hint">多个词用空格分隔，需全部匹配。</small></div>
           <label>直接属于<input id="items-part-of" placeholder="T-12" pattern="T-[1-9][0-9]{0,18}"></label>
           <div><label>前置依赖<select id="items-dependencies" aria-describedby="items-dependencies-help"></select></label>
             <small id="items-dependencies-help" class="hint">已满足：没有前置，或直接前置都已完成。</small></div>

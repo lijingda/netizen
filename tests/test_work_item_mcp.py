@@ -308,15 +308,66 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 WorkItemSettings.from_mapping(invalid)
 
+    async def test_next_steps_follow_status_and_callers_own_link(self):
+        self.binding("app", "second-chat", "other-thread")
+        self.side("side")
+        for status in ("todo", "in_progress", "needs_user", "done", "cancelled"):
+            create = dict(title=status, requestId=status, status=status)
+            made = await self.call("create_item", create)
+            item_id = made["item"]["itemId"]
+            for linked in (True, False):
+                with self.subTest(status=status, linked=linked):
+                    action = "link" if linked else "unlink"
+                    own_link = await self.call("link_session", dict(itemId=item_id, action=action))
+                    other_link = await self.call("link_session", dict(itemId=item_id, threadId="other-thread",
+                                                                     action="unlink" if linked else "link"))
+                    self.assertIs(other_link["targetSessionLinked"], not linked)
+                    alternate = "in_progress" if status != "in_progress" else "todo"
+                    moved = await self.call("update_item", dict(itemId=item_id,
+                        expectedRevision=own_link["item"]["revision"], status=alternate))
+                    moved_replay = await self.call("create_item", create)
+                    self.assertEqual(moved_replay["item"]["status"], alternate)
+                    self.assertEqual(moved_replay["nextStep"], moved["nextStep"])
+                    change = dict(itemId=item_id, expectedRevision=moved["item"]["revision"], status=status)
+                    updated = await self.call("update_item", change)
+                    conflict = (await self.call("update_item", change))["error"]
+                    self.assertEqual(conflict["code"], "revision_conflict")
+                    replay = await self.call("create_item", create)
+                    self.assertTrue(replay["replayed"])
+                    view = await self.call("view_item", {"itemId":item_id})
+                    results = [own_link, other_link, updated, conflict, replay, view]
+                    if linked:
+                        results.append(made)
+                    for result in results:
+                        self.assertIs(result["currentSessionLinked"], linked)
+                        self.assertNotIn("nextStep", result["item"])
+                        if status in ("done", "cancelled"):
+                            self.assertNotIn("nextStep", result)
+                            continue
+                        hint = result.get("nextStep", "")
+                        actions = {"todo":["in_progress", "needs_user"], "in_progress":["needs_user"],
+                                   "needs_user":["in_progress", "done"]}[status] if linked else ["link", "session"]
+                        for term in actions:
+                            self.assertIn(term, hint.lower())
+                        self.assertEqual(hint, view["nextStep"])
+                    side = await self.call("view_item", {"itemId":item_id}, meta={"threadId":"side"})
+                    for read in (side, await self.service.view_item(item_id)):
+                        self.assertNotIn("nextStep", read)
+                        self.assertNotIn("nextStep", read["item"])
+                    listing = await self.call("list_items", {"statuses":[status]})
+                    self.assertNotIn("nextStep", listing)
+                    self.assertNotIn("nextStep", listing["items"][0])
+
     async def test_request_identity_filtered_hint_and_read_snapshot(self):
         await self.call("create_item")
         self.binding("app", "private", "second")
         conflict = await self.call("create_item", meta={"threadId": "second"})
         self.assertEqual(conflict["error"]["code"], "request_conflict")
+        self.assertNotIn("nextStep", conflict["error"])
         result = await self.call("update_item", dict(itemId="T-1", expectedRevision=1, status="done"))
         self.assertEqual(result["item"]["revision"], 2)
         empty = await self.call("list_items", {"currentSession": True})
-        self.assertIn("hint", empty)
+        self.assertIn("currentSession", empty["hint"])
         self.assertEqual(empty["total"], 0)
         self.assertEqual(
             (await self.call("list_items", {"currentSession": True, "statuses": ["done"]}))["total"], 1
@@ -477,7 +528,7 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
                     with self.subTest(tool=name, field=field):
                         self.assertIn(str(limit), re.findall(r"\d+", schema.get("description", "").replace(",", "")))
                         checked.add(field)
-        self.assertEqual(checked, {"description", "limit", "note", "relations", "requestId", "labels", "addLabels", "removeLabels"})
+        self.assertEqual(checked, {"description", "limit", "note", "relations", "requestId", "labels", "addLabels", "removeLabels", "keyword"})
 
     async def test_authenticated_loopback_byte_budget(self):
         await self.runner.bind()
@@ -523,11 +574,11 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
             catalog_schema = next(t["inputSchema"] for t in tools if t["name"] == "list_labels")
             self.assertEqual(set(catalog_schema["properties"]), {"keyword", "cursor", "limit"})
 
-            async def call(name, args):
+            async def call(name, args, *, error=False):
                 wire = (
                     await rpc("tools/call", dict(name=name, arguments=args, _meta={"threadId": "caller"}))
                 ).json()["result"]
-                self.assertFalse(wire["isError"], wire["content"])
+                self.assertEqual(wire["isError"], error, wire["content"])
                 self.assertLessEqual(
                     len(json.dumps(wire, ensure_ascii=False, separators=(",", ":")).encode()), 16000
                 )
@@ -572,6 +623,15 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
                 if not cursor:
                     break
             self.assertEqual(seen, [f"T-{i}" for i in range(2, 43)])
+            # Move the page boundary across long relations while retaining the caller hint.
+            revision = 1
+            for length in range(1, 1001, 23):
+                changed = await call("update_item", dict(itemId="T-1", expectedRevision=revision,
+                                                         description="事" * length))
+                revision = changed["item"]["revision"]
+                page = await call("view_item", {"itemId":"T-1"})
+                self.assertTrue(page.get("nextStep"))
+                self.assertTrue(page["relations"] and page["nextRelationCursor"])
             for char in ("🙂", '"', "\\"):
                 with self.subTest(char=char):
                     text = {"title": char * 120, "description": char * 1000,
@@ -579,6 +639,9 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
                     parent = await call("create_item", {**text, "requestId": char * 200})
                     edge = {"type": "part_of", "targetItemId": parent["item"]["itemId"], "note": char * 120}
                     child = await call("create_item", {**text, "requestId": char * 199, "relations": [edge]})
+                    conflict = await call("update_item", dict(itemId=child["item"]["itemId"], expectedRevision=2,
+                                                               title="stale"), error=True)
+                    self.assertEqual(conflict["error"]["nextStep"], child["nextStep"])
                     page = await call("view_item", {"itemId": child["item"]["itemId"]})
                     self.assertEqual(page["item"]["description"], text["description"])
                     self.assertEqual(page["item"]["title"], text["title"])

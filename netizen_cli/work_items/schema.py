@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from typing import Annotated, Literal, Self
 from unicodedata import category, normalize
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
 from pydantic.json_schema import SkipJsonSchema
 
@@ -78,6 +78,19 @@ Note = Annotated[str, Field(min_length=1, max_length=120, description="Single li
                  AfterValidator(_single_line)]
 Cursor = Annotated[str, Field(min_length=1, max_length=2048)]
 ItemStatus = Annotated[Status, Field(strict=False)]
+ItemKeyword = Annotated[str, Field(max_length=200)]
+_ITEM_KEYWORD = TypeAdapter(ItemKeyword)
+
+
+def search_words(keyword: str | None) -> list[str]:
+    if keyword is None:
+        return []
+    try:
+        return _ITEM_KEYWORD.validate_python(keyword, strict=True).split()
+    except ValidationError:
+        raise WorkItemError("invalid_keyword", "Supply a keyword of up to 200 characters.") from None
+
+
 Relation = Annotated[RelationType, Field(strict=False)]
 # Codex shows parameter descriptions, but not schema limits, so each description states its limit.
 STATUS_HELP = ("todo: not started. in_progress: started and unfinished, even if no agent is active. "
@@ -109,8 +122,9 @@ class ListItems(Arguments):
         default=None, description=(
             "met: no direct prerequisite is unfinished. unmet: at least one is; cancelled ones count as "
             "unfinished. To find work ready to start, use met with statuses [\"todo\"]."))
-    keyword: str | SkipJsonSchema[None] = Field(
-        default=None, description="Text in the title or description, or an exact item ID.")
+    keyword: ItemKeyword | SkipJsonSchema[None] = Field(default=None, description=(
+        "Up to 200 characters. Each space-separated word must appear in the title or description, in any order, "
+        "or be the exact item ID. Use one or two distinctive words."))
     partOf: ItemId | SkipJsonSchema[None] = Field(default=None, description="Only direct members of this item.")
     cursor: Cursor | SkipJsonSchema[None] = None
     limit: int = Field(default=20, ge=1, le=50, description="Page size, 1–50.")
@@ -223,6 +237,8 @@ def parse(name: str, arguments: object) -> Arguments:
             message = "Supply 1–200 Unicode characters without controls."
         elif field == "title":
             message = "Supply a nonblank single-line title of 1–120 Unicode characters after trimming, without controls."
+        elif model is ListItems and field == "keyword":
+            message = "Supply a keyword of up to 200 characters."
         elif field in {"labels", "addLabels", "removeLabels"} or (model is ListLabels and field == "keyword"):
             message = "Use 1–40 characters per label, without controls or line breaks, and at most 10 labels per list."
         elif not field and model is UpdateItem:

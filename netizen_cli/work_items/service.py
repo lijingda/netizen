@@ -84,7 +84,8 @@ class WorkItemService:
                                                   dependencies=args.dependencies, labels=args.labels,
                                                   cursor=args.cursor, limit=args.limit, tool=True)
             if args.currentSession and result["total"] == 0:
-                result["hint"] = "No linked items match these filters for this session. Look one up by number or keyword."
+                result["hint"] = ("No items linked to this session match. To search all items, "
+                                  "omit currentSession and use an item ID or key words.")
             return result
         if isinstance(args, ViewItem):
             return await self._items.view_item(self._app_id, args.itemId, caller=caller, discovery=access.discovery,

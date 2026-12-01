@@ -26,10 +26,9 @@ window.NetizenWorkItems = (() => {
     const input = new URLSearchParams(raw), query = new URLSearchParams();
     if (input.get("view") === "list") query.set("view", "list");
     for (const value of [...new Set(input.getAll("status").filter(Boolean))].sort()) query.append("status", value);
-    for (const key of ["keyword", "partOf"]) {
-      const value = input.get(key)?.trim();
-      if (value) query.set(key, value);
-    }
+    const keyword = input.get("keyword"), partOf = input.get("partOf")?.trim();
+    if (keyword) query.set("keyword", keyword);
+    if (partOf) query.set("partOf", partOf);
     for (const value of input.getAll("dependencies")) query.append("dependencies", value);
     for (const value of input.getAll("label")) query.append("label", value);
     if (input.get("pageSize") === "50") query.set("pageSize", "50");

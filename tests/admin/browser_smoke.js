@@ -279,7 +279,7 @@ async function run() {
             await settled(phoneWidth);
             if (config.screenshots) {
               const options = { format: "png" };
-              if (mobile && name.startsWith("board")) {
+              if (mobile && (name.startsWith("board") || name === "list")) {
                 const { cssContentSize } = await page("Page.getLayoutMetrics");
                 options.clip = { ...cssContentSize, scale:1 };
                 options.captureBeyondViewport = true;
@@ -321,14 +321,16 @@ async function run() {
           assert.deepEqual(await evaluate('new URL(location.href).searchParams.getAll("label")'), ["项目:秋季展览", "优先:高"]);
           const labelsFit = selector => evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})]
             .every(el => el.scrollWidth <= el.clientWidth + 1)`);
-          const filter = async value => {
+          const filter = async (value, keyword = "") => {
             await evaluate(`(() => { const select = document.querySelector("#items-dependencies");
+              document.querySelector("#items-keyword").value = ${JSON.stringify(keyword)};
               select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event("change", {bubbles:true}));
               select.form.requestSubmit(); })()`);
             await settled(phoneWidth);
             assert.equal(await evaluate('new URL(location.href).searchParams.get("dependencies")'), value);
+            assert.equal(await evaluate('new URL(location.href).searchParams.get("keyword") || ""'), keyword);
           };
-          await filter("unmet");
+          await filter("unmet", "东厅 审阅");
           assert.equal(await evaluate('document.querySelectorAll("#items-board .item-title").length'), 1);
           assert.deepEqual(await evaluate('new URL(location.href).searchParams.getAll("label")'), ["项目:秋季展览", "优先:高"]);
           assert.equal(await evaluate('document.querySelectorAll("#items-board .item-labels .badge").length'), 3);
@@ -342,7 +344,7 @@ async function run() {
           }
           await filter("met");
           assert.equal(await evaluate('document.querySelectorAll("#items-rows .item-title").length'), 2);
-          await filter("unmet");
+          await filter("unmet", "东厅 审阅");
           assert.equal(await evaluate('document.querySelectorAll("#items-rows .item-title").length'), 1);
           await capture("list");
           assert.equal(await evaluate('document.querySelectorAll("#items-rows .item-labels .badge").length'), 3);

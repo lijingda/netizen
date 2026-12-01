@@ -13,7 +13,7 @@ from ..sessions.policy import SessionAccessRule
 from .errors import WorkItemError
 from .models import RELATIONS, DependencyFilter, RelationType, Status, item_number
 from .pages import MAX_RESULT_BYTES, PageCursor, add_page, canonical
-from .schema import CreateItem, RelateItems, UpdateItem, label_set, normalize_label
+from .schema import CreateItem, RelateItems, UpdateItem, label_set, normalize_label, search_words
 
 if TYPE_CHECKING:
     from ..bindings import BindingStore
@@ -57,9 +57,32 @@ def _linked(db: sqlite3.Connection, number: int, binding_id: str | None) -> bool
                       (number, binding_id)).fetchone() is not None
 
 
+_LINKED_NEXT_STEPS = {
+    Status.TODO.value: ("If you start working on this item, set in_progress first. If you need the user's input first, "
+                        "set needs_user before you ask."),
+    Status.IN_PROGRESS.value: "Before you ask the user to confirm, decide or provide anything, set needs_user.",
+    Status.NEEDS_USER.value: "Set in_progress if you resume work, or done once the user confirms.",
+}
+
+
+def _next_step(status: str, linked: bool | None) -> str | None:
+    linked_step = _LINKED_NEXT_STEPS.get(status)
+    if linked is None or linked_step is None:
+        return None
+    if linked:
+        return linked_step
+    return ("If the user asked you to work on this item, link this session now, even if you need to ask "
+            "a question first. Viewing alone needs no link.")
+
+
 def _result(db: sqlite3.Connection, row: sqlite3.Row, caller: str | None) -> dict[str, Any]:
-    return {"item": {**_item(row), "labels": list(_labels(db, row["item_id"]).values())},
-            "currentSessionLinked": _linked(db, row["item_id"], caller)}
+    linked = _linked(db, row["item_id"], caller)
+    result: dict[str, Any] = {"item": {**_item(row), "labels": list(_labels(db, row["item_id"]).values())},
+                              "currentSessionLinked": linked}
+    hint = _next_step(row["status"], linked)
+    if hint is not None:
+        result["nextStep"] = hint
+    return result
 
 
 def _binding(db: sqlite3.Connection, app_id: str, binding_id: str) -> sqlite3.Row:
@@ -210,17 +233,18 @@ class WorkItemStore:
             raise WorkItemError("invalid_limit", "Choose a limit between 1 and 50.")
         values = None if statuses is None else sorted({s.value for s in statuses})
         keys = sorted(label_set(labels))
-        page = PageCursor(["items", app_id, values, keyword, part_of, binding_id, dependencies, keys])
+        words = search_words(keyword)
+        page = PageCursor(["items", app_id, values, words, part_of, binding_id, dependencies, keys])
         after = page.decode(cursor)
         where = ["i.app_id=?"]
         params: list[object] = [app_id]
         if values is not None:
             where.append("i.status IN (SELECT value FROM json_each(?))")
             params.append(json.dumps(values))
-        if keyword:
+        for word in words:
             where.append("(instr(lower(i.title),lower(?))>0 OR instr(lower(i.description),lower(?))>0 "
                          "OR 'T-'||i.item_id=?)")
-            params.extend([keyword]*3)
+            params.extend([word]*3)
         if part_of is not None:
             where.append("EXISTS(SELECT 1 FROM work_item_relations r WHERE r.source_item_id=i.item_id "
                          "AND r.type='part_of' AND r.target_item_id=?)")

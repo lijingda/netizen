@@ -321,6 +321,55 @@ class ItemStorageTest(unittest.IsolatedAsyncioTestCase):
                 page = await self.store.list_items("a", keyword=keyword)
                 self.assertEqual([item["itemId"] for item in page["items"]], expected)
 
+    async def test_word_search_matches_reference_filtered_pages(self):
+        rng = random.Random(63217)
+        caller, other = [binding for binding, (app, _) in self.bindings.items() if app == "a"][:2]
+        parent = f"T-{self.create('a')}"
+        words = ["README", "常见问题", "Camel_Case", "100%", "Élan", "extra"]
+        records = []
+        for i in range(48):
+            title, body = (rng.sample(words, 3) for _ in range(2))
+            if i < 9:
+                title, body = ["README", "补充常见问题"], ["Camel_Case", "100%"]
+            qualifies = i < 9
+            status = Status.TODO if qualifies else rng.choice(list(Status))
+            labels = ["core"] if qualifies or rng.choice([True, False]) else []
+            binding = caller if qualifies or rng.choice([True, False]) else other
+            edges = [kind for kind in ("part_of", "depends_on") if qualifies or rng.choice([True, False])]
+            args = CreateItem.model_validate(dict(title=" ".join(title), description=" ".join(body), status=status,
+                labels=labels, requestId=f"word-{i}", relations=[dict(type=k, targetItemId=parent) for k in edges]))
+            item = self.store.create("a", binding, self.bindings[binding][1], args)["item"]
+            records.append((item["itemId"], args.title, args.description, status, binding, labels, edges))
+
+        # SQLite lower() on these columns folds ASCII only.
+        fold = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+        samples = ["常见问题　readme", "_\u2003%\tReAdMe", "问题 readme 问题", "élan", "ÉLAN",
+                   records[0][0] + " README", "t-2 readme", "missing value"]
+        samples.extend(" ".join(rng.choices(words, k=3)) for _ in range(15))
+        for keyword, combined in itertools.product(samples, (False, True)):
+            tokens = keyword.split()
+            matches = [n for n, title, body, status, binding, labels, edges in reversed(records)
+                       if all(w == n or any(w.translate(fold) in text.translate(fold) for text in (title, body))
+                              for w in tokens)
+                       and (not combined or (status == Status.TODO and binding == caller and "core" in labels
+                                             and {"part_of", "depends_on"} <= set(edges)))]
+            filters = dict(statuses=[Status.TODO], binding_id=caller, labels=["CORE"], part_of=parent,
+                           dependencies=DependencyFilter.UNMET) if combined else {}
+            seen, cursor = [], None
+            for _ in range(len(matches) + 1):
+                page = await self.store.list_items("a", keyword=keyword if cursor is None else "\u3000".join(tokens),
+                                                   cursor=cursor, limit=3, **filters)
+                self.assertEqual(page["total"], len(matches), (keyword, combined))
+                seen.extend(item["itemId"] for item in page["items"])
+                cursor = page["nextCursor"]
+                if cursor is None:
+                    break
+                with self.assertRaises(WorkItemError) as mismatch:
+                    await self.store.list_items("a", keyword="other words", cursor=cursor, **filters)
+                self.assertEqual(mismatch.exception.code, "invalid_cursor")
+            self.assertEqual(seen, matches)
+            self.assertIsNone(cursor)
+
     async def test_dependencies_follow_direct_prerequisite_status(self):
         done = self.create("a", status="done")
         pending = self.create("a")

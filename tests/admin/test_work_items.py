@@ -237,6 +237,42 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
                 if not 0xd800 <= ord(raw[0]) <= 0xdfff:
                     self.assertEqual((await self.request("/labels?" + urlencode(dict(keyword=raw))))[0], 400)
 
+    async def test_item_word_search_and_character_limit_match_tool(self):
+        config = WorkItemConfigService(WorkItemSettings(), editor=None, tools_loaded=True)
+        tools = WorkItemService(self.env.store, "cli_test", config, SessionPolicyService(),
+                                self.management.policy, self.env.runtime)
+        meta = {"threadId": self.binding.native_thread_id}
+        letters = " ".join(chr(0x4e00 + index) for index in range(100))
+        longest = letters + " "
+        self.assertEqual(len(longest), 200)
+        target = self.create("README 补充常见问题", description="100% extra_detail " + letters)
+        other = self.create("README")
+        for keyword, wanted in [
+            ("常见问题\u3000readme", [target]), ("%\u2003_ " + target, [target]),
+            (target.lower() + " %", []), ("unused word", []), (longest, [target]),
+            ("", [other, target]), ("\u3000\t  ", [other, target]), ("README README", [other, target]),
+        ]:
+            with self.subTest(keyword=keyword):
+                status, admin = await self.request("?" + urlencode(dict(keyword=keyword)))
+                self.assertEqual(status, 200)
+                agent = await tools.call("list_items", {"keyword":keyword}, meta)
+                for result in (admin, agent):
+                    self.assertEqual(result["total"], len(wanted))
+                    self.assertEqual([row["itemId"] for row in result["items"]], wanted)
+        for oversized in (longest + " ", "常" * 201):
+            with self.assertRaises(WorkItemError) as invalid:
+                await tools.call("list_items", {"keyword":oversized}, meta)
+            self.assertEqual(invalid.exception.code, "invalid_arguments")
+            status, error = await self.request("?" + urlencode(dict(keyword=oversized)))
+            self.assertEqual(status, 400)
+            self.assertIn("200", error["message"])
+            self.assertIn("字符", error["message"])
+        self.assertEqual((await self.request("?keyword=&keyword=x"))[0], 400)
+        code, detail = await self.request("/detail?itemId=" + target)
+        self.assertEqual(code, 200)
+        self.assertNotIn("nextStep", detail)
+        self.assertNotIn("nextStep", detail["item"])
+
     async def test_detail_description_html_and_local_fallback(self):
         parent = self.create("parent")
         _, empty = await self.request("/detail?itemId=" + parent)
