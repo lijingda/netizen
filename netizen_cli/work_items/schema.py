@@ -1,8 +1,9 @@
 """Strict public tool arguments. Diagnostics use only schema-owned names."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Annotated, Literal, Self
-from unicodedata import category
+from unicodedata import category, normalize
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -36,6 +37,38 @@ def _title(value: str) -> str:
     return value
 
 
+def normalize_label(value: str) -> tuple[str, str]:
+    """Return the comparison key and display spelling after checking the original input."""
+    if not isinstance(value, str):
+        raise WorkItemError("invalid_arguments", "Supply a text label.")
+    try:
+        _single_line(value)
+    except ValueError:
+        raise WorkItemError("invalid_arguments", "Labels must be single-line text without controls.") from None
+    spelling = " ".join(normalize("NFKC", value).split()).replace(" :", ":").replace(": ", ":")
+    if not 1 <= len(spelling) <= 40:
+        raise WorkItemError("invalid_arguments", "Labels must be 1–40 characters after normalization.")
+    return normalize("NFKC", spelling.casefold()), spelling
+
+
+def label_set(values: Sequence[str]) -> dict[str, str]:
+    if not isinstance(values, Sequence) or isinstance(values, (str, bytes)) or len(values) > 10:
+        raise WorkItemError("invalid_arguments", "Supply a list of at most 10 labels.")
+    labels: dict[str, str] = {}
+    for value in values:
+        key, spelling = normalize_label(value)
+        labels.setdefault(key, spelling)
+    return labels
+
+
+Label = Annotated[str, AfterValidator(lambda value: normalize_label(value)[1])]
+Labels = Annotated[list[Label], Field(max_length=10)]
+LABEL_HELP = ("Up to 10 labels of 1–40 characters each. Check list_labels and reuse existing labels that clearly apply. "
+              "Create a new label only if the user asks for it or project conventions define it. For categories such as "
+              "project or priority, use category:value in the user's language, such as 项目:netizen or priority:high; "
+              "otherwise use a short label.")
+
+
 ItemId = Annotated[str, Field(pattern=r"^T-[1-9][0-9]{0,18}$"), AfterValidator(_item_id)]
 Title = Annotated[str, AfterValidator(_title), Field(description="Single line, 1–120 characters after trimming.")]
 Description = Annotated[str, Field(max_length=1000, description="Markdown, up to 1,000 characters. Use short paragraphs or "
@@ -66,6 +99,7 @@ class Arguments(BaseModel):
 
 
 class ListItems(Arguments):
+    labels: Labels = Field(default_factory=list, description="Up to 10 labels of 1–40 characters each. Items must have all of them.")
     currentSession: bool = Field(default=False, description=(
         "Only items linked to the calling session, not the user's items. Items have no assignee, so clarify "
         "what \"my tasks\" means."))
@@ -88,6 +122,12 @@ class ViewItem(Arguments):
     sessionCursor: Cursor | SkipJsonSchema[None] = None
 
 
+class ListLabels(Arguments):
+    keyword: Label | SkipJsonSchema[None] = Field(default=None, description="Match anywhere in the label, 1–40 characters after normalization.")
+    cursor: Cursor | SkipJsonSchema[None] = None
+    limit: int = Field(default=20, ge=1, le=50, description="Page size, 1–50.")
+
+
 class InitialRelation(Arguments):
     type: Relation
     targetItemId: ItemId
@@ -95,6 +135,7 @@ class InitialRelation(Arguments):
 
 
 class CreateItem(Arguments):
+    labels: Labels = Field(default_factory=list, description=LABEL_HELP)
     title: Title
     description: Description = ""
     status: ItemStatus = Field(default=Status.TODO, description=STATUS_HELP)
@@ -106,6 +147,9 @@ class CreateItem(Arguments):
 
 
 class UpdateItem(Arguments):
+    addLabels: Labels = Field(default_factory=list, description=LABEL_HELP + " When changing a category that has one "
+                              "value, such as priority, remove the old label in the same call.")
+    removeLabels: Labels = Field(default_factory=list, description="Up to 10 labels to remove, of 1–40 characters each. Other labels stay.")
     itemId: ItemId
     expectedRevision: Revision
     title: Title | SkipJsonSchema[None] = None
@@ -114,8 +158,10 @@ class UpdateItem(Arguments):
 
     @model_validator(mode="after")
     def require_change(self) -> Self:
-        if self.title is None and self.description is None and self.status is None:
-            raise ValueError("provide at least one of title, description or status")
+        if label_set(self.addLabels).keys() & label_set(self.removeLabels).keys():
+            raise ValueError("a label cannot be added and removed together")
+        if self.title is None and self.description is None and self.status is None and not (self.addLabels or self.removeLabels):
+            raise ValueError("provide a field or labels to change")
         return self
 
 
@@ -135,6 +181,7 @@ class RelateItems(Arguments):
 
 
 TOOLS: dict[str, type[Arguments]] = {
+    "list_labels": ListLabels,
     "list_items": ListItems, "view_item": ViewItem, "create_item": CreateItem,
     "update_item": UpdateItem, "link_session": LinkSession, "relate_items": RelateItems,
 }
@@ -176,8 +223,10 @@ def parse(name: str, arguments: object) -> Arguments:
             message = "Supply 1–200 Unicode characters without controls."
         elif field == "title":
             message = "Supply a nonblank single-line title of 1–120 Unicode characters after trimming, without controls."
+        elif field in {"labels", "addLabels", "removeLabels"} or (model is ListLabels and field == "keyword"):
+            message = "Use 1–40 characters per label, without controls or line breaks, and at most 10 labels per list."
         elif not field and model is UpdateItem:
-            message = "Supply title, description or status, omitting unused fields."
+            message = "Supply title, description, status or label changes. A label cannot be added and removed together."
         else:
             message = "Use the declared type, allowed values and limits. Omit unused optional fields."
         raise WorkItemError("invalid_arguments", f"{field or 'Arguments'}: {message}") from None

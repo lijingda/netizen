@@ -746,6 +746,8 @@ class AdminWebApplication:
             return self._work_item_settings(context)
         if route == ("GET", "/api/v1/work-items"):
             return await self._work_item_list(context)
+        if route == ("GET", "/api/v1/work-items/labels"):
+            return await self._work_item_labels(context)
         if route == ("GET", "/api/v1/work-items/detail"):
             return await self._work_item_detail(context)
         if route == ("GET", "/api/v1/progress-card/settings"):
@@ -1486,7 +1488,7 @@ class AdminWebApplication:
 
     async def _work_item_list(self, context: _RequestContext) -> Response:
         query = context.query
-        _require_query_keys(query, {"status", "keyword", "partOf", "dependencies", "cursor", "pageSize"})
+        _require_query_keys(query, {"status", "keyword", "partOf", "dependencies", "label", "cursor", "pageSize"})
         values = _text_set_query(query, "status")
         statuses = [s for s in Status if s.value in values] if values else [s for s in Status if not s.ended]
         if values and len(values) != len(statuses):
@@ -1505,10 +1507,20 @@ class AdminWebApplication:
                 options = "、".join(f.value for f in DependencyFilter)
                 raise AdminWebError(400, "invalid_dependencies", f"依赖条件只能指定一次，可选值为 {options}。")
         result = await self._management.work_item_service().list_items(
-            statuses=statuses, dependencies=dependencies,
+            statuses=statuses, dependencies=dependencies, labels=query.get("label", []),
             keyword=_optional_text_query(query, "keyword"), part_of=part_of,
             cursor=_optional_one(query, "cursor"), limit=int(size),
         )
+        return _json_response(200, {**result, "requestId": context.request.request_id})
+
+    async def _work_item_labels(self, context: _RequestContext) -> Response:
+        query = context.query
+        _require_query_keys(query, {"keyword", "cursor", "limit"})
+        limit = _optional_one(query, "limit") or "20"
+        if limit not in {str(i) for i in range(1, 51)}:
+            raise AdminWebError(400, "invalid_limit", "每页标签数应为 1 至 50 的整数。")
+        result = await self._management.work_item_service().list_labels(keyword=_optional_one(query, "keyword"),
+            cursor=_optional_one(query, "cursor"), limit=int(limit))
         return _json_response(200, {**result, "requestId": context.request.request_id})
 
     async def _work_item_detail(self, context: _RequestContext) -> Response:
@@ -3700,6 +3712,7 @@ def _validate_work_item_id(value: str) -> None:
 
 
 _WORK_ITEM_HTTP_ERRORS = {
+    "invalid_arguments": (400, "最多可选 10 个标签。每个标签规范化后须为 1 至 40 个字符，且不能包含控制字符或换行。"),
     "work_items_disabled": (409, "本实例已关闭事项。"),
     "item_not_found": (404, "未找到该事项。"),
     "invalid_cursor": (400, "事项分页游标无效，请刷新后从第一页查看。"),

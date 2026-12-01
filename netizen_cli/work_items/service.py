@@ -1,7 +1,7 @@
 """Application boundary for work items and authenticated, read-only Side access."""
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any, Protocol
 
 from ..backends import BackendPolicy, OperationId
@@ -13,7 +13,7 @@ from ..sessions.policy import SessionPolicyService
 from ..sessions.sources import resolve_session_source
 from .errors import WorkItemError
 from .models import DependencyFilter, Status
-from .schema import CreateItem, LinkSession, ListItems, RelateItems, UpdateItem, ViewItem, parse
+from .schema import CreateItem, LinkSession, ListItems, ListLabels, RelateItems, UpdateItem, ViewItem, parse
 from .settings import WorkItemConfigService
 
 
@@ -35,11 +35,16 @@ class WorkItemService:
     async def list_items(self, *, statuses: Iterable[Status] | None = None, keyword: str | None = None,
                          part_of: str | None = None, binding_id: str | None = None,
                          dependencies: DependencyFilter | None = None,
+                         labels: Sequence[str] = (),
                          cursor: str | None = None, limit: int = 20) -> dict[str, Any]:
         self._require_enabled()
         return await self._items.list_items(self._app_id, statuses=statuses, keyword=keyword,
                                             part_of=part_of, binding_id=binding_id, dependencies=dependencies,
-                                            cursor=cursor, limit=limit)
+                                            cursor=cursor, limit=limit, labels=labels)
+
+    async def list_labels(self, *, keyword: str | None = None, cursor: str | None = None, limit: int = 20) -> dict[str, Any]:
+        self._require_enabled()
+        return await self._items.list_labels(self._app_id, keyword=keyword, cursor=cursor, limit=limit)
 
     async def view_item(self, item_id: str, *, relation_cursor: str | None = None,
                         session_cursor: str | None = None, limit: int = 20) -> dict[str, Any]:
@@ -67,13 +72,16 @@ class WorkItemService:
         args = parse(name, arguments)
         caller = source.id if isinstance(source, ThreadBinding) else None
         access, _ = self._access.snapshot()
+        if isinstance(args, ListLabels):
+            return await self._items.list_labels(self._app_id, keyword=args.keyword, cursor=args.cursor,
+                                                 limit=args.limit, tool=True)
         if isinstance(args, ListItems):
             if args.currentSession and caller is None:
                 raise WorkItemError("invalid_call_context", "A Side cannot select currentSession.")
             statuses = [s for s in Status if not s.ended] if args.statuses is None else args.statuses
             result = await self._items.list_items(self._app_id, statuses=statuses, keyword=args.keyword,
                                                   part_of=args.partOf, binding_id=caller if args.currentSession else None,
-                                                  dependencies=args.dependencies,
+                                                  dependencies=args.dependencies, labels=args.labels,
                                                   cursor=args.cursor, limit=args.limit, tool=True)
             if args.currentSession and result["total"] == 0:
                 result["hint"] = "No linked items match these filters for this session. Look one up by number or keyword."

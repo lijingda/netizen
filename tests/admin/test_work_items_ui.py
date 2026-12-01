@@ -12,8 +12,12 @@ class WorkItemsUiTest(unittest.TestCase):
         navigation, _ = read_fixture("navigation_ui_harness.js", "// SHIPPED_ADMIN_PAGE\n")
         before, after = read_fixture("work_items_ui_harness.js", "// SHIPPED_ADMIN_PAGE\n")
         initial = {
-            "navigation": "/items?view=list&status=done&keyword=guide&partOf=T-3&dependencies=met&pageSize=50&cursor=old&actionToken=old",
+            "navigation": "/items?view=list&status=done&keyword=guide&partOf=T-3&dependencies=met&pageSize=50&label=exhibit&label=editor&cursor=old&actionToken=old",
+            "board": "/items?label=exhibit&label=editor",
+            "stale": "/items?label=exhibit&label=editor",
+            "invalid-label": "/items?view=list&label=exhibit&label=",
             "invalid": "/items?dependencies=unknown",
+            "repeated": "/items?dependencies=met&dependencies=met",
         }.get(name, "/items")
         source = harness_source("index.html", None, common + navigation + before, after)
         prefix = f"const initialSearch = '', initialUrl = {json.dumps(initial)}, scenario = {json.dumps(name)};\n"
@@ -37,3 +41,8 @@ class WorkItemsUiTest(unittest.TestCase):
 
     def test_dependency_query_errors_and_reset(self):
         self.scenario("invalid")
+        self.scenario("repeated")
+
+    def test_label_suggestions_keyboard_and_errors(self):
+        self.scenario("labels")
+        self.scenario("invalid-label")

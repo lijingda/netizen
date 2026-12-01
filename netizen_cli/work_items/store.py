@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -13,7 +13,7 @@ from ..sessions.policy import SessionAccessRule
 from .errors import WorkItemError
 from .models import RELATIONS, DependencyFilter, RelationType, Status, item_number
 from .pages import MAX_RESULT_BYTES, PageCursor, add_page, canonical
-from .schema import CreateItem, RelateItems, UpdateItem
+from .schema import CreateItem, RelateItems, UpdateItem, label_set, normalize_label
 
 if TYPE_CHECKING:
     from ..bindings import BindingStore
@@ -32,6 +32,18 @@ def _get(db: sqlite3.Connection, app_id: str, number: int) -> sqlite3.Row:
     return row
 
 
+def _labels(db: sqlite3.Connection, number: int) -> dict[str, str]:
+    return dict(db.execute("SELECT label_key,spelling FROM work_item_labels WHERE item_id=? ORDER BY label_key", (number,)))
+
+
+def _add_labels(db: sqlite3.Connection, app_id: str, number: int, labels: dict[str, str]) -> None:
+    db.executemany("""
+        INSERT INTO work_item_labels(item_id,label_key,spelling)
+        VALUES(?,?,coalesce((SELECT l.spelling FROM work_item_labels l JOIN work_items i USING(item_id)
+            WHERE l.label_key=? AND i.app_id=? LIMIT 1),?))
+    """, ((number, key, key, app_id, spelling) for key, spelling in labels.items()))
+
+
 def _item(row: sqlite3.Row) -> dict[str, Any]:
     return {"itemId": f"T-{row['item_id']}", "title": row["title"], "description": row["description"],
             "status": row["status"], "revision": row["revision"], "createdAt": row["created_at"],
@@ -46,7 +58,8 @@ def _linked(db: sqlite3.Connection, number: int, binding_id: str | None) -> bool
 
 
 def _result(db: sqlite3.Connection, row: sqlite3.Row, caller: str | None) -> dict[str, Any]:
-    return {"item": _item(row), "currentSessionLinked": _linked(db, row["item_id"], caller)}
+    return {"item": {**_item(row), "labels": list(_labels(db, row["item_id"]).values())},
+            "currentSessionLinked": _linked(db, row["item_id"], caller)}
 
 
 def _binding(db: sqlite3.Connection, app_id: str, binding_id: str) -> sqlite3.Row:
@@ -88,6 +101,8 @@ class WorkItemStore:
 
     def create(self, app_id: str, caller: str, thread_id: str, args: CreateItem) -> dict[str, Any]:
         arguments = args.model_dump(mode="json", exclude={"requestId"})
+        labels = label_set(args.labels)
+        arguments["labels"] = sorted(labels)
         arguments["relations"].sort(key=lambda edge: (edge["type"], edge["targetItemId"]))
         digest = hashlib.sha256(canonical([app_id, thread_id, arguments])).hexdigest()
         db = self._owner._connection
@@ -109,6 +124,7 @@ class WorkItemStore:
                   digest, now, now)).lastrowid
             assert number is not None
             db.execute("INSERT INTO work_item_sessions VALUES(?,?,?)", (number, caller, now))
+            _add_labels(db, app_id, number, labels)
             seen: set[tuple[RelationType, int]] = set()
             for relation in args.relations:
                 target = item_number(relation.targetItemId)
@@ -131,7 +147,16 @@ class WorkItemStore:
             title = row["title"] if args.title is None else args.title
             description = row["description"] if args.description is None else args.description
             status = row["status"] if args.status is None else args.status.value
-            if (title, description, status) != (row["title"], row["description"], row["status"]):
+            added, removed = label_set(args.addLabels), label_set(args.removeLabels)
+            existing = _labels(db, number)
+            additions = {k: v for k, v in added.items() if k not in existing}
+            removals = existing.keys() & removed.keys()
+            if len(existing) - len(removals) + len(additions) > 10:
+                raise WorkItemError("invalid_arguments", "An item can have at most 10 labels.")
+            if additions or removals or (title, description, status) != (row["title"], row["description"], row["status"]):
+                db.executemany("DELETE FROM work_item_labels WHERE item_id=? AND label_key=?",
+                               ((number, key) for key in removals))
+                _add_labels(db, app_id, number, additions)
                 db.execute("UPDATE work_items SET title=?, description=?, status=?, revision=revision+1,"
                            " updated_at=? WHERE item_id=?", (title, description, status, _now(), number))
                 row = _get(db, app_id, number)
@@ -178,12 +203,14 @@ class WorkItemStore:
     async def list_items(self, app_id: str, *, statuses: Iterable[Status] | None = None,
                          keyword: str | None = None, part_of: str | None = None,
                          dependencies: DependencyFilter | None = None,
+                         labels: Sequence[str] = (),
                          binding_id: str | None = None, cursor: str | None = None,
                          limit: int = 20, tool: bool = False) -> dict[str, Any]:
         if not 1 <= limit <= 50:
             raise WorkItemError("invalid_limit", "Choose a limit between 1 and 50.")
         values = None if statuses is None else sorted({s.value for s in statuses})
-        page = PageCursor(["items", app_id, values, keyword, part_of, binding_id, dependencies])
+        keys = sorted(label_set(labels))
+        page = PageCursor(["items", app_id, values, keyword, part_of, binding_id, dependencies, keys])
         after = page.decode(cursor)
         where = ["i.app_id=?"]
         params: list[object] = [app_id]
@@ -204,6 +231,9 @@ class WorkItemStore:
         if dependencies is not None:
             operator = "EXISTS" if dependencies == DependencyFilter.UNMET else "NOT EXISTS"
             where.append(f"{operator}(SELECT 1 {_UNMET_DEPENDENCIES})")
+        for key in keys:
+            where.append("EXISTS(SELECT 1 FROM work_item_labels l WHERE l.item_id=i.item_id AND l.label_key=?)")
+            params.append(key)
         criteria = " FROM work_items i WHERE " + " AND ".join(where)
 
         def read(db: sqlite3.Connection) -> dict[str, Any]:
@@ -215,6 +245,32 @@ class WorkItemStore:
             entries = [(_summary(row, tool), (row["updated_at"], row["item_id"])) for row in rows]
             result = {"total": total}
             add_page(result, entries, "items", "nextCursor", page, limit, MAX_RESULT_BYTES if tool else None)
+            return result
+        return await self._read(read)
+
+    async def list_labels(self, app_id: str, *, keyword: str | None = None, cursor: str | None = None,
+                          limit: int = 20, tool: bool = False) -> dict[str, Any]:
+        if not 1 <= limit <= 50:
+            raise WorkItemError("invalid_limit", "Choose a limit between 1 and 50.")
+        key = normalize_label(keyword)[0] if keyword is not None else None
+        page = PageCursor(["labels", app_id, key])
+        after = page.decode(cursor)
+        where = ["i.app_id=?"]
+        params: list[object] = [app_id]
+        if key is not None:
+            where.append("instr(l.label_key,?)>0")
+            params.append(key)
+        if after:
+            where.append("l.label_key>?")
+            params.extend(after)
+
+        def read(db: sqlite3.Connection) -> dict[str, Any]:
+            rows = db.execute("SELECT l.label_key,l.spelling,count(*) FROM work_item_labels l "
+                              "JOIN work_items i USING(item_id) WHERE " + " AND ".join(where) +
+                              " GROUP BY l.label_key ORDER BY l.label_key LIMIT ?", (*params, limit + 1))
+            entries = [({"label": spelling, "itemCount": count}, (key,)) for key, spelling, count in rows]
+            result: dict[str, Any] = {}
+            add_page(result, entries, "labels", "nextCursor", page, limit, MAX_RESULT_BYTES if tool else None)
             return result
         return await self._read(read)
 
@@ -282,6 +338,8 @@ _UNMET_DEPENDENCIES = """
 
 # Correlate each indexed aggregate with the bounded, ordered page of item IDs.
 _SUMMARY = f"""
+    (SELECT json_group_array(spelling) FROM (SELECT spelling FROM work_item_labels l
+      WHERE l.item_id=i.item_id ORDER BY l.label_key)) AS labels,
     (SELECT json_group_array(json_object('itemId','T-'||p.item_id,'title',p.title))
      FROM (SELECT i2.item_id,i2.title FROM work_item_relations r JOIN work_items i2 ON i2.item_id=r.target_item_id
            WHERE r.source_item_id=i.item_id AND r.type='part_of' ORDER BY r.target_item_id LIMIT 3) p) AS parents,
@@ -298,6 +356,7 @@ def _summary(row: sqlite3.Row, tool: bool) -> dict[str, Any]:
     done, members = json.loads(row["members"])
     unmet, cancelled = json.loads(row["dependencies"])
     result = _item(row)
+    result["labels"] = json.loads(row["labels"])
     del result["description"]
     result.update(parents=json.loads(row["parents"]), parentCount=row["parent_count"],
                   membersDone=done, membersNotCancelled=members,

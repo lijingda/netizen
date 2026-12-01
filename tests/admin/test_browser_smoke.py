@@ -84,10 +84,11 @@ async def seed(fixture):
     fixture.management.work_items = WorkItemService(fixture.store, "cli_test", config, SessionPolicyService(),
                                                     fixture.management.policy, fixture.runtime)
     ids = []
+    labels = ["项目:秋季展览", "优先:高"]
     for title, status in [("编排秋季展览导览", Status.TODO), ("校对展品标签", Status.IN_PROGRESS),
                           ("确定展厅顺序", Status.DONE), ("印刷旧版折页", Status.CANCELLED)]:
         result = fixture.store.work_items.create("cli_test", created.binding.id, thread,
-            CreateItem(requestId=title, title=title, status=status))
+            CreateItem(requestId=title, title=title, status=status, labels=labels))
         ids.append(result["item"]["itemId"])
     description = ("请按参观顺序审阅手稿，确认展签与导览一致。\n"
                    "东厅入口已调整，请先核对下表，再将修订稿交给展签编辑。\n\n"
@@ -99,7 +100,7 @@ async def seed(fixture):
                      ["导览手稿交付件", "以最终展签文字为准", None, "旧版折页已撤下"], strict=True)]
     result = fixture.store.work_items.create("cli_test", created.binding.id, thread, CreateItem(
         requestId="guide-proof", title="审阅秋季展览导览手稿", description=description,
-        status=Status.NEEDS_USER, relations=relations))
+        status=Status.NEEDS_USER, relations=relations, labels=[*labels, "AutumnExhibitionGalleryGuideProofreading"]))
     fixture.store.work_items.link_session("cli_test", created.binding.id, result["item"]["itemId"],
                                           editorial.binding.id, link=True, read_send=SessionAccessRule())
     fixture.store.schedules.create(

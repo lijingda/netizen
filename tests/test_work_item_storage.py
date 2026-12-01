@@ -68,7 +68,7 @@ class ItemStorageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response["item"]["itemId"], f"T-{number}")
         edges = [{"type": r["type"], "targetItemId": r["targetItemId"], "note": r.get("note")} for r in args["relations"]]
         payload = [app, thread_id, {
-            "title": args["title"].strip(), "description": args["description"], "status": status,
+            "title": args["title"].strip(), "description": args["description"], "status": status, "labels": [],
             "relations": sorted(edges, key=lambda r: (r["type"], r["targetItemId"])),
         }]
         digest = hashlib.sha256(

@@ -31,12 +31,14 @@ window.NetizenWorkItems = (() => {
       if (value) query.set(key, value);
     }
     for (const value of input.getAll("dependencies")) query.append("dependencies", value);
+    for (const value of input.getAll("label")) query.append("label", value);
     if (input.get("pageSize") === "50") query.set("pageSize", "50");
     return query;
   }
 
   let query = urlQuery(), settings = null, visit = 0, active = false, expired = false;
   let draftStatuses = [], draftDependencies = "", columns = new Map(), list, detail, opener;
+  let draftLabels = [], suggestionVersion = 0;
   const page = () => ({ items: [], total: null, next: null, history: [], busy: false, error: "" });
   const isList = () => query.get("view") === "list";
   const statuses = () => settings.statuses.filter(s => query.has("status") ? query.getAll("status").includes(s.value) : !s.ended);
@@ -46,6 +48,60 @@ window.NetizenWorkItems = (() => {
   function statusBadge(status, text) {
     return el("span", text, Object.hasOwn(badgeTones, status) ? "badge " + badgeTones[status] : "badge");
   }
+  function labelBadges(labels) {
+    return labels.map(value => el("span", value, "badge"));
+  }
+
+  function showSelectedLabels() {
+    node("label-selected").replaceChildren(...draftLabels.map((value, index) => {
+      const remove = button(value + " ×", () => {
+        draftLabels.splice(index, 1);
+        showSelectedLabels();
+        node("label-input").focus();
+      });
+      remove.setAttribute("aria-label", "移除标签 " + value);
+      return remove;
+    }));
+  }
+  function clearSuggestions() {
+    ++suggestionVersion;
+    node("label-suggestions").replaceChildren();
+    node("label-error").textContent = "";
+  }
+  function addLabel(value) {
+    if (!value) return;
+    if (!draftLabels.includes(value)) draftLabels.push(value);
+    node("label-input").value = "";
+    showSelectedLabels();
+    node("label-input").focus();
+    clearSuggestions();
+  }
+  async function suggestLabels() {
+    clearSuggestions();
+    if (!active || !settings?.enabled) return;
+    const version = suggestionVersion, id = visit, params = new URLSearchParams();
+    const keyword = node("label-input").value;
+    if (keyword) params.set("keyword", keyword);
+    try {
+      const data = await api(`${path}/labels?${params}`);
+      if (version !== suggestionVersion || id !== visit) return;
+      node("label-suggestions").replaceChildren(...data.labels.map(({label, itemCount}) =>
+        button(`${label} (${itemCount})`, () => addLabel(label))));
+    } catch (error) {
+      if (version === suggestionVersion && id === visit) node("label-error").textContent = error.message;
+    }
+  }
+  node("label-input").addEventListener("focus", suggestLabels);
+  node("label-input").addEventListener("input", suggestLabels);
+  node("label-add").addEventListener("click", () => addLabel(node("label-input").value));
+  node("label-input").addEventListener("keydown", event => {
+    if (event.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault(); addLabel(node("label-input").value);
+    } else if (event.key === "Backspace" && !node("label-input").value) {
+      draftLabels.pop(); showSelectedLabels();
+    }
+  });
 
   const editor = window.createConfigEditor({
     node, path: path + "/settings", lockRead: true,
@@ -99,6 +155,9 @@ window.NetizenWorkItems = (() => {
     query = urlQuery(raw);
     draftStatuses = query.getAll("status");
     draftDependencies = query.get("dependencies") || "";
+    draftLabels = query.getAll("label");
+    node("label-input").value = "";
+    showSelectedLabels();
     node("keyword").value = query.get("keyword") || "";
     node("part-of").value = query.get("partOf") || "";
     node("size").value = query.get("pageSize") || "20";
@@ -106,6 +165,7 @@ window.NetizenWorkItems = (() => {
   }
   node("dependencies").addEventListener("change", () => { draftDependencies = node("dependencies").value; });
   function resetPages() {
+    clearSuggestions();
     closeDetail();
     columns = new Map(); list = page();
     node("board").replaceChildren(); node("rows").replaceChildren();
@@ -121,12 +181,16 @@ window.NetizenWorkItems = (() => {
   }
   node("filter").addEventListener("submit", event => {
     event.preventDefault();
+    const typedLabel = node("label-input").value;
+    if (typedLabel.trim()) addLabel(typedLabel);
     const next = new URLSearchParams(query);
     next.delete("status");
     draftStatuses.forEach(s => next.append("status", s));
     next.set("keyword", node("keyword").value); next.set("partOf", node("part-of").value);
     next.delete("dependencies");
     if (node("dependencies").value) next.set("dependencies", node("dependencies").value);
+    next.delete("label");
+    draftLabels.forEach(value => next.append("label", value));
     next.set("pageSize", node("size").value);
     changeQuery(next);
   });
@@ -152,6 +216,7 @@ window.NetizenWorkItems = (() => {
     const id = ++visit;
     // Retain successful pages for a manual refresh, but hide them until the switch is known.
     settings = null;
+    clearSuggestions();
     node("form").hidden = node("content").hidden = true;
     window.NetizenList.error("items", "");
     closeDetail();
@@ -201,6 +266,7 @@ window.NetizenWorkItems = (() => {
     for (const item of column.items) {
       const card = el("article", null, "item-card"), title = el("h4");
       title.append(itemButton(item)); card.append(title);
+      const labels = el("div", null, "item-labels"); labels.append(...labelBadges(item.labels)); card.append(labels);
       summary(item).forEach((value, i) => {
         if (value) card.append(el("div", `${["直接所属", "从属进度", "未满足依赖", "关联会话", "更新于"][i]}　${value}`));
       });
@@ -226,6 +292,7 @@ window.NetizenWorkItems = (() => {
       const row = el("tr"), title = el("td");
       const status = el("td"); status.append(statusBadge(item.status, label(item.status)));
       title.append(itemButton(item)); row.append(title, status);
+      const labels = el("div", null, "item-labels"); labels.append(...labelBadges(item.labels)); title.append(labels);
       for (const value of summary(item)) row.append(el("td", value, value ? "" : "item-empty-progress"));
       rows.append(row);
     }
@@ -323,6 +390,7 @@ window.NetizenWorkItems = (() => {
     node("detail-title").textContent = "事项详情";
     node("detail-number").textContent = itemId;
     node("detail-meta").replaceChildren();
+    node("detail-labels").replaceChildren();
     node("detail-info").replaceChildren(el("p", "加载中…"));
     node("detail-sections").hidden = true;
     node("relations").replaceChildren(); node("sessions").replaceChildren();
@@ -361,7 +429,7 @@ window.NetizenWorkItems = (() => {
       const activity = session.lastActivity == null ? "不可用" : nativeSessionDateLabel(session.lastActivity);
       const meta = el("div", null, "item-meta");
       meta.append(el("span", `Project　${loc.projectAlias}`), el("span", `最近活动　${activity}`));
-      const location = el("span", [loc.chatId, loc.topicId].filter(Boolean).join(" / ") || "不可用");
+      const location = el("span", "飞书　" + ([loc.chatId, loc.topicId].filter(Boolean).join(" / ") || "不可用"));
       const ids = el("div", null, "item-session-ids");
       if (session.id) ids.append(el("span", "Thread　" + session.id));
       ids.append(el("span", "Binding　" + loc.bindingId), location);
@@ -400,6 +468,7 @@ window.NetizenWorkItems = (() => {
       if (part === "item") {
         const item = data.item;
         node("detail-title").textContent = item.title;
+        node("detail-labels").replaceChildren(...labelBadges(item.labels));
         node("detail-meta").replaceChildren(statusBadge(item.status, label(item.status)),
           el("span", `创建时间　${sessionDateLabel(item.createdAt)}`),
           el("span", `更新时间　${sessionDateLabel(item.updatedAt)}`));

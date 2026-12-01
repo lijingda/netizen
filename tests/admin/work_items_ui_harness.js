@@ -8,9 +8,9 @@ const settingsFixture = { enabled: scenario !== "settings", toolsLoaded: false, 
     {value:"related_to", directed:false, forwardLabel:"相关", reverseLabel:"相关"}],
   actions: { save: fixtureAction("work-items.settings", { resource:"work-item-settings", targetId:"instance" }) } };
 const itemRequests = [];
-let settingsGate, listResponse, detailResponse;
+let settingsGate, listResponse, detailResponse, suggestionResponse;
 const marker = "<img onerror=...>";
-const row = (status, title = marker, itemId = "T-1") => ({ itemId, title, status,
+const row = (status, title = marker, itemId = "T-1") => ({ itemId, title, status, labels:[marker],
   parents:[{itemId:"T-4",title:"Parent"}], parentCount:5, membersNotCancelled:3, membersDone:2,
   dependenciesUnmet:3, dependenciesCancelled:1, linkedSessionCount:6, updatedAt:"2026-05-10T04:56:00Z" });
 const pageData = (status, title, nextCursor = null) => ({items:[row(status, title)], total:27, nextCursor});
@@ -24,7 +24,10 @@ fetch = async (path, options = {}) => {
     if (options.method === "POST") settingsFixture.enabled = JSON.parse(options.body).enabled;
     data = settingsGate ? await settingsGate() : structuredClone(settingsFixture);
   } else if (pathname === baseItems) {
+    if (q.getAll("label").includes("")) throw Error("标签不能为空");
     data = listResponse ? await listResponse(q) : pageData(q.get("status"), marker, q.has("cursor") ? null : "more");
+  } else if (pathname === baseItems + "/labels") {
+    data = suggestionResponse ? await suggestionResponse(q) : {labels:[], nextCursor:null};
   } else if (pathname === baseItems + "/detail") data = await detailResponse(q);
   else throw Error("Unexpected API");
   if (data.code === "work_items_disabled") return { ok:false, status:409, json:async () => data };
@@ -41,6 +44,10 @@ const activeStatuses = ["todo", "in_progress", "needs_user"];
 const refreshItems = async () => { await refresh("items"); await flush(); };
 const firstTitle = box => box.querySelector(".item-title");
 const checked = status => field("statuses").querySelectorAll("input").find(i => i.value === status);
+const urlLabels = () => new URL(href(), "https://admin").searchParams.getAll("label");
+const selected = () => field("label-selected").querySelectorAll("button");
+const labelKey = key => field("label-input").dispatch("keydown", {key});
+const typed = async text => { field("label-input").value = text; field("label-input").dispatch("input"); await flush(); };
 // SHIPPED_ADMIN_PAGE
 (async () => {
   await flush();
@@ -84,6 +91,8 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     await click(field("error").querySelector("button"));
     assert.equal(field("content").hidden, false);
   } else if (scenario === "board") {
+    assert(reads().every(r => r.q.getAll("label").join() === "exhibit,editor"));
+    assert.equal(field("board").querySelector(".item-labels").querySelector(".badge").textContent, marker);
     assert.deepEqual(reads().map(r => r.q.getAll("status")), activeStatuses.map(s => [s]));
     assert(reads().every(r => !r.q.has("dependencies")));
     assert.deepEqual(field("dependencies").querySelectorAll("option").slice(1).map(o => [o.value, o.textContent]),
@@ -106,6 +115,7 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     const count = reads().length;
     more.click(); more.click(); await flush();
     assert.equal(reads().length, count + 1); assert.equal(reads().at(-1).q.get("cursor"), "more");
+    assert.deepEqual(reads().at(-1).q.getAll("label"), ["exhibit", "editor"]);
     assert.equal(reads().at(-1).q.get("dependencies"), "unmet");
     gate.resolve(pageData("todo", "next")); await flush();
     assert.equal(cols[0].querySelectorAll(".item-title").length, 2);
@@ -142,6 +152,10 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     assert.match(field("board").textContent, /current cards/);
     assert.doesNotMatch(field("board").textContent, /outdated cards/);
   } else if (scenario === "navigation") {
+    assert.deepEqual(urlLabels(), ["exhibit", "editor"]);
+    assert.deepEqual(reads().at(-1).q.getAll("label"), urlLabels());
+    assert.equal(field("rows").querySelector(".item-labels").querySelector(".badge").textContent, marker);
+    await typed("draft label"); labelKey("Enter");
     assert.equal(field("list").hidden, false);
     assert.deepEqual(reads().at(-1).q.getAll("status"), ["done"]);
     for (const [k,v] of [["keyword","guide"],["partOf","T-3"],["dependencies","met"],["pageSize","50"]]) assert.equal(reads().at(-1).q.get(k),v);
@@ -150,19 +164,24 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     field("keyword").value = "unsaved";
     checked("needs_user").click(); chooseDependencies("unmet");
     await viewClick("board");
+    assert.deepEqual(reads().at(-1).q.getAll("label"), ["exhibit", "editor"]);
+    assert.equal(selected().length, 3);
     assert.deepEqual(reads().at(-1).q.getAll("status"), ["done"]);
     assert.equal(field("keyword").value, "unsaved"); assert(checked("needs_user").checked);
     assert.equal(field("dependencies").value, "unmet"); assert.equal(reads().at(-1).q.get("dependencies"), "met");
     await apply();
     assert(href().includes("keyword=unsaved"));
+    assert.deepEqual(urlLabels(), ["exhibit", "editor", "draft label"]);
     assert(href().includes("dependencies=unmet"));
     assert.equal(field("board").children.length, 2);
     window.history.go(-1); await flush();
+    assert.deepEqual(urlLabels(), ["exhibit", "editor"]); assert.equal(selected().length, 2);
     assert.equal(field("keyword").value, "guide"); assert.equal(field("board").children.length, 1);
     assert.equal(field("dependencies").value, "met"); assert.equal(reads().at(-1).q.get("dependencies"), "met");
     window.history.go(-1); await flush();
     assert.equal(field("list").hidden, false); assert(!reads().at(-1).q.has("cursor"));
     window.history.go(1); await flush();
+    assert.deepEqual(reads().at(-1).q.getAll("label"), ["exhibit", "editor"]);
     assert.equal(field("board").hidden, false); assert.equal(field("dependencies").value, "met");
     await viewClick("list");
     listResponse = () => pageData("done","on second","third");
@@ -172,10 +191,12 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     for (const callback of windowEvents.get("pageshow") || []) callback({persisted:true});
     await flush();
     assert.deepEqual(itemRequests.slice(beforeRestore).map(r=>r.pathname), [baseItems + "/settings", baseItems]);
+    assert.deepEqual(reads().at(-1).q.getAll("label"), ["exhibit", "editor"]);
     assert(!reads().at(-1).q.has("cursor"));
     assert.equal(reads().at(-1).q.get("dependencies"), "met");
     listResponse = q => pageData("done", q.has("cursor") ? "on second" : "first", q.has("cursor") ? "third" : "more");
     await refreshItems(); await click(field("next")); const pageTwo = field("page").textContent;
+    assert.deepEqual(reads().at(-1).q.getAll("label"), ["exhibit", "editor"]);
     assert.equal(reads().at(-1).q.get("dependencies"), "met");
     listResponse = () => { throw Error("page failed"); };
     await click(field("next")); assert.equal(reads().at(-1).q.get("cursor"), "third");
@@ -198,7 +219,57 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     await click(buttons(field("list-status"),"重试")[0]);
     assert(!reads().at(-1).q.has("cursor")); assert.equal(reads().at(-1).q.get("keyword"),"different");
     assert.match(field("rows").textContent, /first page recovered/);
-  } else if (scenario === "invalid") {
+  } else if (scenario === "invalid-label") {
+    assert.deepEqual(reads().at(-1).q.getAll("label"), ["exhibit", ""]);
+    assert.match(field("list-status").textContent, /标签不能为空/);
+    assert.equal(field("rows").children.length, 0);
+    await click(selected()[1]); await apply();
+    assert.deepEqual(urlLabels(), ["exhibit"]); assert(firstTitle(field("rows")));
+  } else if (scenario === "labels") {
+    const catalog = label => ({labels:[{label, itemCount:7}], nextCursor:null});
+    const old = deferred();
+    suggestionResponse = q => q.get("keyword") === "older" ? old.promise : catalog("on an unloaded item");
+    const count = reads().length;
+    await typed("older"); await typed("unloaded");
+    assert.equal(itemRequests.at(-1).q.get("keyword"), "unloaded");
+    old.resolve(catalog("obsolete suggestion")); await flush();
+    assert.doesNotMatch(field("label-suggestions").textContent, /obsolete/);
+    const olderFailure = deferred();
+    suggestionResponse = q => q.get("keyword") === "failed" ? olderFailure.promise : catalog("on an unloaded item");
+    await typed("failed"); await typed("unloaded");
+    olderFailure.reject(Error("obsolete failure")); await flush();
+    assert.equal(field("label-error").textContent, "");
+    await click(buttons(field("label-suggestions"), "on an unloaded item (7)")[0]);
+    await typed("中文");
+    field("label-input").dispatch("keydown", {key:"Enter", isComposing:true});
+    assert.equal(field("label-input").value, "中文"); assert.equal(selected().length, 1);
+    await typed("");
+    field("label-input").dispatch("keydown", {key:"Backspace", isComposing:true});
+    assert.equal(selected().length, 1);
+    await typed(marker); labelKey("Enter");
+    await typed("discard"); await click(field("label-add")); labelKey("Backspace");
+    assert.equal(selected().length, 2);
+    assert(selected()[1].getAttribute("aria-label").includes(marker));
+    assert.equal(selected()[1].querySelector("img"), null);
+    assert.equal(reads().length, count);
+    await typed("第三个标签"); await apply();
+    assert.deepEqual(urlLabels(), ["on an unloaded item", marker, "第三个标签"]);
+    assert.equal(field("label-input").value, "");
+    assert(reads().slice(-3).every(r => r.q.getAll("label").join() === urlLabels().join()));
+    await viewClick("list"); await click(field("next"));
+    const page = field("page").textContent, items = field("rows").textContent, n = reads().length;
+    suggestionResponse = () => { throw Error("suggestion query failed"); };
+    await typed("keep typed text");
+    assert.match(field("label-error").textContent, /suggestion query failed/);
+    assert.equal(field("label-input").value, "keep typed text");
+    assert.equal(selected().length, 3); assert.equal(reads().length, n);
+    assert.equal(field("page").textContent, page); assert.equal(field("rows").textContent, items);
+    const late = deferred(); suggestionResponse = () => late.promise;
+    await typed("leave"); await selectTab("projects");
+    late.resolve(catalog("left page")); await flush();
+    assert.equal(field("label-suggestions").textContent, "");
+    assert.equal(field("rows").children.length, 0);
+  } else if (scenario === "invalid" || scenario === "repeated") {
     assert.equal(reads().length, 0);
     assert(field("error").textContent.trim()); assert(field("list").hidden && field("board").hidden);
     chooseDependencies(""); await apply();
@@ -251,6 +322,7 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     assert.equal(field("content").hidden,true); assert.equal(field("rows").children.length,0);
     assert.equal(new URL(document.querySelector("#auth-expired a").href, "https://admin").searchParams.get("next"), href());
     assert(href().includes("dependencies=met"));
+    assert.deepEqual(urlLabels(), ["exhibit", "editor"]);
   } else if (scenario === "detail") {
     const rendered = "<p>server preview</p>", sinkCalls = [];
     const sink = window.NetizenContentPreview.renderMarkdown;
@@ -258,7 +330,7 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     let description = "line one\n" + marker, descriptionHtml = null;
     const loc = { bindingId:"binding-A", projectAlias:"sample", chatId:"oc_a", materialized:true, topicUrl:"https://applink.feishu.cn/client/chat/open?openChatId=oc_a" };
     const createdAt = "2026-04-01T10:00:00Z", updatedAt = "2026-05-02T11:30:00Z";
-    const payload = id => ({ item:{ itemId:id, title:marker, description, descriptionHtml, status:"todo", createdAt, updatedAt },
+    const payload = id => ({ item:{ itemId:id, title:marker, description, descriptionHtml, status:"todo", createdAt, updatedAt, labels:[marker] },
       relations:[{itemId:"T-7",title:"other",note:marker,status:"todo",type:"depends_on",direction:"reverse"}],
       nextRelationCursor:"edges", sessions:[
         {id:"thread", netizen:loc, summaryAvailable:true, displayName:null, lastActivity:null, runtimeStatus:"compacting"},
@@ -300,6 +372,7 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     assert.equal(field("description").querySelector("img"), null);
     assert.equal(field("detail-number").textContent, "T-1"); assert.equal(field("detail-title").textContent, marker);
     assert.equal(field("detail-meta").querySelector(".badge").textContent, "待开始");
+    assert.equal(field("detail-labels").querySelector(".badge").textContent, marker);
     for (const [label, value] of [["创建时间", createdAt], ["更新时间", updatedAt]]) {
       assert(field("detail-meta").querySelectorAll("span").some(div =>
         div.textContent.includes(label) && div.textContent.includes(sessionDateLabel(value))));
@@ -320,7 +393,7 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     assert.equal(added.length, rejectedLocations.length);
     added.forEach((card, i) => {
       assert.deepEqual(card.querySelectorAll("a").map(a => a.href), ["/sessions/ordinary?identity=binding-" + i + "&updatedRange=all"], rejectedLocations[i]);
-      assert(card.querySelectorAll("span").some(s => s.textContent === "oc_example" + i), rejectedLocations[i]);
+      assert(card.querySelectorAll("span").some(s => s.textContent === "飞书　oc_example" + i), rejectedLocations[i]);
     });
     assert(field("sessions").querySelectorAll("a").some(a => a.href.startsWith("/sessions/ordinary?identity=binding-A")));
     failEdges = false; await click(buttons(field("relations"),"重试")[0]);

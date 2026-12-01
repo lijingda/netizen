@@ -303,6 +303,24 @@ async function run() {
           if (mobile) assert(expanded.every((r, i) => !i || r.top >= expanded[i - 1].bottom));
           else assert(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"));
           await capture("board-expanded");
+          const enterLabel = async value => evaluate(`(() => {
+            const input = document.querySelector("#items-label-input");
+            input.focus(); input.value = ${JSON.stringify(value)};
+            input.dispatchEvent(new Event("input", {bubbles:true})); })()`);
+          await enterLabel("秋季");
+          await until("server label suggestion", () => evaluate(visible("#items-label-suggestions button")));
+          await click("#items-label-suggestions button", "项目:秋季展览 (5)");
+          await enterLabel("优先:高");
+          if (mobile) {
+            await evaluate(element("#items-keyword") + ".focus()");
+            await page("Input.dispatchKeyEvent", {type:"rawKeyDown", key:"Enter", code:"Enter", windowsVirtualKeyCode:13});
+            await page("Input.dispatchKeyEvent", {type:"char", text:"\r", key:"Enter", windowsVirtualKeyCode:13});
+            await page("Input.dispatchKeyEvent", {type:"keyUp", key:"Enter", code:"Enter", windowsVirtualKeyCode:13});
+          } else await click('#items-filter button[type="submit"]');
+          await settled(phoneWidth);
+          assert.deepEqual(await evaluate('new URL(location.href).searchParams.getAll("label")'), ["项目:秋季展览", "优先:高"]);
+          const labelsFit = selector => evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})]
+            .every(el => el.scrollWidth <= el.clientWidth + 1)`);
           const filter = async value => {
             await evaluate(`(() => { const select = document.querySelector("#items-dependencies");
               select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event("change", {bubbles:true}));
@@ -312,6 +330,9 @@ async function run() {
           };
           await filter("unmet");
           assert.equal(await evaluate('document.querySelectorAll("#items-board .item-title").length'), 1);
+          assert.deepEqual(await evaluate('new URL(location.href).searchParams.getAll("label")'), ["项目:秋季展览", "优先:高"]);
+          assert.equal(await evaluate('document.querySelectorAll("#items-board .item-labels .badge").length'), 3);
+          assert(await labelsFit("#items-board .item-labels, #items-board .item-labels .badge"));
           await capture("board");
           await click("#items-list-view");
           await until("filtered work item list", () => evaluate(visible("#items-rows .item-title")));
@@ -324,6 +345,8 @@ async function run() {
           await filter("unmet");
           assert.equal(await evaluate('document.querySelectorAll("#items-rows .item-title").length'), 1);
           await capture("list");
+          assert.equal(await evaluate('document.querySelectorAll("#items-rows .item-labels .badge").length'), 3);
+          assert(await labelsFit("#items-rows .item-labels, #items-rows .item-labels .badge"));
           await click("#items-rows .item-title");
           await until("linked ordinary session", () => evaluate(visible("#items-sessions a")));
           for (const selector of ["ul", "pre", "table"]) assert(await evaluate(visible("#items-description " + selector)));
@@ -331,6 +354,8 @@ async function run() {
           assert.equal(await evaluate('document.querySelectorAll("#items-sessions article").length'), 2);
           const drawerFits = () => evaluate('[...document.querySelectorAll("#items-detail, #items-detail .drawer-head, #items-detail .drawer-body, #items-description")].every(el => el.scrollWidth <= el.clientWidth + 1)');
           assert(await drawerFits());
+          assert.equal(await evaluate('document.querySelectorAll("#items-detail-labels .badge").length'), 3);
+          assert(await labelsFit("#items-detail-labels, #items-detail-labels .badge"));
           await capture("detail");
           for (const section of ["relations", "sessions"]) {
             await evaluate(element("#items-" + section) + '.parentElement.scrollIntoView({block:"start"})');

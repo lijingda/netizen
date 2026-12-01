@@ -56,9 +56,10 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
         self.env.runtime.materialize(binding.id, "thread-" + name, cwd=self.env.project)
         return self.env.store.get(binding.id)
 
-    def create(self, name, status=Status.TODO, relations=(), description=""):
+    def create(self, name, status=Status.TODO, relations=(), description="", labels=()):
         result = self.storage.create("cli_test", self.binding.id, self.binding.native_thread_id,
-            CreateItem(requestId=name, title=name, description=description, status=status, relations=list(relations)))
+            CreateItem(requestId=name, title=name, description=description, status=status, relations=list(relations),
+                       labels=list(labels)))
         return result["item"]["itemId"]
 
     async def request(self, suffix="", method="GET", body=None, auth=True):
@@ -176,6 +177,65 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
         for value in ("unknown", "", "met&dependencies=unmet", "met&dependencies=met"):
             status, error = await self.request("?dependencies=" + value)
             self.assertEqual((status, error["code"]), (400, "invalid_dependencies"))
+
+    async def test_label_filters_catalog_and_invalid_arguments(self):
+        self.assertEqual((await self.request("/labels", auth=False))[0], 401)
+        self.assertEqual((await self.request("/labels", method="POST", body={}))[0], 404)
+        first = self.create("local", labels=[" Straße　 : Ａ", "Checked"])
+        self.create("finished", Status.DONE, labels=["STRASSE：a", "Zulu"])
+        q = urlencode([("label", "strasse：a"), ("label", "ｃｈｅｃｋｅｄ")])
+        status, page = await self.request("?"+q)
+        self.assertEqual((status, page["total"], page["items"][0]["labels"]), (200, 1, ["Checked", "Straße:A"]))
+        self.assertEqual((await self.request("/detail?itemId="+first))[1]["item"]["labels"], ["Checked", "Straße:A"])
+        self.assertEqual((await self.request("?label=unused"))[1]["total"], 0)
+        status, catalog = await self.request("/labels?"+urlencode(dict(keyword="  ASSE ： ")))
+        self.assertEqual((status, catalog["labels"], catalog["nextCursor"]), (200, [{"label":"Straße:A","itemCount":2}], None))
+        _, start = await self.request("/labels?limit=1")
+        self.assertEqual(start["labels"], [{"label":"Checked","itemCount":1}])
+        cursor = urlencode(dict(cursor=start["nextCursor"]))
+        self.assertEqual((await self.request("/labels?"+cursor))[1]["labels"][-1]["label"], "Zulu")
+        self.assertEqual((await self.request("/labels?keyword=other&"+cursor))[0], 400)
+        for invalid in ("", "　", "z"*41, "\n", "bad\x00", "x\u2028", "x\u2029"):
+            for prefix in ("?label=", "/labels?keyword="):
+                suffix = urlencode(dict(value=invalid)).partition("=")[2]
+                self.assertEqual((await self.request(prefix+suffix))[0], 400)
+        for suffix in ("?"+urlencode([("label","x")]*11), "/labels?extra=1",
+                       "/labels?limit=0", "/labels?limit=true", "/labels?limit=51", "/labels?limit=1&limit=2",
+                       "/labels?keyword=x&keyword=y", "/labels?cursor=bad", "/labels?cursor=x&cursor=y"):
+            self.assertEqual((await self.request(suffix))[0], 400, suffix)
+        self.config.update(WorkItemSettings(False), expected_revision=self.config.revision)
+        for suffix in ("?label=visible", "/labels"):
+            self.assertEqual((await self.request(suffix))[0], 409)
+
+    async def test_storage_tool_and_admin_share_label_normalization(self):
+        config = WorkItemConfigService(WorkItemSettings(), editor=None, tools_loaded=True)
+        tools = WorkItemService(self.env.store, "cli_test", config, SessionPolicyService(),
+                                self.management.policy, self.env.runtime)
+        meta = {"threadId": self.binding.native_thread_id}
+        for raw, spelling, equivalent in [
+            ("　展示　：　 Ａ   Ｂ ", "展示:A B", "展示 : a b"),
+            ("Straße", "Straße", "ＳＴＲＡＳＳＥ"),
+            ("　" + "ß" * 40 + "　", "ß" * 40, "ß" * 40),
+        ]:
+            made = await tools.call("create_item", dict(title=spelling, requestId=spelling, labels=[raw]), meta)
+            self.assertEqual(made["item"]["labels"], [spelling])
+            wanted = [{"label": spelling, "itemCount": 1}]
+            for value in (raw, equivalent):
+                self.assertEqual((await self.storage.list_labels("cli_test", keyword=value))["labels"], wanted)
+                self.assertEqual((await tools.call("list_labels", {"keyword":value}, meta))["labels"], wanted)
+                status, catalog = await self.request("/labels?" + urlencode(dict(keyword=value)))
+                self.assertEqual((status, catalog["labels"]), (200, wanted))
+                status, items = await self.request("?" + urlencode(dict(label=value)))
+                self.assertEqual((status, items["total"], items["items"][0]["labels"]), (200, 1, [spelling]))
+        for raw in [*(chr(c) for c in (*range(32), *range(127, 160), 0xd800, 0xdfff, 0x2028, 0x2029)),
+                    "　", "Ｆ" * 41, "ﬃ" * 14]:
+            with self.subTest(value=ascii(raw)):
+                with self.assertRaises(WorkItemError):
+                    await self.storage.list_labels("cli_test", keyword=raw)
+                with self.assertRaises(WorkItemError):
+                    await tools.call("list_labels", {"keyword":raw}, meta)
+                if not 0xd800 <= ord(raw[0]) <= 0xdfff:
+                    self.assertEqual((await self.request("/labels?" + urlencode(dict(keyword=raw))))[0], 400)
 
     async def test_detail_description_html_and_local_fallback(self):
         parent = self.create("parent")

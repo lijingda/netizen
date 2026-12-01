@@ -40,9 +40,10 @@ from .worktrees.models import WorktreeRecord, WorktreeConflict
 from .worktrees.store import WorktreeStore, create_schema as create_worktree_schema, _record as _worktree_record
 from .work_items.store import WorkItemStore
 from .migrations.v24 import apply as create_work_item_schema
+from .migrations.v25 import apply as create_work_item_labels
 
 
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 
 # Includes the running query and all submitted queries waiting for the reader.
 _ADMIN_QUERY_CAPACITY = 32
@@ -479,7 +480,7 @@ def _require_current_schema(connection: sqlite3.Connection) -> None:
     _require_project_metadata_schema(connection)
     require_schema(connection)
     require_defaults_schema(connection)
-    from .migrations.v24 import validate
+    from .migrations.v25 import validate
     validate(connection)
 
 
@@ -878,6 +879,7 @@ class BindingStore:
                     create_defaults_schema(self._connection)
                     create_worktree_schema(self._connection)
                     create_work_item_schema(self._connection)
+                    create_work_item_labels(self._connection)
                 if not rows:
                     self._connection.execute(
                         "INSERT INTO schema_version(version) VALUES (?)",

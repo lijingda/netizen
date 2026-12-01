@@ -21,7 +21,7 @@ fetch = async (path, options = {}) => {
     enabled:true, toolsLoaded:true, editable:false, statuses:[{value:"todo", label:"待开始", ended:false}], relationTypes:[], dependencyFilters:[],
   }) };
   if (path.startsWith("/api/v1/work-items?")) return { ok:true, status:200, json:async () => ({
-    items:[{itemId:"T-1", title:"fixture", parents:[]}], total:1, nextCursor:null,
+    items:[{itemId:"T-1", title:"fixture", parents:[], labels:[]}], total:1, nextCursor:null,
   }) };
   return originalFetch(path, options);
 };

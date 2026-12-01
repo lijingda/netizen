@@ -560,6 +560,14 @@
           <div><label>前置依赖<select id="items-dependencies" aria-describedby="items-dependencies-help"></select></label>
             <small id="items-dependencies-help" class="hint">已满足：没有前置，或直接前置都已完成。</small></div>
           <label>每页<select id="items-size"><option value="20">20</option><option value="50">50</option></select></label>
+          <div class="items-label-filter">
+            <label for="items-label-input">标签</label>
+            <div class="items-label-entry"><input id="items-label-input" autocomplete="off" aria-describedby="items-label-help"><button id="items-label-add" type="button" class="action">添加</button></div>
+            <small id="items-label-help" class="hint">选择建议或按回车添加。事项须包含全部所选标签。</small>
+            <div id="items-label-selected" class="items-label-options"></div>
+            <div id="items-label-suggestions" class="items-label-options" aria-label="标签建议"></div>
+            <span id="items-label-error" class="hint" role="status"></span>
+          </div>
           <fieldset class="items-statuses"><legend>状态（不选则显示未结束事项）</legend><div id="items-statuses"></div></fieldset>
           <button type="submit">筛选</button>
         </form>
@@ -578,7 +586,7 @@
     <dialog id="items-detail" class="editor-drawer" aria-labelledby="items-detail-title">
       <div class="card-form drawer-form">
         <div class="drawer-head">
-          <div><p id="items-detail-number" class="eyebrow"></p><h3 id="items-detail-title">事项详情</h3><div id="items-detail-meta" class="item-meta"></div></div>
+          <div><p id="items-detail-number" class="eyebrow"></p><h3 id="items-detail-title">事项详情</h3><div id="items-detail-meta" class="item-meta"></div><div id="items-detail-labels" class="item-labels"></div></div>
           <button id="items-close" class="drawer-close" type="button" aria-label="关闭事项详情">×</button>
         </div>
         <div class="drawer-body">

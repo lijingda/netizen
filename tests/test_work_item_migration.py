@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 from netizen_cli import database_migrations as migrations
 from netizen_cli.bindings import BindingStore, validate_channel_database
-from netizen_cli.migrations import v24
+from netizen_cli.migrations import v24, v25
+from netizen_cli.migrations.schema import require_schema
 from netizen_cli.work_items.models import RelationType, Status
 
 
@@ -20,13 +21,46 @@ class WorkItemMigrationTest(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             db.executescript((Path(__file__).parent / "fixtures/channel_v23.sql").read_text())
 
-    def test_v23_additive_and_matches_fresh_v24(self):
+    def test_v24_items_survive_label_migration_and_rollback(self):
+        path = self.path.with_name("trial.sqlite3")
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript((Path(__file__).parent / "fixtures/channel_v24.sql").read_text())
+            before = list(db.iterdump())
+            tables = ("work_items", "work_item_sessions", "work_item_relations", "sqlite_sequence")
+            rows = {t: db.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall() for t in tables}
+            self.assertTrue(all(rows.values()))
+        for ddl in (v25.LABEL_TABLE.replace("BETWEEN 1 AND 40", "> 0"),
+                    v25.LABEL_TABLE.replace("PRIMARY KEY(item_id,label_key)", "UNIQUE(label_key)")):
+            with patch.object(v25, "LABEL_TABLE", ddl), self.assertRaises(RuntimeError):
+                migrations.migrate_channel_database(path, expected_source_version=24)
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(list(db.iterdump()), before)
+        result = migrations.migrate_channel_database(path, expected_source_version=24)
+        self.assertEqual(result["steps"], [{"from_version": 24, "to_version": 25}])
+        validate_channel_database(path)
+        with closing(BindingStore(path)) as trial, closing(BindingStore()) as fresh:
+            db = trial._connection
+            for t, saved in rows.items():
+                self.assertEqual([tuple(r) for r in db.execute(f"SELECT * FROM {t} ORDER BY rowid")], saved)
+            self.assertFalse(db.execute("SELECT 1 FROM work_item_labels").fetchall())
+            statements = tuple(row[0] for row in fresh._connection.execute(
+                "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' "
+                "ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END"
+            ))
+            require_schema(db, statements)
+            index = "SELECT sql FROM sqlite_master WHERE name='work_item_label_key'"
+            self.assertEqual(db.execute(index).fetchone()[0], fresh._connection.execute(index).fetchone()[0])
+            db.execute("DROP INDEX work_item_label_key")
+        with self.assertRaisesRegex(RuntimeError, "index"):
+            validate_channel_database(path)
+
+    def test_v23_additive_and_matches_fresh_database(self):
         with closing(sqlite3.connect(self.path)) as db:
             objects = db.execute("SELECT type,name,sql FROM sqlite_master").fetchall()
             tables = [n for typ, n, _ in objects if typ == "table" and n != "schema_version"]
             rows = {t: db.execute(f"SELECT * FROM {t}").fetchall() for t in tables}
         result = migrations.migrate_channel_database(self.path, expected_source_version=23)
-        self.assertEqual(result["steps"], [{"from_version": 23, "to_version": 24}])
+        self.assertEqual(result["steps"], [{"from_version": 23, "to_version": 24}, {"from_version": 24, "to_version": 25}])
         with closing(sqlite3.connect(self.path)) as db, closing(BindingStore()) as fresh:
             self.assertTrue(set(objects).issubset(db.execute("SELECT type,name,sql FROM sqlite_master")))
             self.assertEqual(rows, {t: db.execute(f"SELECT * FROM {t}").fetchall() for t in tables})
@@ -50,7 +84,7 @@ class WorkItemMigrationTest(unittest.TestCase):
             raise RuntimeError("injected before commit")
 
         step = migrations.Migration(23, 24, fail, v24.validate)
-        with patch.object(migrations, "MIGRATIONS", (*migrations.MIGRATIONS[:-1], step)):
+        with patch.object(migrations, "MIGRATIONS", (*migrations.MIGRATIONS[:-2], step, migrations.MIGRATIONS[-1])):
             with self.assertRaisesRegex(RuntimeError, "injected"):
                 migrations.migrate_channel_database(self.path, expected_source_version=23)
         with closing(sqlite3.connect(self.path)) as db:
@@ -70,7 +104,7 @@ class WorkItemMigrationTest(unittest.TestCase):
             step = migrations.Migration(23, 24, broken, v24.validate)
             with (
                 self.subTest(before=before),
-                patch.object(migrations, "MIGRATIONS", (*migrations.MIGRATIONS[:-1], step)),
+                patch.object(migrations, "MIGRATIONS", (*migrations.MIGRATIONS[:-2], step, migrations.MIGRATIONS[-1])),
             ):
                 with self.assertRaises(RuntimeError):
                     migrations.migrate_channel_database(self.path, expected_source_version=23)

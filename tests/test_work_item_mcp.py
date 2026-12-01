@@ -59,6 +59,7 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
         self.runner.attach(self.service.call)
         self.runner._admission = True
         self.args = {
+            "list_labels": {},
             "list_items": {},
             "view_item": {"itemId": "T-1"},
             "create_item": {"title": "tracked", "requestId": "r1"},
@@ -136,7 +137,7 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
                         (await self.call(name, meta=meta))["error"]["code"], "invalid_call_context"
                     )
             side = await self.call(name, meta={"threadId": "open"})
-            if name in {"view_item", "list_items"}:
+            if name in {"view_item", "list_items", "list_labels"}:
                 self.assertNotIn("error", side)
                 if name == "view_item":
                     self.assertIsNone(side["currentSessionLinked"])
@@ -270,10 +271,12 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
                 config.update(WorkItemSettings(enabled), expected_revision=config.revision)
                 if enabled and loaded:
                     self.assertEqual((await service.call("list_items", {}, {"threadId": "caller"}))["total"], 1)
+                    self.assertEqual((await service.call("list_labels", {}, {"threadId": "caller"}))["labels"], [])
                 else:
-                    with self.assertRaises(WorkItemError) as caught:
-                        await service.call("list_items", {}, {"threadId": "caller"})
-                    self.assertEqual(caught.exception.code, "unavailable" if enabled else "work_items_disabled")
+                    for name in ("list_items", "list_labels"):
+                        with self.assertRaises(WorkItemError) as caught:
+                            await service.call(name, {}, {"threadId": "caller"})
+                        self.assertEqual(caught.exception.code, "unavailable" if enabled else "work_items_disabled")
                 if enabled:
                     self.assertEqual((await service.list_items())["total"], 1)
                 else:
@@ -415,6 +418,43 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result["error"]["code"], "invalid_arguments")
                     self.assertEqual(rows(), before)
 
+    async def test_label_arguments_results_and_catalog_scope(self):
+        args = self.args["create_item"]
+        other = CreateItem(**args, labels=["STRASSE:X Y", "foreign"])
+        self.owner.work_items.create("another", self.other.id, "foreign", other)
+        spelling = "Straße:X Y"
+        raw = "　Straße　： Ｘ  Ｙ "
+        made = await self.call("create_item", {**args, "labels":[raw, "A"]})
+        self.assertEqual(made["item"]["labels"], ["A", spelling])
+        item_id = made["item"]["itemId"]
+        change = dict(itemId=item_id, expectedRevision=1)
+        self.assertEqual((await self.call("list_items", {"labels":["ａ", "STRASSE : X Y"]}))["items"][0]["labels"],
+                         ["A", spelling])
+        result = await self.call("update_item", {**change, "removeLabels":["a"], "addLabels":["z"]})
+        self.assertEqual(result["item"]["labels"], [spelling, "z"])
+        replay = await self.call("create_item", {**args, "labels":["a", "strasse:x y", raw]})
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["item"], result["item"])
+        self.assertEqual((await self.call("view_item", {"itemId":item_id}))["item"]["labels"], [spelling, "z"])
+        self.assertEqual((await self.call("list_labels", {"keyword":"  ＳＳＥ ： x"})),
+                         {"labels":[{"label":spelling, "itemCount":1}], "nextCursor":None})
+        first = await self.call("list_labels", {"limit":1})
+        self.assertEqual(first["labels"], [{"label":spelling, "itemCount":1}])
+        self.assertIsInstance(first["nextCursor"], str)
+        self.assertEqual(await self.call("list_labels", {"cursor":first["nextCursor"]}),
+                         {"labels":[{"label":"z", "itemCount":1}], "nextCursor":None})
+        for name, base, field in [("create_item", args, "labels"), ("list_items", {}, "labels"),
+                                  ("update_item", change, "addLabels"), ("update_item", change, "removeLabels")]:
+            for invalid in (None, {}, "a", [1], [" "], ["x"*41], ["ş\n"], ["x"]*11):
+                self.assertEqual((await self.call(name, {**base, field:invalid}))["error"]["code"], "invalid_arguments")
+        for invalid in ({"unknown":"x"}, {"keyword":""}, {"keyword":None}, {"keyword":"x"*41}, {"keyword":"a\u2028b"},
+                        {"limit":0}, {"limit":51}, {"limit":True}, {"cursor":None}):
+            self.assertEqual((await self.call("list_labels", invalid))["error"]["code"], "invalid_arguments")
+        for invalid in ({"cursor":"bad"}, {"cursor":first["nextCursor"], "keyword":"z"}):
+            self.assertEqual((await self.call("list_labels", invalid))["error"]["code"], "invalid_cursor")
+        for invalid in ({"addLabels":["Ａ"], "removeLabels":["a"]}, {"addLabels":[], "removeLabels":[]}):
+            self.assertEqual((await self.call("update_item", {**change, **invalid}))["error"]["code"], "invalid_arguments")
+
     def test_agents_see_the_first_line_and_every_limit(self):
         # Codex 0.172.0 may show only the first line of a server's instructions, cut to 250 characters.
         for module in (items_mcp, sessions_mcp, schedules_mcp):
@@ -431,11 +471,13 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
 
         for name, model in TOOLS.items():
             for field, schema in model.model_json_schema()["properties"].items():
+                if field in {"labels", "addLabels", "removeLabels"} or (name == "list_labels" and field == "keyword"):
+                    self.assertIn("40", re.findall(r"\d+", schema["description"]))
                 for limit in () if field in copied else limits(schema):
                     with self.subTest(tool=name, field=field):
                         self.assertIn(str(limit), re.findall(r"\d+", schema.get("description", "").replace(",", "")))
                         checked.add(field)
-        self.assertEqual(checked, {"description", "limit", "note", "relations", "requestId"})
+        self.assertEqual(checked, {"description", "limit", "note", "relations", "requestId", "labels", "addLabels", "removeLabels"})
 
     async def test_authenticated_loopback_byte_budget(self):
         await self.runner.bind()
@@ -463,13 +505,23 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
             )
             tools = (await rpc("tools/list", {})).json()["result"]["tools"]
             self.assertEqual(
-                {t["name"] for t in tools if t["annotations"]["readOnlyHint"]}, {"view_item", "list_items"}
+                {t["name"] for t in tools if t["annotations"]["readOnlyHint"]}, {"view_item", "list_items", "list_labels"}
             )
             schema = next(t["inputSchema"] for t in tools if t["name"] == "list_items")
             validator = Draft202012Validator(schema)
             self.assertTrue(validator.is_valid({}))
             for value in ("met", "unmet", None, "unknown"):
                 self.assertEqual(validator.is_valid({"dependencies": value}), value in ("met", "unmet"))
+            for name, fields in [("create_item", ["labels"]), ("update_item", ["addLabels", "removeLabels"]),
+                                 ("list_items", ["labels"])]:
+                properties = next(t["inputSchema"]["properties"] for t in tools if t["name"] == name)
+                for field in fields:
+                    label_schema = Draft202012Validator(properties[field])
+                    self.assertTrue(label_schema.is_valid(["x"] * 10))
+                    for invalid in (["x"] * 11, [1], "x", None):
+                        self.assertFalse(label_schema.is_valid(invalid))
+            catalog_schema = next(t["inputSchema"] for t in tools if t["name"] == "list_labels")
+            self.assertEqual(set(catalog_schema["properties"]), {"keyword", "cursor", "limit"})
 
             async def call(name, args):
                 wire = (
@@ -483,13 +535,25 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(wire["structuredContent"], payload)
                 return payload
 
+            all_labels = []
             for i in range(42):
+                labels = [f"{i:02}{j}" + "界"*37 for j in range(10)]
+                all_labels.extend(labels)
                 relations = [dict(type="part_of", targetItemId="T-1", note=note)] if i else []
                 result = await call(
                     "create_item",
-                    dict(requestId=str(i), title=title, description=description, relations=relations),
+                    dict(requestId=str(i), title=title, description=description, relations=relations, labels=labels),
                 )
                 self.assertEqual(result["item"]["description"], description)
+                self.assertEqual(result["item"]["labels"], labels)
+            catalog, cursor = [], None
+            for _ in range(len(all_labels)):
+                page = await call("list_labels", {"limit":50, **({"cursor":cursor} if cursor else {})})
+                catalog.extend(page["labels"])
+                cursor = page["nextCursor"]
+                if cursor is None:
+                    break
+            self.assertEqual(catalog, [dict(label=label, itemCount=1) for label in all_labels])
             seen, cursor = [], None
             for _ in range(42):
                 page = await call("list_items", {"limit": 50, **({"cursor": cursor} if cursor else {})})
@@ -510,7 +574,8 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(seen, [f"T-{i}" for i in range(2, 43)])
             for char in ("🙂", '"', "\\"):
                 with self.subTest(char=char):
-                    text = {"title": char * 120, "description": char * 1000}
+                    text = {"title": char * 120, "description": char * 1000,
+                            "labels": [str(i) + char * 39 for i in range(10)]}
                     parent = await call("create_item", {**text, "requestId": char * 200})
                     edge = {"type": "part_of", "targetItemId": parent["item"]["itemId"], "note": char * 120}
                     child = await call("create_item", {**text, "requestId": char * 199, "relations": [edge]})
