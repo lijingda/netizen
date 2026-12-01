@@ -38,13 +38,20 @@ def _title(value: str) -> str:
 
 ItemId = Annotated[str, Field(pattern=r"^T-[1-9][0-9]{0,18}$"), AfterValidator(_item_id)]
 Title = Annotated[str, AfterValidator(_title), Field(description="Single line, 1–120 characters after trimming.")]
-Description = Annotated[str, Field(max_length=1000, description="Only tab, CR and LF control characters are allowed."),
+Description = Annotated[str, Field(max_length=1000, description="Markdown, up to 1,000 characters. Use short paragraphs or "
+                                                        "lists for the goal, scope and acceptance criteria."),
                         AfterValidator(lambda s: _stored_text(s, allowed_controls="\n\r\t"))]
-Note = Annotated[str, Field(min_length=1, max_length=120, description="Single line without control characters."),
+Note = Annotated[str, Field(min_length=1, max_length=120, description="Single line, 1–120 characters."),
                  AfterValidator(_single_line)]
 Cursor = Annotated[str, Field(min_length=1, max_length=2048)]
 ItemStatus = Annotated[Status, Field(strict=False)]
 Relation = Annotated[RelationType, Field(strict=False)]
+# Codex shows parameter descriptions, but not schema limits, so each description states its limit.
+STATUS_HELP = ("todo: not started. in_progress: started and unfinished, even if no agent is active. "
+               "needs_user: waiting for the user's review, decision or input. done: only after the user confirms "
+               "or criteria agreed beforehand are met. cancelled: discontinued.")
+RELATION_HELP = ("part_of: the item belongs to the target. depends_on: the item must wait for the target. "
+                 "related_to: any other connection, in either direction.")
 Revision = Annotated[int, Field(ge=1, le=2**63 - 1)]
 
 
@@ -59,13 +66,20 @@ class Arguments(BaseModel):
 
 
 class ListItems(Arguments):
-    currentSession: bool = False
-    statuses: list[ItemStatus] | SkipJsonSchema[None] = None
-    dependencies: Annotated[DependencyFilter, Field(strict=False)] | SkipJsonSchema[None] = None
-    keyword: str | SkipJsonSchema[None] = None
-    partOf: ItemId | SkipJsonSchema[None] = None
+    currentSession: bool = Field(default=False, description=(
+        "Only items linked to the calling session, not the user's items. Items have no assignee, so clarify "
+        "what \"my tasks\" means."))
+    statuses: list[ItemStatus] | SkipJsonSchema[None] = Field(
+        default=None, description="Defaults to unended items: todo, in_progress and needs_user.")
+    dependencies: Annotated[DependencyFilter, Field(strict=False)] | SkipJsonSchema[None] = Field(
+        default=None, description=(
+            "met: no direct prerequisite is unfinished. unmet: at least one is; cancelled ones count as "
+            "unfinished. To find work ready to start, use met with statuses [\"todo\"]."))
+    keyword: str | SkipJsonSchema[None] = Field(
+        default=None, description="Text in the title or description, or an exact item ID.")
+    partOf: ItemId | SkipJsonSchema[None] = Field(default=None, description="Only direct members of this item.")
     cursor: Cursor | SkipJsonSchema[None] = None
-    limit: int = Field(default=20, ge=1, le=50)
+    limit: int = Field(default=20, ge=1, le=50, description="Page size, 1–50.")
 
 
 class ViewItem(Arguments):
@@ -83,9 +97,11 @@ class InitialRelation(Arguments):
 class CreateItem(Arguments):
     title: Title
     description: Description = ""
-    status: ItemStatus = Status.TODO
-    relations: list[InitialRelation] = Field(default_factory=list, max_length=20)
-    requestId: Annotated[str, Field(min_length=1, max_length=200, description="Stable key without control characters."),
+    status: ItemStatus = Field(default=Status.TODO, description=STATUS_HELP)
+    relations: list[InitialRelation] = Field(default_factory=list, max_length=20, description=(
+        "Up to 20 relations from the new item to existing items. " + RELATION_HELP
+        + " Optional notes are a single line of 1–120 characters."))
+    requestId: Annotated[str, Field(min_length=1, max_length=200, description="Stable key, 1–200 characters."),
                          AfterValidator(_stored_text)]
 
 
@@ -94,7 +110,7 @@ class UpdateItem(Arguments):
     expectedRevision: Revision
     title: Title | SkipJsonSchema[None] = None
     description: Description | SkipJsonSchema[None] = None
-    status: ItemStatus | SkipJsonSchema[None] = None
+    status: ItemStatus | SkipJsonSchema[None] = Field(default=None, description=STATUS_HELP)
 
     @model_validator(mode="after")
     def require_change(self) -> Self:
@@ -111,10 +127,11 @@ class LinkSession(Arguments):
 
 class RelateItems(Arguments):
     itemId: ItemId
-    type: Relation
+    type: Relation = Field(description=RELATION_HELP)
     targetItemId: ItemId
     action: Literal["set", "remove"]
-    note: Note | None = None
+    note: Note | None = Field(default=None, description="Single line, 1–120 characters. On set, omit to keep it or pass "
+                              "null to clear it.")
 
 
 TOOLS: dict[str, type[Arguments]] = {

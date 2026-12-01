@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,9 @@ import yaml
 from jsonschema import Draft202012Validator
 from mcp.types import CallToolRequestParams
 
+import netizen_cli.schedules.mcp as schedules_mcp
+import netizen_cli.sessions.mcp as sessions_mcp
+import netizen_cli.work_items.mcp as items_mcp
 from netizen_cli.admin.port_config import ConfigConflict, ConfigFileEditor, ConfigFileSnapshot
 from netizen_cli.backends import BackendPolicy, OPERATIONS, OperationId, Provider
 from netizen_cli.bindings import BindingStore, SideTopicState
@@ -410,6 +414,28 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
                     result = await self.call(name, args)
                     self.assertEqual(result["error"]["code"], "invalid_arguments")
                     self.assertEqual(rows(), before)
+
+    def test_agents_see_the_first_line_and_every_limit(self):
+        # Codex 0.172.0 may show only the first line of a server's instructions, cut to 250 characters.
+        for module in (items_mcp, sessions_mcp, schedules_mcp):
+            with self.subTest(module=module.__name__):
+                self.assertLessEqual(len(module.INSTRUCTIONS.strip().splitlines()[0]), 250)
+
+        # It shows parameter descriptions but not schema limits. Agents copy these values, so they need no limit.
+        copied = {"cursor", "relationCursor", "sessionCursor", "threadId", "expectedRevision"}
+        checked = set()
+
+        def limits(schema):
+            for part in (schema, *schema.get("anyOf", ())):
+                yield from (part[key] for key in ("maxLength", "maximum", "maxItems") if key in part)
+
+        for name, model in TOOLS.items():
+            for field, schema in model.model_json_schema()["properties"].items():
+                for limit in () if field in copied else limits(schema):
+                    with self.subTest(tool=name, field=field):
+                        self.assertIn(str(limit), re.findall(r"\d+", schema.get("description", "").replace(",", "")))
+                        checked.add(field)
+        self.assertEqual(checked, {"description", "limit", "note", "relations", "requestId"})
 
     async def test_authenticated_loopback_byte_budget(self):
         await self.runner.bind()
