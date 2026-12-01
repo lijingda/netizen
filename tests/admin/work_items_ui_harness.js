@@ -2,7 +2,10 @@ const baseItems = "/api/v1/work-items";
 const definitions = [["todo","待开始"], ["in_progress","进行中"], ["needs_user","待用户处理"],
   ["done","已完成"], ["cancelled","已取消"]].map(([value, label], i) => ({ value, label, order: i, ended: i > 2 }));
 const settingsFixture = { enabled: scenario !== "settings", toolsLoaded: false, editable: true,
-  statuses: definitions, relationTypes: [{value:"depends_on", directed:true, forwardLabel:"依赖", reverseLabel:"被依赖"}],
+  statuses: definitions, dependencyFilters: [{value:"met", label:"满足（测试）"}, {value:"unmet", label:"未满足（测试）"}],
+  relationTypes: [{value:"depends_on", directed:true, forwardLabel:"依赖", reverseLabel:"被依赖"},
+    {value:"part_of", directed:true, forwardLabel:"属于", reverseLabel:"包含"},
+    {value:"related_to", directed:false, forwardLabel:"相关", reverseLabel:"相关"}],
   actions: { save: fixtureAction("work-items.settings", { resource:"work-item-settings", targetId:"instance" }) } };
 const itemRequests = [];
 let settingsGate, listResponse, detailResponse;
@@ -33,6 +36,7 @@ const buttons = (box, name) => box.querySelectorAll("button").filter(b => b.text
 const click = async (control) => { assert(control); control.click(); await flush(); };
 const viewClick = async name => click(field(name + "-view"));
 const apply = async () => { field("filter").dispatch("submit"); await flush(); };
+const chooseDependencies = value => { field("dependencies").value = value; field("dependencies").dispatch("change"); };
 const activeStatuses = ["todo", "in_progress", "needs_user"];
 const refreshItems = async () => { await refresh("items"); await flush(); };
 const firstTitle = box => box.querySelector(".item-title");
@@ -81,6 +85,11 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     assert.equal(field("content").hidden, false);
   } else if (scenario === "board") {
     assert.deepEqual(reads().map(r => r.q.getAll("status")), activeStatuses.map(s => [s]));
+    assert(reads().every(r => !r.q.has("dependencies")));
+    assert.deepEqual(field("dependencies").querySelectorAll("option").slice(1).map(o => [o.value, o.textContent]),
+      settingsFixture.dependencyFilters.map(f => [f.value, f.label]));
+    chooseDependencies("unmet"); await apply();
+    assert(reads().slice(-3).every(r => r.q.get("dependencies") === "unmet"));
     const cols = field("board").children;
     assert.equal(cols.length, 5);
     for (const col of cols.slice(0,3)) {
@@ -90,12 +99,14 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     }
     await click(cols[3].querySelector("button"));
     assert.deepEqual(reads().at(-1).q.getAll("status"), ["done"]);
+    assert.equal(reads().at(-1).q.get("dependencies"), "unmet");
     const gate = deferred();
     listResponse = () => gate.promise;
     const more = buttons(cols[0], "加载更多")[0];
     const count = reads().length;
     more.click(); more.click(); await flush();
     assert.equal(reads().length, count + 1); assert.equal(reads().at(-1).q.get("cursor"), "more");
+    assert.equal(reads().at(-1).q.get("dependencies"), "unmet");
     gate.resolve(pageData("todo", "next")); await flush();
     assert.equal(cols[0].querySelectorAll(".item-title").length, 2);
     listResponse = q => {
@@ -124,31 +135,35 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     assert.deepEqual(reads().at(-1).q.getAll("status"), ["cancelled"]);
     const old = deferred();
     listResponse = () => old.promise;
-    field("keyword").value = "prior"; await apply();
+    chooseDependencies("met"); await apply();
     listResponse = q => pageData(q.get("status"), "current cards");
-    field("keyword").value = "current"; await apply();
+    chooseDependencies("unmet"); await apply();
     old.resolve(pageData("todo","outdated cards")); await flush();
     assert.match(field("board").textContent, /current cards/);
     assert.doesNotMatch(field("board").textContent, /outdated cards/);
   } else if (scenario === "navigation") {
     assert.equal(field("list").hidden, false);
     assert.deepEqual(reads().at(-1).q.getAll("status"), ["done"]);
-    for (const [k,v] of [["keyword","guide"],["partOf","T-3"],["pageSize","50"]]) assert.equal(reads().at(-1).q.get(k),v);
+    for (const [k,v] of [["keyword","guide"],["partOf","T-3"],["dependencies","met"],["pageSize","50"]]) assert.equal(reads().at(-1).q.get(k),v);
+    assert.equal(field("dependencies").value, "met");
     assert(!href().includes("cursor")); assert(!href().includes("actionToken"));
     field("keyword").value = "unsaved";
-    checked("needs_user").click();
+    checked("needs_user").click(); chooseDependencies("unmet");
     await viewClick("board");
     assert.deepEqual(reads().at(-1).q.getAll("status"), ["done"]);
     assert.equal(field("keyword").value, "unsaved"); assert(checked("needs_user").checked);
+    assert.equal(field("dependencies").value, "unmet"); assert.equal(reads().at(-1).q.get("dependencies"), "met");
     await apply();
     assert(href().includes("keyword=unsaved"));
+    assert(href().includes("dependencies=unmet"));
     assert.equal(field("board").children.length, 2);
     window.history.go(-1); await flush();
     assert.equal(field("keyword").value, "guide"); assert.equal(field("board").children.length, 1);
+    assert.equal(field("dependencies").value, "met"); assert.equal(reads().at(-1).q.get("dependencies"), "met");
     window.history.go(-1); await flush();
     assert.equal(field("list").hidden, false); assert(!reads().at(-1).q.has("cursor"));
     window.history.go(1); await flush();
-    assert.equal(field("board").hidden, false);
+    assert.equal(field("board").hidden, false); assert.equal(field("dependencies").value, "met");
     await viewClick("list");
     listResponse = () => pageData("done","on second","third");
     await click(field("next"));
@@ -158,16 +173,19 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     await flush();
     assert.deepEqual(itemRequests.slice(beforeRestore).map(r=>r.pathname), [baseItems + "/settings", baseItems]);
     assert(!reads().at(-1).q.has("cursor"));
+    assert.equal(reads().at(-1).q.get("dependencies"), "met");
     listResponse = q => pageData("done", q.has("cursor") ? "on second" : "first", q.has("cursor") ? "third" : "more");
     await refreshItems(); await click(field("next")); const pageTwo = field("page").textContent;
+    assert.equal(reads().at(-1).q.get("dependencies"), "met");
     listResponse = () => { throw Error("page failed"); };
     await click(field("next")); assert.equal(reads().at(-1).q.get("cursor"), "third");
     assert.match(field("rows").textContent,/on second/); assert.equal(field("page").textContent,pageTwo);
     listResponse = () => pageData("done","third page");
     await click(buttons(field("list-status"),"重试")[0]); assert.equal(reads().at(-1).q.get("cursor"),"third");
     await click(field("prev")); assert.equal(reads().at(-1).q.get("cursor"),"more");
-    checked("done").click(); await apply();
+    checked("done").click(); chooseDependencies(""); await apply();
     assert.deepEqual(reads().at(-1).q.getAll("status"), activeStatuses);
+    assert(!href().includes("dependencies")); assert(!reads().at(-1).q.has("dependencies"));
     assert(!href().includes("cursor"));
     listResponse = () => { throw Error("first page failed"); };
     field("keyword").value = "different"; await apply();
@@ -180,6 +198,12 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     await click(buttons(field("list-status"),"重试")[0]);
     assert(!reads().at(-1).q.has("cursor")); assert.equal(reads().at(-1).q.get("keyword"),"different");
     assert.match(field("rows").textContent, /first page recovered/);
+  } else if (scenario === "invalid") {
+    assert.equal(reads().length, 0);
+    assert(field("error").textContent.trim()); assert(field("list").hidden && field("board").hidden);
+    chooseDependencies(""); await apply();
+    assert(!href().includes("dependencies")); assert(!field("board").hidden);
+    assert(reads().length > 0 && reads().every(r => !r.q.has("dependencies")));
   } else if (scenario === "stale") {
     await viewClick("list");
     let gate = deferred(); listResponse = () => gate.promise;
@@ -221,18 +245,24 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     assert.doesNotMatch(field("rows").textContent,/stale visit/);
     gate = deferred();
     selectTab("items"); await flush();
+    chooseDependencies("met"); await apply();
     expireAdminSession();
     gate.resolve(pageData("todo","expired")); await flush();
     assert.equal(field("content").hidden,true); assert.equal(field("rows").children.length,0);
     assert.equal(new URL(document.querySelector("#auth-expired a").href, "https://admin").searchParams.get("next"), href());
+    assert(href().includes("dependencies=met"));
   } else if (scenario === "detail") {
+    const rendered = "<p>server preview</p>", sinkCalls = [];
+    const sink = window.NetizenContentPreview.renderMarkdown;
+    window.NetizenContentPreview.renderMarkdown = (target, html) => { sinkCalls.push(html); sink(target, html); };
+    let description = "line one\n" + marker, descriptionHtml = null;
     const loc = { bindingId:"binding-A", projectAlias:"sample", chatId:"oc_a", materialized:true, topicUrl:"https://applink.feishu.cn/client/chat/open?openChatId=oc_a" };
     const createdAt = "2026-04-01T10:00:00Z", updatedAt = "2026-05-02T11:30:00Z";
-    const payload = id => ({ item:{ itemId:id, title:marker, description:"line one\n" + marker, status:"todo", createdAt, updatedAt },
+    const payload = id => ({ item:{ itemId:id, title:marker, description, descriptionHtml, status:"todo", createdAt, updatedAt },
       relations:[{itemId:"T-7",title:"other",note:marker,status:"todo",type:"depends_on",direction:"reverse"}],
       nextRelationCursor:"edges", sessions:[
         {id:"thread", netizen:loc, summaryAvailable:true, displayName:null, lastActivity:null, runtimeStatus:"compacting"},
-        {id:"thread-B", netizen:{...loc,bindingId:"binding-B"}, summaryAvailable:false, displayName:null, lastActivity:null, runtimeStatus:"idle"},
+        {id:"thread-B", netizen:{...loc,bindingId:"binding-B", topicUrl:"https://applink.feishu.cn/client/thread/open?threadId=x"}, summaryAvailable:false, displayName:null, lastActivity:null, runtimeStatus:"idle"},
       ],
       nextSessionCursor:"linked" });
     const rejectedLocations = [
@@ -253,20 +283,35 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
         }));
         data.nextSessionCursor = null;
       }
-      if (q.has("relationCursor")) { data.relations[0].direction = "forward"; data.nextRelationCursor = null; }
+      if (q.has("relationCursor")) {
+        data.relations = settingsFixture.relationTypes.flatMap(type =>
+          (type.directed ? ["forward", "reverse"] : ["undirected"]).flatMap(direction =>
+            [...definitions.map(s => s.value), "new-status"].map(status => ({
+              itemId:"T-7", title:"other", type:type.value, status, direction, note:marker,
+            }))));
+        data.nextRelationCursor = null;
+      }
       return data;
     };
     const original = firstTitle(field("board"));
     assert.equal(original.textContent, "T-1 · " + marker); assert.equal(original.querySelector("img"),null);
     await click(original); assert.equal(field("detail").open,true);
-    assert(field("detail-info").textContent.includes("line one\n" + marker));
+    assert.equal(field("description").textContent, description); assert.deepEqual(sinkCalls, []);
+    assert.equal(field("description").querySelector("img"), null);
+    assert.equal(field("detail-number").textContent, "T-1"); assert.equal(field("detail-title").textContent, marker);
+    assert.equal(field("detail-meta").querySelector(".badge").textContent, "待开始");
     for (const [label, value] of [["创建时间", createdAt], ["更新时间", updatedAt]]) {
-      assert(field("detail-info").querySelectorAll("div").some(div =>
+      assert(field("detail-meta").querySelectorAll("span").some(div =>
         div.textContent.includes(label) && div.textContent.includes(sessionDateLabel(value))));
     }
     assert.deepEqual(field("sessions").querySelectorAll("h5").map(h => h.textContent), ["未命名会话", "不可用"]);
     assert.match(field("sessions").textContent,/压缩上下文中/);
-    assert(field("sessions").querySelectorAll("a").some(a => a.href === loc.topicUrl && a.textContent === loc.chatId));
+    for (const [i, session] of payload("T-1").sessions.entries()) {
+      const card = field("sessions").querySelectorAll("article")[i];
+      assert(card.querySelector(".badge").textContent);
+      assert(card.querySelectorAll("a").some(a => a.href === session.netizen.topicUrl && a.textContent.includes("飞书")));
+      assert(card.textContent.includes(session.netizen.chatId));
+    }
     assert.match(field("relations").textContent,/被依赖/); assert(field("relations").textContent.includes(marker));
     await click(buttons(field("relations"),"加载更多")[0]);
     assert.match(field("relations").textContent,/edges unavailable/); assert.match(field("sessions").textContent,/thread/);
@@ -279,11 +324,27 @@ const checked = status => field("statuses").querySelectorAll("input").find(i => 
     });
     assert(field("sessions").querySelectorAll("a").some(a => a.href.startsWith("/sessions/ordinary?identity=binding-A")));
     failEdges = false; await click(buttons(field("relations"),"重试")[0]);
-    assert.deepEqual(field("relations").querySelectorAll("h5").map(h=>h.textContent), ["依赖","被依赖"]);
-    await click(firstTitle(field("relations"))); assert.equal(field("detail-title").textContent, "T-7");
+    const groups = field("relations").querySelectorAll(".item-relation-group");
+    assert.deepEqual(groups.map(g => g.querySelector("h5").textContent), ["依赖","被依赖","属于","包含","相关"]);
+    for (const group of groups) for (const line of group.querySelectorAll(".item-relation")) {
+      const badge = line.querySelector(".badge");
+      const mark = line.querySelector(".item-prerequisite");
+      if (badge.textContent === "new-status") assert.equal(badge.className, "badge");
+      if (group === groups[0] && badge.textContent !== "已完成") {
+        assert(mark?.textContent); assert.equal(mark.textContent.includes("取消"), badge.textContent === "已取消");
+      } else assert.equal(mark, null);
+    }
+    assert.deepEqual(sinkCalls, []);
+    await click(firstTitle(field("relations"))); assert.equal(field("detail-number").textContent, "T-7");
     await click(field("close")); assert.equal(document.activeElement, original);
+    descriptionHtml = rendered;
     await click(original); gate.resolve(payload("T-7")); await flush();
-    assert.equal(field("detail-title").textContent, "T-1 · " + marker);
+    assert.equal(field("detail-title").textContent, marker); assert.equal(field("detail-number").textContent, "T-1");
+    assert.deepEqual(sinkCalls, [rendered]);
+    assert.equal(field("description").querySelector(".markdown-preview").innerHTML, rendered);
     await click(field("close")); assert.equal(document.activeElement, original);
+    description = ""; descriptionHtml = "";
+    await click(original);
+    assert(field("description").textContent.trim()); assert.deepEqual(sinkCalls, [rendered]);
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

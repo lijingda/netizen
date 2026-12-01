@@ -221,7 +221,7 @@ async function run() {
     }
     async function checkRename() {
       await clickInViewport(`[data-binding-id="${config.materializedId}"] [aria-haspopup="menu"]`);
-      await click('[role="menuitem"]', "重命名");
+      await click('[role="menu"]:not([hidden]) [role="menuitem"]', "重命名");
       const input = element("#session-rename-name");
       const save = element("#session-rename-save");
       const enter = async text => {
@@ -268,7 +268,7 @@ async function run() {
             assert.doesNotMatch(summary, /undefined/);
           } else {
             assert.match(summary, /Codex 会话、派生子会话、Codex App\/CLI 历史和本地会话登记将永久删除，无法恢复。/);
-            assert.match(summary, /未开始 0，已创建 1/);
+            assert.match(summary, /未开始 0，已创建 2/);
           }
           await click("#project-delete-cancel");
           await settled(phoneWidth);
@@ -296,7 +296,6 @@ async function run() {
             assert(collapsed.slice(0, 3).every(r => Math.abs(r.width - collapsed[0].width) < 1));
             assert(collapsed.slice(3).every(r => r.width < collapsed[0].width));
           }
-          await capture("board");
           for (let i = 0; i < 2; i++) await click('#items-board button[aria-expanded="false"]');
           await until("five populated columns", () => evaluate('document.querySelectorAll("#items-board .items-column .item-title").length === 5'));
           const expanded = await columns();
@@ -304,16 +303,42 @@ async function run() {
           if (mobile) assert(expanded.every((r, i) => !i || r.top >= expanded[i - 1].bottom));
           else assert(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"));
           await capture("board-expanded");
+          const filter = async value => {
+            await evaluate(`(() => { const select = document.querySelector("#items-dependencies");
+              select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event("change", {bubbles:true}));
+              select.form.requestSubmit(); })()`);
+            await settled(phoneWidth);
+            assert.equal(await evaluate('new URL(location.href).searchParams.get("dependencies")'), value);
+          };
+          await filter("unmet");
+          assert.equal(await evaluate('document.querySelectorAll("#items-board .item-title").length'), 1);
+          await capture("board");
           await click("#items-list-view");
           await until("filtered work item list", () => evaluate(visible("#items-rows .item-title")));
           if (mobile) {
             assert.equal(await evaluate("getComputedStyle(" + element("#items-rows tr") + ").display"), "grid");
             await evaluate(element("#items-list-view") + '.scrollIntoView({block:"start"})');
           }
+          await filter("met");
+          assert.equal(await evaluate('document.querySelectorAll("#items-rows .item-title").length'), 2);
+          await filter("unmet");
+          assert.equal(await evaluate('document.querySelectorAll("#items-rows .item-title").length'), 1);
           await capture("list");
           await click("#items-rows .item-title");
           await until("linked ordinary session", () => evaluate(visible("#items-sessions a")));
+          for (const selector of ["ul", "pre", "table"]) assert(await evaluate(visible("#items-description " + selector)));
+          assert.equal(await evaluate('document.querySelectorAll("#items-relations .item-prerequisite").length'), 2);
+          assert.equal(await evaluate('document.querySelectorAll("#items-sessions article").length'), 2);
+          const drawerFits = () => evaluate('[...document.querySelectorAll("#items-detail, #items-detail .drawer-head, #items-detail .drawer-body, #items-description")].every(el => el.scrollWidth <= el.clientWidth + 1)');
+          assert(await drawerFits());
           await capture("detail");
+          for (const section of ["relations", "sessions"]) {
+            await evaluate(element("#items-" + section) + '.parentElement.scrollIntoView({block:"start"})');
+            await capture("detail-" + section);
+          }
+          await evaluate(element("#items-detail-title") + '.textContent = "W".repeat(120)');
+          assert(await drawerFits());
+          assert(await evaluate(element("#items-close") + ".getBoundingClientRect().right <= innerWidth"));
           await click("#items-close");
           await click("#items-enabled");
           await click("#items-save");

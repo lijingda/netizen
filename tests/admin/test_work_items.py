@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 import yaml
 
 from netizen_cli.admin.auth import AdminAuth
+from netizen_cli.admin.file_previews import PreviewUnavailable, render_markdown
 from netizen_cli.admin.port_config import ConfigFileEditor, ConfigFileSnapshot
 from netizen_cli.admin.transport import Request
 from netizen_cli.admin.users import AdminUsers
@@ -55,9 +56,9 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
         self.env.runtime.materialize(binding.id, "thread-" + name, cwd=self.env.project)
         return self.env.store.get(binding.id)
 
-    def create(self, name, status=Status.TODO, relations=()):
+    def create(self, name, status=Status.TODO, relations=(), description=""):
         result = self.storage.create("cli_test", self.binding.id, self.binding.native_thread_id,
-            CreateItem(requestId=name, title=name, status=status, relations=list(relations)))
+            CreateItem(requestId=name, title=name, description=description, status=status, relations=list(relations)))
         return result["item"]["itemId"]
 
     async def request(self, suffix="", method="GET", body=None, auth=True):
@@ -175,6 +176,32 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
         for value in ("unknown", "", "met&dependencies=unmet", "met&dependencies=met"):
             status, error = await self.request("?dependencies=" + value)
             self.assertEqual((status, error["code"]), (400, "invalid_dependencies"))
+
+    async def test_detail_description_html_and_local_fallback(self):
+        parent = self.create("parent")
+        _, empty = await self.request("/detail?itemId=" + parent)
+        self.assertEqual((empty["item"]["description"], empty["item"]["descriptionHtml"]), ("", ""))
+        source = ("one\ntwo  \nthree\n\n- four\n\n```\nfive\n```\n\n|key|value|\n|---|---|\n|a|b|\n\n"
+                  "<b>six</b> [unsafe](javascript:void) [web](https://example.org) "
+                  "![image](https://example.org/image.png) [local](./local.md)")
+        item = self.create("child", relations=[InitialRelation(type=RelationType.PART_OF, targetItemId=parent)],
+                           description=source)
+        status, result = await self.request("/detail?itemId=" + item)
+        self.assertEqual(status, 200)
+        html = result["item"]["descriptionHtml"]
+        self.assertEqual(html, render_markdown(source, preserve_line_breaks=True))
+        for fragment in ("one<br />\ntwo<br />\nthree", "<ul>", "<pre><code>", "<table>", "&lt;b&gt;six",
+                         'href="https://example.org"'):
+            self.assertIn(fragment, html)
+        for fragment in ("<img", 'href="javascript:', 'href="./local.md"', "data-file-browser-path"):
+            self.assertNotIn(fragment, html)
+        self.assertEqual(result["item"]["description"], source)
+        with patch("netizen_cli.admin.web.render_markdown", side_effect=PreviewUnavailable("limit")):
+            status, fallback = await self.request("/detail?itemId=" + item)
+        self.assertEqual(status, 200)
+        self.assertEqual(fallback["item"], {**result["item"], "descriptionHtml": None})
+        self.assertEqual(fallback["relations"], result["relations"])
+        self.assertEqual(fallback["sessions"], result["sessions"])
 
     async def test_admin_error_messages_and_item_id_guidance(self):
         for suffix in ("?partOf=T-001", "/detail?itemId=T-0"):

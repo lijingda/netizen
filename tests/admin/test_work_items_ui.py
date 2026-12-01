@@ -11,7 +11,10 @@ class WorkItemsUiTest(unittest.TestCase):
         common, _ = read_fixture("side_sessions_ui_harness.js", "// SHIPPED_ADMIN_PAGE\n")
         navigation, _ = read_fixture("navigation_ui_harness.js", "// SHIPPED_ADMIN_PAGE\n")
         before, after = read_fixture("work_items_ui_harness.js", "// SHIPPED_ADMIN_PAGE\n")
-        initial = "/items?view=list&status=done&keyword=guide&partOf=T-3&pageSize=50&cursor=old&actionToken=old" if name == "navigation" else "/items"
+        initial = {
+            "navigation": "/items?view=list&status=done&keyword=guide&partOf=T-3&dependencies=met&pageSize=50&cursor=old&actionToken=old",
+            "invalid": "/items?dependencies=unknown",
+        }.get(name, "/items")
         source = harness_source("index.html", None, common + navigation + before, after)
         prefix = f"const initialSearch = '', initialUrl = {json.dumps(initial)}, scenario = {json.dumps(name)};\n"
         result = run_harness(self, prefix + source, timeout=15)
@@ -31,3 +34,6 @@ class WorkItemsUiTest(unittest.TestCase):
 
     def test_details_focus_independent_pages_and_plain_text(self):
         self.scenario("detail")
+
+    def test_dependency_query_errors_and_reset(self):
+        self.scenario("invalid")

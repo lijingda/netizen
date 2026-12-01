@@ -557,6 +557,8 @@
         <form id="items-filter" class="filter-bar">
           <label>关键词<input id="items-keyword" type="search"></label>
           <label>直接属于<input id="items-part-of" placeholder="T-12" pattern="T-[1-9][0-9]{0,18}"></label>
+          <div><label>前置依赖<select id="items-dependencies" aria-describedby="items-dependencies-help"></select></label>
+            <small id="items-dependencies-help" class="hint">已满足：没有前置，或直接前置都已完成。</small></div>
           <label>每页<select id="items-size"><option value="20">20</option><option value="50">50</option></select></label>
           <fieldset class="items-statuses"><legend>状态（不选则显示未结束事项）</legend><div id="items-statuses"></div></fieldset>
           <button type="submit">筛选</button>
@@ -575,11 +577,17 @@
     </section>
     <dialog id="items-detail" class="editor-drawer" aria-labelledby="items-detail-title">
       <div class="card-form drawer-form">
-        <div class="drawer-head"><h3 id="items-detail-title">事项详情</h3><button id="items-close" class="drawer-close" type="button" aria-label="关闭事项详情">×</button></div>
+        <div class="drawer-head">
+          <div><p id="items-detail-number" class="eyebrow"></p><h3 id="items-detail-title">事项详情</h3><div id="items-detail-meta" class="item-meta"></div></div>
+          <button id="items-close" class="drawer-close" type="button" aria-label="关闭事项详情">×</button>
+        </div>
         <div class="drawer-body">
           <div id="items-detail-info"></div>
-          <section><h4>直接关系</h4><div id="items-relations"></div></section>
-          <section><h4>关联会话</h4><div id="items-sessions"></div></section>
+          <div id="items-detail-sections" hidden>
+            <section><h4>描述</h4><div id="items-description"></div></section>
+            <section><h4>直接关系</h4><div id="items-relations"></div></section>
+            <section><h4>关联会话</h4><div id="items-sessions"></div></section>
+          </div>
         </div>
       </div>
     </dialog>

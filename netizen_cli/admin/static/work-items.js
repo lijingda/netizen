@@ -30,16 +30,22 @@ window.NetizenWorkItems = (() => {
       const value = input.get(key)?.trim();
       if (value) query.set(key, value);
     }
+    for (const value of input.getAll("dependencies")) query.append("dependencies", value);
     if (input.get("pageSize") === "50") query.set("pageSize", "50");
     return query;
   }
 
   let query = urlQuery(), settings = null, visit = 0, active = false, expired = false;
-  let draftStatuses = [], columns = new Map(), list, detail, opener;
+  let draftStatuses = [], draftDependencies = "", columns = new Map(), list, detail, opener;
   const page = () => ({ items: [], total: null, next: null, history: [], busy: false, error: "" });
   const isList = () => query.get("view") === "list";
   const statuses = () => settings.statuses.filter(s => query.has("status") ? query.getAll("status").includes(s.value) : !s.ended);
   const label = (status) => settings.statuses.find(s => s.value === status)?.label || status;
+  const badgeTones = { in_progress: "item-active", needs_user: "warn", done: "on", cancelled: "item-cancelled",
+    running: "item-active", "goal-running": "item-active", "goal-blocked": "warn", "goal-complete": "on" };
+  function statusBadge(status, text) {
+    return el("span", text, Object.hasOwn(badgeTones, status) ? "badge " + badgeTones[status] : "badge");
+  }
 
   const editor = window.createConfigEditor({
     node, path: path + "/settings", lockRead: true,
@@ -73,6 +79,12 @@ window.NetizenWorkItems = (() => {
   }
 
   function renderFilters() {
+    const select = node("dependencies");
+    select.replaceChildren();
+    for (const { value, label } of [{value: "", label: "不限"}, ...settings.dependencyFilters]) {
+      const option = el("option", label); option.value = value; select.append(option);
+    }
+    select.value = settings.dependencyFilters.some(f => f.value === draftDependencies) ? draftDependencies : "";
     node("statuses").replaceChildren();
     for (const s of settings.statuses) {
       const input = el("input");
@@ -86,11 +98,13 @@ window.NetizenWorkItems = (() => {
   function restore(raw) {
     query = urlQuery(raw);
     draftStatuses = query.getAll("status");
+    draftDependencies = query.get("dependencies") || "";
     node("keyword").value = query.get("keyword") || "";
     node("part-of").value = query.get("partOf") || "";
     node("size").value = query.get("pageSize") || "20";
     resetPages();
   }
+  node("dependencies").addEventListener("change", () => { draftDependencies = node("dependencies").value; });
   function resetPages() {
     closeDetail();
     columns = new Map(); list = page();
@@ -111,6 +125,8 @@ window.NetizenWorkItems = (() => {
     next.delete("status");
     draftStatuses.forEach(s => next.append("status", s));
     next.set("keyword", node("keyword").value); next.set("partOf", node("part-of").value);
+    next.delete("dependencies");
+    if (node("dependencies").value) next.set("dependencies", node("dependencies").value);
     next.set("pageSize", node("size").value);
     changeQuery(next);
   });
@@ -208,7 +224,8 @@ window.NetizenWorkItems = (() => {
     const rows = node("rows"); rows.replaceChildren();
     for (const item of list.items) {
       const row = el("tr"), title = el("td");
-      title.append(itemButton(item)); row.append(title, el("td", label(item.status)));
+      const status = el("td"); status.append(statusBadge(item.status, label(item.status)));
+      title.append(itemButton(item)); row.append(title, status);
       for (const value of summary(item)) row.append(el("td", value, value ? "" : "item-empty-progress"));
       rows.append(row);
     }
@@ -259,8 +276,10 @@ window.NetizenWorkItems = (() => {
   }
 
   async function startPages() {
-    const valid = query.getAll("status").every(value => settings.statuses.some(s => s.value === value));
-    window.NetizenList.error("items", valid ? "" : "状态筛选无效，请调整筛选条件。", () => load());
+    const dependencies = query.getAll("dependencies");
+    const valid = query.getAll("status").every(value => settings.statuses.some(s => s.value === value))
+      && (!dependencies.length || (dependencies.length === 1 && settings.dependencyFilters.some(f => f.value === dependencies[0])));
+    window.NetizenList.error("items", valid ? "" : "筛选条件无效，请调整后重新筛选。", () => load());
     if (!valid) { node("board").hidden = node("list").hidden = true; return; }
     const table = isList();
     node("list").hidden = !table; node("board").hidden = table;
@@ -301,8 +320,11 @@ window.NetizenWorkItems = (() => {
     if (!settings?.enabled) return;
     if (!node("detail").open) { opener = control; node("detail").showModal(); }
     detail = { itemId, relations: [], sessions: [], pending: new Set(), errors: {} };
-    node("detail-title").textContent = itemId;
+    node("detail-title").textContent = "事项详情";
+    node("detail-number").textContent = itemId;
+    node("detail-meta").replaceChildren();
     node("detail-info").replaceChildren(el("p", "加载中…"));
+    node("detail-sections").hidden = true;
     node("relations").replaceChildren(); node("sessions").replaceChildren();
     node("close").focus();
     readDetail("item");
@@ -312,12 +334,19 @@ window.NetizenWorkItems = (() => {
       for (const direction of type.directed ? ["forward", "reverse"] : ["undirected"]) {
         const edges = view.relations.filter(r => r.type === type.value && r.direction === direction);
         if (!edges.length) continue;
-        box.append(el("h5", direction === "reverse" ? type.reverseLabel : type.forwardLabel));
+        const group = el("div", null, "item-relation-group");
+        group.append(el("h5", direction === "reverse" ? type.reverseLabel : type.forwardLabel));
+        box.append(group);
         for (const r of edges) {
           const line = el("div", null, "item-relation");
-          line.append(itemButton(r), el("span", label(r.status)));
-          if (r.note) line.append(el("p", r.note));
-          box.append(line);
+          line.append(itemButton(r), statusBadge(r.status, label(r.status)));
+          if (r.type === "depends_on" && r.direction === "forward" && r.status !== "done") {
+            const cancelled = r.status === "cancelled";
+            line.append(el("span", cancelled ? "前置已取消" : "前置未完成",
+              cancelled ? "item-prerequisite cancelled" : "item-prerequisite"));
+          }
+          if (r.note) line.append(el("p", r.note, "item-relation-note"));
+          group.append(line);
         }
       }
     }
@@ -325,23 +354,28 @@ window.NetizenWorkItems = (() => {
   function renderSessions(view, box) {
     for (const session of view.sessions) {
       const loc = session.netizen;
-      const row = el("article", null, "item-card");
-      row.append(el("h5", session.summaryAvailable ? (session.displayName || "未命名会话") : "不可用"));
-      const identity = session.id || loc.bindingId;
-      row.append(el("div", `${loc.projectAlias} · ${identity}`));
+      const row = el("article", null, "item-session"), heading = el("div", null, "item-session-heading");
+      const runtime = session.runtimeStatus ? localizedLabel(runtimeLabels, session.runtimeStatus) : "不可用";
+      heading.append(el("h5", session.summaryAvailable ? (session.displayName || "未命名会话") : "不可用"),
+        statusBadge(session.runtimeStatus, runtime));
+      const activity = session.lastActivity == null ? "不可用" : nativeSessionDateLabel(session.lastActivity);
+      const meta = el("div", null, "item-meta");
+      meta.append(el("span", `Project　${loc.projectAlias}`), el("span", `最近活动　${activity}`));
       const location = el("span", [loc.chatId, loc.topicId].filter(Boolean).join(" / ") || "不可用");
+      const ids = el("div", null, "item-session-ids");
+      if (session.id) ids.append(el("span", "Thread　" + session.id));
+      ids.append(el("span", "Binding　" + loc.bindingId), location);
+      const actions = el("div", null, "actions item-session-actions");
       let url;
       try { url = new URL(loc.topicUrl); } catch { /* Keep the location as text. */ }
       if (url?.origin === "https://applink.feishu.cn" && !url.username && !url.password &&
           ["/client/chat/open", "/client/thread/open"].includes(url.pathname)) {
-        const link = el("a", location.textContent); link.href = url.href; row.append(link);
-      } else row.append(location);
-      const runtime = session.runtimeStatus ? localizedLabel(runtimeLabels, session.runtimeStatus) : "不可用";
-      const activity = session.lastActivity == null ? "不可用" : nativeSessionDateLabel(session.lastActivity);
-      row.append(el("div", `运行状态　${runtime}`), el("div", `最近活动　${activity}`));
+        const link = el("a", "在飞书中打开"); link.href = url.href; actions.append(link);
+      }
       const link = el("a", "在普通会话中查看");
       const params = new URLSearchParams({ identity: loc.bindingId, updatedRange: "all" });
-      link.href = `/sessions/ordinary?${params}`; row.append(link); box.append(row);
+      link.href = `/sessions/ordinary?${params}`; actions.append(link);
+      row.append(heading, meta, ids, actions); box.append(row);
     }
   }
   function renderDetailPage(view, part) {
@@ -364,11 +398,20 @@ window.NetizenWorkItems = (() => {
       const data = await api(`${path}/detail?${params}`);
       if (detail !== view) return;
       if (part === "item") {
-        node("detail-title").textContent = `${data.item.itemId} · ${data.item.title}`;
-        node("detail-info").replaceChildren(el("p", label(data.item.status)),
-          el("p", data.item.description, "item-description"),
-          el("div", `创建时间　${sessionDateLabel(data.item.createdAt)}`),
-          el("div", `更新时间　${sessionDateLabel(data.item.updatedAt)}`));
+        const item = data.item;
+        node("detail-title").textContent = item.title;
+        node("detail-meta").replaceChildren(statusBadge(item.status, label(item.status)),
+          el("span", `创建时间　${sessionDateLabel(item.createdAt)}`),
+          el("span", `更新时间　${sessionDateLabel(item.updatedAt)}`));
+        const description = node("description");
+        if (!item.description.trim()) description.replaceChildren(el("p", "暂无描述", "hint"));
+        else if (typeof item.descriptionHtml === "string") {
+          const preview = el("div", null, "markdown-preview");
+          window.NetizenContentPreview.renderMarkdown(preview, item.descriptionHtml);
+          description.replaceChildren(preview);
+        } else description.replaceChildren(el("p", item.description, "item-description"));
+        node("detail-info").replaceChildren();
+        node("detail-sections").hidden = false;
       }
       for (const key of part === "item" ? ["relations", "sessions"] : [part]) {
         view[key].push(...data[key]);

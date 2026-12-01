@@ -1519,7 +1519,13 @@ class AdminWebApplication:
         result = await self._management.work_item_detail(item_id,
             relation_cursor=_optional_one(query, "relationCursor"), session_cursor=_optional_one(query, "sessionCursor"),
             deadline=asyncio.get_running_loop().time() + _SESSION_QUERY_DEADLINE_SECONDS)
-        return _json_response(200, {**result, "requestId": context.request.request_id})
+        item = result["item"]
+        try:
+            html = render_markdown(item["description"], preserve_line_breaks=True)
+        except PreviewUnavailable:
+            html = None
+        return _json_response(200, {**result, "item": {**item, "descriptionHtml": html},
+                                    "requestId": context.request.request_id})
 
     def _progress_card_settings(self, context: _RequestContext) -> Response:
         _require_query_keys(context.query, set())
