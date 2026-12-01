@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import httpx
 import yaml
+from jsonschema import Draft202012Validator
 from mcp.types import CallToolRequestParams
 
 from netizen_cli.admin.port_config import ConfigConflict, ConfigFileEditor, ConfigFileSnapshot
@@ -20,7 +21,7 @@ from netizen_cli.runtime.contracts import SideSessionSnapshot, SideSessionState
 from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule, SessionPolicyService
 from netizen_cli.work_items.errors import WorkItemError
 from netizen_cli.work_items.mcp import WorkItemMcpRunner
-from netizen_cli.work_items.schema import TOOLS
+from netizen_cli.work_items.schema import TOOLS, CreateItem
 from netizen_cli.work_items.service import WorkItemService
 from netizen_cli.work_items.settings import WorkItemConfigService, WorkItemSettings
 
@@ -207,6 +208,53 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ids, expected)
         self.assertNotIn("linkedSessionCount", json.dumps(await self.call("list_items")))
 
+    async def test_dependencies_combine_with_session_status_keyword_and_parent(self):
+        self.binding("app", "another-chat", "second")
+
+        async def create(title, *, relations=(), status="todo", thread="caller"):
+            args = dict(title=title, requestId=title, relations=list(relations), status=status)
+            result = await self.call("create_item", args, meta={"threadId": thread})
+            return result["item"]["itemId"]
+
+        parent = {"type": "part_of", "targetItemId": await create("parent")}
+        prerequisite = {"type": "depends_on", "targetItemId": await create("prerequisite")}
+        both = [parent, prerequisite]
+        expected = [await create(f"match {i}", relations=both) for i in range(5)]
+        met = await create("match ready", relations=[parent])
+        await create("other keyword", relations=both)
+        await create("match elsewhere", relations=[prerequisite])
+        await create("match ended", relations=both, status="done")
+        await create("match unlinked", relations=both, thread="second")
+        query = dict(currentSession=True, keyword="match", partOf=parent["targetItemId"],
+                     statuses=["todo"], dependencies="unmet", limit=2)
+        seen = []
+        for size in (2, 2, 1):
+            page = await self.call("list_items", query)
+            self.assertEqual((page["total"], len(page["items"])), (5, size))
+            seen.extend(r["itemId"] for r in page["items"])
+            query["cursor"] = page["nextCursor"]
+        self.assertIsNone(query.pop("cursor"))
+        self.assertCountEqual(seen, expected)
+        ready = await self.call("list_items", {**query, "dependencies": "met"})
+        self.assertEqual([r["itemId"] for r in ready["items"]], [met])
+        empty = await self.call("list_items", {**query, "keyword": "ready"})
+        self.assertEqual(empty["total"], 0)
+        self.assertIn("hint", empty)
+
+        foreign_ids = set()
+        for title in ("foreign prerequisite", "foreign dependent"):
+            relations = [{"type": "depends_on", "targetItemId": target} for target in foreign_ids]
+            args = CreateItem.model_validate(dict(title=title, requestId=title, relations=relations))
+            foreign = self.owner.work_items.create("another", self.other.id, "foreign", args)
+            foreign_ids.add(foreign["item"]["itemId"])
+        for mode in ("met", "unmet"):
+            page = await self.call("list_items", {"dependencies": mode})
+            self.assertTrue(foreign_ids.isdisjoint(r["itemId"] for r in page["items"]))
+            self.assertTrue(all(r["status"] == "todo" for r in page["items"]))
+        for invalid in (None, "unknown"):
+            result = await self.call("list_items", {"dependencies": invalid})
+            self.assertEqual(result["error"]["code"], "invalid_arguments")
+
     async def test_switch_matrix_and_deletion(self):
         await self.call("create_item")
         original = self.config.revision
@@ -266,8 +314,6 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (await self.call("list_items", {"currentSession": True, "statuses": ["done"]}))["total"], 1
         )
-
-        from netizen_cli.work_items.schema import CreateItem
 
         args = CreateItem.model_validate(self.args["create_item"])
         foreign = self.owner.work_items.create("another", self.other.id, "foreign", args)
@@ -393,6 +439,11 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 {t["name"] for t in tools if t["annotations"]["readOnlyHint"]}, {"view_item", "list_items"}
             )
+            schema = next(t["inputSchema"] for t in tools if t["name"] == "list_items")
+            validator = Draft202012Validator(schema)
+            self.assertTrue(validator.is_valid({}))
+            for value in ("met", "unmet", None, "unknown"):
+                self.assertEqual(validator.is_valid({"dependencies": value}), value in ("met", "unmet"))
 
             async def call(name, args):
                 wire = (

@@ -83,6 +83,8 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(view["editable"] and view["enabled"])
         self.assertFalse(view["toolsLoaded"])
         self.assertEqual(view["statuses"], [dict(value=s.value, label=s.label, ended=s.ended, order=s.order) for s in Status])
+        self.assertEqual(view["dependencyFilters"], [{"value": "met", "label": "已满足"},
+                                                    {"value": "unmet", "label": "有未完成"}])
         self.assertEqual(view["relationTypes"], [dict(value=r.value, forwardLabel=r.forward_label,
             reverseLabel=r.reverse_label, directed=r.directed, acyclic=r.acyclic) for r in RelationType])
         for suffix in ["", "/detail?itemId=" + item]:
@@ -161,6 +163,18 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
         _, detail = await self.request("/detail?itemId=" + parent)
         _, more = await self.request("/detail?itemId=" + parent + "&" + urlencode({"relationCursor": detail["nextRelationCursor"]}))
         self.assertEqual([len(r["relations"]) for r in (detail, more)], [20, 3])
+
+    async def test_dependencies_filter_query(self):
+        prerequisite = self.create("prerequisite")
+        dependent = self.create("dependent", relations=[
+            InitialRelation(type=RelationType.DEPENDS_ON, targetItemId=prerequisite)])
+        for mode, expected in (("met", prerequisite), ("unmet", dependent)):
+            status, result = await self.request("?dependencies=" + mode)
+            self.assertEqual((status, result["total"]), (200, 1))
+            self.assertEqual([r["itemId"] for r in result["items"]], [expected])
+        for value in ("unknown", "", "met&dependencies=unmet", "met&dependencies=met"):
+            status, error = await self.request("?dependencies=" + value)
+            self.assertEqual((status, error["code"]), (400, "invalid_dependencies"))
 
     async def test_admin_error_messages_and_item_id_guidance(self):
         for suffix in ("?partOf=T-001", "/detail?itemId=T-0"):

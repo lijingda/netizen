@@ -14,7 +14,7 @@ from netizen_cli.bindings import BindingStore
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.sessions.policy import SessionAccessRule
 from netizen_cli.work_items.errors import WorkItemError
-from netizen_cli.work_items.models import RelationType, Status
+from netizen_cli.work_items.models import DependencyFilter, RelationType, Status
 from netizen_cli.work_items.schema import CreateItem, RelateItems, UpdateItem
 
 
@@ -320,6 +320,58 @@ class ItemStorageTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(keyword=keyword):
                 page = await self.store.list_items("a", keyword=keyword)
                 self.assertEqual([item["itemId"] for item in page["items"]], expected)
+
+    async def test_dependencies_follow_direct_prerequisite_status(self):
+        done = self.create("a", status="done")
+        pending = self.create("a")
+        cancelled = self.create("a", status="cancelled")
+        mixed, all_done, cancelled_only, member = [self.create("a") for _ in range(4)]
+        self.relate(mixed, done, "depends_on")
+        self.relate(mixed, pending, "depends_on")
+        self.relate(all_done, done, "depends_on")
+        self.relate(cancelled_only, cancelled, "depends_on")
+        self.relate(member, mixed, "part_of")
+        self.relate(all_done, pending, "related_to")
+        self.relate(done, cancelled_only, "depends_on")
+
+        async def check(unmet):
+            for mode, expected in ((DependencyFilter.UNMET, unmet), (DependencyFilter.MET, self.items.keys() - unmet)):
+                page = await self.store.list_items("a", dependencies=mode)
+                self.assertEqual(page["total"], len(expected))
+                self.assertEqual({row["itemId"] for row in page["items"]}, {f"T-{n}" for n in expected})
+
+        await check({mixed, cancelled_only, done})
+        for revision, status, unmet in [(1, Status.DONE, {cancelled_only, done}),
+                                       (2, Status.IN_PROGRESS, {mixed, cancelled_only, done})]:
+            self.store.update("a", None, UpdateItem(itemId=f"T-{pending}", expectedRevision=revision, status=status))
+            await check(unmet)
+
+    async def test_dependency_filters_partition_app_graphs_and_bind_cursors(self):
+        rng = random.Random(3701)
+        for app in ("a", "b"):
+            nodes = []
+            for _ in range(32):
+                n = self.create(app, status=rng.choice(list(Status)).value)
+                for target in rng.sample(nodes, rng.randrange(min(5, len(nodes)) + 1)):
+                    self.relate(n, target, rng.choice(list(RelationType)).value)
+                nodes.append(n)
+
+        for app in ("a", "b"):
+            full = await self.store.list_items(app, limit=50)
+            self.assertEqual({r["itemId"] for r in full["items"]},
+                             {f"T-{n}" for n, item in self.items.items() if item[0] == app})
+            for mode in DependencyFilter:
+                expected = [r for r in full["items"] if (r["dependenciesUnmet"] > 0) == (mode == DependencyFilter.UNMET)]
+                page = await self.store.list_items(app, dependencies=mode, limit=50)
+                self.assertEqual(page["items"], expected)
+                self.assertEqual(page["total"], len(expected))
+
+            for original, other in itertools.permutations((None, *DependencyFilter), 2):
+                first = await self.store.list_items(app, dependencies=original, limit=1)
+                self.assertIsNotNone(first["nextCursor"])
+                with self.assertRaises(WorkItemError) as caught:
+                    await self.store.list_items(app, dependencies=other, cursor=first["nextCursor"])
+                self.assertEqual(caught.exception.code, "invalid_cursor")
 
     async def test_list_pages_match_graph(self):
         for s in list(Status) * 2:

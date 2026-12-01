@@ -24,6 +24,19 @@ class Status(StrEnum):
     CANCELLED = "cancelled", "已取消", 4, True
 
 
+class DependencyFilter(StrEnum):
+    label: str
+
+    def __new__(cls, value: str, label: str) -> Self:
+        member = str.__new__(cls, value)
+        member._value_ = value
+        member.label = label
+        return member
+
+    MET = "met", "已满足"
+    UNMET = "unmet", "有未完成"
+
+
 class RelationType(StrEnum):
     forward_label: str
     reverse_label: str

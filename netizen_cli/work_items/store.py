@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from ..sessions.location import session_location
 from ..sessions.policy import SessionAccessRule
 from .errors import WorkItemError
-from .models import RELATIONS, RelationType, Status, item_number
+from .models import RELATIONS, DependencyFilter, RelationType, Status, item_number
 from .pages import MAX_RESULT_BYTES, PageCursor, add_page, canonical
 from .schema import CreateItem, RelateItems, UpdateItem
 
@@ -177,12 +177,13 @@ class WorkItemStore:
 
     async def list_items(self, app_id: str, *, statuses: Iterable[Status] | None = None,
                          keyword: str | None = None, part_of: str | None = None,
+                         dependencies: DependencyFilter | None = None,
                          binding_id: str | None = None, cursor: str | None = None,
                          limit: int = 20, tool: bool = False) -> dict[str, Any]:
         if not 1 <= limit <= 50:
             raise WorkItemError("invalid_limit", "Choose a limit between 1 and 50.")
         values = None if statuses is None else sorted({s.value for s in statuses})
-        page = PageCursor(["items", app_id, values, keyword, part_of, binding_id])
+        page = PageCursor(["items", app_id, values, keyword, part_of, binding_id, dependencies])
         after = page.decode(cursor)
         where = ["i.app_id=?"]
         params: list[object] = [app_id]
@@ -200,6 +201,9 @@ class WorkItemStore:
         if binding_id is not None:
             where.append("EXISTS(SELECT 1 FROM work_item_sessions s WHERE s.item_id=i.item_id AND s.binding_id=?)")
             params.append(binding_id)
+        if dependencies is not None:
+            operator = "EXISTS" if dependencies == DependencyFilter.UNMET else "NOT EXISTS"
+            where.append(f"{operator}(SELECT 1 {_UNMET_DEPENDENCIES})")
         criteria = " FROM work_items i WHERE " + " AND ".join(where)
 
         def read(db: sqlite3.Connection) -> dict[str, Any]:
@@ -271,8 +275,13 @@ def _access(rule: SessionAccessRule | None) -> tuple[str, tuple[str, ...]]:
     return f"s.chat_id {operator} (SELECT value FROM json_each(?))", (json.dumps(rule.chat_ids),)
 
 
+_UNMET_DEPENDENCIES = """
+    FROM work_item_relations r JOIN work_items d ON d.item_id=r.target_item_id
+    WHERE r.source_item_id=i.item_id AND r.type='depends_on' AND d.status!='done'
+"""
+
 # Correlate each indexed aggregate with the bounded, ordered page of item IDs.
-_SUMMARY = """
+_SUMMARY = f"""
     (SELECT json_group_array(json_object('itemId','T-'||p.item_id,'title',p.title))
      FROM (SELECT i2.item_id,i2.title FROM work_item_relations r JOIN work_items i2 ON i2.item_id=r.target_item_id
            WHERE r.source_item_id=i.item_id AND r.type='part_of' ORDER BY r.target_item_id LIMIT 3) p) AS parents,
@@ -280,9 +289,7 @@ _SUMMARY = """
     (SELECT json_array(count(*) FILTER (WHERE m.status='done'),count(*) FILTER (WHERE m.status!='cancelled'))
      FROM work_item_relations r JOIN work_items m ON m.item_id=r.source_item_id
      WHERE r.target_item_id=i.item_id AND r.type='part_of') AS members,
-    (SELECT json_array(count(*) FILTER (WHERE d.status!='done'),count(*) FILTER (WHERE d.status='cancelled'))
-     FROM work_item_relations r JOIN work_items d ON d.item_id=r.target_item_id
-     WHERE r.source_item_id=i.item_id AND r.type='depends_on') AS dependencies,
+    (SELECT json_array(count(*),count(*) FILTER (WHERE d.status='cancelled')) {_UNMET_DEPENDENCIES}) AS dependencies,
     (SELECT count(*) FROM work_item_sessions WHERE item_id=i.item_id) AS linked_count
 """
 

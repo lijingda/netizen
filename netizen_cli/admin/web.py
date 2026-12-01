@@ -178,7 +178,7 @@ from ..group_access import GroupAccessRule, GroupAccessService
 from ..sessions.policy import SessionAccessPolicy, SessionPolicyService
 from ..worktrees.errors import WorktreeError
 from ..work_items.errors import WorkItemError
-from ..work_items.models import RelationType, Status, item_number
+from ..work_items.models import DependencyFilter, RelationType, Status, item_number
 from ..work_items.settings import WorkItemSettings
 from ..progress_card_settings import ProgressCardSettings
 from ..question_notifications import QuestionNotificationSettings
@@ -1466,6 +1466,7 @@ class AdminWebApplication:
         return _json_response(200, {**view, "editable": config.editable,
             "actions": {"save": save} if save else {}, "requestId": context.request.request_id,
             "statuses": [{"value": s.value, "label": s.label, "ended": s.ended, "order": s.order} for s in Status],
+            "dependencyFilters": [{"value": f.value, "label": f.label} for f in DependencyFilter],
             "relationTypes": [{"value": r.value, "forwardLabel": r.forward_label,
                                "reverseLabel": r.reverse_label, "directed": r.directed,
                                "acyclic": r.acyclic} for r in RelationType]})
@@ -1485,7 +1486,7 @@ class AdminWebApplication:
 
     async def _work_item_list(self, context: _RequestContext) -> Response:
         query = context.query
-        _require_query_keys(query, {"status", "keyword", "partOf", "cursor", "pageSize"})
+        _require_query_keys(query, {"status", "keyword", "partOf", "dependencies", "cursor", "pageSize"})
         values = _text_set_query(query, "status")
         statuses = [s for s in Status if s.value in values] if values else [s for s in Status if not s.ended]
         if values and len(values) != len(statuses):
@@ -1496,8 +1497,15 @@ class AdminWebApplication:
         part_of = _optional_one(query, "partOf")
         if part_of is not None:
             _validate_work_item_id(part_of)
+        dependencies = None
+        requested = query.get("dependencies")
+        if requested is not None:
+            dependencies = next((f for f in DependencyFilter if requested == [f.value]), None)
+            if dependencies is None:
+                options = "、".join(f.value for f in DependencyFilter)
+                raise AdminWebError(400, "invalid_dependencies", f"依赖条件只能指定一次，可选值为 {options}。")
         result = await self._management.work_item_service().list_items(
-            statuses=statuses,
+            statuses=statuses, dependencies=dependencies,
             keyword=_optional_text_query(query, "keyword"), part_of=part_of,
             cursor=_optional_one(query, "cursor"), limit=int(size),
         )

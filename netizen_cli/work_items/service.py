@@ -12,7 +12,7 @@ from ..sessions.errors import SessionToolError
 from ..sessions.policy import SessionPolicyService
 from ..sessions.sources import resolve_session_source
 from .errors import WorkItemError
-from .models import Status
+from .models import DependencyFilter, Status
 from .schema import CreateItem, LinkSession, ListItems, RelateItems, UpdateItem, ViewItem, parse
 from .settings import WorkItemConfigService
 
@@ -34,10 +34,12 @@ class WorkItemService:
 
     async def list_items(self, *, statuses: Iterable[Status] | None = None, keyword: str | None = None,
                          part_of: str | None = None, binding_id: str | None = None,
+                         dependencies: DependencyFilter | None = None,
                          cursor: str | None = None, limit: int = 20) -> dict[str, Any]:
         self._require_enabled()
         return await self._items.list_items(self._app_id, statuses=statuses, keyword=keyword,
-                                            part_of=part_of, binding_id=binding_id, cursor=cursor, limit=limit)
+                                            part_of=part_of, binding_id=binding_id, dependencies=dependencies,
+                                            cursor=cursor, limit=limit)
 
     async def view_item(self, item_id: str, *, relation_cursor: str | None = None,
                         session_cursor: str | None = None, limit: int = 20) -> dict[str, Any]:
@@ -71,6 +73,7 @@ class WorkItemService:
             statuses = [s for s in Status if not s.ended] if args.statuses is None else args.statuses
             result = await self._items.list_items(self._app_id, statuses=statuses, keyword=args.keyword,
                                                   part_of=args.partOf, binding_id=caller if args.currentSession else None,
+                                                  dependencies=args.dependencies,
                                                   cursor=args.cursor, limit=args.limit, tool=True)
             if args.currentSession and result["total"] == 0:
                 result["hint"] = "No linked items match these filters for this session. Look one up by number or keyword."

@@ -9,7 +9,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 from pydantic.json_schema import SkipJsonSchema
 
 from .errors import WorkItemError
-from .models import RelationType, Status, item_number
+from .models import DependencyFilter, RelationType, Status, item_number
 
 
 def _item_id(value: str) -> str:
@@ -61,6 +61,7 @@ class Arguments(BaseModel):
 class ListItems(Arguments):
     currentSession: bool = False
     statuses: list[ItemStatus] | SkipJsonSchema[None] = None
+    dependencies: Annotated[DependencyFilter, Field(strict=False)] | SkipJsonSchema[None] = None
     keyword: str | SkipJsonSchema[None] = None
     partOf: ItemId | SkipJsonSchema[None] = None
     cursor: Cursor | SkipJsonSchema[None] = None
