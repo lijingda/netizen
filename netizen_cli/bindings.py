@@ -2792,7 +2792,14 @@ class _Transaction:
 
     def __exit__(self, exc_type, _exc, _tb) -> None:
         try:
-            self._connection.execute("COMMIT" if exc_type is None else "ROLLBACK")
+            try:
+                if exc_type is None:
+                    self._connection.execute("COMMIT")
+            finally:
+                # A failed COMMIT can leave the transaction open, while a
+                # statement in the body can already have rolled it back.
+                if self._connection.in_transaction:
+                    self._connection.execute("ROLLBACK")
         finally:
             self._lock.release()
 
