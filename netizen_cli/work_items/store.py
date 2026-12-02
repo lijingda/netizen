@@ -147,7 +147,7 @@ class WorkItemStore:
             """, (app_id, args.title, args.description, args.status.value, args.requestId,
                   digest, now, now)).lastrowid
             assert number is not None
-            db.execute("INSERT INTO work_item_sessions VALUES(?,?,?)", (number, caller, now))
+            db.execute("INSERT INTO work_item_sessions(item_id,binding_id,created_at) VALUES(?,?,?)", (number, caller, now))
             _add_labels(db, app_id, number, labels)
             seen: set[tuple[RelationType, int]] = set()
             for relation in args.relations:
@@ -196,7 +196,7 @@ class WorkItemStore:
             if target != caller and not read_send.allows(binding["chat_id"]):
                 raise WorkItemError("access_denied", "Read/send access is required for this target chat.")
             if link:
-                db.execute("INSERT INTO work_item_sessions VALUES(?,?,?) ON CONFLICT(item_id,binding_id) DO NOTHING",
+                db.execute("INSERT INTO work_item_sessions(item_id,binding_id,created_at) VALUES(?,?,?) ON CONFLICT(item_id,binding_id) DO NOTHING",
                            (number, target, _now()))
             else:
                 db.execute("DELETE FROM work_item_sessions WHERE item_id=? AND binding_id=?", (number, target))
