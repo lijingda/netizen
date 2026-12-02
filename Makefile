@@ -14,6 +14,7 @@ lint:
 # ChannelApplication; the per-module typing debt list lives in pyproject.toml.
 typecheck:
 	$(PYTHON) -m mypy
+	$(PYTHON) scripts/check_typing_debt.py
 
 check: lint typecheck test
 	$(PYTHON) -m compileall -q netizen_cli scripts tests

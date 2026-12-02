@@ -65,11 +65,12 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = [
-    "netizen_cli.admin.auth",
     "netizen_cli.admin.file_previews",
     "netizen_cli.admin.presentation",
     "netizen_cli.bindings",
     "netizen_cli.builtin_skills",
+    "netizen_cli.channel.forks",
+    "netizen_cli.channel.presentation",
     "netizen_cli.channel.reply_presenter",
     "netizen_cli.channel.session_tools",
     "netizen_cli.cli_update_worker",
@@ -77,6 +78,7 @@ module = [
     "netizen_cli.management.blocking_io",
     "netizen_cli.management.chat_directory",
     "netizen_cli.message_content",
+    "netizen_cli.runtime.activity",
     "netizen_cli.runtime.lifecycle",
     "netizen_cli.runtime.naming",
     "netizen_cli.runtime.queries",
@@ -90,6 +92,7 @@ disable_error_code = ["arg-type"]
 [[tool.mypy.overrides]]
 module = [
     "netizen_cli.account_rate_limits",
+    "netizen_cli.channel.prompts",
     "netizen_cli.channel.questions",
     "netizen_cli.cli_setup",
     "netizen_cli.defaults.store",
@@ -130,8 +133,6 @@ disable_error_code = ["var-annotated"]
 module = [
     "netizen_cli.admin.transport",
     "netizen_cli.channel.commands",
-    "netizen_cli.channel.forks",
-    "netizen_cli.channel.prompts",
     "netizen_cli.channel.sides",
     "netizen_cli.cli_services",
     "netizen_cli.result_images",
@@ -148,12 +149,10 @@ disable_error_code = ["arg-type", "attr-defined"]
 
 [[tool.mypy.overrides]]
 module = [
-    "netizen_cli.channel.presentation",
     "netizen_cli.channel.schedules",
     "netizen_cli.channel.session_cards",
     "netizen_cli.main",
     "netizen_cli.markdown_images",
-    "netizen_cli.runtime.activity",
     "netizen_cli.runtime.thread_naming",
 ]
 disable_error_code = ["arg-type", "union-attr"]

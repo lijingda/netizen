@@ -89,7 +89,7 @@ wheel／sdist 隔离安装。
 
 ruff 只检查正确性，不约束格式与风格。mypy 检查整个 `netizen_cli` 包，新模块默认全量检查。
 `pyproject.toml` 末尾的类型债务清单按模块列出仍被豁免的具体错误码；修复后从清单删除该
-错误码或模块，不为新代码向清单添加模块或错误码。行内 `type: ignore` 必须写明错误码和原因。
+错误码或模块，不为新代码向清单添加模块或错误码。`make typecheck` 还会移除清单抑制后复查每个模块和错误码，发现失效条目就报错。行内 `type: ignore` 必须写明错误码和原因。
 
 `CodexRuntime`（`netizen_cli/runtime/`）与 `ChannelApplication`（`netizen_cli/channel/`）由单向
 分层的类链组成，各层顺序记录在 `codex_runtime.py` 与 `channel_app.py` 的模块说明中。层内
