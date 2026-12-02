@@ -446,6 +446,8 @@ class BackendPolicy:
             return
         if (method, path) not in CORE_API_ROUTES:
             raise BackendUnsupported("管理接口")
+        # A core route inside an operation family still follows that family.
+        self.require_reserved_api_family(path)
 
     def require_reserved_api_family(self, path: str) -> None:
         """Keep unavailable API families closed even for unregistered descendants."""

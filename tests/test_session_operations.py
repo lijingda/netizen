@@ -53,6 +53,14 @@ class EntryClassificationTest(unittest.TestCase):
         with self.assertRaises(BackendUnsupported):
             policy.require_api("GET", "/future")
 
+    def test_core_routes_inside_a_disabled_family_stay_closed(self):
+        policy = BackendPolicy("codex").bind(lambda provider: provider in {Provider.ORDINARY, Provider.HOST})
+        route = ("GET", "/schedules/future")
+        with patch("netizen_cli.backends.CORE_API_ROUTES", CORE_API_ROUTES | {route}):
+            with self.assertRaises(BackendUnsupported):
+                policy.require_api(*route)
+            BackendPolicy("codex").require_api(*route)
+
 
 class RenameControls(HTMLParser):
     def __init__(self, page):
