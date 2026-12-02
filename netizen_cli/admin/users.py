@@ -31,6 +31,10 @@ class PrivateJSONError(RuntimeError):
         super().__init__("private Admin configuration is unavailable or invalid")
 
 
+class PrivateJSONTooLarge(PrivateJSONError):
+    """Serialized content exceeds the write limit before touching the filesystem."""
+
+
 class AdminUsersError(RuntimeError):
     code = "admin_users_error"
 
@@ -40,6 +44,10 @@ class AdminUsersUnavailable(AdminUsersError):
 
     def __init__(self) -> None:
         super().__init__("administrator configuration is unavailable")
+
+
+class AdminRosterTooLarge(AdminUsersError):
+    code = "admin_roster_too_large"
 
 
 class AdminUsersConflict(AdminUsersError):
@@ -146,7 +154,7 @@ def write_private_json(
         content = (json.dumps(value, ensure_ascii=False, allow_nan=False,
                               separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
         if maximum is not None and len(content) > maximum:
-            raise PrivateJSONError()
+            raise PrivateJSONTooLarge()
         _private_parent(path, create=True)
         try:
             _private_metadata(path.lstat())
@@ -338,6 +346,8 @@ class AdminUsers:
         ]}
         try:
             write_private_json(self.path, value)
+        except PrivateJSONTooLarge:
+            raise AdminRosterTooLarge("administrator list exceeds 1 MiB") from None
         except PrivateJSONError:
             # A failure after replace may already have committed the new list.
             # Never grant access from the old in-memory list in this process.

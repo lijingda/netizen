@@ -46,7 +46,7 @@ from .feishu import AuthExpired, FeishuClient, FeishuError
 from .login import AdminLogin
 from .users import (
     AdminIdentity, AdminUsers, AdminUsersError, AdminUsersUnavailable,
-    AdminPermissionDenied, LastAdministrator,
+    AdminPermissionDenied, AdminRosterTooLarge, LastAdministrator,
 )
 from .presentation import (
     _binding_result,
@@ -3778,6 +3778,8 @@ def _map_error(error: BaseException) -> AdminWebError | None:
     if isinstance(error, AdminUsersError):
         if isinstance(error, AdminPermissionDenied):
             return AdminWebError(401, "not_authenticated", "请重新登录。")
+        if isinstance(error, AdminRosterTooLarge):
+            return AdminWebError(409, error.code, "管理员名单超过 1 MiB，无法保存此更改。")
         if isinstance(error, AdminUsersUnavailable):
             return AdminWebError(503, error.code, "管理员配置暂不可用。")
         return AdminWebError(409, error.code, "不能删除最后一位管理员。" if isinstance(error, LastAdministrator) else "管理员名单已变化，请刷新后重试。")

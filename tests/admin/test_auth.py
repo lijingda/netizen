@@ -19,7 +19,7 @@ from netizen_cli.admin.auth import (
     _new_token, _token_digest, normalize_source_ip,
 )
 from netizen_cli.admin.users import (
-    AdminIdentity, AdminUsers, AdminUsersUnavailable,
+    AdminIdentity, AdminUsers, AdminUsersError, AdminUsersUnavailable, write_private_json,
 )
 
 
@@ -408,6 +408,22 @@ class AdminAuthTest(unittest.TestCase):
         self.assertEqual(first.state_counts().sessions, 0)
         self.assertEqual(first.state_counts().actions, 0)
         self.assert_action_index_consistent(first)
+
+    def test_oversized_roster_change_keeps_membership_and_session(self) -> None:
+        from netizen_cli.admin.web import _map_error
+
+        auth = self.auth()
+        session = self.login(auth)
+        original = self.users.path.read_bytes()
+        with patch("netizen_cli.admin.users.write_private_json",
+                   side_effect=lambda path, value: write_private_json(path, value, maximum=len(original))):
+            with self.assertRaises(AdminUsersError) as caught:
+                self.users.add(AdminIdentity("cli_test", "ou_bob"), actor=self.identity, expected_revision=1)
+        error = _map_error(caught.exception)
+        self.assertEqual((error.status, error.code), (409, "admin_roster_too_large"))
+        self.assertEqual(self.users.path.read_bytes(), original)
+        self.assertEqual((self.users.list(), self.users.revision), ((self.member,), 1))
+        self.assertEqual(auth.authenticate(session.token).identity, self.identity)
 
     def test_failed_store_write_revokes_and_latches_auth_admission_closed(self) -> None:
         auth = self.auth()
