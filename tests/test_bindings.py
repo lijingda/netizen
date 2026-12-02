@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 
 from tests.support.legacy_bindings import legacy_admin_lazy_binding
 
+from tests.support.binding_inventory import scope_bindings
 from netizen_cli.bindings import (
     AmbiguousBinding,
     BindingCursor,
@@ -132,7 +133,7 @@ class BindingStoreTest(unittest.TestCase):
         self.assertEqual(first.task_feedback, BindingTaskFeedback())
         self.assertEqual(first.feedback_revision, 1)
         self.assertEqual(self.store.active_binding(self.scope.key).id, second.id)
-        bindings = self.store.list_bindings(self.scope.key)
+        bindings = scope_bindings(self.store, self.scope.key)
         self.assertEqual({binding.id for binding in bindings}, {first.id, second.id})
         self.assertEqual(sum(binding.active for binding in bindings), 1)
 
@@ -598,14 +599,13 @@ class BindingStoreTest(unittest.TestCase):
         statements = []
         self.store._connection.set_trace_callback(statements.append)
         try:
-            with patch.object(self.store, "list_bindings", side_effect=AssertionError("full scope scan")):
-                self.assertEqual(self.store.resolve_reference(scope_key=self.scope.key, reference=first.id).id, first.id)
-                self.assertEqual(self.store.resolve_reference(scope_key=other_scope.key, reference=outside.short_id).id, outside.id)
-                for reference in (outside.id, "bbbbbbbb", "%", "_", "*", "?", "[", "AAAAAAAA"):
-                    with self.subTest(reference=reference), self.assertRaises(BindingNotFound):
-                        self.store.resolve_reference(scope_key=self.scope.key, reference=reference)
-                with self.assertRaises(AmbiguousBinding):
-                    self.store.resolve_reference(scope_key=self.scope.key, reference="aaaaaaaa")
+            self.assertEqual(self.store.resolve_reference(scope_key=self.scope.key, reference=first.id).id, first.id)
+            self.assertEqual(self.store.resolve_reference(scope_key=other_scope.key, reference=outside.short_id).id, outside.id)
+            for reference in (outside.id, "bbbbbbbb", "%", "_", "*", "?", "[", "AAAAAAAA"):
+                with self.subTest(reference=reference), self.assertRaises(BindingNotFound):
+                    self.store.resolve_reference(scope_key=self.scope.key, reference=reference)
+            with self.assertRaises(AmbiguousBinding):
+                self.store.resolve_reference(scope_key=self.scope.key, reference="aaaaaaaa")
         finally:
             self.store._connection.set_trace_callback(None)
         prefix_queries = [statement for statement in statements if "binding_id GLOB" in statement]
@@ -615,14 +615,13 @@ class BindingStoreTest(unittest.TestCase):
     def test_binding_existence_uses_scope_and_materialization(self) -> None:
         self.assertFalse(self.store.has_bindings(self.scope.key))
         binding = self.create()
-        with patch.object(self.store, "list_bindings", side_effect=AssertionError("full scope scan")):
-            self.assertTrue(self.store.has_bindings(self.scope.key))
-            self.assertTrue(self.store.has_bindings(self.scope.key, materialized=False))
-            self.assertFalse(self.store.has_bindings(self.scope.key, materialized=True))
-            self.store.assign_native_thread_id(binding.id, "native")
-            self.assertFalse(self.store.has_bindings(self.scope.key, materialized=False))
-            self.assertTrue(self.store.has_bindings(self.scope.key, materialized=True))
-            self.assertFalse(self.store.has_bindings("other-scope"))
+        self.assertTrue(self.store.has_bindings(self.scope.key))
+        self.assertTrue(self.store.has_bindings(self.scope.key, materialized=False))
+        self.assertFalse(self.store.has_bindings(self.scope.key, materialized=True))
+        self.store.assign_native_thread_id(binding.id, "native")
+        self.assertFalse(self.store.has_bindings(self.scope.key, materialized=False))
+        self.assertTrue(self.store.has_bindings(self.scope.key, materialized=True))
+        self.assertFalse(self.store.has_bindings("other-scope"))
 
     def test_latest_activated_binding_respects_eligible_projects_and_scope(self) -> None:
         with patch("netizen_cli.bindings._now", return_value="2026-01-01T00:00:00+00:00"):
@@ -635,12 +634,11 @@ class BindingStoreTest(unittest.TestCase):
                 expected_project_revision=self.store.get_project("test").revision,
             )
         self.assertIsNone(unused.activated_at)
-        with patch.object(self.store, "list_bindings", side_effect=AssertionError("full scope scan")):
-            self.assertEqual(self.store.get_latest_activated_binding(self.scope.key, project_aliases=("test", "none")).id, second.id)
-            self.assertEqual(self.store.get_latest_activated_binding(self.scope.key, project_aliases=("test",)).id, first.id)
-            self.assertIsNone(self.store.get_latest_activated_binding(self.scope.key, project_aliases=()))
-            self.assertIsNone(self.store.get_latest_activated_binding("other-scope", project_aliases=("test",)))
-            self.assertIsNone(self.store.get_latest_activated_binding(self.scope.key, project_aliases=("missing",)))
+        self.assertEqual(self.store.get_latest_activated_binding(self.scope.key, project_aliases=("test", "none")).id, second.id)
+        self.assertEqual(self.store.get_latest_activated_binding(self.scope.key, project_aliases=("test",)).id, first.id)
+        self.assertIsNone(self.store.get_latest_activated_binding(self.scope.key, project_aliases=()))
+        self.assertIsNone(self.store.get_latest_activated_binding("other-scope", project_aliases=("test",)))
+        self.assertIsNone(self.store.get_latest_activated_binding(self.scope.key, project_aliases=("missing",)))
 
     def test_archive_clears_only_the_exact_active_pointer(self) -> None:
         binding = self.create("test")
@@ -1331,7 +1329,7 @@ os._exit(0)
                         )
                     with self.assertRaises(ScopeNotFound):
                         store.get_scope(scope.key)
-                    self.assertEqual(store.list_bindings(scope.key), [])
+                    self.assertFalse(store.has_bindings(scope.key))
                 finally:
                     store.close()
 
@@ -1850,7 +1848,7 @@ class BindingStoreQueryTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([row["binding_id"] for row in rows], [target.id])
                 self.assertLess(steps, 10000)
 
-    async def test_binding_candidates_filter_once_and_reject_overflow(self) -> None:
+    async def test_binding_page_filters_once_and_bounds_results(self) -> None:
         expected = []
         for index in range(4):
             binding = self.create_binding(
@@ -1864,19 +1862,18 @@ class BindingStoreQueryTest(unittest.IsolatedAsyncioTestCase):
             lambda connection: connection.set_trace_callback(statements.append), deadline_seconds=1,
         )
         query = BindingQuery(project_alias="alpha", chat_id="oc_group", materialized=True)
-        candidates = await self.store.query_binding_candidates(query=query, limit=2)
-        self.assertEqual([item.binding.id for item in candidates], list(reversed(expected)))
+        page = await self.store.query_bindings(query=query, limit=2)
+        self.assertEqual([item.binding.id for item in page.items], list(reversed(expected)))
         self.assertEqual(len(statements), 1)
         self.assertTrue(statements[0].lstrip().startswith("SELECT"))
         self.assertIn("LIMIT 3", statements[0])
-        with self.assertRaisesRegex(ValueError, "bounded inventory limit"):
-            await self.store.query_binding_candidates(query=query, limit=1)
-        self.assertEqual(
-            await self.store.query_binding_candidates(query=BindingQuery(chat_id="no-match"), limit=1), (),
-        )
-        for limit in (0, -1, True, 100_001):
+        first = await self.store.query_bindings(query=query, limit=1)
+        self.assertIsNotNone(first.next_cursor)
+        empty = await self.store.query_bindings(query=BindingQuery(chat_id="no-match"), limit=1)
+        self.assertEqual(empty.items, ())
+        for limit in (0, -1, True, 101):
             with self.subTest(limit=limit), self.assertRaises(ValueError):
-                await self.store.query_binding_candidates(limit=limit)
+                await self.store.query_bindings(limit=limit)
 
     async def test_side_sort_uses_selected_time_and_filters_before_pagination(self) -> None:
         parent = self.create_binding(
@@ -1923,8 +1920,6 @@ class BindingStoreQueryTest(unittest.IsolatedAsyncioTestCase):
     async def test_sort_inputs_and_missing_updated_cursor_are_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "sort direction"):
             await self.store.query_bindings(query=BindingQuery(sort_direction="DESC; DROP TABLE bindings"))
-        with self.assertRaisesRegex(ValueError, "sort direction"):
-            await self.store.query_binding_candidates(query=BindingQuery(sort_direction="invalid"))
         for query in (
             SideTopicQuery(sort_by="created_at DESC; DROP TABLE side_topics"),
             SideTopicQuery(sort_direction="invalid"),
@@ -2085,11 +2080,11 @@ class BindingStoreQueryTest(unittest.IsolatedAsyncioTestCase):
             limit=1,
         )
         self.assertEqual(beta_page.items[0].project.alias, "beta")
-        native_projects = await self.store.project_aliases_for_native_threads(
-            (alpha.native_thread_id, "native-missing")
+        records = await self.store.query_bindings_by_native_thread_ids(
+            thread_ids=(alpha.native_thread_id, "native-missing")
         )
         self.assertEqual(
-            native_projects,
+            {row.binding.native_thread_id: row.binding.project_alias for row in records},
             {alpha.native_thread_id: "alpha"},
         )
 

@@ -6,6 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.support.binding_inventory import scope_bindings
 from netizen_cli.bindings import BindingStore
 from netizen_cli.channel_app import ChannelApplication
 from netizen_cli.codex_runtime import CodexRuntime
@@ -122,7 +123,7 @@ class DefaultsRuntimeTest(unittest.IsolatedAsyncioTestCase):
         native_id, native_input = self.codex.turn_inputs[0]
         self.assertEqual(self.store.get(selected.id).native_thread_id, native_id)
         self.assertEqual(self.store.active_binding(self.scope.key).id, selected.id)
-        self.assertEqual(len(self.store.list_bindings(self.scope.key)), 1)
+        self.assertEqual(len(scope_bindings(self.store, self.scope.key)), 1)
         request, source = plain_prompt_projection(native_input)
         self.assertEqual(request, self.message.body_text)
         self.assertEqual(source["message_id"], self.message.id)

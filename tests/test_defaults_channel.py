@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 from lark_channel import ImageContent, OutboundCard, ResourceDescriptor
 from openai_codex import ImageInput
 
+from tests.support.binding_inventory import scope_bindings
 from netizen_cli.cards.defaults import decode_defaults_action
 from netizen_cli.codex_runtime import SteerRace, Submission, SubmitDisposition
 from netizen_cli.domain import MentionContextMode, MessageContextAnchor, ScopeKind
@@ -229,7 +230,7 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(binding.native_thread_id)
         self.assertEqual(binding.context_anchor.message_id, message.id)
         self.assertEqual(binding.context_revision, 1)
-        self.assertEqual(len(self.store.list_bindings(binding.scope_key)), 1)
+        self.assertEqual(len(scope_bindings(self.store, binding.scope_key)), 1)
         self.assertEqual(self.history.read_calls, [])
         self.assertEqual(len(self.channel.replies), 1)
         self.assertNotIn("/new", self.channel.replies[0][1])
@@ -296,7 +297,7 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
                 release.set()
             await asyncio.wait_for(pending, 1)
         self.assertEqual(self.submissions[0]["binding"].id, manual.binding.id)
-        self.assertEqual(len(self.store.list_bindings(manual.binding.scope_key)), 1)
+        self.assertEqual(len(scope_bindings(self.store, manual.binding.scope_key)), 1)
 
     async def test_manual_switch_after_auto_creation_rejects_original_without_retargeting(self):
         self.save()
@@ -329,7 +330,7 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured, [original.id])
         self.assertEqual(self.submissions, [])
         self.assertEqual(self.store.active_binding(scope.key).id, manual.binding.id)
-        self.assertEqual(len(self.store.list_bindings(scope.key)), 2)
+        self.assertEqual(len(scope_bindings(self.store, scope.key)), 2)
         self.assertIn("重新发送", self.channel.replies[-1][1])
 
     async def test_defaults_form_saves_parent_chat_updates_and_deletes(self):

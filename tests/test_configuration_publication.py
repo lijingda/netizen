@@ -50,7 +50,7 @@ class ConfigurationPublicationTest(unittest.TestCase):
             ("sessionTools", policy, SessionAccessPolicy(
                 SessionAccessRule("disabled"), SessionAccessRule("exclude", ("chosen",))),
              ConfigConflict, lambda: (policy.snapshot()[0], policy.view(), policy.snapshot(),
-                 policy.revision, policy.allows_discovery("chosen"), policy.allows_read_send("chosen"),
+                 policy.revision, policy.current.discovery.allows("chosen"), policy.current.read_send.allows("chosen"),
                  policy.editable)),
         )
 

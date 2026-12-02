@@ -107,27 +107,6 @@ class HistoricalMessageProjection:
             tuple(MappingProxyType(dict(item)) for item in self.resources),
         )
 
-    def to_json_object(self) -> dict[str, Any]:
-        """Return the rich internal shape, excluding the source label."""
-
-        return {
-            "message_id": self.message_id,
-            "conversation": dict(self.conversation),
-            "reply": dict(self.reply) if self.reply is not None else None,
-            "message_type": self.message_type,
-            "sender": dict(self.sender),
-            "mentions": [dict(item) for item in self.mentions],
-            "mentions_truncated": self.mentions_truncated,
-            "created_at": self.created_at,
-            "content_fidelity": self.content_fidelity,
-            "content_read": self.content_read,
-            "text": self.text,
-            "content_metadata": dict(self.content_metadata),
-            "resources": [dict(item) for item in self.resources],
-            "resources_truncated": self.resources_truncated,
-            "truncated": self.truncated,
-        }
-
 
 @dataclass(frozen=True, slots=True)
 class SupplementalContextStats:
@@ -177,23 +156,6 @@ class SupplementalContextStats:
             or self.message_limit_reached
             or self.text_limit_reached
         )
-
-    def to_json_object(self) -> dict[str, Any]:
-        return {
-            "scanned_count": self.scanned_count,
-            "selected_count": self.selected_count,
-            "omitted_count": self.omitted_count,
-            "unsupported_omitted_count": self.unsupported_omitted_count,
-            "truncated_count": self.truncated_count,
-            "quoted_deduplicated_count": self.quoted_deduplicated_count,
-            "projected_message_truncated_count": (
-                self.projected_message_truncated_count
-            ),
-            "truncated_before": self.truncated_before,
-            "message_limit_reached": self.message_limit_reached,
-            "text_limit_reached": self.text_limit_reached,
-            "is_truncated": self.is_truncated,
-        }
 
 
 @dataclass(frozen=True, slots=True)

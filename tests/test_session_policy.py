@@ -28,8 +28,8 @@ class SessionPolicyTest(unittest.TestCase):
         self.service = SessionPolicyService(config_snapshot=ConfigFileSnapshot.read(self.path))
 
     def test_modes_are_independent_and_match_target_chats(self) -> None:
-        self.assertTrue(self.service.allows_discovery("new-chat"))
-        self.assertTrue(self.service.allows_read_send("new-chat"))
+        self.assertTrue(self.service.current.discovery.allows("new-chat"))
+        self.assertTrue(self.service.current.read_send.allows("new-chat"))
         for mode, chat_ids, permitted in (
             ("all", (), {"chosen", "other"}),
             ("only", ("chosen",), {"chosen"}),
@@ -42,8 +42,8 @@ class SessionPolicyTest(unittest.TestCase):
                 for group in ("discovery", "readSend"):
                     policy = SessionAccessPolicy.from_mapping({group: {"mode": mode, "chatIds": list(chat_ids)}})
                     self.service.update(policy, expected_revision=self.service.revision)
-                    method = self.service.allows_discovery if group == "discovery" else self.service.allows_read_send
-                    other = self.service.allows_read_send if group == "discovery" else self.service.allows_discovery
+                    method = self.service.current.discovery.allows if group == "discovery" else self.service.current.read_send.allows
+                    other = self.service.current.read_send.allows if group == "discovery" else self.service.current.discovery.allows
                     for chat in ("chosen", "other"):
                         self.assertEqual(method(chat), chat in permitted)
                         self.assertTrue(other(chat))
@@ -55,15 +55,15 @@ class SessionPolicyTest(unittest.TestCase):
         self.assertEqual(yaml.safe_load(self.path.read_text()), {**self.initial, "sessionTools": policy.to_dict()})
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
         self.assertNotEqual(self.service.revision, before["revision"])
-        self.assertFalse(self.service.allows_discovery("any"))
-        self.assertFalse(self.service.allows_read_send("oc_private"))
-        self.assertTrue(self.service.allows_read_send("new-chat"))
+        self.assertFalse(self.service.current.discovery.allows("any"))
+        self.assertFalse(self.service.current.read_send.allows("oc_private"))
+        self.assertTrue(self.service.current.read_send.allows("new-chat"))
         with self.assertRaises(ConfigConflict):
             self.service.update(SessionAccessPolicy(), expected_revision=before["revision"])
         self.assertEqual(self.service.view()["readSend"], policy.read_send.to_dict())
         # The service owns a refreshed snapshot after each successful save.
         self.service.update(SessionAccessPolicy(), expected_revision=self.service.revision)
-        self.assertTrue(self.service.allows_discovery("any"))
+        self.assertTrue(self.service.current.discovery.allows("any"))
         self.assertNotEqual(self.service.revision, before["revision"])
 
     def test_call_snapshot_retains_its_rules_after_admin_update(self) -> None:

@@ -1655,16 +1655,6 @@ class BindingStore:
                 (app_id, chat_id, ScopeKind.DIRECT.value),
             ).fetchone() is not None
 
-    def list_bindings(self, scope_key: str) -> list[ThreadBinding]:
-        with self._lock:
-            rows = self._connection.execute(
-                _BINDING_SELECT
-                + " WHERE b.scope_key = ? "
-                "ORDER BY b.ever_activated DESC, b.activated_at DESC, b.created_at DESC",
-                (scope_key,),
-            ).fetchall()
-        return [_binding(row) for row in rows]
-
     def resolve_reference(self, *, scope_key: str, reference: str) -> ThreadBinding:
         try:
             exact = self.get(reference)
@@ -2438,34 +2428,6 @@ class BindingStore:
 
         return await self._submit_query(operation, deadline_seconds=deadline_seconds)
 
-    async def query_binding_candidates(
-        self,
-        *,
-        query: BindingQuery = BindingQuery(),
-        deadline_seconds: float = 0.5,
-        limit: int = 100_000,
-    ) -> tuple[BindingInventoryRecord, ...]:
-        """Read one bounded local inventory for an external metadata join.
-
-        Filtering and the overflow check share one read snapshot. Never return
-        an apparently complete, truncated inventory for global sorting.
-        """
-
-        candidate_limit = _validate_page_limit(limit, maximum=100_000)
-        statement, parameters = _binding_inventory_statement(
-            query=query, cursor=None, limit=candidate_limit + 1,
-        )
-
-        def operation(connection: sqlite3.Connection) -> tuple[BindingInventoryRecord, ...]:
-            rows = connection.execute(statement, parameters).fetchall()
-            if len(rows) > candidate_limit:
-                raise BindingQueryLimitExceeded("Binding candidates exceed the bounded inventory limit")
-            # Large candidate inventories are also decoded on the reader worker,
-            # not on the shared application event loop.
-            return tuple(_binding_inventory(row) for row in rows)
-
-        return await self._submit_query(operation, deadline_seconds=deadline_seconds)
-
     async def query_side_topics(
         self,
         *,
@@ -2531,57 +2493,6 @@ class BindingStore:
         items = tuple(_project_aggregate(row) for row in selected)
         next_cursor = selected[-1]["alias"] if has_more and selected else None
         return ProjectAggregatePage(items=items, next_cursor=next_cursor)
-
-    async def project_aliases_for_native_threads(
-        self,
-        thread_ids: Sequence[str],
-        *,
-        expected_projects: Sequence[ProjectAggregate] = (),
-        deadline_seconds: float = 0.5,
-    ) -> dict[str, str]:
-        """Map a bounded native catalog snapshot back to Channel Projects."""
-
-        unique = tuple(dict.fromkeys(thread_ids))
-        if len(unique) > 100_000:
-            raise ValueError("native Thread lookup exceeds the bounded catalog limit")
-        if any(not isinstance(thread_id, str) or not thread_id for thread_id in unique):
-            raise ValueError("native Thread IDs must be non-empty strings")
-        if not unique:
-            return {}
-
-        def operation(connection: sqlite3.Connection) -> dict[str, str]:
-            connection.execute("BEGIN")
-            try:
-                # Counts and native-ID membership must describe the same local
-                # snapshot, including across lookup chunks and concurrent writes.
-                for expected in expected_projects:
-                    row = connection.execute(
-                        _PROJECT_AGGREGATE_SELECT
-                        + " WHERE p.deleted = 0 AND p.alias = ? GROUP BY p.alias",
-                        (expected.project.alias,),
-                    ).fetchone()
-                    if row is None or _project_aggregate(row) != expected:
-                        raise ValueError("Project inventory changed during native lookup")
-                result: dict[str, str] = {}
-                for offset in range(0, len(unique), 500):
-                    chunk = unique[offset : offset + 500]
-                    placeholders = ",".join("?" for _ in chunk)
-                    rows = connection.execute(
-                        "SELECT native_thread_id, project_alias FROM bindings "
-                        f"WHERE native_thread_id IN ({placeholders})",
-                        chunk,
-                    ).fetchall()
-                    result.update(
-                        (row["native_thread_id"], row["project_alias"]) for row in rows
-                    )
-                return result
-            finally:
-                connection.rollback()
-
-        return await self._submit_query(
-            operation,
-            deadline_seconds=deadline_seconds,
-        )
 
     async def _read_rows(
         self,

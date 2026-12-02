@@ -4,6 +4,7 @@ import asyncio
 import unittest
 from unittest.mock import patch
 
+from tests.support.binding_inventory import scope_bindings
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.session_settings import BindingTaskFeedback
 from tests.support.channel_fixtures import channel_fixture
@@ -42,7 +43,7 @@ class ConditionalCurrentCreationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resolved, 1)
         self.assertEqual(first.binding.id, second.binding.id)
         self.assertEqual(sorted((first.created, second.created)), [False, True])
-        self.assertEqual(len(self.store.list_bindings(self.scope.key)), 1)
+        self.assertEqual(len(scope_bindings(self.store, self.scope.key)), 1)
         self.assertEqual(self.fixture.runtime.active_binding_change_calls, [(None, first.binding.id)])
 
     async def test_manual_creation_first_returns_its_settings_without_overwrite(self):
@@ -51,7 +52,7 @@ class ConditionalCurrentCreationTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(automatic.created)
         self.assertEqual(automatic.binding, manual.binding)
         self.assertIsNone(automatic.project)
-        self.assertEqual(len(self.store.list_bindings(self.scope.key)), 1)
+        self.assertEqual(len(scope_bindings(self.store, self.scope.key)), 1)
 
     async def test_existing_binding_defers_project_check_to_ordinary_input(self):
         other = self.fixture.project_root / "other"
@@ -67,7 +68,7 @@ class ConditionalCurrentCreationTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(automatic.created)
         self.assertIsNone(automatic.project)
         self.assertEqual(automatic.binding, manual.binding)
-        self.assertEqual(len(self.store.list_bindings(self.scope.key)), 1)
+        self.assertEqual(len(scope_bindings(self.store, self.scope.key)), 1)
 
     async def test_manual_creation_after_automatic_still_creates_and_switches(self):
         automatic = await self.create()
@@ -77,7 +78,7 @@ class ConditionalCurrentCreationTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(automatic.binding.id, manual.binding.id)
         self.assertFalse(self.store.get(automatic.binding.id).active)
         self.assertEqual(self.store.active_binding(self.scope.key).id, manual.binding.id)
-        self.assertEqual(len(self.store.list_bindings(self.scope.key)), 2)
+        self.assertEqual(len(scope_bindings(self.store, self.scope.key)), 2)
 
 
 if __name__ == "__main__":

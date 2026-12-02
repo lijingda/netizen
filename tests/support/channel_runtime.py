@@ -397,9 +397,6 @@ class StubRuntime:
             return None
         return snapshot
 
-    async def thread_is_archived(self, thread_id: str) -> bool:
-        return thread_id in self.archived_thread_metadata_values
-
     async def activate_exact(
         self,
         binding_id: str,

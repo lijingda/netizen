@@ -115,7 +115,7 @@ class UsageChannelTest(unittest.IsolatedAsyncioTestCase):
                 await fixture.app.handle_message(message)
                 self.assertIsInstance(fixture.channel.replies[-1][1], OutboundCard)
                 self.assertIn("75%", json.dumps(fixture.channel.replies[-1][1].card, ensure_ascii=False))
-                self.assertEqual(fixture.store.list_bindings(fixture.app._scope(message).key), [])
+                self.assertFalse(fixture.store.has_bindings(fixture.app._scope(message).key))
             self.assertEqual(fixture.runtime.account_rate_limits.await_count, 4)
             self.assertEqual(fixture.store._connection.total_changes, changes)
             self.assertEqual(fixture.runtime.submit_calls, [])

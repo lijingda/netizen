@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Literal
 
 from openai_codex.generated.v2_all import FileChangeThreadItem
-from openai_codex.types import ThreadItem
 
 from .file_evidence import DiffPath, FileEvidence, OutputPath, PatchCount
 from .pagination import ItemPage, PageError, paginate_items
@@ -284,28 +283,6 @@ def _file_change_counts(
     return block.counts if not block.binary else None
 
 
-def extract_turn_files(
-    items: Sequence[ThreadItem],
-    project_cwd: Path,
-    *,
-    turn_diff: str | None = None,
-    diff_summary: TurnDiffSummary | None = None,
-    home_directory: Path | None = None,
-) -> tuple[TurnFile, ...]:
-    """Return current files and missing files with successful deletion evidence.
-
-    The public ``ThreadItem.root`` discriminator is the only SDK shape used.
-    Project is the base for relative paths, not an authorization boundary.
-    Other missing and special files are omitted; this function never scans any
-    directory to infer extra outputs.
-    """
-
-    summary = _reference_summary(diff_summary, turn_diff)
-    return resolve_evidenced_files(
-        project_file_evidence(items), project_cwd, summary, home_directory=home_directory,
-    )
-
-
 def resolve_evidenced_files(
     evidence: FileEvidence, project_cwd: Path, summary: TurnDiffSummary, *, home_directory: Path | None = None,
 ) -> tuple[TurnFile, ...]:
@@ -332,18 +309,6 @@ def resolve_evidenced_files(
         seen.add(turn_file.resolved_path)
         results.append(turn_file)
     return tuple(results)
-
-
-def has_turn_file_references(
-    items: Sequence[object],
-    *,
-    turn_diff: str | None = None,
-    diff_summary: TurnDiffSummary | None = None,
-) -> bool:
-    """Return whether supported structured items name at least one output path."""
-
-    summary = _reference_summary(diff_summary, turn_diff)
-    return has_file_evidence(project_file_evidence(items), summary)
 
 
 def has_file_evidence(evidence: FileEvidence, summary: TurnDiffSummary) -> bool:
@@ -576,14 +541,6 @@ def require_turn_file_path(path: str, display_path: str = "") -> TurnFile:
             "该文件当前已不可用：路径不存在、不可访问或不是普通文件，未发送。"
         )
     return turn_file
-
-
-def _reference_summary(summary: TurnDiffSummary | None, turn_diff: str | None) -> TurnDiffSummary:
-    # Without supplied statistics these callers report aggregate paths first,
-    # then item outputs in native order, with no inferred patch counts.
-    if summary is not None:
-        return summary
-    return TurnDiffSummary(files=tuple(TurnDiffFileStats(path) for path in turn_diff_paths(turn_diff)))
 
 
 def _summary_paths(summary: TurnDiffSummary) -> Iterator[OutputPath]:

@@ -74,12 +74,6 @@ class SessionPolicyService(ConfigSection[SessionAccessPolicy]):
                          editor=config_editor or (ConfigFileEditor(config_snapshot) if config_snapshot else None),
                          conflict_message="session tool access changed; refresh before saving")
 
-    def allows_discovery(self, chat_id: str) -> bool:
-        return self.current.discovery.allows(chat_id)
-
-    def allows_read_send(self, chat_id: str) -> bool:
-        return self.current.read_send.allows(chat_id)
-
     def view(self) -> dict[str, Any]:
         policy, revision = self.snapshot()
         return {"revision": revision, **policy.to_dict()}

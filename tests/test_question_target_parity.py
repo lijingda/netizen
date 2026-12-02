@@ -411,7 +411,7 @@ class QuestionTargetParityTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(c.captures, [c.recipient.id])
                     self.assertEqual(c.submits[0]["side_id"], c.recipient.id)
                     self.assertEqual(c.fx.runtime.submit_calls, [])
-                    self.assertEqual(c.fx.store.list_bindings(c.scope.key), [])
+                    self.assertFalse(c.fx.store.has_bindings(c.scope.key))
 
     async def test_unavailable_side_rejects_without_creating_binding(self):
         for state in ("closed", "expired", "missing-runtime", "closing"):
@@ -429,7 +429,7 @@ class QuestionTargetParityTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(c.fx.runtime.submit_calls, [])
                     self.assertEqual(c.fx.runtime.submit_side_calls, [])
                     self.assertEqual(c.fx.channel.send_calls, [])
-                    self.assertEqual(c.fx.store.list_bindings(c.scope.key), [])
+                    self.assertFalse(c.fx.store.has_bindings(c.scope.key))
                     self.assertIn("回答未提交", str(c.updated_card().card))
                     if state in {"closed", "expired", "missing-runtime"}:
                         self.assertIn("主会话", str(c.updated_card().card))
@@ -461,7 +461,7 @@ class QuestionTargetParityTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(c.captures, [c.recipient.id])
             self.assertEqual(c.fx.channel.replies[-1], ("om_answer", "Side 已结束，本条消息未执行。"))
             self.assert_submission_summary(c, accepted=False)
-            self.assertEqual(c.fx.store.list_bindings(c.scope.key), [])
+            self.assertFalse(c.fx.store.has_bindings(c.scope.key))
 
     async def test_side_progress_reply_keeps_exact_answer_anchor_and_no_fresh_fallback(self):
         async with self.case("side") as c:

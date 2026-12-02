@@ -27,7 +27,6 @@ from netizen_cli.codex_runtime import (
     ActiveTurnSnapshot,
     BindingRuntimeSnapshot,
     NativeThreadCatalogState,
-    NativeThreadCatalog,
     NativeThreadCatalogPage,
     NativeThreadMetadata,
     ReleaseDisposition,
@@ -264,33 +263,11 @@ class FakeManagementRuntime:
     async def binding_pointer_changed(self, previous, current) -> None:
         self.calls.append(("pointer", previous, current))
 
-    async def thread_metadata_exact(
-        self,
-        thread_ids: tuple[str, ...],
-        *,
-        archived: bool,
-        deadline: float,
-        use_state_db_only: bool | None = None,
-    ):
-        self.calls.append(("metadata", archived, thread_ids, deadline, use_state_db_only))
-        source = self.archived_metadata if archived else self.active_metadata
-        return {thread_id: source[thread_id] for thread_id in thread_ids if thread_id in source}
-
     async def thread_summary_exact(self, thread_id: str):
         self.calls.append(("summary", thread_id))
         if thread_id not in self.summary_metadata:
             raise RuntimeError("summary unavailable")
         return self.summary_metadata[thread_id]
-
-    async def thread_catalog_exact(
-        self, *, archived: bool, deadline: float, use_state_db_only=None,
-        sort_key=None, sort_direction=None,
-    ):
-        self.calls.append(("catalog", archived, deadline, use_state_db_only))
-        if sort_key is not None or sort_direction is not None:
-            self.calls.append(("catalog-order", archived, sort_key, sort_direction))
-        source = self.archived_metadata if archived else self.active_metadata
-        return NativeThreadCatalog(archived, tuple(source.values()))
 
     async def thread_catalog_page_exact(
         self, *, archived: bool, cursor=None, limit=20, sort_key="updated_at",
@@ -1155,8 +1132,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         self.runtime.calls.clear()
 
         with (
-            patch.object(self.store, "query_binding_candidates", side_effect=AssertionError("full local scan")),
-            patch.object(self.runtime, "thread_catalog_exact", side_effect=AssertionError("full native scan")),
+            patch.object(self.store, "query_bindings", side_effect=AssertionError("local inventory scan")),
             patch.object(self.runtime, "thread_summary_exact", side_effect=AssertionError("unexpected exact read")),
         ):
             page = await self.service.query_sessions(
@@ -1587,18 +1563,17 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         self.store.activate(scope_key=self.scope.key, binding_id=bindings[0].id)
         self.runtime.summary_metadata["native-0"] = self.runtime.active_metadata["native-0"]
         self.runtime.calls.clear()
-        with patch.object(self.store, "list_bindings", side_effect=AssertionError("full local scan")):
-            first = await self.service.query_scope_sessions(
-                scope=self.scope, limit=2, deadline=asyncio.get_running_loop().time() + 1,
-            )
-            second = await self.service.query_scope_sessions(
-                scope=self.scope, cursor=first.next_cursor, limit=2,
-                deadline=asyncio.get_running_loop().time() + 1,
-            )
-            third = await self.service.query_scope_sessions(
-                scope=self.scope, cursor=second.next_cursor, limit=2,
-                deadline=asyncio.get_running_loop().time() + 1,
-            )
+        first = await self.service.query_scope_sessions(
+            scope=self.scope, limit=2, deadline=asyncio.get_running_loop().time() + 1,
+        )
+        second = await self.service.query_scope_sessions(
+            scope=self.scope, cursor=first.next_cursor, limit=2,
+            deadline=asyncio.get_running_loop().time() + 1,
+        )
+        third = await self.service.query_scope_sessions(
+            scope=self.scope, cursor=second.next_cursor, limit=2,
+            deadline=asyncio.get_running_loop().time() + 1,
+        )
         self.assertEqual(
             [item.record.binding.native_thread_id for page in (first, second, third) for item in page.items],
             ["cross-project", "native-3", "native-2", "native-1", "native-0"],
@@ -1973,10 +1948,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             self.store.assign_native_thread_id(binding.id, thread_id)
         await self._create()
         self.runtime.calls.clear()
-        with (
-            patch.object(self.runtime, "thread_catalog_exact", side_effect=AssertionError("full native catalog")),
-            patch.object(self.store, "project_aliases_for_native_threads", side_effect=AssertionError("catalog join")),
-        ):
+        with patch.object(self.store, "query_bindings_by_native_thread_ids", side_effect=AssertionError("catalog join")):
             page = await self.service.query_projects(deadline=asyncio.get_running_loop().time() + 1)
         item = page.items[0]
         self.assertEqual(item.aggregate.binding_count, 4)

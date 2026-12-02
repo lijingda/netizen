@@ -87,7 +87,7 @@ class WorktreeSettingsTest(unittest.TestCase):
                 operation()
         self.assertEqual(self.service.view(), before)
         self.assertEqual(yaml.safe_load(self.path.read_text()), data)
-        self.assertTrue(policy.allows_discovery("chat"))
+        self.assertTrue(policy.current.discovery.allows("chat"))
 
     def test_write_failure_preserves_active_settings_and_shared_editor(self):
         before = self.service.view()

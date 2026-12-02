@@ -5,6 +5,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
+from tests.support.binding_inventory import scope_bindings
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.worktrees.errors import WorktreeError
 from netizen_cli.worktrees.settings import WorktreeSettingsService
@@ -63,7 +64,7 @@ class DefaultWorktreeCreationTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(created.created)
         resources = self.store.worktrees.list_for_project("test")
         self.assertEqual([record.id for record in resources], [created.binding.worktree_id])
-        self.assertEqual(len(self.store.list_bindings(self.scope.key)), 1)
+        self.assertEqual(len(scope_bindings(self.store, self.scope.key)), 1)
 
     async def test_cancelling_owner_releases_waiters_and_keeps_created_resource(self):
         started, joined = asyncio.Event(), asyncio.Event()

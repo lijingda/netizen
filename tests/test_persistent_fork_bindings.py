@@ -5,6 +5,7 @@ import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
 
+from tests.support.binding_inventory import scope_bindings
 from netizen_cli.bindings import (
     BindingConflict, BindingStore, BindingTaskFeedback, BindingTurnSettings,
     ProjectDisabled, ProjectRevisionConflict, ScopeConflict, ScopeNotFound,
@@ -57,7 +58,7 @@ class PersistentForkBindingTest(unittest.TestCase):
         with self.assertRaises(ScopeConflict):
             self.create()
         self.assertEqual(self.store.active_binding(self.target.key).id, existing.id)
-        self.assertEqual(len(self.store.list_bindings(self.target.key)), 1)
+        self.assertEqual(len(scope_bindings(self.store, self.target.key)), 1)
         self.assertIsNone(self.store.get(existing.id).native_thread_id)
 
     def test_p2p_target_only_normalizes_future_catch_up_not_source_or_other_settings(self) -> None:
@@ -129,7 +130,7 @@ class PersistentForkBindingTest(unittest.TestCase):
         self.assertEqual(result.previous_active_binding_id, previous.id)
         self.assertEqual(self.store.active_binding(main.key).id, result.binding.id)
         self.assertFalse(self.store.get(previous.id).active)
-        self.assertEqual(len(self.store.list_bindings(main.key)), 2)
+        self.assertEqual(len(scope_bindings(self.store, main.key)), 2)
         self.assertEqual(result.binding.turn_settings, self.source.turn_settings)
         self.assertEqual(result.binding.context_anchor, MessageContextAnchor("target-seed", 2000))
 
@@ -179,4 +180,4 @@ class PersistentForkBindingTest(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(error):
                 self.create(scope=main, **changes)
             self.assertEqual(self.store.active_binding(main.key), previous)
-            self.assertEqual(len(self.store.list_bindings(main.key)), 1)
+            self.assertEqual(len(scope_bindings(self.store, main.key)), 1)

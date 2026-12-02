@@ -666,15 +666,15 @@ class QuotedProjectionTest(unittest.TestCase):
             ),
         )
 
-        rich_projection = project_quoted_message(message).to_json_object()
-        self.assertEqual(rich_projection["message_id"], "om_quoted")
-        self.assertEqual(rich_projection["conversation"]["chat_id"], "oc_chat")
+        rich_projection = project_quoted_message(message)
+        self.assertEqual(rich_projection.message_id, "om_quoted")
+        self.assertEqual(rich_projection.conversation["chat_id"], "oc_chat")
         self.assertEqual(
-            rich_projection["mentions"][0]["open_id"],
+            rich_projection.mentions[0]["open_id"],
             "ou_mentioned",
         )
         self.assertEqual(
-            rich_projection["resources"][0]["file_key"],
+            rich_projection.resources[0]["file_key"],
             "file_asset",
         )
 

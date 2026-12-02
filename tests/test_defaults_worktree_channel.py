@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from tests.support.binding_inventory import scope_bindings
 from netizen_cli.codex_runtime import Submission, SubmitDisposition
 from netizen_cli.domain import MentionContextMode, MessageContextAnchor
 from netizen_cli.message_history import MessageHistoryStats, MessageHistoryWindow
@@ -204,7 +205,7 @@ class DefaultsWorktreeChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(manual)
         self.assertEqual(self.store.active_binding(scope.key).id, manual.binding.id)
         self.assertEqual(self.submissions, [])
-        self.assertEqual(len(self.store.list_bindings(scope.key)), 2)
+        self.assertEqual(len(scope_bindings(self.store, scope.key)), 2)
         resource, = self.resources()
         self.assertTrue(Path(resource.cwd).exists())
         response = str(self.f.channel.replies[-1][1])
@@ -270,7 +271,7 @@ class DefaultsWorktreeChannelTest(unittest.IsolatedAsyncioTestCase):
                 release.set()
                 await asyncio.wait_for(pending, 5)
         resource, = self.resources()
-        self.assertEqual(len(self.store.list_bindings(scope.key)), 1)
+        self.assertEqual(len(scope_bindings(self.store, scope.key)), 1)
         self.assertEqual(self.submissions[0]["binding"].id, manual.id)
         self.assertIs(self.submissions[0]["origin"], message)
         self.assertEqual(self.submissions[0]["cwd"], self.f.project.resolve())
@@ -318,7 +319,7 @@ class DefaultsWorktreeChannelTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(asyncio.gather(*pending), 5)
         self.assertEqual(creation_calls, 1)
         self.assertEqual(len(self.resources()), 1)
-        self.assertEqual(len(self.store.list_bindings(self.app._scope(first).key)), 1)
+        self.assertEqual(len(scope_bindings(self.store, self.app._scope(first).key)), 1)
         self.assertEqual(len(self.submissions), 2)
         self.assertEqual({item["origin"].id for item in self.submissions}, {first.id, second.id})
         self.assertEqual(len({item["binding"].id for item in self.submissions}), 1)

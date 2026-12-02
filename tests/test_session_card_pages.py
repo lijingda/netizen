@@ -91,21 +91,20 @@ class SessionListApplicationTest(unittest.IsolatedAsyncioTestCase):
         # A current Lazy remains directly reachable, separate from native ordering.
         await self.fx.new(message_id="lazy")
         current = self.fx.store.active_binding(self.scope.key)
-        with patch.object(self.fx.store, "list_bindings", side_effect=AssertionError("full inventory")):
-            first = await self.fx.app._sessions_card(scope=self.scope)
-            self.assertIn(current.short_id, str(first.card))
-            self.assertIn("Task 0", str(first.card))
-            self.assertNotIn("Task 10", str(first.card))
-            next_value = action(first, "下一页")
-            await self.fx.app.handle_card_action(direct_button_event(next_value, message_id="list"))
-            second = self.fx.channel.updates[-1][1]
-            self.assertIn("Task 10", str(second))
-            self.assertNotIn("Task 0", str(second))
-            self.assertNotIn("下一页", str(second))
-            await self.fx.app.handle_card_action(direct_button_event(action(first, "未开始"), message_id="list"))
-            lazy = self.fx.channel.updates[-1][1]
-            self.assertIn(current.short_id, str(lazy))
-            self.assertNotIn(bindings[0].short_id, str(lazy))
+        first = await self.fx.app._sessions_card(scope=self.scope)
+        self.assertIn(current.short_id, str(first.card))
+        self.assertIn("Task 0", str(first.card))
+        self.assertNotIn("Task 10", str(first.card))
+        next_value = action(first, "下一页")
+        await self.fx.app.handle_card_action(direct_button_event(next_value, message_id="list"))
+        second = self.fx.channel.updates[-1][1]
+        self.assertIn("Task 10", str(second))
+        self.assertNotIn("Task 0", str(second))
+        self.assertNotIn("下一页", str(second))
+        await self.fx.app.handle_card_action(direct_button_event(action(first, "未开始"), message_id="list"))
+        lazy = self.fx.channel.updates[-1][1]
+        self.assertIn(current.short_id, str(lazy))
+        self.assertNotIn(bindings[0].short_id, str(lazy))
         self.assertEqual(self.fx.runtime.thread_metadata_calls, [])
         self.assertTrue(all(not call["archived"] for call in self.fx.runtime.thread_catalog_calls))
         self.assertEqual(len(self.fx.runtime.thread_catalog_calls), 2)

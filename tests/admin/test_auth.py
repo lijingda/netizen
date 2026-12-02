@@ -97,10 +97,9 @@ class AdminAuthTest(unittest.TestCase):
         self.assertEqual(expiries, sorted(expiries))
 
     def issue_test_action(self, auth: AdminAuth, session: IssuedSession) -> IssuedActionGrant:
-        return auth.issue_action(
-            session.token, action_kind="test", target=ExactTarget("test", "one"),
-            preconditions=self.preconditions(),
-        )
+        return auth.issue_actions(
+            session.token, (("test", ExactTarget("test", "one"), self.preconditions()),),
+        )[0]
 
     def test_batch_actions_preserve_order_facts_ttl_and_single_use(self) -> None:
         auth = self.auth()
@@ -292,9 +291,7 @@ class AdminAuthTest(unittest.TestCase):
             with self.subTest(capacity=capacity, new_source=new_source):
                 auth = self.auth(limits=AuthLimits(max_preauth=capacity, max_preauth_per_source=2))
                 session = self.login(auth)
-                grant = auth.issue_action(session.token, action_kind="test",
-                                          target=ExactTarget("test", "one"),
-                                          preconditions=self.preconditions())
+                grant = self.issue_test_action(auth, session)
                 challenges = [(source, auth.issue_preauth(source))
                               for source in ("192.0.2.1", "192.0.2.2", "192.0.2.2", new_source)]
                 for index, (source, challenge) in enumerate(challenges):
@@ -327,8 +324,7 @@ class AdminAuthTest(unittest.TestCase):
     def test_failed_identity_does_not_evict_sessions_or_grants(self) -> None:
         auth = self.auth(limits=AuthLimits(max_sessions=1, max_sessions_per_source=1))
         session = self.login(auth)
-        auth.issue_action(session.token, action_kind="test", target=ExactTarget("test", "one"),
-                          preconditions=self.preconditions())
+        self.issue_test_action(auth, session)
         for identity, revision in ((AdminIdentity("cli_test", "ou_other"), 1),
                                    (AdminIdentity("cli_other", "ou_alice"), 1),
                                    (self.identity, 99)):
@@ -359,8 +355,7 @@ class AdminAuthTest(unittest.TestCase):
         other = auth.issue_session(bob.identity, source_ip="192.0.2.12",
                                    expected_add_revision=bob.add_revision)
         for session in (first, second):
-            auth.issue_action(session.token, action_kind="test", target=ExactTarget("test", "one"),
-                              preconditions=self.preconditions())
+            self.issue_test_action(auth, session)
         self.users.remove(self.identity, actor=bob.identity, expected_revision=self.users.revision)
         self.assertEqual(auth.state_counts().sessions, 1)
         self.assertEqual(auth.state_counts().actions, 0)
@@ -380,8 +375,7 @@ class AdminAuthTest(unittest.TestCase):
     def test_authenticate_and_redeem_check_current_membership(self) -> None:
         auth = self.auth()
         session = self.login(auth)
-        grant = auth.issue_action(session.token, action_kind="test", target=ExactTarget("test", "one"),
-                                  preconditions=self.preconditions())
+        grant = self.issue_test_action(auth, session)
         # Admission must independently recheck even if a notification is missed.
         with patch.object(self.users, "get_membership", return_value=None):
             with self.assertRaises(SessionRejected):
@@ -393,8 +387,7 @@ class AdminAuthTest(unittest.TestCase):
     def test_restart_and_close_discard_local_browser_proofs(self) -> None:
         first = self.auth()
         session = self.login(first)
-        first.issue_action(session.token, action_kind="test", target=ExactTarget("test", "one"),
-                           preconditions=self.preconditions())
+        self.issue_test_action(first, session)
         challenge = first.issue_preauth("192.0.2.10")
         second = self.auth()
         with self.assertRaises(SessionRejected):
@@ -428,8 +421,7 @@ class AdminAuthTest(unittest.TestCase):
     def test_failed_store_write_revokes_and_latches_auth_admission_closed(self) -> None:
         auth = self.auth()
         session = self.login(auth)
-        auth.issue_action(session.token, action_kind="test", target=ExactTarget("test", "one"),
-                          preconditions=self.preconditions())
+        self.issue_test_action(auth, session)
         self.users.path.chmod(0o644)
         with self.assertRaises(AdminUsersUnavailable):
             self.users.update_profile(self.identity, name="Alice", avatar_url=None)
@@ -443,8 +435,7 @@ class AdminAuthTest(unittest.TestCase):
         auth = self.auth()
         challenge = auth.issue_preauth("192.0.2.10")
         session = self.login(auth)
-        grant = auth.issue_action(session.token, action_kind="test", target=ExactTarget("test", "one"),
-                                  preconditions=self.preconditions())
+        grant = self.issue_test_action(auth, session)
         representations = repr((auth, challenge, session, grant, auth._preauth, auth._sessions, auth._actions))
         for token in (challenge.cookie_token, challenge.form_nonce, session.token,
                       grant.csrf_token, grant.action_token):
@@ -474,12 +465,9 @@ class AdminAuthTest(unittest.TestCase):
                 self.assertEqual(authenticated.log_handle, session.log_handle)
                 self.assertEqual(authenticated.generation, session.generation)
         target = ExactTarget("binding", "binding-1")
-        grant = auth.issue_action(
-            idle.token,
-            action_kind="binding.rename",
-            target=target,
-            preconditions=self.preconditions(),
-        )
+        grant = auth.issue_actions(
+            idle.token, (("binding.rename", target, self.preconditions()),),
+        )[0]
         redeemed = auth.redeem_action(
             idle.token,
             csrf_token=grant.csrf_token,
@@ -494,12 +482,9 @@ class AdminAuthTest(unittest.TestCase):
         first = self.login(auth)
         second = self.login(auth)
         target = ExactTarget("binding", "binding-2")
-        grant = auth.issue_action(
-            second.token,
-            action_kind="binding.rename",
-            target=target,
-            preconditions=self.preconditions(),
-        )
+        grant = auth.issue_actions(
+            second.token, (("binding.rename", target, self.preconditions()),),
+        )[0]
         self.assertTrue(auth.logout(second.token))
         self.assertFalse(auth.logout(second.token))
         with self.assertRaises(SessionRejected):
@@ -529,31 +514,19 @@ class AdminAuthTest(unittest.TestCase):
         auth = self.auth(limits=limits)
         first = self.login(auth, source="192.0.2.10")
         second = self.login(auth, source="192.0.2.11")
-        auth.issue_action(
-            first.token,
-            action_kind="binding.stop",
-            target=ExactTarget("binding", "binding-1"),
-            preconditions=self.preconditions(),
+        auth.issue_actions(
+            first.token, (("binding.stop", ExactTarget("binding", "binding-1"), self.preconditions()),),
         )
         with self.assertRaises(AuthCapacityExceeded):
-            auth.issue_action(
-                first.token,
-                action_kind="binding.release",
-                target=ExactTarget("binding", "binding-1"),
-                preconditions=self.preconditions(),
+            auth.issue_actions(
+                first.token, (("binding.release", ExactTarget("binding", "binding-1"), self.preconditions()),),
             )
-        auth.issue_action(
-            second.token,
-            action_kind="binding.stop",
-            target=ExactTarget("binding", "binding-2"),
-            preconditions=self.preconditions(),
+        auth.issue_actions(
+            second.token, (("binding.stop", ExactTarget("binding", "binding-2"), self.preconditions()),),
         )
         self.clock.advance(10)
-        auth.issue_action(
-            first.token,
-            action_kind="binding.release",
-            target=ExactTarget("binding", "binding-1"),
-            preconditions=self.preconditions(),
+        auth.issue_actions(
+            first.token, (("binding.release", ExactTarget("binding", "binding-1"), self.preconditions()),),
         )
 
     def test_action_capacity_rejection_leaves_table_and_index_unchanged(self) -> None:
@@ -827,11 +800,8 @@ class AdminAuthTest(unittest.TestCase):
         oldest_at_source = self.login(auth)
         retained = self.login(auth)
         for session in (other_source, oldest_at_source):
-            auth.issue_action(
-                session.token,
-                action_kind="binding.stop",
-                target=ExactTarget("binding", "binding-1"),
-                preconditions=self.preconditions(),
+            auth.issue_actions(
+                session.token, (("binding.stop", ExactTarget("binding", "binding-1"), self.preconditions()),),
             )
 
         replacement = self.login(auth)
@@ -861,12 +831,9 @@ class AdminAuthTest(unittest.TestCase):
         second = self.login(auth, source="192.0.2.11")
         target = ExactTarget("binding", "binding-1", "chat:1")
         preconditions = self.preconditions()
-        grant = auth.issue_action(
-            first.token,
-            action_kind="binding.stop",
-            target=target,
-            preconditions=preconditions,
-        )
+        grant = auth.issue_actions(
+            first.token, (("binding.stop", target, preconditions),),
+        )[0]
 
         with self.assertRaises(StaleActionGrant):
             auth.redeem_action(
@@ -926,12 +893,9 @@ class AdminAuthTest(unittest.TestCase):
         auth = self.auth(limits=limits)
         session = self.login(auth)
         target = ExactTarget("binding", "binding-1")
-        grant = auth.issue_action(
-            session.token,
-            action_kind="binding.rename",
-            target=target,
-            preconditions=self.preconditions(),
-        )
+        grant = auth.issue_actions(
+            session.token, (("binding.rename", target, self.preconditions()),),
+        )[0]
         with self.assertRaises(MalformedActionGrant):
             auth.redeem_action(
                 session.token,
@@ -970,12 +934,9 @@ class AdminAuthTest(unittest.TestCase):
         auth = self.auth()
         session = self.login(auth)
         target = ExactTarget("side", "side-1")
-        grant = auth.issue_action(
-            session.token,
-            action_kind="side.close",
-            target=target,
-            preconditions=self.preconditions(),
-        )
+        grant = auth.issue_actions(
+            session.token, (("side.close", target, self.preconditions()),),
+        )[0]
         barrier = threading.Barrier(3)
 
         def redeem() -> str:
@@ -1008,11 +969,8 @@ class AdminAuthTest(unittest.TestCase):
         ):
             with self.subTest(target=type(target).__name__):
                 with self.assertRaises(InvalidActionPayload):
-                    auth.issue_action(
-                        session.token,
-                        action_kind="binding.stop",
-                        target=target,
-                        preconditions=self.preconditions(),
+                    auth.issue_actions(
+                        session.token, (("binding.stop", target, self.preconditions()),),
                     )
 
     def test_expected_none_is_distinct_from_dont_check(self) -> None:

@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 from openai_codex import ExternalMessage
 
+from tests.support.binding_inventory import scope_bindings
 from netizen_cli.bindings import BindingStore, BindingTurnSettings
 from netizen_cli.codex_runtime import (
     CodexRuntime, SubmitDisposition, ThreadLifecycleError, ThreadNotMaterialized,
@@ -471,7 +472,7 @@ class RuntimeThreadNamingTest(unittest.IsolatedAsyncioTestCase):
         await eventually(lambda: child.thread_id in self.subscription.calls)
         self.assertIsNone(self.runtime.lifecycle_state(self.binding.id))
         self.assertEqual(self.runtime.project_side_snapshots("test"), ())
-        self.assertEqual(len(self.store.list_bindings(self.scope.key)), 1)
+        self.assertEqual(len(scope_bindings(self.store, self.scope.key)), 1)
         self.assertEqual(self.outcomes, [])
         self.assertEqual(self.runtime.active_turn(self.binding.id).turn_id, first.turn_id)
         self.assertEqual(self.runtime.binding_runtime_snapshot(self.binding.id).activity_revision,
@@ -557,7 +558,7 @@ class RuntimeThreadNamingTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.runtime.context_window_usage(self.binding.id))
         self.assertIsNone(self.runtime.context_window_usage(other.id))
         self.assertEqual(self.runtime.active_turn(other.id).turn_id, second.turn_id)
-        self.assertEqual(len(self.store.list_bindings(self.scope.key)), 2)
+        self.assertEqual(len(scope_bindings(self.store, self.scope.key)), 2)
         self.assertEqual(self.outcomes, [])
 
     async def test_switching_scope_keeps_exact_original_target(self):

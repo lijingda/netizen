@@ -10,7 +10,7 @@ from unittest.mock import patch
 from openai_codex.types import ThreadItem
 
 from netizen_cli.turn_files import (
-    TurnDiffFileStats, TurnDiffSummary, completed_file_evidence, extract_turn_files, project_file_evidence,
+    TurnDiffFileStats, TurnDiffSummary, completed_file_evidence, project_file_evidence,
     resolve_evidenced_files, summarize_file_evidence, turn_patch_summary,
 )
 from netizen_cli.turn_patch_children import TaskPatchChildren, TurnPatchBatch
@@ -131,7 +131,7 @@ class TurnPatchStatisticsTest(unittest.TestCase):
             patch_item("del", ".git/summary.md", "summary\n", kind="delete"),
         )),))
         summary = turn_patch_summary(items, self.root, children=children)
-        files = extract_turn_files(items, self.root, diff_summary=summary)
+        files = resolve_evidenced_files(project_file_evidence(items), self.root, summary)
 
         self.assertEqual((summary.additions, summary.deletions), (1, 3))
         self.assertEqual([
@@ -199,7 +199,7 @@ class TurnPatchStatisticsTest(unittest.TestCase):
         self.assertEqual((summary.additions, summary.deletions), (2, 0))
         self.assertEqual(len(summary.files), 1)
         self.assertEqual(summary.files[0].path, str(destination))
-        files = extract_turn_files((), self.root, diff_summary=summary)
+        files = resolve_evidenced_files(project_file_evidence(()), self.root, summary)
         self.assertEqual((files[0].additions, files[0].deletions), (2, 0))
 
     def test_conflicting_completed_identity_keeps_only_unambiguous_numbers(self) -> None:
@@ -261,7 +261,7 @@ class TurnPatchStatisticsTest(unittest.TestCase):
         image = self.root / "image.png"
         image.write_bytes(b"\x89PNG\r\n\x1a\nimage")
         summary = turn_patch_summary((patch_item("p", image.name, "\0", kind="add"),), self.root)
-        files = extract_turn_files((), self.root, diff_summary=summary)
+        files = resolve_evidenced_files(project_file_evidence(()), self.root, summary)
         self.assertEqual(files[0].media_kind, "image")
         self.assertIsNone(files[0].additions)
 

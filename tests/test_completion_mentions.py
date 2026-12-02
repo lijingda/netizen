@@ -401,7 +401,7 @@ class CompletionMentionTest(unittest.IsolatedAsyncioTestCase):
         await self.app.handle_completion(outcome)
         self.assert_mention(self.channel.updates[-1][1], enabled=False)
         self.assert_reminder(topic=True)
-        self.assertEqual(self.fixture.store.list_bindings(self.app._scope(origin).key), [])
+        self.assertFalse(self.fixture.store.has_bindings(self.app._scope(origin).key))
 
     async def test_reminder_failure_is_one_attempt_without_result_recovery(self):
         receipts = (

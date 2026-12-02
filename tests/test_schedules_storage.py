@@ -848,7 +848,7 @@ class ScheduleStorageTest(unittest.TestCase):
                     self.store.create_scheduled_binding(run_id=claim.run.id, scope=scope)
                 with self.assertRaises(ScopeNotFound):
                     self.store.get_scope(scope.key)
-                self.assertEqual(self.store.list_bindings(scope.key), [])
+                self.assertFalse(self.store.has_bindings(scope.key))
                 self.assertIsNone(self.schedules.get_run(claim.run.id).binding_id)
                 self.assertEqual(self.store.get_side_topic(side.id).state, SideTopicState.CLOSED)
 

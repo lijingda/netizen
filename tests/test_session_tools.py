@@ -577,7 +577,7 @@ class SessionToolTests(unittest.IsolatedAsyncioTestCase):
     async def test_discovery_reads_one_directory_page_and_never_all_candidates(self):
         for index in range(250):
             self.catalog.items[f"external-{index}"] = thread(f"external-{index}", updated=-index)
-        with patch.object(self.store, "query_binding_candidates", side_effect=AssertionError("full local inventory")):
+        with patch.object(self.store, "query_bindings", side_effect=AssertionError("full local inventory")):
             page = await self.call("list_threads", {"limit": 1})
         self.assertEqual(len(page["threads"]), 1)
         self.assertEqual(self.catalog.catalog_reads, [(False, None, 100)])
