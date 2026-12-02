@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from weakref import WeakValueDictionary
 import logging
 from pathlib import Path
 from typing import Any
@@ -79,7 +80,7 @@ class SideRuntime(SubmissionRuntime):
 
     def _init_side_state(self, *, side_idle_seconds: float) -> None:
         self._side_idle_seconds = side_idle_seconds
-        self._side_locks: dict[str, asyncio.Lock] = {}
+        self._side_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._side_idle_tasks: set[asyncio.Task[None]] = set()
 
     async def create_side(
@@ -278,7 +279,7 @@ class SideRuntime(SubmissionRuntime):
                     if isinstance(unsubscribe_error, asyncio.CancelledError):
                         raise unsubscribe_error
                     if isinstance(error, asyncio.CancelledError):
-                        raise error
+                        raise error from None
                     raise SideStartFailed(
                         "Side 边界注入与取消订阅结果均未确认；"
                         "服务已停止接收新任务，请重启服务。"
@@ -1208,7 +1209,6 @@ class SideRuntime(SubmissionRuntime):
                     active.receipt_attempted.set()
                     task_to_cancel = active.task
                 session.active = None
-            self._side_locks.pop(session.side_id, None)
         if (
             task_to_cancel is not None
             and task_to_cancel is not asyncio.current_task()

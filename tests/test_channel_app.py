@@ -34,6 +34,7 @@ from openai_codex import ImageInput, TextInput
 from openai_codex.errors import InternalRpcError
 from openai_codex.types import ThreadItem, TurnError
 
+from tests.support.binding_inventory import scope_bindings
 from netizen_cli import channel_app
 from netizen_cli.channel.reply_events import PresentationKey
 from tests.support.reply_events import open_card
@@ -573,7 +574,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIn(url, reply)
                 self.assertIn("adminWeb.accessHost", reply)
                 self.assertNotIn(":8787", reply)
-                self.assertEqual(store.list_bindings(app._scope(message).key), [])
+                self.assertFalse(store.has_bindings(app._scope(message).key))
         self.assertEqual(store.list_projects(), [])
         self.assertEqual(store._connection.total_changes, changes_before)
         self.assertEqual(runtime.submit_calls, [])
@@ -3341,7 +3342,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
             self.runtime.thread_metadata_values[f"native-page-{i}"] = NativeThreadMetadata(
                 f"native-page-{i}", f"Indexed {i}", "task", updated_at=i,
             )
-        bindings = self.store.list_bindings(scope.key)
+        bindings = scope_bindings(self.store, scope.key)
         current = self.store.active_binding(scope.key)
         recovering = bindings[-1]
         self.runtime.active[recovering.id] = ActiveTurnSnapshot(
@@ -5848,7 +5849,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("重新发送", guidance)
         self.assertNotIn("/sessions", guidance)
         self.assertEqual(self.projects.list(), projects_before)
-        self.assertEqual(self.store.list_bindings(scope.key), [])
+        self.assertFalse(self.store.has_bindings(scope.key))
         self.assertEqual(self.runtime.capture_calls, [])
         self.assertEqual(self.runtime.submit_calls, [])
 
@@ -5859,7 +5860,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("/new", guidance)
         self.assertNotIn("/projects", guidance)
         self.assertIn("尚未执行", guidance)
-        self.assertEqual(self.store.list_bindings(scope.key), [])
+        self.assertFalse(self.store.has_bindings(scope.key))
 
         await self.app.handle_message(FakeMessage("/new", message_id="om_new"))
         picker = self.channel.replies[-1][1]
@@ -5884,7 +5885,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.projects.set_enabled(
             alias=project.alias, enabled=False, expected_revision=project.revision,
         )
-        bindings_before = self.store.list_bindings(scope.key)
+        bindings_before = scope_bindings(self.store, scope.key)
 
         await self.app.handle_message(FakeMessage("继续", message_id="om_return"))
 
@@ -5893,7 +5894,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertLess(guidance.index("/sessions"), guidance.index("/projects"))
         self.assertNotIn("还没有会话", guidance)
         self.assertIsNone(self.store.active_binding(scope.key))
-        self.assertEqual(self.store.list_bindings(scope.key), bindings_before)
+        self.assertEqual(scope_bindings(self.store, scope.key), bindings_before)
         self.assertEqual(self.runtime.submit_calls, [])
 
     async def test_no_current_guidance_uses_exact_scope_and_chat_mention_requirement(
@@ -5929,7 +5930,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("/new", guidance)
                 self.assertIn("/help", guidance)
                 self.assertNotIn("刚才的任务", guidance)
-        self.assertEqual(self.store.list_bindings(scope.key), [])
+        self.assertFalse(self.store.has_bindings(scope.key))
         self.assertEqual(
             (await self.store.query_side_topics()).items, ()
         )
@@ -6813,7 +6814,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
 
         _card, selected = await render("om_current")
         self.assertEqual(selected, f"project:v1:other:{other.revision}")
-        self.assertEqual(len(self.store.list_bindings(scope.key)), 3)
+        self.assertEqual(len(scope_bindings(self.store, scope.key)), 3)
 
         self.store.archive_binding(current.id)
         _card, selected = await render("om_recent")
@@ -6845,7 +6846,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(selected)
         self.assertEqual(_elements(disabled_picker.card, "form"), [])
         self.assertIn("/projects", str(disabled_picker.card))
-        self.assertEqual(len(self.store.list_bindings(scope.key)), 3)
+        self.assertEqual(len(scope_bindings(self.store, scope.key)), 3)
         self.assertEqual(first.project_alias, "test")
         self.assertFalse(other.enabled)
 
@@ -6921,7 +6922,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
             direct_card_event(self.channel, config_form_values(config))
         )
 
-        self.assertEqual(len(self.store.list_bindings(scope.key)), 1)
+        self.assertEqual(len(scope_bindings(self.store, scope.key)), 1)
         configured = self.store.get(binding.id)
         self.assertEqual(
             configured.turn_settings,
@@ -7212,7 +7213,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         )
         binding = self.store.active_binding(scope.key)
         self.assertIsNotNone(binding)
-        self.assertEqual(len(self.store.list_bindings(scope.key)), 1)
+        self.assertEqual(len(scope_bindings(self.store, scope.key)), 1)
         self.assertEqual(len(self.channel.updates), 1)
         self.assertEqual(len(self.runtime.active_binding_change_calls), 1)
         fallback = next(
@@ -7692,7 +7693,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
     async def test_any_delivered_sender_can_manage_a_group_scope(self) -> None:
         await self.fixture.new()
         self.assertEqual(
-            len(self.store.list_bindings(
+            len(scope_bindings(self.store,
                 FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT).key
             )),
             1,

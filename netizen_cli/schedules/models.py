@@ -314,16 +314,12 @@ def _trigger_opportunities(
         return False, False
     boundary = max(now, processed_through) if processed_through is not None else now
     has_future = rule.next_after(boundary) is not None
-    # A due point remains claimable through the scheduler's inclusive 60-second
-    # grace period. Pausing removes that opportunity, and a clock rollback must
-    # never revive a point already covered by the processed high-water mark.
-    claimable_due = (
-        enabled and next_due_at is not None
-        and (processed_through is None or next_due_at > processed_through)
-        and (rule.end_at is None or next_due_at <= datetime.fromisoformat(rule.end_at).timestamp())
-        and 0 <= now - next_due_at <= 60
-    )
-    return has_future, has_future or claimable_due
+    if has_future or not enabled or next_due_at is None or next_due_at > now:
+        return has_future, has_future
+    if processed_through is not None and next_due_at <= processed_through:
+        return False, False
+    last, count = rule.through(next_due_at, now)
+    return False, count > 0 and now - last <= 60
 
 
 def has_trigger_opportunity(

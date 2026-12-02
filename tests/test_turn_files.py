@@ -9,8 +9,11 @@ from openai_codex.types import ThreadItem
 
 from netizen_cli.turn_files import (
     TurnFileError,
-    extract_turn_files,
-    has_turn_file_references,
+    has_file_evidence,
+    project_file_evidence,
+    resolve_evidenced_files,
+    summarize_file_evidence,
+    TurnDiffSummary,
     inspect_turn_file_path,
     paginate_turn_files,
     require_turn_file_path,
@@ -60,6 +63,12 @@ class TurnFilesTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
+    def files(self, items, *, turn_diff=None, home_directory=None):
+        evidence = project_file_evidence(items, turn_diff=turn_diff)
+        return resolve_evidenced_files(
+            evidence, self.root, summarize_file_evidence(evidence, self.root), home_directory=home_directory,
+        )
+
     def test_extracts_completed_changes_and_image_in_report_order(
         self,
     ) -> None:
@@ -91,7 +100,7 @@ class TurnFilesTest(unittest.TestCase):
             image_generation(image),
         )
 
-        files = extract_turn_files(items, self.root)
+        files = self.files(items)
 
         self.assertEqual(
             [item.display_path for item in files],
@@ -110,12 +119,11 @@ class TurnFilesTest(unittest.TestCase):
         image.parent.mkdir(parents=True, exist_ok=True)
         image.write_bytes(b"\x89PNG\r\n\x1a\nimage")
 
-        files = extract_turn_files(
+        files = self.files(
             (
                 image_generation(image, stored=True),
                 image_generation(self.root / "pending.png", status="inProgress", stored=True),
             ),
-            self.root,
         )
 
         self.assertEqual([item.display_path for item in files], ["output/stored.png"])
@@ -127,14 +135,13 @@ class TurnFilesTest(unittest.TestCase):
         fake_png.write_bytes(b"not a png")
         jpeg.write_bytes(b"\xff\xd8\xffjpeg")
 
-        files = extract_turn_files(
+        files = self.files(
             (
                 file_change(
                     {"path": fake_png.name, "diff": "", "kind": {"type": "add"}},
                     {"path": jpeg.name, "diff": "", "kind": {"type": "add"}},
                 ),
             ),
-            self.root,
         )
 
         self.assertEqual(
@@ -160,11 +167,11 @@ class TurnFilesTest(unittest.TestCase):
             image_generation(self.root / "missing.png"),
         )
 
-        files = extract_turn_files(items, self.root)
+        files = self.files(items)
 
         self.assertEqual([item.display_path for item in files], ["present.txt"])
-        self.assertTrue(has_turn_file_references(items))
-        self.assertFalse(has_turn_file_references((object(),)))
+        self.assertTrue(has_file_evidence(project_file_evidence(items), TurnDiffSummary()))
+        self.assertFalse(has_file_evidence(project_file_evidence((object(),)), TurnDiffSummary()))
 
     def test_unknown_file_change_kind_fails_closed(self) -> None:
         unknown = SimpleNamespace(
@@ -182,14 +189,14 @@ class TurnFilesTest(unittest.TestCase):
             )
         )
 
-        self.assertFalse(has_turn_file_references((unknown,)))
-        self.assertEqual(extract_turn_files((unknown,), self.root), ())
+        self.assertFalse(has_file_evidence(project_file_evidence((unknown,)), TurnDiffSummary()))
+        self.assertEqual(self.files((unknown,)), ())
 
     def test_never_scans_the_project_for_unreported_tool_outputs(self) -> None:
         (self.root / "shell-output.xlsx").write_bytes(b"unreported")
 
-        self.assertEqual(extract_turn_files((), self.root), ())
-        self.assertFalse(has_turn_file_references(()))
+        self.assertEqual(self.files(()), ())
+        self.assertFalse(has_file_evidence(project_file_evidence(()), TurnDiffSummary()))
 
     def test_aggregate_diff_is_primary_and_structured_items_supplement_it(
         self,
@@ -217,13 +224,13 @@ class TurnFilesTest(unittest.TestCase):
             ),
         )
 
-        files = extract_turn_files(items, self.root, turn_diff=diff)
+        files = self.files(items, turn_diff=diff)
 
         self.assertEqual(
             [item.display_path for item in files],
             ["report.md", "item-only.txt"],
         )
-        self.assertTrue(has_turn_file_references((), turn_diff=diff))
+        self.assertTrue(has_file_evidence(project_file_evidence(()), turn_patch_summary((), self.root, turn_diff=diff)))
 
     def test_diff_parser_handles_delete_rename_binary_quotes_and_hunks(self) -> None:
         renamed = self.root / "docs" / "new report.md"
@@ -262,7 +269,7 @@ class TurnFilesTest(unittest.TestCase):
                 "报告.md",
             ),
         )
-        files = extract_turn_files((), self.root, turn_diff=diff)
+        files = self.files((), turn_diff=diff)
         self.assertEqual(
             [item.display_path for item in files],
             ["docs/new report.md", "assets/chart.png", "报告.md"],
@@ -278,7 +285,7 @@ class TurnFilesTest(unittest.TestCase):
             "-old\n"
             "+new\n"
         )
-        files = extract_turn_files((), self.root, turn_diff=diff)
+        files = self.files((), turn_diff=diff)
 
         self.assertEqual(turn_diff_paths(diff + diff), ("report.md",))
         self.assertEqual(
@@ -357,10 +364,8 @@ class TurnFilesTest(unittest.TestCase):
             "kind": {"type": "add"},
         }),), self.root)
 
-        self.assertTrue(has_turn_file_references((), diff_summary=summary))
-        files = extract_turn_files(
-            (), self.root, turn_diff=diff, diff_summary=summary,
-        )
+        self.assertTrue(has_file_evidence(project_file_evidence(()), summary))
+        files = resolve_evidenced_files(project_file_evidence((), turn_diff=diff), self.root, summary)
 
         self.assertEqual(
             [(item.display_path, item.additions, item.deletions) for item in files],
@@ -390,7 +395,7 @@ class TurnFilesTest(unittest.TestCase):
         self.assertEqual(
             [
                 (item.display_path, item.additions, item.deletions)
-                for item in extract_turn_files((), self.root, turn_diff=diff)
+                for item in self.files((), turn_diff=diff)
             ],
             [
                 ("first.txt", None, None),
@@ -482,7 +487,7 @@ class TurnFilesTest(unittest.TestCase):
         link = self.root / "escape.txt"
         link.symlink_to(external)
         try:
-            files = extract_turn_files(
+            files = self.files(
                 (
                     file_change(
                         {"path": str(external), "diff": "", "kind": {"type": "add"}},
@@ -491,7 +496,6 @@ class TurnFilesTest(unittest.TestCase):
                     ),
                     image_generation(generated),
                 ),
-                self.root,
                 home_directory=home,
             )
         finally:
@@ -522,16 +526,14 @@ class TurnFilesTest(unittest.TestCase):
         hidden_home = self.root / "unrelated-home"
         hidden_home.mkdir()
         try:
-            before = extract_turn_files(
+            before = self.files(
                 (item,),
-                self.root,
                 home_directory=hidden_home,
             )[0]
             link.unlink()
             link.symlink_to(second)
-            after = extract_turn_files(
+            after = self.files(
                 (item,),
-                self.root,
                 home_directory=hidden_home,
             )[0]
         finally:
@@ -550,7 +552,7 @@ class TurnFilesTest(unittest.TestCase):
             changes.append(
                 {"path": path.name, "diff": "", "kind": {"type": "add"}}
             )
-        files = extract_turn_files((file_change(*changes),), self.root)
+        files = self.files((file_change(*changes),))
 
         first = paginate_turn_files(files, 0)
         last = paginate_turn_files(files, 2)
@@ -568,13 +570,12 @@ class TurnFilesTest(unittest.TestCase):
     def test_file_size_remains_internal_metadata(self) -> None:
         path = self.root / "report.pdf"
         path.write_bytes(b"x" * 1536)
-        files = extract_turn_files(
+        files = self.files(
             (
                 file_change(
                     {"path": path.name, "diff": "", "kind": {"type": "add"}},
                 ),
             ),
-            self.root,
         )
 
         self.assertEqual(files[0].size, 1536)

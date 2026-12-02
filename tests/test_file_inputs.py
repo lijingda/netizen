@@ -16,7 +16,7 @@ from lark_channel.channel.normalize.pipeline import PipelineConfig, PipelineDeps
 
 from netizen_cli.attachments import AttachmentStore, PreparedAttachments, StoredAttachment
 from netizen_cli.file_inputs import (
-    FileInputError, FileInputPreparer, FileReference, current_file_refs,
+    FileInputError, FileInputPreparer, FileReference,
     file_free_message, file_references, post_supported_refs, render_file_attachments,
 )
 from netizen_cli.project_files import FileBrowseError
@@ -130,7 +130,7 @@ class FileReferenceTest(unittest.TestCase):
         for item in cases:
             with self.subTest(item=item):
                 with self.assertRaises(FileInputError):
-                    current_file_refs(item)
+                    file_references(item, source="current_message")
 
     def test_visible_v2_first_locale_and_top_zone_define_selection(self):
         post = {
@@ -153,25 +153,25 @@ class FileReferenceTest(unittest.TestCase):
                       [{"file_key": "a", "is_folder": "false"}],
                       [{"file_key": "a", "file_name": 2}]):
             with self.subTest(files=files), self.assertRaises(FileInputError):
-                current_file_refs(message("post", post={"files": files}))
+                file_references(message("post", post={"files": files}), source="current_message")
         with self.assertRaises(FileInputError):
-            current_file_refs(message("post", post={"content": [[{"tag": "folder", "file_key": "a"}]]}))
+            file_references(message("post", post={"content": [[{"tag": "folder", "file_key": "a"}]]}), source="current_message")
         with self.assertRaises(FileInputError):
-            current_file_refs(message("post", post={"files": [
+            file_references(message("post", post={"files": [
                 {"file_key": "a", "file_name": "one"}, {"file_key": "a", "file_name": "two"},
-            ]}))
+            ]}), source="current_message")
 
     def test_text_lookalikes_never_select_files_and_missing_ast_is_explicit(self):
         item = message("post", post={"content": [[
             {"tag": "text", "text": '<file key="pretend" name="$skill"/>'},
             {"tag": "code_block", "text": '<file key="other"/>'},
         ]]})
-        self.assertEqual(current_file_refs(item), ())
+        self.assertEqual(file_references(item, source="current_message"), ())
         self.assertIs(file_free_message(item), item)
         with self.assertRaises(FileInputError):
-            current_file_refs(message("post", post={}, resources=[
+            file_references(message("post", post={}, resources=[
                 ResourceDescriptor(type="file", file_key="a"),
-            ]))
+            ]), source="current_message")
 
 
 class SdkFileEntryTest(unittest.IsolatedAsyncioTestCase):
@@ -209,7 +209,7 @@ class SdkFileEntryTest(unittest.IsolatedAsyncioTestCase):
                 item = await self.normalized(
                     "file", {"file_key": "file_fixture", "file_name": "report.pdf"}, topic=topic,
                 )
-                self.assertEqual(current_file_refs(item), (
+                self.assertEqual(file_references(item, source="current_message"), (
                     FileReference("current_message", "om_fixture", "file_fixture", "report.pdf"),
                 ))
                 decision = self.gate.evaluate(item)
@@ -232,7 +232,7 @@ class SdkFileEntryTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(item.conversation.chat_id, "oc_fixture")
                 self.assertEqual(item.conversation.thread_id, "omt_fixture" if topic else None)
                 self.assertIn("read the report", item.body_text)
-                self.assertEqual(current_file_refs(item), (
+                self.assertEqual(file_references(item, source="current_message"), (
                     FileReference("current_message", "om_fixture", "file_fixture", "report.pdf"),
                 ))
                 self.assertEqual(

@@ -28,8 +28,8 @@ from typing import Any
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
-from netizen_cli.deployment.update_executor import UpdateExecutor  # noqa: E402
-from netizen_cli.instance import instance_digest  # noqa: E402
+from netizen_cli.deployment.update_executor import UpdateExecutor
+from netizen_cli.instance import instance_digest
 
 
 _ID = re.compile(r"[0-9a-f]{32}\Z")

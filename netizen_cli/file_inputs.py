@@ -190,11 +190,6 @@ def file_references(message: Any, *, source: FileSource) -> tuple[FileReference,
     return (FileReference(source, _message_id(message), key, name),)
 
 
-def current_file_refs(message: Any) -> tuple[FileReference, ...]:
-    """Current-file validation; other media retain their existing admission."""
-    return file_references(message, source="current_message")
-
-
 def file_free_message(message: Any, bot_open_id: str | None = None) -> Any:
     """Copy a file-bearing post for parsing/task text, preserving literal text.
 

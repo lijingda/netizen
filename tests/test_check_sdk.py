@@ -110,6 +110,7 @@ sys.exit(17 if index == int(os.environ["NETIZEN_TEST_PROBE_FAIL_AT"]) else 0)
             [
                 ["/chosen/python", "-m", "ruff", "check", "netizen_cli", "scripts", "tests", "_build.py"],
                 ["/chosen/python", "-m", "mypy"],
+                ["/chosen/python", "scripts/check_typing_debt.py"],
                 ["/chosen/python", "-m", "unittest", "discover", "-s", "tests", "-v", "-b"],
                 ["/chosen/python", "-m", "compileall", "-q", "netizen_cli", "scripts", "tests"],
                 ["/chosen/python", "-m", "pip", "check"],

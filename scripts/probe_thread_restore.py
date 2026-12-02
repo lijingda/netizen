@@ -30,11 +30,11 @@ from openai_codex import (
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
-from netizen_cli.bindings import BindingStore, ThreadBinding  # noqa: E402
-from netizen_cli.codex_runtime import CodexRuntime, ThreadRestoreRejected  # noqa: E402
-from netizen_cli.domain import FeishuScope, ScopeKind  # noqa: E402
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup  # noqa: E402
-from scripts.probe_sdk_partial_answers import (  # noqa: E402
+from netizen_cli.bindings import BindingStore, ThreadBinding
+from netizen_cli.codex_runtime import CodexRuntime, ThreadRestoreRejected
+from netizen_cli.domain import FeishuScope, ScopeKind
+from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+from scripts.probe_sdk_partial_answers import (
     isolated_config, message_events, mock_provider, response_events,
 )
 

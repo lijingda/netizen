@@ -118,7 +118,7 @@ def _open_directory(name: str, *, parent_fd: int | None = None) -> int:
             try:
                 info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
             except OSError:
-                raise error
+                raise error from None
             if stat.S_ISLNK(info.st_mode):
                 raise FileBrowseError("unsafe_path", "暂不支持访问符号链接。") from None
         raise

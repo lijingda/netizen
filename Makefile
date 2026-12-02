@@ -6,7 +6,7 @@ PYTHON ?= .venv/bin/python
 test:
 	$(PYTHON) -m unittest discover -s tests -v -b
 
-# Correctness lint (pyflakes and dangling asyncio tasks); configured in pyproject.toml.
+# Correctness lint rules are configured in pyproject.toml.
 lint:
 	$(PYTHON) -m ruff check netizen_cli scripts tests _build.py
 
@@ -14,6 +14,7 @@ lint:
 # ChannelApplication; the per-module typing debt list lives in pyproject.toml.
 typecheck:
 	$(PYTHON) -m mypy
+	$(PYTHON) scripts/check_typing_debt.py
 
 check: lint typecheck test
 	$(PYTHON) -m compileall -q netizen_cli scripts tests

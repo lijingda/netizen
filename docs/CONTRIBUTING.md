@@ -39,7 +39,7 @@ Chrome 或 Chromium。测试从 PATH 和 macOS 标准 Chrome 应用目录查找�
 并打开对话中的图片与文件链接以及 Project 文件预览。Safari、Firefox、真实飞书登录以及
 溢出以外的视觉布局仍需单独验收。
 
-`make check` 先执行 `make lint`（ruff：语法、pyflakes 与未持有引用的 asyncio 任务）和
+`make check` 先执行 `make lint`（ruff：语法、pyflakes、无效表达式、异常链、未持有引用的 asyncio 任务和失效的 noqa）和
 `make typecheck`（mypy），再执行 unittest（含 wheel／sdist 构建与隔离资源加载）、Python 编译检查、
 依赖一致性检查与 SDK synthetic probes。打包测试要求开发环境安装上述固定构建后端；也可
 用 `NETIZEN_TEST_BUILD_PYTHON=/absolute/path/to/builder/python make check` 指定已准备好的
@@ -89,7 +89,7 @@ wheel／sdist 隔离安装。
 
 ruff 只检查正确性，不约束格式与风格。mypy 检查整个 `netizen_cli` 包，新模块默认全量检查。
 `pyproject.toml` 末尾的类型债务清单按模块列出仍被豁免的具体错误码；修复后从清单删除该
-错误码或模块，不为新代码向清单添加模块或错误码。行内 `type: ignore` 必须写明错误码和原因。
+错误码或模块，不为新代码向清单添加模块或错误码。`make typecheck` 还会移除清单抑制后复查每个模块和错误码，发现失效条目就报错。行内 `type: ignore` 必须写明错误码和原因。
 
 `CodexRuntime`（`netizen_cli/runtime/`）与 `ChannelApplication`（`netizen_cli/channel/`）由单向
 分层的类链组成，各层顺序记录在 `codex_runtime.py` 与 `channel_app.py` 的模块说明中。层内

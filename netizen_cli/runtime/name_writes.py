@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from weakref import WeakValueDictionary
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any
@@ -41,7 +42,7 @@ class _NameLock:
 
 class ThreadNameWrites:
     def __init__(self) -> None:
-        self._locks: dict[str, _NameLock] = {}
+        self._locks: WeakValueDictionary[str, _NameLock] = WeakValueDictionary()
         self._tasks: set[asyncio.Task[str | None]] = set()
 
     async def write(

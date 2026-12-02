@@ -46,7 +46,7 @@ from .feishu import AuthExpired, FeishuClient, FeishuError
 from .login import AdminLogin
 from .users import (
     AdminIdentity, AdminUsers, AdminUsersError, AdminUsersUnavailable,
-    AdminPermissionDenied, LastAdministrator,
+    AdminPermissionDenied, AdminRosterTooLarge, LastAdministrator,
 )
 from .presentation import (
     _binding_result,
@@ -1525,12 +1525,22 @@ class AdminWebApplication:
 
     async def _work_item_detail(self, context: _RequestContext) -> Response:
         query = context.query
-        _require_query_keys(query, {"itemId", "relationCursor", "sessionCursor"})
+        section = _optional_one(query, "section")
+        if section not in (None, "relations", "sessions"):
+            raise AdminWebError(400, "invalid_query", "事项详情分页类型无效。")
+        keys = {"itemId", "section"}
+        if section != "sessions":
+            keys.add("relationCursor")
+        if section != "relations":
+            keys.add("sessionCursor")
+        _require_query_keys(query, keys)
         item_id = _optional_one(query, "itemId") or ""
         _validate_work_item_id(item_id)
-        result = await self._management.work_item_detail(item_id,
+        result = await self._management.work_item_detail(item_id, section=section,
             relation_cursor=_optional_one(query, "relationCursor"), session_cursor=_optional_one(query, "sessionCursor"),
             deadline=asyncio.get_running_loop().time() + _SESSION_QUERY_DEADLINE_SECONDS)
+        if section is not None:
+            return _json_response(200, {**result, "requestId": context.request.request_id})
         item = result["item"]
         try:
             html = render_markdown(item["description"], preserve_line_breaks=True)
@@ -3778,6 +3788,8 @@ def _map_error(error: BaseException) -> AdminWebError | None:
     if isinstance(error, AdminUsersError):
         if isinstance(error, AdminPermissionDenied):
             return AdminWebError(401, "not_authenticated", "请重新登录。")
+        if isinstance(error, AdminRosterTooLarge):
+            return AdminWebError(409, error.code, "管理员名单超过 1 MiB，无法保存此更改。")
         if isinstance(error, AdminUsersUnavailable):
             return AdminWebError(503, error.code, "管理员配置暂不可用。")
         return AdminWebError(409, error.code, "不能删除最后一位管理员。" if isinstance(error, LastAdministrator) else "管理员名单已变化，请刷新后重试。")

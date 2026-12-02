@@ -29,6 +29,7 @@ This module remains the import location for the runtime and its contracts.
 from __future__ import annotations
 
 import asyncio
+from weakref import WeakValueDictionary
 from collections.abc import Awaitable, Callable
 
 
@@ -312,7 +313,7 @@ class CodexRuntime(ShutdownRuntime):
         self._lifecycles: dict[str, _ActiveThreadLifecycle] = {}
         self._subscriptions: dict[str, _ThreadSubscription] = {}
         self._sides: dict[str, _SideSession] = {}
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._locks = WeakValueDictionary()
         self._admission_revisions: dict[str, int] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._init_subscription_state(ordinary_thread_idle_seconds=ordinary_thread_idle_seconds)

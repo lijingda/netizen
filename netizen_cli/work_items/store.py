@@ -147,7 +147,7 @@ class WorkItemStore:
             """, (app_id, args.title, args.description, args.status.value, args.requestId,
                   digest, now, now)).lastrowid
             assert number is not None
-            db.execute("INSERT INTO work_item_sessions VALUES(?,?,?)", (number, caller, now))
+            db.execute("INSERT INTO work_item_sessions(item_id,binding_id,created_at) VALUES(?,?,?)", (number, caller, now))
             _add_labels(db, app_id, number, labels)
             seen: set[tuple[RelationType, int]] = set()
             for relation in args.relations:
@@ -196,7 +196,7 @@ class WorkItemStore:
             if target != caller and not read_send.allows(binding["chat_id"]):
                 raise WorkItemError("access_denied", "Read/send access is required for this target chat.")
             if link:
-                db.execute("INSERT INTO work_item_sessions VALUES(?,?,?) ON CONFLICT(item_id,binding_id) DO NOTHING",
+                db.execute("INSERT INTO work_item_sessions(item_id,binding_id,created_at) VALUES(?,?,?) ON CONFLICT(item_id,binding_id) DO NOTHING",
                            (number, target, _now()))
             else:
                 db.execute("DELETE FROM work_item_sessions WHERE item_id=? AND binding_id=?", (number, target))
@@ -301,7 +301,7 @@ class WorkItemStore:
 
     async def view_item(self, app_id: str, item_id: str, *, caller: str | None = None,
                         discovery: SessionAccessRule | None = None, relation_cursor: str | None = None,
-                        session_cursor: str | None = None, limit: int = 20) -> dict[str, Any]:
+                        session_cursor: str | None = None, limit: int = 20, section: str | None = None) -> dict[str, Any]:
         if not 1 <= limit <= 50:
             raise WorkItemError("invalid_limit", "Choose a limit between 1 and 50.")
         number = item_number(item_id)
@@ -314,8 +314,8 @@ class WorkItemStore:
 
         def read(db: sqlite3.Connection) -> dict[str, Any]:
             row = _get(db, app_id, number)
-            result = _result(db, row, caller)
-            if not tool:
+            result = _result(db, row, caller) if section is None else {}
+            if not tool and section is None:
                 result["item"]["linkedSessionCount"] = db.execute(
                     "SELECT count(*) FROM work_item_sessions WHERE item_id=?", (number,)).fetchone()[0]
             session_from = (" FROM work_item_sessions l JOIN bindings b USING(binding_id) JOIN scopes s USING(scope_key)"
@@ -323,26 +323,29 @@ class WorkItemStore:
             if tool:
                 result["hiddenSessions"] = bool(db.execute("SELECT 1" + session_from +
                     " AND NOT (" + allowed + ") LIMIT 1", (number, app_id, *access_params)).fetchone())
-            rows = db.execute("""
-                WITH edges AS (
-                    SELECT type,note,'forward' AS direction,target_item_id AS other FROM work_item_relations WHERE source_item_id=?
-                    UNION ALL SELECT type,note,'reverse',source_item_id FROM work_item_relations WHERE target_item_id=?
-                ) SELECT e.*,i.title,i.status FROM edges e JOIN work_items i ON i.item_id=e.other
-                WHERE i.app_id=? """ + (" AND (other,type,direction)>(?,?,?)" if rel_after else "") +
-                " ORDER BY other,type,direction LIMIT ?", (number, number, app_id, *(rel_after or ()), limit+1))
-            edges = [({"type": r["type"], "direction": r["direction"] if RELATIONS[r["type"]].directed else "undirected",
-                       "note": r["note"], "itemId": f"T-{r['other']}", "title": r["title"], "status": r["status"]},
-                      (r["other"], r["type"], r["direction"])) for r in rows]
-            rows = db.execute("SELECT b.binding_id,b.native_thread_id,b.project_alias,s.chat_id,s.topic_id,s.active_binding_id"
-                              + session_from + " AND (" + allowed + ")" + (" AND b.binding_id>?" if sess_after else "")
-                              + " ORDER BY b.binding_id LIMIT ?", (number, app_id, *access_params, *(sess_after or ()), limit+1))
-            linked = [({"id": r["native_thread_id"], "netizen": session_location(*r)}, (r["binding_id"],)) for r in rows]
             budget = MAX_RESULT_BYTES if tool else None
-            if tool:
-                # Reserve the actual first visible session and its cursor; both independent pages advance.
-                add_page(result, linked, "sessions", "nextSessionCursor", sessions, 1, budget)
-            add_page(result, edges, "relations", "nextRelationCursor", relations, limit, budget)
-            add_page(result, linked, "sessions", "nextSessionCursor", sessions, limit, budget)
+            if section != "relations":
+                rows = db.execute("SELECT b.binding_id,b.native_thread_id,b.project_alias,s.chat_id,s.topic_id,s.active_binding_id"
+                                  + session_from + " AND (" + allowed + ")" + (" AND b.binding_id>?" if sess_after else "")
+                                  + " ORDER BY b.binding_id LIMIT ?", (number, app_id, *access_params, *(sess_after or ()), limit+1))
+                linked = [({"id": r["native_thread_id"], "netizen": session_location(*r)}, (r["binding_id"],)) for r in rows]
+                if tool:
+                    # Reserve the actual first visible session and its cursor; both independent pages advance.
+                    add_page(result, linked, "sessions", "nextSessionCursor", sessions, 1, budget)
+            if section != "sessions":
+                rows = db.execute("""
+                    WITH edges AS (
+                        SELECT type,note,'forward' AS direction,target_item_id AS other FROM work_item_relations WHERE source_item_id=?
+                        UNION ALL SELECT type,note,'reverse',source_item_id FROM work_item_relations WHERE target_item_id=?
+                    ) SELECT e.*,i.title,i.status FROM edges e JOIN work_items i ON i.item_id=e.other
+                    WHERE i.app_id=? """ + (" AND (other,type,direction)>(?,?,?)" if rel_after else "") +
+                    " ORDER BY other,type,direction LIMIT ?", (number, number, app_id, *(rel_after or ()), limit+1))
+                edges = [({"type": r["type"], "direction": r["direction"] if RELATIONS[r["type"]].directed else "undirected",
+                           "note": r["note"], "itemId": f"T-{r['other']}", "title": r["title"], "status": r["status"]},
+                          (r["other"], r["type"], r["direction"])) for r in rows]
+                add_page(result, edges, "relations", "nextRelationCursor", relations, limit, budget)
+            if section != "relations":
+                add_page(result, linked, "sessions", "nextSessionCursor", sessions, limit, budget)
             return result
         return await self._read(read)
 

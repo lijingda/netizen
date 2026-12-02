@@ -317,6 +317,32 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(wording, data["message"])
                 self.assertNotIn("Do not retry.", data["message"])
 
+    async def test_detail_pages_only_read_requested_sessions(self):
+        item = self.create("parent")
+        edge = InitialRelation(type=RelationType.PART_OF, targetItemId=item)
+        for i in range(21):
+            self.create(f"child {i}", relations=[edge])
+            binding = self.binding_for(str(i))
+            self.storage.link_session("cli_test", self.binding.id, item, binding.id, link=True,
+                                      read_send=SessionAccessRule("all"))
+        uri = "/detail?itemId=" + item
+        port = self.management._runtime
+        with patch.object(type(port), "thread_summary_exact", wraps=port.thread_summary_exact) as summaries, patch.object(
+            self.management, "binding_statuses_exact", wraps=self.management.binding_statuses_exact
+        ) as statuses:
+            status, first = await self.request(uri)
+            self.assertEqual((status, summaries.await_count, statuses.await_count), (200, 20, 20))
+            for section, key, expected in (("relations", "Relation", 0), ("sessions", "Session", 2)):
+                summaries.reset_mock()
+                statuses.reset_mock()
+                status, page = await self.request(uri + "&" + urlencode({
+                    "section": section, key.lower() + "Cursor": first["next" + key + "Cursor"],
+                }))
+                self.assertEqual(status, 200, page)
+                self.assertEqual((summaries.await_count, statuses.await_count), (expected, expected))
+                self.assertEqual(set(page), {section, "next" + key + "Cursor", "requestId"})
+                self.assertEqual(len(page[section]), 1 if section == "relations" else 2)
+
     async def test_session_enrichment_is_independent_and_read_only(self):
         item = self.create("many sessions")
         bindings = [self.binding] + [self.binding_for(str(i)) for i in range(20)]

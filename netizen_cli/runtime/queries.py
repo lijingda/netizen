@@ -771,12 +771,6 @@ class NativeQueryRuntime(ForkRuntime):
             state=active.state,
         )
 
-    async def thread_is_archived(self, thread_id: str) -> bool:
-        return thread_id in await self.thread_metadata(
-            (thread_id,),
-            archived=True,
-        )
-
     async def resolve_model_settings(
         self,
         *,

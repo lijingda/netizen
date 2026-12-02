@@ -363,7 +363,10 @@ window.NetizenWorkItems = (() => {
       }
       column.busy = false;
       if (column.expanded) reads.push(readPage(column, [s.value]));
-      else showColumn(column);
+      else {
+        Object.assign(column, page());
+        showColumn(column);
+      }
     }
     await Promise.all(reads);
   }
@@ -458,6 +461,7 @@ window.NetizenWorkItems = (() => {
     view.pending.add(part);
     const params = new URLSearchParams({ itemId: view.itemId });
     if (part !== "item") {
+      params.set("section", part);
       params.set(part === "sessions" ? "sessionCursor" : "relationCursor", view[part + "Cursor"]);
       renderDetailPage(view, part);
     }

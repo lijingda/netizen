@@ -53,9 +53,9 @@ class SessionToolAccessWebTest(unittest.IsolatedAsyncioTestCase):
         status, saved = await self.request("POST", payload=payload)
         self.assertEqual(status, 200)
         self.assertNotEqual(saved["revision"], view["revision"])
-        self.assertFalse(self.policy.allows_discovery("oc_public"))
-        self.assertTrue(self.policy.allows_read_send("oc_public"))
-        self.assertFalse(self.policy.allows_read_send("oc_private"))
+        self.assertFalse(self.policy.current.discovery.allows("oc_public"))
+        self.assertTrue(self.policy.current.read_send.allows("oc_public"))
+        self.assertFalse(self.policy.current.read_send.allows("oc_private"))
         self.assertEqual((await self.request("POST", payload=payload))[0], 409)
 
     async def test_parallel_stale_grant_does_not_overwrite_new_rules(self) -> None:
@@ -68,7 +68,7 @@ class SessionToolAccessWebTest(unittest.IsolatedAsyncioTestCase):
             stale["saveAction"], discovery={"mode": "all"}, readSend={"mode": "all"}))
         self.assertEqual(status, 409)
         self.assertEqual(result["code"], "stale_session_tool_access")
-        self.assertFalse(self.policy.allows_read_send("oc_any"))
+        self.assertFalse(self.policy.current.read_send.allows("oc_any"))
 
     async def test_pending_save_keeps_event_loop_and_configuration_reads_available(self) -> None:
         _, before = await self.request()
@@ -93,14 +93,14 @@ class SessionToolAccessWebTest(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(saving.done())
                 for key in ("revision", "discovery", "readSend"):
                     self.assertEqual(during[key], before[key])
-                self.assertTrue(self.policy.allows_read_send("oc_any"))
+                self.assertTrue(self.policy.current.read_send.allows("oc_any"))
             finally:
                 release.set()
                 status, saved = await asyncio.wait_for(saving, timeout=2)
 
         self.assertEqual(status, 200, saved)
         self.assertNotEqual(saved["revision"], before["revision"])
-        self.assertFalse(self.policy.allows_read_send("oc_any"))
+        self.assertFalse(self.policy.current.read_send.allows("oc_any"))
 
     async def test_requires_identity_same_origin_and_browser_bound_grant(self) -> None:
         self.assertEqual((await self.request(session="not-a-session"))[0], 401)
@@ -108,7 +108,7 @@ class SessionToolAccessWebTest(unittest.IsolatedAsyncioTestCase):
         payload = _action_payload(view["saveAction"], discovery={"mode": "disabled"}, readSend={"mode": "disabled"})
         self.assertEqual((await self.request("POST", payload=payload, origin="http://elsewhere.test"))[0], 403)
         self.assertEqual((await self.request("POST", payload=payload, session=self.issue_session()))[0], 409)
-        self.assertTrue(self.policy.allows_read_send("oc_any"))
+        self.assertTrue(self.policy.current.read_send.allows("oc_any"))
 
     async def test_invalid_payload_and_external_edit_preserve_current_policy(self) -> None:
         _, view = await self.request()
@@ -123,4 +123,4 @@ class SessionToolAccessWebTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 409)
         self.assertEqual(result["code"], "configuration_changed")
         self.assertEqual(self.path.read_text(), changed)
-        self.assertTrue(self.policy.allows_read_send("oc_any"))
+        self.assertTrue(self.policy.current.read_send.allows("oc_any"))

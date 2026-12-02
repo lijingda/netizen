@@ -524,20 +524,6 @@ class AdminAuth:
             self._drop_session_locked(digest)
             return True
 
-    def issue_action(
-        self,
-        session_token: object,
-        *,
-        action_kind: str,
-        target: TargetT,
-        preconditions: PreconditionsT,
-    ) -> IssuedActionGrant:
-        """Bind immutable exact facts to independent one-shot browser tokens."""
-
-        return self.issue_actions(
-            session_token, ((action_kind, target, preconditions),),
-        )[0]
-
     def issue_actions(
         self,
         session_token: object,
@@ -546,7 +532,7 @@ class AdminAuth:
         """Issue an entire response's grants or leave no new authorizations."""
 
         actions = tuple(actions)
-        # Preserve issue_action's validation errors before authentication errors.
+        # Validate the whole batch before authenticating it.
         for action_kind, target, preconditions in actions:
             self._validate_action_kind(action_kind)
             _require_typed_immutable_payload(target)
@@ -667,7 +653,7 @@ class AdminAuth:
         if not self._admission_open:
             raise AdmissionClosed()
         try:
-            self._users.has_admins
+            self._users.require_available()
         except AdminUsersUnavailable:
             self._close_admission_locked()
             raise AdmissionClosed() from None

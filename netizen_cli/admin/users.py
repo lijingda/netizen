@@ -31,6 +31,10 @@ class PrivateJSONError(RuntimeError):
         super().__init__("private Admin configuration is unavailable or invalid")
 
 
+class PrivateJSONTooLarge(PrivateJSONError):
+    """Serialized content exceeds the write limit before touching the filesystem."""
+
+
 class AdminUsersError(RuntimeError):
     code = "admin_users_error"
 
@@ -40,6 +44,10 @@ class AdminUsersUnavailable(AdminUsersError):
 
     def __init__(self) -> None:
         super().__init__("administrator configuration is unavailable")
+
+
+class AdminRosterTooLarge(AdminUsersError):
+    code = "admin_roster_too_large"
 
 
 class AdminUsersConflict(AdminUsersError):
@@ -146,7 +154,7 @@ def write_private_json(
         content = (json.dumps(value, ensure_ascii=False, allow_nan=False,
                               separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
         if maximum is not None and len(content) > maximum:
-            raise PrivateJSONError()
+            raise PrivateJSONTooLarge()
         _private_parent(path, create=True)
         try:
             _private_metadata(path.lstat())
@@ -237,30 +245,31 @@ class AdminUsers:
         self._revocations: list[Callable[[AdminIdentity], None]] = []
         self._load()
 
-    def _require_available(self) -> None:
+    def require_available(self) -> None:
+        """Check roster availability while the caller holds the shared lock."""
         if not self._available:
             raise AdminUsersUnavailable()
 
     @property
     def has_admins(self) -> bool:
         with self.lock:
-            self._require_available()
+            self.require_available()
             return any(identity.app_id == self.app_id for identity in self._members)
 
     @property
     def revision(self) -> int:
         with self.lock:
-            self._require_available()
+            self.require_available()
             return self._revision
 
     def list(self) -> tuple[AdminMember, ...]:
         with self.lock:
-            self._require_available()
+            self.require_available()
             return tuple(member for member in self._members.values() if member.identity.app_id == self.app_id)
 
     def get_membership(self, identity: AdminIdentity) -> AdminMember | None:
         with self.lock:
-            self._require_available()
+            self.require_available()
             return self._members.get(identity) if identity.app_id == self.app_id else None
 
 
@@ -338,6 +347,8 @@ class AdminUsers:
         ]}
         try:
             write_private_json(self.path, value)
+        except PrivateJSONTooLarge:
+            raise AdminRosterTooLarge("administrator list exceeds 1 MiB") from None
         except PrivateJSONError:
             # A failure after replace may already have committed the new list.
             # Never grant access from the old in-memory list in this process.
@@ -346,7 +357,7 @@ class AdminUsers:
         self._members, self._revision = members, revision
 
     def _check_mutation(self, actor: AdminIdentity, expected_revision: int) -> None:
-        self._require_available()
+        self.require_available()
         if actor.app_id != self.app_id or actor not in self._members:
             raise AdminPermissionDenied()
         if type(expected_revision) is not int or expected_revision != self._revision:
@@ -363,7 +374,7 @@ class AdminUsers:
     def add_initial(self, open_id: str, *, name: str = "", avatar_url: str | None = None) -> AdminMember:
         """Offline setup only; the caller must hold the instance lifetime lock."""
         with self.lock:
-            self._require_available()
+            self.require_available()
             if self.has_admins:
                 raise AdminUsersConflict()
             member = self._new_member(AdminIdentity(self.app_id, open_id), name=name, avatar_url=avatar_url)
@@ -395,7 +406,7 @@ class AdminUsers:
     def update_profile(self, identity: AdminIdentity, *, name: str, avatar_url: str | None,
                        source: str = "user_info", expected_add_revision: int | None = None) -> AdminMember | None:
         with self.lock:
-            self._require_available()
+            self.require_available()
             member = self._members.get(identity)
             if (member is None or identity.app_id != self.app_id
                     or (expected_add_revision is not None and member.add_revision != expected_add_revision)):

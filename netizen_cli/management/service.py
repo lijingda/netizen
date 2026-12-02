@@ -66,7 +66,6 @@ from ..runtime.contracts import (
     ActiveTurnSnapshot,
     NativeConversationPage,
     RuntimeClosed,
-    NativeThreadCatalog,
     NativeThreadCatalogPage,
     NativeThreadCatalogState,
     NativeThreadMetadata,
@@ -681,23 +680,6 @@ class ManagementRuntimePort:
     async def resolve_binding_cwd(self, binding_id: str, *, default_cwd: Path) -> Path:
         return await self.__runtime.resolve_binding_cwd(binding_id, default_cwd=default_cwd)
 
-    async def thread_metadata_exact(
-        self,
-        thread_ids: tuple[str, ...],
-        *,
-        archived: bool,
-        deadline: float,
-        use_state_db_only: bool | None = None,
-    ) -> dict[str, NativeThreadMetadata]:
-        return await self.__runtime.thread_metadata(
-            thread_ids,
-            archived=archived,
-            deadline=deadline,
-            max_pages=1_000,
-            max_items=100_000,
-            use_state_db_only=use_state_db_only,
-        )
-
     async def thread_conversation_exact(
         self, thread_id: str, *, cursor: str | None = None, limit: int = 10,
         previous_page: NativeConversationPage | None = None, deadline: float | None = None,
@@ -710,27 +692,6 @@ class ManagementRuntimePort:
         self, thread_id: str,
     ) -> NativeThreadMetadata:
         return await self.__runtime.thread_summary(thread_id)
-
-    async def thread_catalog_exact(
-        self,
-        *,
-        archived: bool,
-        deadline: float,
-        use_state_db_only: bool | None = None,
-        sort_key: Literal["created_at", "updated_at"] | None = None,
-        sort_direction: Literal["asc", "desc"] | None = None,
-    ) -> NativeThreadCatalog:
-        ordering = {}
-        if sort_key is not None:
-            ordering["sort_key"] = sort_key
-        if sort_direction is not None:
-            ordering["sort_direction"] = sort_direction
-        return await self.__runtime.thread_catalog(
-            archived=archived,
-            deadline=deadline,
-            use_state_db_only=use_state_db_only,
-            **ordering,
-        )
 
     async def thread_catalog_page_exact(
         self,
@@ -836,11 +797,13 @@ class InstanceManagementService:
 
     async def work_item_detail(
         self, item_id: str, *, relation_cursor: str | None, session_cursor: str | None,
-        deadline: float,
+        deadline: float, section: str | None = None,
     ) -> dict[str, Any]:
         result = await self.work_item_service().view_item(
-            item_id, relation_cursor=relation_cursor, session_cursor=session_cursor, limit=20,
+            item_id, relation_cursor=relation_cursor, session_cursor=session_cursor, limit=20, section=section,
         )
+        if section == "relations":
+            return result
 
         bindings = {}
         for session in result["sessions"]:

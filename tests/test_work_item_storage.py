@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from netizen_cli.bindings import BindingStore
 from netizen_cli.domain import FeishuScope, ScopeKind
+from netizen_cli.migrations.v24 import validate
 from netizen_cli.sessions.policy import SessionAccessRule
 from netizen_cli.work_items.errors import WorkItemError
 from netizen_cli.work_items.models import DependencyFilter, RelationType, Status
@@ -97,7 +98,7 @@ class ItemStorageTest(unittest.IsolatedAsyncioTestCase):
     def state(self):
         self.assertEqual(self.items, {r[0]: list(r[1:]) for r in self.db.execute("SELECT * FROM work_items")})
         self.assertEqual(
-            self.links, {(a, b): t for a, b, t in self.db.execute("SELECT * FROM work_item_sessions")}
+            self.links, {(a, b): t for a, b, t in self.db.execute("SELECT item_id,binding_id,created_at FROM work_item_sessions")}
         )
         self.assertEqual(
             self.edges,
@@ -172,6 +173,23 @@ class ItemStorageTest(unittest.IsolatedAsyncioTestCase):
         self.owner.delete_binding(binding)
         del self.bindings[binding]
         self.links = {k: t for k, t in self.links.items() if k[1] != binding}
+
+    def test_rebuilt_session_table_column_order(self):
+        self.db.executescript("""
+            DROP TABLE work_item_sessions;
+            CREATE TABLE work_item_sessions (
+                created_at TEXT NOT NULL CHECK(typeof(created_at)='text'),
+                binding_id TEXT NOT NULL REFERENCES bindings(binding_id) CHECK(typeof(binding_id)='text'),
+                item_id INTEGER NOT NULL REFERENCES work_items(item_id) CHECK(typeof(item_id)='integer'),
+                PRIMARY KEY(item_id,binding_id)
+            );
+            CREATE INDEX work_item_binding ON work_item_sessions(binding_id,item_id);
+        """)
+        validate(self.db)
+        number = self.create("a")
+        other = next(b for b, (app, _) in self.bindings.items() if app == "a" and b != self.binding("a"))
+        self.link(number, other, True)
+        self.state()
 
     def test_ordering_explorer(self):
         for i in range(6):

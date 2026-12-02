@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import threading
 import unittest
 
@@ -38,6 +39,26 @@ class ScopeCoordinatorTest(unittest.IsolatedAsyncioTestCase):
         release_first.set()
         await asyncio.gather(*tasks)
         self.assertTrue(same_scope_entered.is_set())
+
+    async def test_cancelled_waiter_releases_idle_scope_lock(self) -> None:
+        coordinator = ScopeCoordinator()
+        waiting = asyncio.Event()
+
+        async def wait_for_scope():
+            waiting.set()
+            async with coordinator.hold("scope"):
+                self.fail("cancelled waiter entered")
+
+        async with coordinator.hold("scope"):
+            waiter = asyncio.create_task(wait_for_scope())
+            await asyncio.wait_for(waiting.wait(), 1)
+            waiter.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await waiter
+        async with coordinator.hold("scope"):
+            pass
+        gc.collect()
+        self.assertFalse(coordinator._locks)
 
     async def test_exception_releases_scope(self) -> None:
         coordinator = ScopeCoordinator()
