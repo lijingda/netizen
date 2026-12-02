@@ -2,24 +2,64 @@
 
 from __future__ import annotations
 
-import asyncio
-import concurrent.futures
 import hashlib
 import json
-import math
 import os
 import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Callable, Sequence
-from contextlib import nullcontext
-from dataclasses import dataclass
-from datetime import UTC, datetime
-from enum import Enum
+from collections.abc import Callable
 from pathlib import Path
-from typing import Literal, TypeVar
 
+from .binding_reader import BindingReader
+from .binding_records import (
+    ThreadBinding,
+    BindingConflict,
+    BindingNotFound,
+    BindingSettingsRevisionConflict,
+    BindingContextRevisionConflict,
+    BindingFeedbackRevisionConflict,
+    AmbiguousBinding,
+    ProjectConflict,
+    ProjectNotFound,
+    ProjectRevisionConflict,
+    ProjectDisabled,
+    ProjectDeleting,
+    ProjectInventoryConflict,
+    ProjectDeleteLimitExceeded,
+    SideTopicConflict,
+    SideTopicNotFound,
+    BindingQueryBusy as BindingQueryBusy,
+    BindingQueryClosed as BindingQueryClosed,
+    BindingQueryTimeout as BindingQueryTimeout,
+    BindingQueryLimitExceeded as BindingQueryLimitExceeded,
+    ScopeConflict,
+    ScopeNotFound,
+    BindingCreation,
+    ProjectRecord,
+    ScopeRecord,
+    BindingCursor,
+    BindingQuery,
+    BindingInventoryRecord,
+    BindingPage,
+    SideTopicCursor,
+    SideTopicQuery,
+    SideTopicInventoryRecord,
+    SideTopicPage,
+    ProjectAggregate,
+    ProjectAggregatePage,
+    SideTopicState,
+    SideTopicRecord,
+    ProjectDeleteSnapshot,
+    _BINDING_SELECT,
+    _binding,
+    _progress_card_settings,
+    _mention_context_mode,
+    _message_context_anchor,
+    _now,
+)
+from .binding_schema import SCHEMA_VERSION, _require_current_schema, validate_channel_database
 from .domain import (
     FeishuScope,
     MentionContextMode,
@@ -32,20 +72,15 @@ from .defaults.store import (
 )
 from .schedules.models import Run, ScheduleConflict
 from .schedules.store import (
-    ScheduleStore, create_schema, require_schema, register_query_functions, _run,
+    ScheduleStore, create_schema, require_schema, _run,
 )
-from .progress_card_settings import ProgressCardSettings
 from .session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettings
-from .worktrees.models import WorktreeRecord, WorktreeConflict
+from .worktrees.models import WorktreeConflict, WorktreeRecord as WorktreeRecord
 from .worktrees.store import WorktreeStore, create_schema as create_worktree_schema, _record as _worktree_record
 from .work_items.store import WorkItemStore
 from .migrations.v24 import apply as create_work_item_schema
 
 
-SCHEMA_VERSION = 24
-
-# Includes the running query and all submitted queries waiting for the reader.
-_ADMIN_QUERY_CAPACITY = 32
 PROJECT_DELETE_LIMIT = 1000
 # Logical expiry stays exact in seen(); each mark reclaims a small indexed batch.
 _DEDUP_EXPIRY_BATCH = 16
@@ -158,416 +193,7 @@ _CONTEXT_INTEGRITY_TRIGGERS = (
 )
 
 
-class BindingConflict(RuntimeError):
-    pass
-
-
-class BindingNotFound(LookupError):
-    pass
-
-
-class BindingSettingsRevisionConflict(RuntimeError):
-    pass
-
-
-class BindingContextRevisionConflict(RuntimeError):
-    pass
-
-
-class BindingFeedbackRevisionConflict(RuntimeError):
-    pass
-
-
-class AmbiguousBinding(LookupError):
-    pass
-
-
-class ProjectConflict(RuntimeError):
-    pass
-
-
-class ProjectNotFound(LookupError):
-    pass
-
-
-class ProjectRevisionConflict(RuntimeError):
-    pass
-
-
-class ProjectDisabled(ProjectConflict):
-    pass
-
-
-class ProjectDeleting(ProjectDisabled):
-    pass
-
-
-class ProjectInventoryConflict(ProjectConflict):
-    pass
-
-
-class ProjectDeleteLimitExceeded(ProjectConflict):
-    pass
-
-
-class SideTopicConflict(RuntimeError):
-    pass
-
-
-class SideTopicNotFound(LookupError):
-    pass
-
-
-class BindingQueryBusy(RuntimeError):
-    """The Admin query capacity is full or SQLite cannot acquire a read lock."""
-
-
-class BindingQueryClosed(RuntimeError):
-    """The Store is draining or closed and accepts no new Admin query."""
-
-
-class BindingQueryTimeout(TimeoutError):
-    """An Admin query exceeded its combined queue and execution deadline."""
-
-
-class BindingQueryLimitExceeded(ValueError):
-    """A complete filtered inventory exceeds the bounded query capacity."""
-
-
-class ScopeConflict(RuntimeError):
-    pass
-
-
-class ScopeNotFound(LookupError):
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class ThreadBinding:
-    id: str
-    scope_key: str
-    project_alias: str
-    native_thread_id: str | None
-    turn_settings: BindingTurnSettings | None
-    settings_revision: int
-    creator_id: str
-    active: bool
-    created_at: str
-    activated_at: str | None
-    message_context_mode: MentionContextMode = MentionContextMode.CURRENT_ONLY
-    context_anchor: MessageContextAnchor | None = None
-    context_revision: int = 1
-    task_feedback: BindingTaskFeedback = BindingTaskFeedback()
-    feedback_revision: int = 1
-    working_cwd: str | None = None
-    worktree_id: str | None = None
-
-    @property
-    def short_id(self) -> str:
-        return self.id[:8]
-
-
-@dataclass(frozen=True, slots=True)
-class BindingCreation:
-    """Complete Binding and the current pointer replaced in its transaction."""
-
-    binding: ThreadBinding
-    previous_active_binding_id: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class ProjectRecord:
-    alias: str
-    cwd: str
-    enabled: bool
-    revision: int
-    created_at: str
-    updated_at: str
-    deleted: bool = False
-    generation: int = 1
-
-
-@dataclass(frozen=True, slots=True)
-class ScopeRecord:
-    scope_key: str
-    app_id: str
-    chat_id: str
-    kind: ScopeKind
-    topic_id: str | None
-    active_binding_id: str | None
-    updated_at: str
-
-    @property
-    def scope(self) -> FeishuScope:
-        return FeishuScope(
-            app_id=self.app_id,
-            chat_id=self.chat_id,
-            kind=self.kind,
-            topic_id=self.topic_id,
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class BindingCursor:
-    created_at: str
-    binding_id: str
-
-    def __post_init__(self) -> None:
-        if not self.created_at or not self.binding_id:
-            raise ValueError("Binding cursor fields must not be empty")
-
-
-@dataclass(frozen=True, slots=True)
-class BindingQuery:
-    project_alias: str | None = None
-    scope_kind: ScopeKind | None = None
-    chat_id: str | None = None
-    topic_id: str | None = None
-    identity: str | None = None
-    materialized: bool | None = None
-    current: bool | None = None
-    created_from: str | None = None
-    created_before: str | None = None
-    project_aliases: tuple[str, ...] | None = None
-    scope_kinds: tuple[ScopeKind, ...] | None = None
-    app_id: str | None = None
-    search: str | None = None
-    sort_direction: Literal["asc", "desc"] = "desc"
-
-
-@dataclass(frozen=True, slots=True)
-class BindingInventoryRecord:
-    binding: ThreadBinding
-    scope: ScopeRecord
-
-
-@dataclass(frozen=True, slots=True)
-class BindingPage:
-    items: tuple[BindingInventoryRecord, ...]
-    next_cursor: BindingCursor | None
-
-
-@dataclass(frozen=True, slots=True)
-class SideTopicCursor:
-    created_at: str
-    side_id: str
-    updated_at: str | None = None
-
-    def __post_init__(self) -> None:
-        if not self.created_at or not self.side_id:
-            raise ValueError("Side Topic cursor fields must not be empty")
-
-
-@dataclass(frozen=True, slots=True)
-class SideTopicQuery:
-    project_alias: str | None = None
-    parent_binding_id: str | None = None
-    app_id: str | None = None
-    chat_id: str | None = None
-    topic_id: str | None = None
-    root_message_id: str | None = None
-    state: SideTopicState | None = None
-    created_from: str | None = None
-    created_before: str | None = None
-    project_aliases: tuple[str, ...] | None = None
-    states: tuple[SideTopicState, ...] | None = None
-    sort_by: Literal["created_at", "updated_at"] = "created_at"
-    sort_direction: Literal["asc", "desc"] = "desc"
-
-
-@dataclass(frozen=True, slots=True)
-class SideTopicInventoryRecord:
-    side_topic: SideTopicRecord
-    project_alias: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class SideTopicPage:
-    items: tuple[SideTopicInventoryRecord, ...]
-    next_cursor: SideTopicCursor | None
-
-
-@dataclass(frozen=True, slots=True)
-class ProjectAggregate:
-    project: ProjectRecord
-    binding_count: int
-    lazy_binding_count: int
-    materialized_binding_count: int
-    last_activated_at: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class ProjectAggregatePage:
-    items: tuple[ProjectAggregate, ...]
-    next_cursor: str | None
-
-
-class SideTopicState(str, Enum):
-    CREATING = "creating"
-    OPEN = "open"
-    CLOSED = "closed"
-    EXPIRED = "expired"
-    FAILED = "failed"
-
-    @property
-    def terminal(self) -> bool:
-        return self in {
-            SideTopicState.CLOSED,
-            SideTopicState.EXPIRED,
-            SideTopicState.FAILED,
-        }
-
-
-@dataclass(frozen=True, slots=True)
-class SideTopicRecord:
-    id: str
-    app_id: str
-    chat_id: str
-    topic_id: str | None
-    root_message_id: str | None
-    source_message_id: str
-    parent_binding_id: str
-    creator_id: str
-    requires_mention: bool
-    state: SideTopicState
-    created_at: str
-    updated_at: str
-
-    @property
-    def short_id(self) -> str:
-        return self.id[:8]
-
-
-@dataclass(frozen=True, slots=True)
-class ProjectDeleteSnapshot:
-    project: ProjectRecord
-    bindings: tuple[BindingInventoryRecord, ...]
-    sides: tuple[SideTopicRecord, ...]
-    fingerprint: str
-    scheduled_plans: tuple[tuple[str, int], ...] = ()
-    scheduled_runs: tuple[Run, ...] = ()
-    worktrees: tuple[WorktreeRecord, ...] = ()
-
-
-def validate_channel_database(path: str | Path, *, allow_empty: bool = False) -> None:
-    """Validate an existing current database without opening a writer or repairing it."""
-    database = Path(path)
-    if database.is_symlink() or not database.is_file():
-        raise RuntimeError("Channel database must be a regular file")
-    connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
-    connection.row_factory = sqlite3.Row
-    try:
-        connection.execute("PRAGMA query_only = ON")
-        if allow_empty and connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone() is None:
-            return
-        _require_current_schema(connection)
-        _require_database_integrity(connection)
-    except sqlite3.Error as error:
-        raise RuntimeError(f"Channel database validation failed: {error}") from error
-    finally:
-        connection.close()
-
-
-def _require_current_schema(connection: sqlite3.Connection) -> None:
-    versions = connection.execute("SELECT version FROM schema_version").fetchall()
-    if len(versions) != 1 or versions[0]["version"] != SCHEMA_VERSION:
-        raise RuntimeError(
-            "unsupported channel database schema version; "
-            "only the current schema is supported by the service; "
-            "restart through Netizen startup preparation to migrate supported databases; existing data was not changed"
-        )
-    _require_project_metadata_schema(connection)
-    require_schema(connection)
-    require_defaults_schema(connection)
-    from .migrations.v24 import validate
-    validate(connection)
-
-
-def _require_project_metadata_schema(
-    connection: sqlite3.Connection,
-) -> dict[str, sqlite3.Row]:
-    """Validate the current permanent metadata tables."""
-    required_tables = {
-        "schema_version", "scopes", "bindings", "projects", "dedup_keys", "side_topics",
-    }
-    actual_tables = {
-        row["name"] for row in connection.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table'"
-        ).fetchall()
-    }
-    if required_tables - actual_tables:
-        raise RuntimeError(
-            "Channel database is missing required tables: "
-            + ", ".join(sorted(required_tables - actual_tables))
-        )
-    _require_binding_columns(connection)
-    project_schema = {
-        row["name"]: row
-        for row in connection.execute("PRAGMA table_info(projects)").fetchall()
-    }
-    required = {"alias", "cwd", "enabled", "revision", "created_at", "updated_at"}
-    if not required.issubset(project_schema):
-        raise RuntimeError("Channel database is missing required Project columns")
-    if "deleted" not in project_schema:
-        raise RuntimeError("current Channel database is missing Project tombstones")
-    deleted = project_schema["deleted"]
-    if (
-        deleted["type"].upper() != "INTEGER"
-        or deleted["notnull"] != 1
-        or deleted["dflt_value"] != "0"
-    ):
-        raise RuntimeError("current Project tombstone column has invalid shape")
-    invalid = connection.execute(
-        "SELECT 1 FROM projects WHERE typeof(deleted) != 'integer' "
-        "OR deleted NOT IN (0, 1) LIMIT 1"
-    ).fetchone()
-    if invalid is not None:
-        raise RuntimeError("current Project tombstone values are invalid")
-    return project_schema
-
-
-def _require_binding_columns(connection: sqlite3.Connection) -> None:
-    columns = {
-        row["name"]: row
-        for row in connection.execute("PRAGMA table_info(bindings)").fetchall()
-    }
-    required = {
-        "message_context_mode",
-        "context_anchor_message_id",
-        "context_anchor_create_time_ms",
-        "context_revision",
-        "task_reactions_enabled",
-        "progress_card_enabled",
-        "process_enabled",
-        "completion_mention_enabled",
-        "progress_card_settings_json",
-        "feedback_revision",
-        "ever_activated",
-    }
-    missing = required - columns.keys()
-    if missing:
-        raise RuntimeError(
-            "current Channel database is missing Binding columns: "
-            + ", ".join(sorted(missing))
-        )
-    mention = columns["completion_mention_enabled"]
-    if (
-        mention["type"].upper() != "INTEGER"
-        or mention["notnull"] != 1
-        or mention["dflt_value"] != "1"
-    ):
-        raise RuntimeError("current Binding completion mention column has invalid shape")
-
-
-def _require_database_integrity(connection: sqlite3.Connection) -> None:
-    integrity_rows = connection.execute("PRAGMA integrity_check").fetchall()
-    if [row[0] for row in integrity_rows] != ["ok"]:
-        raise RuntimeError("Channel database integrity check failed")
-    if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
-        raise RuntimeError("Channel database foreign-key check failed")
-
-
-class BindingStore:
+class BindingStore(BindingReader):
     """Keep only state that native Codex cannot own.
 
     This object also implements the Channel SDK 1.x ``DedupStore`` protocol:
@@ -603,15 +229,7 @@ class BindingStore:
         self._wall_clock = wall_clock
         self._lock = threading.RLock()
         self._project_delete_intents: dict[str, ProjectDeleteSnapshot] = {}
-        self._query_state_lock = threading.Lock()
-        self._query_futures: set[concurrent.futures.Future[object]] = set()
-        self._query_closing = False
-        self._closed = False
-        self._query_connection: sqlite3.Connection | None = None
-        self._query_executor = concurrent.futures.ThreadPoolExecutor(
-            max_workers=1,
-            thread_name_prefix="netizen-binding-query",
-        )
+        self._initialize_query_executor()
         if create and not self._is_memory:
             db_path = Path(path)
             db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -883,24 +501,6 @@ class BindingStore:
                         "INSERT INTO schema_version(version) VALUES (?)",
                         (SCHEMA_VERSION,),
                     )
-
-    def _open_query_connection(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(
-            self._connection_target,
-            uri=self._connection_uri,
-            isolation_level=None,
-            check_same_thread=False,
-        )
-        connection.row_factory = sqlite3.Row
-        try:
-            connection.execute("PRAGMA foreign_keys = ON")
-            connection.execute("PRAGMA busy_timeout = 0")
-            connection.execute("PRAGMA query_only = ON")
-            register_query_functions(connection)
-        except BaseException:
-            connection.close()
-            raise
-        return connection
 
     def expire_live_side_topics(self) -> tuple[SideTopicRecord, ...]:
         """Expire non-terminal Side routes at the explicit service boundary.
@@ -2494,136 +2094,6 @@ class BindingStore:
         next_cursor = selected[-1]["alias"] if has_more and selected else None
         return ProjectAggregatePage(items=items, next_cursor=next_cursor)
 
-    async def _read_rows(
-        self,
-        statement: str,
-        parameters: Sequence[object] = (),
-        *,
-        deadline_seconds: float,
-    ) -> list[sqlite3.Row]:
-        def operation(connection: sqlite3.Connection) -> list[sqlite3.Row]:
-            return connection.execute(statement, tuple(parameters)).fetchall()
-
-        result = await self._submit_query(
-            operation,
-            deadline_seconds=deadline_seconds,
-        )
-        return result
-
-    async def _submit_query(
-        self,
-        operation: Callable[[sqlite3.Connection], "_QueryResult"],
-        *,
-        deadline_seconds: float,
-    ) -> "_QueryResult":
-        if not math.isfinite(deadline_seconds) or deadline_seconds <= 0:
-            raise ValueError("query deadline must be positive and finite")
-        deadline = time.monotonic() + deadline_seconds
-        with self._query_state_lock:
-            if self._query_closing:
-                raise BindingQueryClosed("Binding Store query reader is closed")
-            if len(self._query_futures) >= _ADMIN_QUERY_CAPACITY:
-                raise BindingQueryBusy("Admin query capacity is full")
-            future = self._query_executor.submit(
-                self._execute_query,
-                operation,
-                deadline,
-            )
-            self._query_futures.add(future)
-        future.add_done_callback(self._query_finished)
-        wrapped = asyncio.wrap_future(future)
-        wrapped.add_done_callback(_consume_query_exception)
-        # wait() never cancels the worker future. Keep counting queued work even
-        # after its caller leaves: cancelling it would leave executor queue items
-        # behind while returning capacity early, allowing an unbounded backlog.
-        remaining = deadline - time.monotonic()
-        if remaining > 0:
-            done, _ = await asyncio.wait((wrapped,), timeout=remaining)
-            if done:
-                return wrapped.result()
-        if future.done():
-            return future.result()
-        raise BindingQueryTimeout("Binding Store query exceeded its deadline")
-
-    def _execute_query(
-        self,
-        operation: Callable[[sqlite3.Connection], "_QueryResult"],
-        deadline: float,
-    ) -> "_QueryResult":
-        expired = False
-
-        def progress() -> int:
-            nonlocal expired
-            expired = time.monotonic() >= deadline
-            return int(expired)
-
-        connection = self._query_connection or self._connection
-        lock = self._lock if self._query_connection is None else nullcontext()
-        with lock:
-            if time.monotonic() >= deadline:
-                raise BindingQueryTimeout("Binding Store query exceeded its deadline")
-            connection.set_progress_handler(progress, 100)
-            try:
-                result = operation(connection)
-                # Short statements may not reach the progress callback interval.
-                if time.monotonic() >= deadline:
-                    raise BindingQueryTimeout("Binding Store query exceeded its deadline")
-                return result
-            except sqlite3.OperationalError as error:
-                message = str(error).lower()
-                if expired or "interrupted" in message:
-                    raise BindingQueryTimeout(
-                        "Binding Store query exceeded its deadline"
-                    ) from error
-                if "locked" in message or "busy" in message:
-                    raise BindingQueryBusy("Binding Store query reader is busy") from error
-                raise
-            finally:
-                connection.set_progress_handler(None, 0)
-
-    def _query_finished(
-        self,
-        future: concurrent.futures.Future[object],
-    ) -> None:
-        with self._query_state_lock:
-            self._query_futures.discard(future)
-
-    async def drain_queries(self) -> None:
-        """Wait for every already-submitted Admin read, including cancelled callers."""
-
-        while True:
-            with self._query_state_lock:
-                futures = tuple(self._query_futures)
-            if not futures:
-                return
-            wrapped = [asyncio.wrap_future(future) for future in futures]
-            for waiter in wrapped:
-                waiter.add_done_callback(_consume_query_exception)
-            await asyncio.wait(wrapped)
-
-    async def aclose(self) -> None:
-        """Close query admission, drain it, then close both owned connections."""
-
-        with self._query_state_lock:
-            if self._closed:
-                return
-            self._query_closing = True
-        await self.drain_queries()
-        if self._query_connection is not None:
-            await asyncio.wrap_future(
-                self._query_executor.submit(self._query_connection.close)
-            )
-            self._query_connection = None
-        await asyncio.to_thread(
-            self._query_executor.shutdown,
-            wait=True,
-            cancel_futures=False,
-        )
-        with self._lock:
-            self._connection.close()
-        with self._query_state_lock:
-            self._closed = True
-
     def seen(self, key: str) -> bool:
         now = self._wall_clock()
         with self._lock:
@@ -2660,30 +2130,6 @@ class BindingStore:
                 (key, now + ttl_seconds),
             )
 
-    def close(self) -> None:
-        """Synchronous compatibility close; async services should await ``aclose``."""
-
-        with self._query_state_lock:
-            if self._closed:
-                return
-            self._query_closing = True
-            futures = tuple(self._query_futures)
-        try:
-            for future in futures:
-                try:
-                    future.result()
-                except Exception:
-                    pass
-        finally:
-            if self._query_connection is not None:
-                self._query_executor.submit(self._query_connection.close).result()
-                self._query_connection = None
-            self._query_executor.shutdown(wait=True, cancel_futures=False)
-            with self._lock:
-                self._connection.close()
-            with self._query_state_lock:
-                self._closed = True
-
     def _transaction(self):
         return _Transaction(self._connection, self._lock)
 
@@ -2713,15 +2159,6 @@ class _Transaction:
                     self._connection.execute("ROLLBACK")
         finally:
             self._lock.release()
-
-
-_QueryResult = TypeVar("_QueryResult")
-
-
-def _consume_query_exception(future: asyncio.Future[object]) -> None:
-    # A timed-out/cancelled caller may no longer be awaiting this result.
-    if not future.cancelled():
-        future.exception()
 
 
 _COMPATIBLE_INDEXES = (
@@ -2771,36 +2208,6 @@ _COMPATIBLE_INDEXES = (
     ON side_topics(parent_binding_id, created_at DESC, side_id DESC)
     """,
 )
-
-
-_BINDING_SELECT = """
-    SELECT
-        b.binding_id,
-        b.scope_key,
-        b.project_alias,
-        b.native_thread_id,
-        b.working_cwd,
-        b.worktree_id,
-        b.model_id,
-        b.effort_id,
-        b.service_tier_id,
-        b.settings_revision,
-        b.message_context_mode,
-        b.context_anchor_message_id,
-        b.context_anchor_create_time_ms,
-        b.context_revision,
-        b.task_reactions_enabled,
-        b.progress_card_enabled,
-        b.completion_mention_enabled, b.process_enabled, b.progress_card_settings_json,
-        b.feedback_revision,
-        b.creator_id,
-        b.created_at,
-        b.activated_at,
-        b.ever_activated,
-        CASE WHEN s.active_binding_id = b.binding_id THEN 1 ELSE 0 END AS active
-    FROM bindings b
-    JOIN scopes s ON s.scope_key = b.scope_key
-"""
 
 
 _SCOPE_SELECT = """
@@ -2890,84 +2297,6 @@ _SIDE_TOPIC_SELECT = """
 """
 
 
-def _binding(row: sqlite3.Row) -> ThreadBinding:
-    settings_values = (
-        row["model_id"],
-        row["effort_id"],
-        row["service_tier_id"],
-    )
-    if all(value is None for value in settings_values):
-        settings = None
-    elif all(isinstance(value, str) and value for value in settings_values):
-        settings = BindingTurnSettings(*settings_values)
-    else:
-        raise RuntimeError("Binding contains partial Turn settings")
-    settings_revision = row["settings_revision"]
-    if not isinstance(settings_revision, int) or settings_revision < 1:
-        raise RuntimeError("Binding contains an invalid settings revision")
-    message_context_mode = _mention_context_mode(row["message_context_mode"])
-    context_anchor = _message_context_anchor(
-        row["context_anchor_message_id"],
-        row["context_anchor_create_time_ms"],
-    )
-    if (
-        message_context_mode is MentionContextMode.CURRENT_ONLY
-        and context_anchor is not None
-    ) or (
-        message_context_mode is MentionContextMode.CATCH_UP
-        and context_anchor is None
-    ):
-        raise RuntimeError("Binding contains inconsistent mention context")
-    context_revision = row["context_revision"]
-    if not isinstance(context_revision, int) or context_revision < 1:
-        raise RuntimeError("Binding contains an invalid context revision")
-    # Schema v7 retains the historical task_reactions_enabled storage name;
-    # ADR 0051 narrows that value to the optional THINKING reaction pulse.
-    feedback_values = (
-        row["task_reactions_enabled"],
-        row["progress_card_enabled"],
-        row["completion_mention_enabled"],
-        row["process_enabled"],
-    )
-    if not all(
-        isinstance(value, int) and value in {0, 1}
-        for value in feedback_values
-    ):
-        raise RuntimeError("Binding contains invalid task feedback")
-    task_feedback = BindingTaskFeedback(
-        reaction_pulse_enabled=bool(feedback_values[0]),
-        progress_card_enabled=bool(feedback_values[1]),
-        completion_mention_enabled=bool(feedback_values[2]),
-        process_enabled=bool(feedback_values[3]),
-        progress_card_settings=_progress_card_settings(row["progress_card_settings_json"]),
-    )
-    feedback_revision = row["feedback_revision"]
-    if not isinstance(feedback_revision, int) or feedback_revision < 1:
-        raise RuntimeError("Binding contains an invalid feedback revision")
-    ever_activated = row["ever_activated"]
-    if not isinstance(ever_activated, int) or ever_activated not in {0, 1}:
-        raise RuntimeError("Binding contains an invalid activation flag")
-    return ThreadBinding(
-        id=row["binding_id"],
-        scope_key=row["scope_key"],
-        project_alias=row["project_alias"],
-        native_thread_id=row["native_thread_id"],
-        turn_settings=settings,
-        settings_revision=settings_revision,
-        creator_id=row["creator_id"],
-        active=bool(row["active"]),
-        created_at=row["created_at"],
-        activated_at=(row["activated_at"] if ever_activated else None),
-        message_context_mode=message_context_mode,
-        context_anchor=context_anchor,
-        context_revision=context_revision,
-        task_feedback=task_feedback,
-        feedback_revision=feedback_revision,
-        working_cwd=row["working_cwd"],
-        worktree_id=row["worktree_id"],
-    )
-
-
 def _scope_record(row: sqlite3.Row, *, prefix: str = "") -> ScopeRecord:
     return ScopeRecord(
         scope_key=row[prefix + "scope_key"],
@@ -3010,38 +2339,6 @@ def _feedback_values(
             separators=(",", ":"),
         ),
     )
-
-
-def _progress_card_settings(raw: str) -> ProgressCardSettings | None:
-    try:
-        value = json.loads(raw)
-        return ProgressCardSettings.from_dict(value) if value is not None else None
-    except (TypeError, ValueError) as error:
-        raise RuntimeError("Binding contains invalid progress card settings") from error
-
-
-def _mention_context_mode(value: object) -> MentionContextMode:
-    try:
-        return MentionContextMode(value)
-    except (TypeError, ValueError) as error:
-        raise RuntimeError(
-            "Binding contains an invalid mention context mode"
-        ) from error
-
-
-def _message_context_anchor(
-    message_id: object,
-    create_time_ms: object,
-) -> MessageContextAnchor | None:
-    if message_id is None and create_time_ms is None:
-        return None
-    try:
-        return MessageContextAnchor(
-            message_id=message_id,
-            create_time_ms=create_time_ms,
-        )
-    except (TypeError, ValueError) as error:
-        raise RuntimeError("Binding contains an invalid context anchor") from error
 
 
 def _context_values(
@@ -3360,7 +2657,3 @@ def _require_same_side_reservation(
         raise SideTopicConflict(
             "Side source message is already reserved with different identity"
         )
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="microseconds")

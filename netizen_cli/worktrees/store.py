@@ -11,13 +11,17 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..binding_records import (
+    ProjectConflict, ProjectDisabled, ProjectRecord, ProjectRevisionConflict, ThreadBinding,
+    _BINDING_SELECT, _binding, _now,
+)
 from .models import (
     WorktreeConflict, WorktreeCursor, WorktreeDeleteSnapshot, WorktreeNotFound,
     WorktreePage, WorktreeRecord,
 )
 
 if TYPE_CHECKING:
-    from ..bindings import BindingStore, ProjectRecord, ThreadBinding
+    from ..bindings import BindingStore
 
 
 INVENTORY_LIMIT = 1000
@@ -84,7 +88,6 @@ class WorktreeStore:
         worktree_id: str | None = None, scheduled_run_id: str | None = None,
     ) -> WorktreeRecord:
         """Reserve exact creation identity before external Git effects start."""
-        from ..bindings import ProjectDisabled, ProjectRevisionConflict, _now
 
         if not all(isinstance(value, str) and Path(value).is_absolute()
                    for value in (root, cwd, common_dir)):
@@ -250,8 +253,6 @@ class WorktreeStore:
             raise ValueError(f"Worktree inventory limit must be between 1 and {INVENTORY_LIMIT}")
 
     def bindings(self, worktree_id: str, *, limit: int = INVENTORY_LIMIT) -> tuple[ThreadBinding, ...]:
-        from ..bindings import _BINDING_SELECT, _binding
-
         self._require_limit(limit)
         with self.owner._lock:
             rows = self._db.execute(
@@ -271,7 +272,6 @@ class WorktreeStore:
 
     def usage_bindings(self, worktree_id: str, *, limit: int = INVENTORY_LIMIT) -> tuple[ThreadBinding, ...]:
         """Known cwd users are protection evidence, never cascade associations."""
-        from ..bindings import _BINDING_SELECT, _binding
 
         self._require_limit(limit)
         with self.owner._lock:
@@ -303,7 +303,6 @@ class WorktreeStore:
 
     def require_project_path_not_deleting(self, canonical_cwd: Path) -> None:
         """The caller resolves cwd before locking; this check does no filesystem I/O."""
-        from ..bindings import ProjectConflict
 
         with self.owner._lock:
             if any(canonical_cwd.is_relative_to(Path(intent.record.root))
