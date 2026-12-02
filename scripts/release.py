@@ -711,8 +711,30 @@ def format_plan(previous_tag: str, head: str, triggered: Mapping[str, list[str]]
 
 
 def collect_entries(previous_tag: str) -> list[CommitEntry]:
-    raw = git("log", f"{previous_tag}..HEAD", f"--pretty=format:{LOG_FORMAT}")
-    return parse_log(raw)
+    """Attribute each commit to the main-line merge that introduced it.
+
+    Date order interleaves overlapping branches, so walk main's first parents
+    and take each merge's own range. Merges inside a branch are not changes.
+    """
+    entries: list[CommitEntry] = []
+    main_line = git(
+        "log", "--first-parent", "--pretty=format:%H%x1f%P%x1f%s%x1e", f"{previous_tag}..HEAD"
+    )
+    for record in main_line.split("\x1e"):
+        if not record.strip():
+            continue
+        sha, parents, subject = record.strip("\n").split("\x1f", 2)
+        first_parent, *merged = parents.split()
+        if not merged:
+            entries.extend(parse_log(git("log", "-1", f"--pretty=format:{LOG_FORMAT}", sha)))
+            continue
+        merge = MERGE_SUBJECT_RE.match(subject)
+        pr = int(merge.group(1)) if merge else None
+        introduced = git("log", "--no-merges", f"--pretty=format:{LOG_FORMAT}", f"{first_parent}..{sha}")
+        entries.extend(
+            CommitEntry(entry.sha, entry.subject, entry.body, pr) for entry in parse_log(introduced)
+        )
+    return entries
 
 
 def repository() -> str:

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -18,6 +20,7 @@ from scripts.release import (
     ReleaseError,
     bump_text,
     classify,
+    collect_entries,
     dispatch_release_workflow,
     main,
     merge_pull_request,
@@ -67,6 +70,47 @@ class ParseLogTest(unittest.TestCase):
 
         self.assertIn(
             "BREAKING CHANGE: behavior", parse_log(raw)[0].body
+        )
+
+
+class CollectEntriesTest(unittest.TestCase):
+    def test_overlapping_branches_keep_their_own_pull_requests(self) -> None:
+        # Branch b starts from branch a before a merges, then merges main back.
+        # By date the history interleaves, so only the main-line ranges are exact.
+        with tempfile.TemporaryDirectory() as directory:
+            clock = iter(range(1_700_000_000, 1_700_001_000, 10))
+
+            def run(*arguments: str) -> None:
+                stamp = f"@{next(clock)} +0000"
+                subprocess.run(
+                    ["git", "-C", directory, *arguments], check=True, capture_output=True,
+                    env={**os.environ, "GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp,
+                         "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+                         "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"},
+                )
+
+            run("init", "-q", "-b", "main")
+            run("commit", "-q", "--allow-empty", "-m", "base")
+            run("tag", "v0.1.0")
+            run("checkout", "-q", "-b", "a")
+            run("commit", "-q", "--allow-empty", "-m", "a1")
+            run("checkout", "-q", "-b", "b")
+            run("commit", "-q", "--allow-empty", "-m", "b1")
+            run("checkout", "-q", "main")
+            run("commit", "-q", "--allow-empty", "-m", "direct")
+            run("merge", "-q", "--no-ff", "-m", "Merge pull request #1 from x/a", "a")
+            run("checkout", "-q", "b")
+            run("merge", "-q", "--no-ff", "-m", "Merge branch 'main' into b", "main")
+            run("commit", "-q", "--allow-empty", "-m", "b2")
+            run("checkout", "-q", "main")
+            run("merge", "-q", "--no-ff", "-m", "Merge pull request #2 from x/b", "b")
+
+            with patch("scripts.release.REPOSITORY_ROOT", Path(directory)):
+                entries = collect_entries("v0.1.0")
+
+        self.assertEqual(
+            [(entry.subject, entry.pr) for entry in entries],
+            [("b2", 2), ("b1", 2), ("a1", 1), ("direct", None)],
         )
 
 
