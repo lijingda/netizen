@@ -47,10 +47,10 @@ class WorkItemService:
         return await self._items.list_labels(self._app_id, keyword=keyword, cursor=cursor, limit=limit)
 
     async def view_item(self, item_id: str, *, relation_cursor: str | None = None,
-                        session_cursor: str | None = None, limit: int = 20) -> dict[str, Any]:
+                        session_cursor: str | None = None, limit: int = 20, section: str | None = None) -> dict[str, Any]:
         self._require_enabled()
         return await self._items.view_item(self._app_id, item_id, relation_cursor=relation_cursor,
-                                           session_cursor=session_cursor, limit=limit)
+                                           session_cursor=session_cursor, limit=limit, section=section)
 
     async def call(self, name: str, arguments: object, meta: dict[str, Any] | None) -> dict[str, Any]:
         self._require_enabled()

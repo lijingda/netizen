@@ -356,6 +356,7 @@ const typed = async text => { field("label-input").value = text; field("label-in
     ];
     const gate = deferred(); let failEdges = true;
     detailResponse = q => {
+      assert.equal(q.get("section"), q.has("relationCursor") ? "relations" : q.has("sessionCursor") ? "sessions" : null);
       if (q.get("itemId") === "T-7") return gate.promise;
       if (q.has("relationCursor") && failEdges) throw Error("edges unavailable");
       const data = payload(q.get("itemId"));

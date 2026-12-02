@@ -461,6 +461,7 @@ window.NetizenWorkItems = (() => {
     view.pending.add(part);
     const params = new URLSearchParams({ itemId: view.itemId });
     if (part !== "item") {
+      params.set("section", part);
       params.set(part === "sessions" ? "sessionCursor" : "relationCursor", view[part + "Cursor"]);
       renderDetailPage(view, part);
     }

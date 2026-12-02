@@ -836,11 +836,13 @@ class InstanceManagementService:
 
     async def work_item_detail(
         self, item_id: str, *, relation_cursor: str | None, session_cursor: str | None,
-        deadline: float,
+        deadline: float, section: str | None = None,
     ) -> dict[str, Any]:
         result = await self.work_item_service().view_item(
-            item_id, relation_cursor=relation_cursor, session_cursor=session_cursor, limit=20,
+            item_id, relation_cursor=relation_cursor, session_cursor=session_cursor, limit=20, section=section,
         )
+        if section == "relations":
+            return result
 
         bindings = {}
         for session in result["sessions"]:
