@@ -833,7 +833,7 @@ class TurnObservationRuntime(ThreadNamingRuntime):
                 await self._interrupt(active.binding_id, active)
             except Exception:
                 logger.exception(
-                    "late accepted external Turn shutdown cleanup failed",
+                    "late accepted Turn shutdown cleanup failed",
                     extra={"thread_id": active.handle.thread_id, "turn_id": active.handle.id},
                 )
 
