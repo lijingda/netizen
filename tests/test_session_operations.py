@@ -1,6 +1,7 @@
 """Exercise the same operation through the published Feishu and Admin entries."""
 
 import json
+from collections import Counter
 from html.parser import HTMLParser
 import unittest
 from unittest.mock import patch
@@ -8,9 +9,10 @@ from unittest.mock import patch
 from netizen_cli.admin.auth import AdminAuth
 from netizen_cli.admin.transport import Request
 from netizen_cli.admin.users import AdminUsers
-from netizen_cli.admin.web import AdminWebApplication
-from netizen_cli.backends import BackendPolicy, BackendUnsupported, Provider
-from netizen_cli.domain import FeishuScope, ScopeKind
+from netizen_cli.admin.web import API_ROUTES, AdminWebApplication
+from netizen_cli.backends import CORE_API_ROUTES, CORE_COMMANDS, OPERATIONS, BackendPolicy, BackendUnsupported, Provider
+from netizen_cli.domain import CardControlName, ControlName, FeishuScope, ScopeKind
+from netizen_cli.experience import COMMAND_SPECS
 from netizen_cli.management import CurrentBindingTarget
 from netizen_cli.runtime.contracts import NativeThreadMetadata
 from netizen_cli.schedules.models import ScheduleRule
@@ -25,6 +27,31 @@ from tests.support.channel_cards import (
 )
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_messages import FakeMessage
+
+
+class EntryClassificationTest(unittest.TestCase):
+    def test_registered_entries_have_exactly_one_classification(self):
+        routes = Counter(CORE_API_ROUTES)
+        commands = Counter(CORE_COMMANDS)
+        cards = Counter()
+        for operation in OPERATIONS.values():
+            routes.update(operation.routes)
+            commands.update(operation.commands)
+            cards.update(operation.cards)
+        self.assertEqual(routes, Counter(API_ROUTES.keys()))
+        self.assertEqual(cards, Counter(card.value for card in CardControlName))
+        names = {control.value for control in ControlName} | {"model", "effort", "fast", "speed"}
+        for spec in COMMAND_SPECS:
+            names.update((spec.name, *spec.aliases))
+        self.assertEqual(commands, Counter(names))
+
+    def test_unclassified_entries_are_refused(self):
+        policy = BackendPolicy("codex")
+        self.assertIsNotNone(policy.command_refusal("future"))
+        with self.assertRaises(BackendUnsupported):
+            policy.require_card("future")
+        with self.assertRaises(BackendUnsupported):
+            policy.require_api("GET", "/future")
 
 
 class RenameControls(HTMLParser):
@@ -232,6 +259,14 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         port = ManagementRuntimePort(runtime, ordinary=CodexOrdinarySessions(runtime))
         self.assertIsNotNone(port.names.writer)
         self.assertIsNone(port.names.generate)
+
+    async def test_new_handler_requires_explicit_classification(self):
+        path = "/sessions/rename/future"
+        with patch.dict(API_ROUTES, {("GET", path): API_ROUTES["GET", "/identity"]}):
+            reply = await self.request("/api/v1" + path)
+            self.assertEqual((reply.status, json.loads(reply.body)["code"]), (409, "backend_unsupported"))
+        reply = await self.request("/api/v1" + path)
+        self.assertEqual(reply.status, 404)
 
     async def test_protected_api_descendants_and_delete_grant(self):
         policy = BackendPolicy("codex").bind(lambda provider: provider in {Provider.ORDINARY, Provider.HOST})

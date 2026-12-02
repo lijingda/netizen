@@ -633,33 +633,19 @@ class AdminWebApplication:
 
     async def _dispatch_authenticated(self, context: _RequestContext) -> Response:
         if context.path.startswith("/api/v1/"):
-            self._backend_policy.require_api(context.method, context.path.removeprefix("/api/v1"))
-            if context.method == "GET" and context.path == "/api/v1/runtime-snapshots" and context.query.get("sideIds"):
-                self._backend_policy.require(OperationId.SIDE)
+            path = context.path.removeprefix("/api/v1")
+            handler = API_ROUTES.get((context.method, path))
+            if handler is None:
+                self._backend_policy.require_reserved_api_family(path)
+                raise AdminWebError(404, "not_found", "管理接口不存在。")
+            self._backend_policy.require_api(context.method, path)
+            response = handler(self, context)
+            return response if isinstance(response, Response) else await response
         route = (context.method, context.path)
         if context.method == "GET" and context.path.removeprefix("/static/") in _CONTENT_VIEWER_ASSETS and context.path.startswith("/static/"):
             name = context.path.removeprefix("/static/")
             mime = b"text/css; charset=utf-8" if name.endswith(".css") else b"text/javascript; charset=utf-8"
             return Response(200, ((b"Content-Type", mime),), self._assets[name])
-        if context.method == "GET" and context.path in {
-            "/api/v1/attachment-files/root", "/api/v1/attachment-files/directory",
-            "/api/v1/attachment-files/content", "/api/v1/attachment-files/image",
-            "/api/v1/attachment-files/delete-options",
-        }:
-            return await self._attachment_files(context)
-        if route == ("POST", "/api/v1/attachment-files/delete"):
-            return await self._attachment_delete(context)
-        if context.method == "GET" and context.path in {
-            "/api/v1/path-files/root", "/api/v1/path-files/directory",
-            "/api/v1/path-files/content", "/api/v1/path-files/image",
-        }:
-            return await self._path_files(context)
-        if context.method == "GET" and context.path in {
-            "/api/v1/project-files/root", "/api/v1/project-files/directory",
-            "/api/v1/project-files/content", "/api/v1/project-files/image",
-            "/api/v1/project-files/changes", "/api/v1/project-files/diff",
-        }:
-            return await self._project_files(context)
         if context.method == "GET" and context.path in _ADMIN_PAGE_PATHS:
             page = self._assets["index.html"]
             attributes = [f'data-backend-name="{self._backend_policy.display_name}"']
@@ -708,22 +694,6 @@ class AdminWebApplication:
             return Response(200, ((b"Content-Type", b"text/javascript; charset=utf-8"),), self._assets["progress-card.js"])
         if route == ("GET", "/static/question-notifications.js"):
             return Response(200, ((b"Content-Type", b"text/javascript; charset=utf-8"),), self._assets["question-notifications.js"])
-        if route == ("GET", "/api/v1/identity"):
-            _require_query_keys(context.query, set())
-            session = self._authenticate(context)
-            profile = await self._identity_call(context, self._identity_credentials().profile(session.identity, session.add_revision))
-            return _json_response(200, {"openId": profile.open_id, "name": profile.name, "avatarUrl": _user_avatar(profile.avatar_url),
-                **({})})
-        if route == ("GET", "/api/v1/admin-users"):
-            return self._admin_users(context)
-        if route == ("GET", "/api/v1/group-access"):
-            return await self._group_access_view(context)
-        if route == ("GET", "/api/v1/session-tool-access"):
-            return self._session_tool_access(context)
-        if context.method == "POST" and context.path in {
-            "/api/v1/admin-users/add", "/api/v1/admin-users/remove", "/api/v1/admin-users/selector-config",
-        }:
-            return await self._admin_user_action(context)
         if context.method == "GET" and context.path in {"/static/chat-picker.js", "/static/chat-picker.css"}:
             name = context.path.removeprefix("/static/")
             content_type = b"text/javascript; charset=utf-8" if name.endswith(".js") else b"text/css; charset=utf-8"
@@ -734,117 +704,47 @@ class AdminWebApplication:
                 204,
                 ((b"Set-Cookie", _expired_cookie(self._session_cookie)),),
             )
-        if route == ("GET", "/api/v1/projects"):
-            return await self._projects(context)
-        if route == ("GET", "/api/v1/worktrees"):
-            return await self._worktrees(context)
-        if route == ("GET", "/api/v1/worktrees/create-options"):
-            return await self._worktree_creation_options(context)
-        if route == ("GET", "/api/v1/worktrees/settings"):
-            return self._worktree_settings(context)
-        if route == ("GET", "/api/v1/work-items/settings"):
-            return self._work_item_settings(context)
-        if route == ("GET", "/api/v1/work-items"):
-            return await self._work_item_list(context)
-        if route == ("GET", "/api/v1/work-items/labels"):
-            return await self._work_item_labels(context)
-        if route == ("GET", "/api/v1/work-items/detail"):
-            return await self._work_item_detail(context)
-        if route == ("GET", "/api/v1/progress-card/settings"):
-            return self._progress_card_settings(context)
-        if route == ("GET", "/api/v1/question-notifications/settings"):
-            return self._question_notification_settings(context)
-        if route == ("GET", "/api/v1/chats"):
-            return await self._chats(context)
-        if route == ("GET", "/api/v1/chat-labels"):
-            return await self._chat_labels(context)
-        if route == ("GET", "/api/v1/chats/validate"):
-            _require_query_keys(context.query, {"chatId"})
-            chat_id = _optional_text_query(context.query, "chatId", maximum=256)
-            if chat_id is None:
-                raise AdminWebError(400, "invalid_chat_id", "请选择群聊。")
-            chat = await self._management.validate_available_chat(chat_id)
-            return _json_response(200, {"requestId": context.request.request_id, "chat": _available_chat_json(chat)})
-        if route == ("GET", "/api/v1/schedules"):
-            return await self._schedules(context)
-        if route == ("GET", "/api/v1/defaults"):
-            return await self._defaults(context)
-        if route == ("GET", "/api/v1/sessions"):
-            return await self._sessions(context)
-        if route == ("GET", "/api/v1/sessions/conversation"):
-            return await self._session_conversation(context)
-        if route == ("GET", "/api/v1/sessions/options"):
-            _require_query_keys(context.query, set())
-            if self._management.defaults is None:
-                raise AdminWebError(503, "unavailable", "会话配置选项暂不可用。")
-            options = await self._default_manage({"mode": "options"})
-            return _json_response(200, {
-                "requestId": context.request.request_id,
-                "models": options["models"],
-                "model_catalog_error": options["model_catalog_error"],
-            })
-        if route == ("GET", "/api/v1/projects/options"):
-            return await self._project_options(context)
-        if route == ("GET", "/api/v1/runtime-snapshots"):
-            return await self._runtime_snapshots(context)
-        if route == ("GET", "/api/v1/side-topics"):
-            return await self._side_topics(context)
-        if route == ("GET", "/api/v1/instance-diagnostics"):
-            _require_query_keys(context.query, set())
-            return _json_response(200, {
-                **await self._management.instance_diagnostics(),
-                "requestId": context.request.request_id,
-            })
-        if route == ("GET", "/api/v1/updates"):
-            _require_query_keys(context.query, set())
-            return self._updates_response(
-                context, await self._management.update_status()
-            )
 
-        mutations: dict[str, Callable[[_RequestContext], Awaitable[Response]]] = {
-            "/api/v1/worktrees/create": self._worktree_create,
-            "/api/v1/worktrees/settings": self._worktree_save_settings,
-            "/api/v1/work-items/settings": self._work_item_save_settings,
-            "/api/v1/progress-card/settings": self._progress_card_save_settings,
-            "/api/v1/question-notifications/settings": self._question_notification_save_settings,
-            "/api/v1/worktrees/delete-preview": self._worktree_delete_preview,
-            "/api/v1/worktrees/delete": self._worktree_delete,
-            "/api/v1/group-access/save": self._save_group_access,
-            "/api/v1/session-tool-access/save": self._save_session_tool_access,
-            "/api/v1/defaults/save": self._default_save,
-            "/api/v1/defaults/delete": self._default_delete,
-            "/api/v1/defaults/reorder": self._default_reorder,
-            "/api/v1/schedules/create": self._schedule_create,
-            "/api/v1/schedules/update": self._schedule_update,
-            "/api/v1/schedules/delete": self._schedule_delete,
-            "/api/v1/schedules/run-now": self._schedule_run_now,
-            "/api/v1/updates/check": self._updates_check,
-            "/api/v1/updates/install": self._updates_install,
-            "/api/v1/updates/restart": self._updates_restart,
-            "/api/v1/projects/register": self._project_register,
-            "/api/v1/projects/create-directory": self._project_create_directory,
-            "/api/v1/projects/set-enabled": self._project_set_enabled,
-            "/api/v1/projects/delete-preview": self._project_delete_preview,
-            "/api/v1/projects/delete": self._project_delete,
-            "/api/v1/sessions/activate": self._session_activate,
-            "/api/v1/sessions/configure": self._session_configure,
-            "/api/v1/sessions/rename": self._session_rename,
-            "/api/v1/sessions/generate-name": self._session_generate_name,
-            "/api/v1/sessions/archive": self._session_archive,
-            "/api/v1/sessions/unarchive": self._session_unarchive,
-            "/api/v1/sessions/delete-lazy": self._session_delete_lazy,
-            "/api/v1/sessions/delete-materialized": (
-                self._session_delete_materialized
-            ),
-            "/api/v1/sessions/stop": self._session_stop,
-            "/api/v1/sessions/release": self._session_release,
-            "/api/v1/side-topics/close": self._side_close,
-            "/api/v1/side-topics/stop": self._side_stop,
-        }
-        handler = mutations.get(context.path) if context.method == "POST" else None
-        if handler is not None:
-            return await handler(context)
         raise AdminWebError(404, "not_found", "管理接口不存在。")
+
+    async def _identity_profile(self, context: _RequestContext) -> Response:
+        _require_query_keys(context.query, set())
+        session = self._authenticate(context)
+        profile = await self._identity_call(context, self._identity_credentials().profile(session.identity, session.add_revision))
+        return _json_response(200, {"openId": profile.open_id, "name": profile.name, "avatarUrl": _user_avatar(profile.avatar_url),
+            **({})})
+
+    async def _validate_chat(self, context: _RequestContext) -> Response:
+        _require_query_keys(context.query, {"chatId"})
+        chat_id = _optional_text_query(context.query, "chatId", maximum=256)
+        if chat_id is None:
+            raise AdminWebError(400, "invalid_chat_id", "请选择群聊。")
+        chat = await self._management.validate_available_chat(chat_id)
+        return _json_response(200, {"requestId": context.request.request_id, "chat": _available_chat_json(chat)})
+
+    async def _session_options(self, context: _RequestContext) -> Response:
+        _require_query_keys(context.query, set())
+        if self._management.defaults is None:
+            raise AdminWebError(503, "unavailable", "会话配置选项暂不可用。")
+        options = await self._default_manage({"mode": "options"})
+        return _json_response(200, {
+            "requestId": context.request.request_id,
+            "models": options["models"],
+            "model_catalog_error": options["model_catalog_error"],
+        })
+
+    async def _instance_diagnostics(self, context: _RequestContext) -> Response:
+        _require_query_keys(context.query, set())
+        return _json_response(200, {
+            **await self._management.instance_diagnostics(),
+            "requestId": context.request.request_id,
+        })
+
+    async def _updates(self, context: _RequestContext) -> Response:
+        _require_query_keys(context.query, set())
+        return self._updates_response(
+            context, await self._management.update_status()
+        )
 
     async def _project_files(self, context: _RequestContext) -> Response:
         operation = context.path.rsplit("/", 1)[1]
@@ -2053,6 +1953,8 @@ class AdminWebApplication:
         }
 
     async def _runtime_snapshots(self, context: _RequestContext) -> Response:
+        if context.query.get("sideIds"):
+            self._backend_policy.require(OperationId.SIDE)
         _require_query_keys(
             context.query,
             {"bindingIds", "sideIds", "resolvePrimary"},
@@ -2984,6 +2886,95 @@ class AdminWebApplication:
         self._mutation_tasks.discard(task)
         if not task.cancelled():
             task.exception()
+
+
+# Authenticated API routes use the path after /api/v1. Login and pages have separate admission.
+API_ROUTES: dict[
+    tuple[str, str], Callable[[AdminWebApplication, _RequestContext], Response | Awaitable[Response]]
+] = {
+    ("GET", "/admin-users"): AdminWebApplication._admin_users,
+    ("GET", "/attachment-files/content"): AdminWebApplication._attachment_files,
+    ("GET", "/attachment-files/delete-options"): AdminWebApplication._attachment_files,
+    ("GET", "/attachment-files/directory"): AdminWebApplication._attachment_files,
+    ("GET", "/attachment-files/image"): AdminWebApplication._attachment_files,
+    ("GET", "/attachment-files/root"): AdminWebApplication._attachment_files,
+    ("GET", "/chat-labels"): AdminWebApplication._chat_labels,
+    ("GET", "/chats"): AdminWebApplication._chats,
+    ("GET", "/chats/validate"): AdminWebApplication._validate_chat,
+    ("GET", "/defaults"): AdminWebApplication._defaults,
+    ("GET", "/group-access"): AdminWebApplication._group_access_view,
+    ("GET", "/identity"): AdminWebApplication._identity_profile,
+    ("GET", "/instance-diagnostics"): AdminWebApplication._instance_diagnostics,
+    ("GET", "/path-files/content"): AdminWebApplication._path_files,
+    ("GET", "/path-files/directory"): AdminWebApplication._path_files,
+    ("GET", "/path-files/image"): AdminWebApplication._path_files,
+    ("GET", "/path-files/root"): AdminWebApplication._path_files,
+    ("GET", "/progress-card/settings"): AdminWebApplication._progress_card_settings,
+    ("GET", "/project-files/changes"): AdminWebApplication._project_files,
+    ("GET", "/project-files/content"): AdminWebApplication._project_files,
+    ("GET", "/project-files/diff"): AdminWebApplication._project_files,
+    ("GET", "/project-files/directory"): AdminWebApplication._project_files,
+    ("GET", "/project-files/image"): AdminWebApplication._project_files,
+    ("GET", "/project-files/root"): AdminWebApplication._project_files,
+    ("GET", "/projects"): AdminWebApplication._projects,
+    ("GET", "/projects/options"): AdminWebApplication._project_options,
+    ("GET", "/question-notifications/settings"): AdminWebApplication._question_notification_settings,
+    ("GET", "/runtime-snapshots"): AdminWebApplication._runtime_snapshots,
+    ("GET", "/schedules"): AdminWebApplication._schedules,
+    ("GET", "/session-tool-access"): AdminWebApplication._session_tool_access,
+    ("GET", "/sessions"): AdminWebApplication._sessions,
+    ("GET", "/sessions/conversation"): AdminWebApplication._session_conversation,
+    ("GET", "/sessions/options"): AdminWebApplication._session_options,
+    ("GET", "/side-topics"): AdminWebApplication._side_topics,
+    ("GET", "/updates"): AdminWebApplication._updates,
+    ("GET", "/work-items"): AdminWebApplication._work_item_list,
+    ("GET", "/work-items/detail"): AdminWebApplication._work_item_detail,
+    ("GET", "/work-items/labels"): AdminWebApplication._work_item_labels,
+    ("GET", "/work-items/settings"): AdminWebApplication._work_item_settings,
+    ("GET", "/worktrees"): AdminWebApplication._worktrees,
+    ("GET", "/worktrees/create-options"): AdminWebApplication._worktree_creation_options,
+    ("GET", "/worktrees/settings"): AdminWebApplication._worktree_settings,
+    ("POST", "/admin-users/add"): AdminWebApplication._admin_user_action,
+    ("POST", "/admin-users/remove"): AdminWebApplication._admin_user_action,
+    ("POST", "/admin-users/selector-config"): AdminWebApplication._admin_user_action,
+    ("POST", "/attachment-files/delete"): AdminWebApplication._attachment_delete,
+    ("POST", "/defaults/delete"): AdminWebApplication._default_delete,
+    ("POST", "/defaults/reorder"): AdminWebApplication._default_reorder,
+    ("POST", "/defaults/save"): AdminWebApplication._default_save,
+    ("POST", "/group-access/save"): AdminWebApplication._save_group_access,
+    ("POST", "/progress-card/settings"): AdminWebApplication._progress_card_save_settings,
+    ("POST", "/projects/create-directory"): AdminWebApplication._project_create_directory,
+    ("POST", "/projects/delete"): AdminWebApplication._project_delete,
+    ("POST", "/projects/delete-preview"): AdminWebApplication._project_delete_preview,
+    ("POST", "/projects/register"): AdminWebApplication._project_register,
+    ("POST", "/projects/set-enabled"): AdminWebApplication._project_set_enabled,
+    ("POST", "/question-notifications/settings"): AdminWebApplication._question_notification_save_settings,
+    ("POST", "/schedules/create"): AdminWebApplication._schedule_create,
+    ("POST", "/schedules/delete"): AdminWebApplication._schedule_delete,
+    ("POST", "/schedules/run-now"): AdminWebApplication._schedule_run_now,
+    ("POST", "/schedules/update"): AdminWebApplication._schedule_update,
+    ("POST", "/session-tool-access/save"): AdminWebApplication._save_session_tool_access,
+    ("POST", "/sessions/activate"): AdminWebApplication._session_activate,
+    ("POST", "/sessions/archive"): AdminWebApplication._session_archive,
+    ("POST", "/sessions/configure"): AdminWebApplication._session_configure,
+    ("POST", "/sessions/delete-lazy"): AdminWebApplication._session_delete_lazy,
+    ("POST", "/sessions/delete-materialized"): AdminWebApplication._session_delete_materialized,
+    ("POST", "/sessions/generate-name"): AdminWebApplication._session_generate_name,
+    ("POST", "/sessions/release"): AdminWebApplication._session_release,
+    ("POST", "/sessions/rename"): AdminWebApplication._session_rename,
+    ("POST", "/sessions/stop"): AdminWebApplication._session_stop,
+    ("POST", "/sessions/unarchive"): AdminWebApplication._session_unarchive,
+    ("POST", "/side-topics/close"): AdminWebApplication._side_close,
+    ("POST", "/side-topics/stop"): AdminWebApplication._side_stop,
+    ("POST", "/updates/check"): AdminWebApplication._updates_check,
+    ("POST", "/updates/install"): AdminWebApplication._updates_install,
+    ("POST", "/updates/restart"): AdminWebApplication._updates_restart,
+    ("POST", "/work-items/settings"): AdminWebApplication._work_item_save_settings,
+    ("POST", "/worktrees/create"): AdminWebApplication._worktree_create,
+    ("POST", "/worktrees/delete"): AdminWebApplication._worktree_delete,
+    ("POST", "/worktrees/delete-preview"): AdminWebApplication._worktree_delete_preview,
+    ("POST", "/worktrees/settings"): AdminWebApplication._worktree_save_settings,
+}
 
 
 class AdminWebRunner:
