@@ -660,6 +660,21 @@ class ScheduleStorageTest(unittest.TestCase):
                 self.store.set_project_enabled(alias="p", enabled=True, expected_revision=self.store.get_project("p").revision)
                 self.assertEqual(self.claim(plan_id, at=due + 1).run.due_at, due)
 
+    def test_ended_projection_agrees_with_latest_claimable_occurrence(self):
+        for minute in (3, 4):
+            rule = ScheduleRule("interval", "UTC", every_minutes=1, anchor=0,
+                                end_at=f"1970-01-01T00:0{minute}Z")
+            for created in (0, 60, 120):
+                for now in (179, 180, 239, 240, 241, 300, 301):
+                    with self.subTest(end=minute, created=created, now=now):
+                        plan_id = self.create(schedule=rule, now=created).plan_id
+                        ended = self.lifecycle(plan_id, now=now).ended
+                        matches = asyncio.run(self.schedules.list(app_id="app", ended=True, now=now, limit=100))
+                        self.assertEqual(plan_id in {plan.id for plan in matches}, ended)
+                        claim = self.schedules.claim_due(plan_id, app_id="app", now=now)
+                        if claim is not None:
+                            self.assertFalse(ended)
+
     def test_cutoff_ended_filter_precedes_pagination_and_reads_do_not_write(self):
         rule = dataclasses.replace(self.rule, end_at="1970-01-01T00:03Z")
         plan_ids = sorted(self.create(schedule=rule).plan_id for _ in range(8))
