@@ -123,6 +123,22 @@ class StopCase:
     def replies(self, message_id):
         return [value for key, value in self.channel.replies if key == message_id]
 
+    def scheduled_start(self):
+        schedules = self.store.schedules
+        plan = schedules.create(
+            name="test", instructions="test", project_alias="test", app_id="app", chat_id="oc_group",
+            schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
+            request_id="create", workspace=WorkspacePolicy(), now=100,
+        )
+        claim = schedules.claim_due(plan.plan_id, app_id="app", now=160)
+        scope = FeishuScope("app", "oc_group", ScopeKind.TOPIC, "omt_test")
+        schedules.set_run(
+            claim.run.id, phase="publishing_topic", root_message_id="root", topic_id=scope.topic_id,
+            origin_message_id="seed",
+        )
+        binding = self.store.create_scheduled_binding(run_id=claim.run.id, scope=scope)
+        return claim.run.id, scope, binding
+
 
 @asynccontextmanager
 async def stop_case(outcome="success", call=1):
@@ -146,6 +162,32 @@ async def stop_case(outcome="success", call=1):
 
 
 class TurnStartStopTest(unittest.IsolatedAsyncioTestCase):
+    async def test_shutdown_interrupts_each_accepted_turn_once(self):
+        for scheduled, late in itertools.product((False, True), repeat=2):
+            with self.subTest(scheduled=scheduled, late=late):
+                async with stop_case() as (case, tasks):
+                    if scheduled:
+                        run_id, _, binding = case.scheduled_start()
+                        start = case.runtime.submit_initial(
+                            run_id=run_id, binding=binding, cwd=case.cwd, input="first",
+                            owner_id="scheduled_plan", origin=FakeMessage("first", message_id="seed"),
+                        )
+                    else:
+                        start = case.message("first", "first")
+                    sending = tasks.create_task(start)
+                    await case.held.entered.wait()
+                    if late:
+                        await case.runtime.interrupt_all()
+                    case.held.release.set()
+                    await sending
+                    if not late:
+                        await case.runtime.interrupt_all()
+                    self.assertTrue(await case.runtime.wait_idle(1))
+                    handle, = case.codex.handles
+                    self.assertEqual(handle.interrupt_count, 1)
+                    self.assertEqual(case.cleanup.calls, [handle.thread_id])
+                    self.assertEqual(handle.record.status.value, "interrupted")
+
     async def test_feishu_stop_before_native_receipt(self):
         async with stop_case() as (case, tasks):
             tasks.create_task(case.message("first", "first"))
@@ -488,26 +530,14 @@ class TurnStartStopTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_known_acceptance_survives_scheduled_handoff_failure(self):
         async with stop_case() as (case, tasks):
-            schedules = case.store.schedules
-            plan = schedules.create(
-                name="test", instructions="test", project_alias="test", app_id="app", chat_id="oc_group",
-                schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
-                request_id="create", workspace=WorkspacePolicy(), now=100,
-            )
-            claim = schedules.claim_due(plan.plan_id, app_id="app", now=160)
-            scope = FeishuScope("app", "oc_group", ScopeKind.TOPIC, "omt_test")
-            schedules.set_run(
-                claim.run.id, phase="publishing_topic", root_message_id="root", topic_id=scope.topic_id,
-                origin_message_id="seed",
-            )
-            binding = case.store.create_scheduled_binding(run_id=claim.run.id, scope=scope)
+            run_id, scope, binding = case.scheduled_start()
             message = FakeMessage("/stop", message_id="scheduled_stop", chat_type="group", chat_id=scope.chat_id,
                                   thread_id=scope.topic_id)
 
             async def submit():
                 with self.assertRaises(TurnStartFailed):
                     await case.runtime.submit_initial(
-                        run_id=claim.run.id, binding=binding, cwd=case.cwd, input="test",
+                        run_id=run_id, binding=binding, cwd=case.cwd, input="test",
                         owner_id="scheduled_plan", origin=message,
                     )
 

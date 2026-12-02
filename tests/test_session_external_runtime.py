@@ -484,6 +484,7 @@ class SessionExternalRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(accepted.disposition, SubmitDisposition.STARTED)
         self.assertTrue(await self.runtime.wait_idle(timeout=1))
         self.assertEqual(self.codex.handles[0].interrupt_count, 1)
+        self.assertEqual(self.codex.events.count(("cleanup", accepted.thread_id)), 1)
         self.assertEqual(self.outcomes[0].turn_id, accepted.turn_id)
         self.assertEqual(self.outcomes[0].result.status.value, "interrupted")
 

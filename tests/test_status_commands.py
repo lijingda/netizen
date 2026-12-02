@@ -14,8 +14,12 @@ from lark_channel import (
 from lark_channel.channel.channel import _card_action_identity
 
 from netizen_cli.bindings import BindingTaskFeedback, SideTopicState
-from netizen_cli.codex_runtime import ActiveTurnSnapshot, StopDisposition
+from netizen_cli.cards.callbacks import CardActionError
+from netizen_cli.cards.status import decode_status_command
+from netizen_cli.channel.constants import STATUS_PLAN_MAX_STEPS
+from netizen_cli.codex_runtime import ActiveTurnSnapshot, StopDisposition, TurnProgressSnapshot
 from netizen_cli.domain import ActiveState
+from netizen_cli.turn_plan_observer import TurnPlanStepSnapshot, TurnPlanStepState
 from tests.support.channel_cards import _card_button_value, _elements, direct_button_event
 from tests.support.channel_fixtures import side_channel_fixture
 from tests.support.channel_messages import FakeMessage
@@ -61,6 +65,35 @@ class StatusCommandsTest(unittest.IsolatedAsyncioTestCase):
             operator=SimpleNamespace(open_id="ou_other_participant"),
             action=SimpleNamespace(tag="button", value=copy.deepcopy(_card_button_value(card, label)), form_value=None),
         )
+
+    def assert_buttons_decode(self, scope, card, expected_commands):
+        commands = []
+        for button in _elements(card.card, "button"):
+            value = button["behaviors"][0]["value"]
+            action = decode_status_command(
+                scope=scope, message_id="om_status_card", sender_id="ou_clicker", value=value,
+            )
+            self.assertEqual(action.snapshot, value["snapshot"])
+            commands.append(action.command.name.value)
+        self.assertEqual(commands, expected_commands)
+
+    async def test_full_binding_status_buttons_decode(self):
+        message = FakeMessage("/status", message_id="om_status", chat_type="group", chat_id="oc_group")
+        binding = self.fixture.binding_for(message)
+        self.runtime.turn_progress_values[binding.id] = TurnProgressSnapshot(
+            binding.id, binding.native_thread_id, "turn-one", steer_count=1, plan_available=True,
+            plan_generated=True, plan_may_be_stale=True,
+            steps=(TurnPlanStepSnapshot("step", TurnPlanStepState.PENDING),) * (STATUS_PLAN_MAX_STEPS + 1),
+        )
+        with patch.object(self.app, "_binding_cwd", return_value=self.fixture.project / "missing"), patch(
+            "netizen_cli.channel.base.git_branch_status", return_value="main",
+        ):
+            scope, card = await self.panel(chat_type="group", chat_id="oc_group", create=False)
+        snapshot = _card_button_value(card, "查看状态")["snapshot"]
+        self.assertEqual(len(snapshot["git_branch_lines"]), 3)
+        self.assertEqual(len(snapshot["context_mode_lines"]), 3)
+        self.assertIn("1 项未展示", snapshot["progress_lines"][-1])
+        self.assert_buttons_decode(scope, card, ["status", "stop", "config", "sessions", "archive"])
 
     async def test_ordinary_aliases_have_the_same_replies_as_slash(self):
         await self.assert_ordinary_aliases_match_slash()
@@ -319,6 +352,20 @@ class StatusCommandsTest(unittest.IsolatedAsyncioTestCase):
         record = self.store.side_topic_for_source(app_id="cli_test", source_message_id=source.id)
         _, card = await self.panel(thread_id=record.topic_id, create=False)
         return parent, record, card
+
+    async def test_side_status_buttons_decode_with_and_without_git(self):
+        _, record, _ = await self.open_side()
+        for branch in (None, "main"):
+            with self.subTest(branch=branch), patch("netizen_cli.channel.base.git_branch_status", return_value=branch):
+                scope, card = await self.panel(thread_id=record.topic_id, create=False)
+                value = _card_button_value(card, "查看状态")
+                self.assertEqual(len(value["snapshot"]["git_branch_lines"]), 2 if branch is None else 3)
+                self.assert_buttons_decode(scope, card, ["status", "stop", "side"])
+        oversized = {**value["snapshot"], "git_branch_lines": [*value["snapshot"]["git_branch_lines"], "extra"]}
+        with self.assertRaises(CardActionError):
+            decode_status_command(
+                scope=scope, message_id="om_status_card", sender_id="ou_clicker", value={**value, "snapshot": oversized},
+            )
 
     async def test_side_aliases_share_commands_and_survive_parent_switch(self):
         parent, record, card = await self.open_side()
