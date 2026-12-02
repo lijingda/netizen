@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +16,7 @@ from netizen_cli.codex_runtime import (
 )
 from netizen_cli.model_settings import TurnModelSettings
 from netizen_cli.domain import FeishuScope, ScopeKind
+from netizen_cli.runtime.contracts import SideSessionNotFound
 from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
 from netizen_cli.management.coordination import ScopeCoordinator
 from netizen_cli.management.service import (
@@ -183,6 +185,15 @@ class RuntimeThreadNamingTest(unittest.IsolatedAsyncioTestCase):
         if submission.release_receipt_attempt is not None:
             submission.release_receipt_attempt()
         return submission
+
+    async def test_idle_binding_name_and_side_locks_are_collected(self):
+        self.store.assign_native_thread_id(self.binding.id, "parent")
+        await self.runtime.rename_exact(self.binding.id, "Manual")
+        with self.assertRaises(SideSessionNotFound):
+            await self.runtime.capture_side_submission_admission("missing")
+        gc.collect()
+        for locks in (self.runtime._locks, self.runtime._name_writes._locks, self.runtime._side_locks):
+            self.assertFalse(locks)
 
     async def test_explicit_candidate_for_cold_named_thread_does_not_resume_or_write(self):
         self.store.assign_native_thread_id(self.binding.id, "cold-parent")

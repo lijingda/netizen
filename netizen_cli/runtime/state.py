@@ -7,6 +7,7 @@ because a lower class has no attribute that only a higher class defines."""
 from __future__ import annotations
 
 import asyncio
+from weakref import WeakValueDictionary
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -337,7 +338,7 @@ class RuntimeState:
     _lifecycles: dict[str, _ActiveThreadLifecycle]
     _subscriptions: dict[str, _ThreadSubscription]
     _sides: dict[str, _SideSession]
-    _locks: dict[str, asyncio.Lock]
+    _locks: WeakValueDictionary[str, asyncio.Lock]
     _admission_revisions: dict[str, int]
     _tasks: set[asyncio.Task[None]]
     _name_generation_requests: dict[str, asyncio.Event]
