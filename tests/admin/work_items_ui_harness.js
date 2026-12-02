@@ -130,6 +130,17 @@ const typed = async text => { field("label-input").value = text; field("label-in
     const beforeRetry = reads().length; listResponse = q => pageData(q.get("status"), "recovered");
     await click(buttons(cols[0], "重试")[0]);
     assert.match(cols[0].textContent, /recovered/); assert.equal(reads().length, beforeRetry + 1);
+    await click(cols[3].querySelector("button"));
+    const beforeRefresh = reads().length;
+    listResponse = q => ({ ...pageData(q.get("status"), "latest cards"), total: 1 });
+    await refreshItems();
+    assert.deepEqual(reads().slice(beforeRefresh).map(r => r.q.get("status")), activeStatuses);
+    await click(cols[3].querySelector("button"));
+    assert.equal(reads().length, beforeRefresh + 4);
+    assert.equal(reads().at(-1).q.get("status"), "done");
+    assert.equal(reads().at(-1).q.has("cursor"), false);
+    assert.equal(cols[3].querySelector("button").textContent, "已完成 · 1");
+    assert.match(cols[3].textContent, /latest cards/);
     checked("todo").click(); checked("cancelled").click();
     listResponse = q => {
       if (q.get("status") === "cancelled") throw Error("first read failed");

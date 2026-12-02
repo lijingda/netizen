@@ -363,7 +363,10 @@ window.NetizenWorkItems = (() => {
       }
       column.busy = false;
       if (column.expanded) reads.push(readPage(column, [s.value]));
-      else showColumn(column);
+      else {
+        Object.assign(column, page());
+        showColumn(column);
+      }
     }
     await Promise.all(reads);
   }
