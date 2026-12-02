@@ -281,7 +281,7 @@ class FeishuClient:
             if (parsed.scheme not in ("http", "https") or not parsed.hostname
                     or parsed.username or parsed.password):
                 raise ValueError
-            parsed.port  # Reject malformed ports before making an upstream call.
+            _ = parsed.port  # Reject malformed ports before making an upstream call.
         except ValueError:
             raise FeishuError("invalid_page_url", "组件页面地址不正确。") from None
         # The ordinary web component signs the URL without query or fragment.

@@ -33,23 +33,23 @@ from openai_codex import AsyncCodex, AsyncThread, CodexConfig, InvalidRequestErr
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
-from netizen_cli.bindings import (  # noqa: E402
+from netizen_cli.bindings import (
     BindingNotFound, BindingStore, BindingTaskFeedback, BindingTurnSettings,
 )
-from netizen_cli.codex_runtime import (  # noqa: E402
+from netizen_cli.codex_runtime import (
     CodexRuntime, ThreadLifecycleError, ThreadSubscriptionState,
 )
-from netizen_cli.domain import (  # noqa: E402
+from netizen_cli.domain import (
     FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind,
 )
-from netizen_cli.model_settings import ModelCatalog, STANDARD_SERVICE_TIER_ID  # noqa: E402
-from netizen_cli.sdk_gap_adapter import (  # noqa: E402
+from netizen_cli.model_settings import ModelCatalog, STANDARD_SERVICE_TIER_ID
+from netizen_cli.sdk_gap_adapter import (
     AppServerGoalControl, AppServerThreadDeleteControl,
     AppServerThreadSubscriptionControl, ThreadDeleteRejected,
 )
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup  # noqa: E402
+from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
 from scripts.git_test_environment import clear_git_repository_environment
-from scripts.probe_python_sdk import (  # noqa: E402
+from scripts.probe_python_sdk import (
     _final_response_from_turn, _public_terminal_turn, _status_value,
 )
 

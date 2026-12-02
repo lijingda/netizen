@@ -26,29 +26,29 @@ from openai_codex import AsyncCodex, CodexConfig
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
-from netizen_cli.bindings import (  # noqa: E402
+from netizen_cli.bindings import (
     BindingNotFound, BindingStore, BindingTurnSettings, SideTopicState,
 )
-from netizen_cli.codex_runtime import CodexRuntime, SideSessionNotFound  # noqa: E402
-from netizen_cli.domain import FeishuScope, ScopeKind  # noqa: E402
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions  # noqa: E402
-from netizen_cli.management.coordination import ScopeCoordinator  # noqa: E402
-from netizen_cli.management.service import (  # noqa: E402
+from netizen_cli.codex_runtime import CodexRuntime, SideSessionNotFound
+from netizen_cli.domain import FeishuScope, ScopeKind
+from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.management.coordination import ScopeCoordinator
+from netizen_cli.management.service import (
     ExactBindingTarget,
     InstanceManagementService,
     ManagementRuntimePort,
 )
-from netizen_cli.model_settings import ModelCatalog, STANDARD_SERVICE_TIER_ID  # noqa: E402
-from netizen_cli.projects import ProjectRegistry  # noqa: E402
-from netizen_cli.runtime.contracts import SideTurnOutcome  # noqa: E402
-from netizen_cli.sdk_gap_adapter import (  # noqa: E402
+from netizen_cli.model_settings import ModelCatalog, STANDARD_SERVICE_TIER_ID
+from netizen_cli.projects import ProjectRegistry
+from netizen_cli.runtime.contracts import SideTurnOutcome
+from netizen_cli.sdk_gap_adapter import (
     AppServerSideBoundaryControl,
     AppServerThreadDeleteControl,
     AppServerThreadSubscriptionControl,
 )
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup, SUPPORTED_SDK_VERSION  # noqa: E402
+from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup, SUPPORTED_SDK_VERSION
 from scripts.git_test_environment import clear_git_repository_environment
-from scripts.probe_python_sdk import (  # noqa: E402
+from scripts.probe_python_sdk import (
     _prove_thread_absent_from_all_catalogs,
     _public_final_response,
     _wait_for_thread_visibility,

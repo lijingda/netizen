@@ -24,23 +24,23 @@ from openai_codex.generated.v2_all import ThreadForkResponse
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
-from netizen_cli.bindings import BindingStore  # noqa: E402
-from netizen_cli.codex_runtime import CodexRuntime, ThreadLifecycleError  # noqa: E402
-from netizen_cli.domain import FeishuScope, ScopeKind  # noqa: E402
-from netizen_cli.runtime.codex_contracts import GoalOutcome  # noqa: E402
-from netizen_cli.runtime.contracts import (  # noqa: E402
+from netizen_cli.bindings import BindingStore
+from netizen_cli.codex_runtime import CodexRuntime, ThreadLifecycleError
+from netizen_cli.domain import FeishuScope, ScopeKind
+from netizen_cli.runtime.codex_contracts import GoalOutcome
+from netizen_cli.runtime.contracts import (
     StopDisposition, ThreadActivityDiscardedOutcome,
     ThreadSubscriptionState, TurnOutcome,
 )
-from netizen_cli.sdk_gap_adapter import (  # noqa: E402
+from netizen_cli.sdk_gap_adapter import (
     AppServerGoalControl, AppServerThreadDeleteControl,
     AppServerThreadSubscriptionControl,
 )
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup  # noqa: E402
-from scripts.probe_sdk_partial_answers import (  # noqa: E402
+from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+from scripts.probe_sdk_partial_answers import (
     isolated_config, message_events, mock_provider, response_events,
 )
-from scripts.source_evidence import source_evidence  # noqa: E402
+from scripts.source_evidence import source_evidence
 
 
 CASES = ("attached_completion", "attached_stop", "fork_reference", "attached_goal")

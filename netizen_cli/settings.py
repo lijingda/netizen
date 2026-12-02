@@ -232,7 +232,7 @@ def validate_access_host(value: object) -> str:
             not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
             for label in hostname.split(".")
         ):
-            raise SettingsError(message)
+            raise SettingsError(message) from None
         return hostname
     if address.is_unspecified:
         raise SettingsError(message)

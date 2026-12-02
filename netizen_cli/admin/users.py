@@ -245,30 +245,31 @@ class AdminUsers:
         self._revocations: list[Callable[[AdminIdentity], None]] = []
         self._load()
 
-    def _require_available(self) -> None:
+    def require_available(self) -> None:
+        """Check roster availability while the caller holds the shared lock."""
         if not self._available:
             raise AdminUsersUnavailable()
 
     @property
     def has_admins(self) -> bool:
         with self.lock:
-            self._require_available()
+            self.require_available()
             return any(identity.app_id == self.app_id for identity in self._members)
 
     @property
     def revision(self) -> int:
         with self.lock:
-            self._require_available()
+            self.require_available()
             return self._revision
 
     def list(self) -> tuple[AdminMember, ...]:
         with self.lock:
-            self._require_available()
+            self.require_available()
             return tuple(member for member in self._members.values() if member.identity.app_id == self.app_id)
 
     def get_membership(self, identity: AdminIdentity) -> AdminMember | None:
         with self.lock:
-            self._require_available()
+            self.require_available()
             return self._members.get(identity) if identity.app_id == self.app_id else None
 
 
@@ -356,7 +357,7 @@ class AdminUsers:
         self._members, self._revision = members, revision
 
     def _check_mutation(self, actor: AdminIdentity, expected_revision: int) -> None:
-        self._require_available()
+        self.require_available()
         if actor.app_id != self.app_id or actor not in self._members:
             raise AdminPermissionDenied()
         if type(expected_revision) is not int or expected_revision != self._revision:
@@ -373,7 +374,7 @@ class AdminUsers:
     def add_initial(self, open_id: str, *, name: str = "", avatar_url: str | None = None) -> AdminMember:
         """Offline setup only; the caller must hold the instance lifetime lock."""
         with self.lock:
-            self._require_available()
+            self.require_available()
             if self.has_admins:
                 raise AdminUsersConflict()
             member = self._new_member(AdminIdentity(self.app_id, open_id), name=name, avatar_url=avatar_url)
@@ -405,7 +406,7 @@ class AdminUsers:
     def update_profile(self, identity: AdminIdentity, *, name: str, avatar_url: str | None,
                        source: str = "user_info", expected_add_revision: int | None = None) -> AdminMember | None:
         with self.lock:
-            self._require_available()
+            self.require_available()
             member = self._members.get(identity)
             if (member is None or identity.app_id != self.app_id
                     or (expected_add_revision is not None and member.add_revision != expected_add_revision)):

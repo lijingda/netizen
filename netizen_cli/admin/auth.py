@@ -653,7 +653,7 @@ class AdminAuth:
         if not self._admission_open:
             raise AdmissionClosed()
         try:
-            self._users.has_admins
+            self._users.require_available()
         except AdminUsersUnavailable:
             self._close_admission_locked()
             raise AdmissionClosed() from None

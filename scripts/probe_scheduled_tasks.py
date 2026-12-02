@@ -44,31 +44,31 @@ from lark_channel import SendResult
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
-from netizen_cli.worktrees.policy import WorkspacePolicy  # noqa: E402
-from netizen_cli.worktrees.settings import WorktreeSettingsService  # noqa: E402
-from netizen_cli.bindings import BindingNotFound, BindingStore  # noqa: E402
-from netizen_cli.channel_app import ChannelApplication  # noqa: E402
-from netizen_cli.chat_targets import ValidatedChatTarget  # noqa: E402
-from netizen_cli.codex_runtime import CodexRuntime, StopDisposition, _native_cwd  # noqa: E402
-from netizen_cli.domain import FeishuScope, ScopeKind  # noqa: E402
-from netizen_cli.error_messages import describe_error  # noqa: E402
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions  # noqa: E402
-from netizen_cli.management.coordination import ScopeCoordinator  # noqa: E402
-from netizen_cli.management.service import InstanceManagementService, ManagementRuntimePort  # noqa: E402
-from netizen_cli.projects import ProjectRegistry  # noqa: E402
-from netizen_cli.runtime.contracts import TurnObservationUnavailableOutcome, TurnOutcome  # noqa: E402
-from netizen_cli.runtime.turn_start import StartedTurn  # noqa: E402
-from netizen_cli.schedules.mcp import ScheduleMcpRunner  # noqa: E402
-from netizen_cli.schedules.models import ScheduleRule  # noqa: E402
-from netizen_cli.schedules.scheduler import Scheduler  # noqa: E402
-from netizen_cli.schedules.service import ScheduleService  # noqa: E402
-from netizen_cli.session_settings import SessionSettings  # noqa: E402
-from netizen_cli.sdk_gap_adapter import AppServerThreadSubscriptionControl  # noqa: E402
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup, SUPPORTED_SDK_VERSION  # noqa: E402
-from scripts.source_evidence import source_evidence  # noqa: E402
-from scripts.probe_project_delete import _DeleteOnce  # noqa: E402
+from netizen_cli.worktrees.policy import WorkspacePolicy
+from netizen_cli.worktrees.settings import WorktreeSettingsService
+from netizen_cli.bindings import BindingNotFound, BindingStore
+from netizen_cli.channel_app import ChannelApplication
+from netizen_cli.chat_targets import ValidatedChatTarget
+from netizen_cli.codex_runtime import CodexRuntime, StopDisposition, _native_cwd
+from netizen_cli.domain import FeishuScope, ScopeKind
+from netizen_cli.error_messages import describe_error
+from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.management.coordination import ScopeCoordinator
+from netizen_cli.management.service import InstanceManagementService, ManagementRuntimePort
+from netizen_cli.projects import ProjectRegistry
+from netizen_cli.runtime.contracts import TurnObservationUnavailableOutcome, TurnOutcome
+from netizen_cli.runtime.turn_start import StartedTurn
+from netizen_cli.schedules.mcp import ScheduleMcpRunner
+from netizen_cli.schedules.models import ScheduleRule
+from netizen_cli.schedules.scheduler import Scheduler
+from netizen_cli.schedules.service import ScheduleService
+from netizen_cli.session_settings import SessionSettings
+from netizen_cli.sdk_gap_adapter import AppServerThreadSubscriptionControl
+from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup, SUPPORTED_SDK_VERSION
+from scripts.source_evidence import source_evidence
+from scripts.probe_project_delete import _DeleteOnce
 from scripts.git_test_environment import clear_git_repository_environment
-from scripts.probe_python_sdk import (  # noqa: E402
+from scripts.probe_python_sdk import (
     _confirm_interrupted_turn, _prove_thread_absent_from_all_catalogs,
     _status_value, _thread_status_type,
 )

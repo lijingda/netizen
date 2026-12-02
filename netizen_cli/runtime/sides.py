@@ -279,7 +279,7 @@ class SideRuntime(SubmissionRuntime):
                     if isinstance(unsubscribe_error, asyncio.CancelledError):
                         raise unsubscribe_error
                     if isinstance(error, asyncio.CancelledError):
-                        raise error
+                        raise error from None
                     raise SideStartFailed(
                         "Side 边界注入与取消订阅结果均未确认；"
                         "服务已停止接收新任务，请重启服务。"

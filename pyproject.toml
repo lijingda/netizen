@@ -42,9 +42,9 @@ target-version = "py311"
 extend-exclude = ["netizen_cli/admin/static"]
 
 [tool.ruff.lint]
-# Correctness only: syntax errors, pyflakes and dangling asyncio tasks.
-# Formatting and style are not enforced.
-select = ["E9", "F", "RUF006"]
+# Correctness only: syntax, pyflakes, unused expressions, exception chaining,
+# dangling asyncio tasks and stale suppressions.
+select = ["E9", "F", "B018", "B904", "RUF006", "RUF100"]
 
 [tool.mypy]
 python_version = "3.11"

@@ -33,18 +33,18 @@ from openai_codex.generated.v2_all import (
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
-from netizen_cli.turn_files import turn_patch_summary  # noqa: E402
-from netizen_cli.turn_patch_children import (  # noqa: E402
+from netizen_cli.turn_files import turn_patch_summary
+from netizen_cli.turn_patch_children import (
     _has_parent,
     collect_turn_patch_children,
 )
-from netizen_cli.sdk_gap_adapter import facade_migration_requirements  # noqa: E402
+from netizen_cli.sdk_gap_adapter import facade_migration_requirements
 from scripts.git_test_environment import clear_git_repository_environment
-from scripts.probe_python_sdk import (  # noqa: E402
+from scripts.probe_python_sdk import (
     _public_terminal_turn,
     _status_value,
 )
-from scripts.probe_scheduled_tasks import (  # noqa: E402
+from scripts.probe_scheduled_tasks import (
     _read_config,
     _remove_fixture_trust,
     _user_config_path,
