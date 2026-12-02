@@ -9,6 +9,8 @@ import uuid
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from ..binding_records import ProjectConflict, ProjectDisabled, ProjectNotFound
+from ..worktrees.models import WorktreeConflict, WorktreeNotFound
 from ..session_settings import SessionSettings
 from ..worktrees.policy import WorkspacePolicy
 
@@ -284,15 +286,12 @@ class ScheduleStore:
         return self.owner._wall_clock() if now is None else now
 
     def _project(self, alias: str) -> None:
-        from ..bindings import ProjectDisabled
         self.owner.require_project_not_deleting(alias)
         if not self.owner.get_project(alias).enabled:
             raise ProjectDisabled(alias)
 
     def _require_checked_workspace(self, plan: Plan, checked_revision: int) -> None:
         """Close async validation races in this mutation's existing transaction."""
-        from ..bindings import ProjectConflict, ProjectNotFound
-        from ..worktrees.models import WorktreeConflict, WorktreeNotFound
 
         try:
             self.owner.require_project_not_deleting(plan.project_alias)

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Protocol
+
+from lark_channel import InboundMessage, QuotedContext
 
 from .card_content import (
     CardContentError,
@@ -23,9 +25,13 @@ class MessagePreparationError(RuntimeError):
         self.reason = reason
 
 
+class QuotedContextReader(Protocol):
+    async def fetch_quoted_context(self, message_id: str) -> QuotedContext | None: ...
+
+
 async def prepare_message_content(
-    channel: Any,
-    message: Any,
+    channel: QuotedContextReader,
+    message: InboundMessage,
     *,
     timeout_seconds: float,
     preferred_locale: str | None = None,
@@ -39,8 +45,8 @@ async def prepare_message_content(
 
     if normalized_content_type(message) != "interactive":
         return None
-    message_id = getattr(message, "id", None) or getattr(message, "message_id", None)
-    if not isinstance(message_id, str) or not message_id:
+    message_id = message.id
+    if not message_id:
         raise MessagePreparationError("identity")
     try:
         card = original_message_card(message)
@@ -55,8 +61,8 @@ async def prepare_message_content(
 
             # The SDK fills a missing response ID with the requested ID. Only
             # the public raw message item proves which message was returned.
-            raw = getattr(context, "raw", None)
-            chat_id = getattr(getattr(message, "conversation", None), "chat_id", None)
+            raw = context.raw if context is not None else None
+            chat_id = message.conversation.chat_id
             if (
                 not isinstance(raw, dict)
                 or raw.get("message_id") != message_id

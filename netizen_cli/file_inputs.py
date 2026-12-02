@@ -14,7 +14,7 @@ from html import escape
 import json
 from typing import Any, Literal, Protocol, Sequence
 
-from lark_channel import PostContent, flatten_content
+from lark_channel import FileContent, InboundMessage, PostContent, flatten_content
 from lark_channel.channel.normalize import MentionExtraction, resolve_mentions
 from lark_channel.channel.normalize.converters.post import convert_body
 
@@ -74,15 +74,10 @@ def _failure(name: str | None, reason: str) -> FileInputError:
     return FileInputError(f"附件「{escape(_label(name))}」{reason}；本条消息未提交。")
 
 
-def _message_id(message: Any) -> str:
-    direct = _nonempty(getattr(message, "message_id", None))
-    public = _nonempty(getattr(message, "id", None))
-    if direct is not None and public is not None and direct != public:
-        raise _failure(None, "的消息来源相互冲突")
-    value = direct or public
-    if value is None:
+def _file_source_id(message_id: str) -> str:
+    if not message_id.strip():
         raise _failure(None, "缺少可验证的消息 ID")
-    return value
+    return message_id
 
 
 def _selected_document(post: dict[str, Any]) -> dict[str, Any] | None:
@@ -122,7 +117,7 @@ def _source(source: FileSource) -> None:
 
 
 def post_supported_refs(
-    message: Any, *, source: FileSource = "current_message",
+    message: InboundMessage, *, source: FileSource = "current_message",
 ) -> tuple[FileReference, ...]:
     """Validate visible file nodes/top-level files, excluding hidden locales.
 
@@ -130,11 +125,11 @@ def post_supported_refs(
     from hidden locales or the unselected content-v1 document.
     """
     _source(source)
-    content = getattr(message, "content", None)
-    post = getattr(content, "post", None)
+    content = message.content
+    post = content.post if isinstance(content, PostContent) else None
     if not isinstance(post, dict) or not post:
-        if any(getattr(resource, "type", None) == "file"
-               for resource in getattr(message, "resources", ()) or ()):
+        if any(resource.type == "file"
+               for resource in message.resources):
             raise _failure(None, "缺少可验证的富文本结构")
         return ()
     entries: list[Any] = []
@@ -155,20 +150,20 @@ def post_supported_refs(
         selected[key] = selected.get(key) or name
     if not selected:
         return ()
-    message_id = _message_id(message)
-    for resource in getattr(message, "resources", ()) or ():
-        key = getattr(resource, "file_key", None)
+    message_id = _file_source_id(message.id)
+    for resource in message.resources:
+        key = resource.file_key
         if key not in selected:
             continue
-        if getattr(resource, "type", None) != "file":
+        if resource.type != "file":
             raise _failure(selected[key], "对应了相互冲突的资源类型")
-        resource_name = _nonempty(getattr(resource, "file_name", None))
+        resource_name = _nonempty(resource.file_name)
         if selected[key] and resource_name and selected[key] != resource_name:
             raise _failure(selected[key], "对应了相互冲突的资源名称")
     return tuple(FileReference(source, message_id, key, name) for key, name in selected.items())
 
 
-def file_references(message: Any, *, source: FileSource) -> tuple[FileReference, ...]:
+def file_references(message: InboundMessage, *, source: FileSource) -> tuple[FileReference, ...]:
     """Select files only from this message or the caller's exact quoted target."""
     _source(source)
     kind = normalized_content_type(message, conflict_error=FileInputError)
@@ -176,21 +171,23 @@ def file_references(message: Any, *, source: FileSource) -> tuple[FileReference,
         return post_supported_refs(message, source=source)
     if kind != "file":
         return ()
-    content = getattr(message, "content", None)
+    content = message.content
+    if not isinstance(content, FileContent):
+        raise _failure(None, "缺少可验证的文件资源")
     key, name = _file_entry({
-        "file_key": getattr(content, "file_key", None),
-        "file_name": getattr(content, "file_name", None),
+        "file_key": content.file_key,
+        "file_name": content.file_name,
     })
-    for resource in getattr(message, "resources", ()) or ():
-        if getattr(resource, "type", None) != "file" or getattr(resource, "file_key", None) != key:
+    for resource in message.resources:
+        if resource.type != "file" or resource.file_key != key:
             raise _failure(name, "对应了相互冲突的文件资源")
-        resource_name = _nonempty(getattr(resource, "file_name", None))
+        resource_name = _nonempty(resource.file_name)
         if name and resource_name and name != resource_name:
             raise _failure(name, "对应了相互冲突的资源名称")
-    return (FileReference(source, _message_id(message), key, name),)
+    return (FileReference(source, _file_source_id(message.id), key, name),)
 
 
-def file_free_message(message: Any, bot_open_id: str | None = None) -> Any:
+def file_free_message(message: InboundMessage, bot_open_id: str | None = None) -> InboundMessage:
     """Copy a file-bearing post for parsing/task text, preserving literal text.
 
     Real attachment nodes are removed at the typed AST boundary, never by
@@ -201,7 +198,7 @@ def file_free_message(message: Any, bot_open_id: str | None = None) -> Any:
         return message
     if not post_supported_refs(message):
         return message
-    content = getattr(message, "content", None)
+    content = message.content
     if not isinstance(content, PostContent):
         raise _failure(None, "缺少可验证的富文本类型")
     post = deepcopy(content.post)
@@ -221,11 +218,11 @@ def file_free_message(message: Any, bot_open_id: str | None = None) -> Any:
                 ]
     filtered = replace(content, post=post)
     text, resources = flatten_content(filtered)
-    mentions = list(getattr(message, "mentions", ()) or ())
+    mentions = message.mentions
     extraction = MentionExtraction(
-        mentions={mention.key: mention for mention in mentions if getattr(mention, "key", None)},
+        mentions={mention.key: mention for mention in mentions if mention.key},
         mentions_by_open_id={mention.open_id: mention for mention in mentions
-                             if getattr(mention, "open_id", None)},
+                             if mention.open_id},
         mention_list=mentions,
     )
     text = resolve_mentions(text, extraction)

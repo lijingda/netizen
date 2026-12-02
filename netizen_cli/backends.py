@@ -302,6 +302,65 @@ _COMMANDS = {
 _CARDS = {card: name for name, op in OPERATIONS.items() for card in op.cards}
 _ROUTES = {route: name for name, op in OPERATIONS.items() for route in op.routes}
 
+# These built-ins use the parser's own availability messages and never start work.
+CORE_COMMANDS = frozenset({"apps", "copy", "exit", "plan", "quit", "theme", "vim"})
+
+# Authenticated endpoints without an operation-level capability.
+CORE_API_ROUTES = frozenset({
+    ("GET", "/admin-users"),
+    ("GET", "/attachment-files/content"),
+    ("GET", "/attachment-files/delete-options"),
+    ("GET", "/attachment-files/directory"),
+    ("GET", "/attachment-files/image"),
+    ("GET", "/attachment-files/root"),
+    ("GET", "/chat-labels"),
+    ("GET", "/chats"),
+    ("GET", "/chats/validate"),
+    ("GET", "/group-access"),
+    ("GET", "/identity"),
+    ("GET", "/instance-diagnostics"),
+    ("GET", "/path-files/content"),
+    ("GET", "/path-files/directory"),
+    ("GET", "/path-files/image"),
+    ("GET", "/path-files/root"),
+    ("GET", "/project-files/changes"),
+    ("GET", "/project-files/content"),
+    ("GET", "/project-files/diff"),
+    ("GET", "/project-files/directory"),
+    ("GET", "/project-files/image"),
+    ("GET", "/project-files/root"),
+    ("GET", "/projects"),
+    ("GET", "/projects/options"),
+    ("GET", "/runtime-snapshots"),
+    ("GET", "/sessions/options"),
+    ("GET", "/updates"),
+    ("GET", "/work-items"),
+    ("GET", "/work-items/detail"),
+    ("GET", "/work-items/labels"),
+    ("GET", "/work-items/settings"),
+    ("GET", "/worktrees"),
+    ("GET", "/worktrees/create-options"),
+    ("GET", "/worktrees/settings"),
+    ("POST", "/admin-users/add"),
+    ("POST", "/admin-users/remove"),
+    ("POST", "/admin-users/selector-config"),
+    ("POST", "/attachment-files/delete"),
+    ("POST", "/group-access/save"),
+    ("POST", "/projects/create-directory"),
+    ("POST", "/projects/delete"),
+    ("POST", "/projects/delete-preview"),
+    ("POST", "/projects/register"),
+    ("POST", "/projects/set-enabled"),
+    ("POST", "/updates/check"),
+    ("POST", "/updates/install"),
+    ("POST", "/updates/restart"),
+    ("POST", "/work-items/settings"),
+    ("POST", "/worktrees/create"),
+    ("POST", "/worktrees/delete"),
+    ("POST", "/worktrees/delete-preview"),
+    ("POST", "/worktrees/settings"),
+})
+
 # These families also protect future authenticated descendants and alternate methods.
 _API_FAMILIES = {
     path: operation for (_, path), operation in _ROUTES.items()
@@ -370,8 +429,7 @@ class BackendPolicy:
     def command_refusal(self, command: str, *, archived: bool = False) -> str | None:
         selected = command_operation(command, archived=archived)
         if selected is None:
-            # The command parser owns unsupported built-ins and unknown commands.
-            return None
+            return None if command in CORE_COMMANDS else self.refusal("命令")
         return (
             None if self.allows(selected) else self.refusal(OPERATIONS[selected].label)
         )
@@ -386,6 +444,13 @@ class BackendPolicy:
         if (selected := _ROUTES.get((method, path))) is not None:
             self.require(selected, "api")
             return
+        if (method, path) not in CORE_API_ROUTES:
+            raise BackendUnsupported("管理接口")
+        # A core route inside an operation family still follows that family.
+        self.require_reserved_api_family(path)
+
+    def require_reserved_api_family(self, path: str) -> None:
+        """Keep unavailable API families closed even for unregistered descendants."""
         for family, operation in _API_FAMILIES.items():
             if path == family or path.startswith(family + "/"):
                 self.require(operation, "api")

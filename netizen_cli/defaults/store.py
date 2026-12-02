@@ -8,6 +8,8 @@ import sqlite3
 import uuid
 from typing import TYPE_CHECKING, Any
 
+from ..binding_records import ProjectConflict, ProjectNotFound
+from ..worktrees.models import WorktreeConflict, WorktreeNotFound
 from ..worktrees.policy import WorkspacePolicy
 from ..session_settings import SessionSettings
 from .models import DefaultConfigurationError, DefaultRule
@@ -228,8 +230,6 @@ class DefaultsStore:
             return self.get(app_id, rule_id)
 
     def _require_checked_project(self, alias: str, checked_revision: int) -> None:
-        from ..bindings import ProjectConflict, ProjectNotFound
-
         try:
             self.owner.require_project_not_deleting(alias)
             project = self.owner.get_project(alias)
@@ -239,9 +239,6 @@ class DefaultsStore:
             raise DefaultConfigurationError("Project 已被其他操作修改，请刷新后重试。", code="project_unavailable")
 
     def _require_checked_workspace(self, alias: str, workspace: WorkspacePolicy) -> None:
-        from ..bindings import ProjectConflict, ProjectNotFound
-        from ..worktrees.models import WorktreeConflict, WorktreeNotFound
-
         try:
             self.owner.require_project_not_deleting(alias)
             project = self.owner.get_project(alias)

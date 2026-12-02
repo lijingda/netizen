@@ -5,16 +5,16 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import tempfile
-from types import SimpleNamespace
 import unittest
 
 from lark_channel import (
-    FileContent, InboundConfig, InboundPipeline, PolicyConfig, PolicyGate,
-    PostContent, ResourceDescriptor,
+    AudioContent, FileContent, InboundConfig, InboundPipeline, PolicyConfig, PolicyGate,
+    MergeForwardContent, PostContent, ResourceDescriptor,
 )
 from lark_channel.channel.normalize.pipeline import PipelineConfig, PipelineDeps
 
 from netizen_cli.attachments import AttachmentStore, PreparedAttachments, StoredAttachment
+from tests.support.channel_messages import FakeMessage
 from netizen_cli.file_inputs import (
     FileInputError, FileInputPreparer, FileReference,
     file_free_message, file_references, post_supported_refs, render_file_attachments,
@@ -27,10 +27,9 @@ from netizen_cli.task_text import project_task_text
 def message(kind="file", *, key="file_one", name="report.pdf", post=None, resources=None):
     content = (PostContent(post=post) if kind == "post" else
                FileContent(file_key=key, file_name=name) if kind == "file" else
-               SimpleNamespace(kind=kind))
-    return SimpleNamespace(id="om_one", raw_content_type=kind, content=content,
-                           resources=resources or [], content_text="unchanged",
-                           body_text="unchanged", safe_content_text="unchanged")
+               {"audio": AudioContent, "merge_forward": MergeForwardContent}[kind]())
+    return FakeMessage("unchanged", message_id="om_one", raw_content_type=kind,
+                       content=content, resources=resources)
 
 
 def ref(key="file_one", *, name="report.pdf", source="current_message"):
@@ -114,16 +113,13 @@ class FileReferenceTest(unittest.TestCase):
         with self.assertRaises(FileInputError):
             file_references(message(), source="supplemental_message")
 
-    def test_missing_keys_conflicting_names_or_ids_fail_closed(self):
+    def test_missing_ids_or_keys_and_conflicting_resources_fail_closed(self):
         cases = [
             message(key=""),
             message(resources=[ResourceDescriptor(type="file", file_key="different")]),
             message(resources=[ResourceDescriptor(type="file", file_key="file_one", file_name="other.pdf")]),
             message(resources=[ResourceDescriptor(type="image", file_key="file_one")]),
         ]
-        conflict = message()
-        conflict.message_id = "om_other"
-        cases.append(conflict)
         missing = message()
         missing.id = ""
         cases.append(missing)
