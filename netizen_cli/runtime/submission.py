@@ -628,6 +628,11 @@ class SubmissionRuntime(CompactionRuntime):
                 feedback_revision=binding.feedback_revision,
                 activity=ActivityAccumulator(plan_available=self._turn_plan_observer is not None),
             )
+            self._track(active, attempt)
+            if self._shutdown_requested:
+                # Shutdown owns every accepted Turn, including a start whose
+                # handle arrived after interrupt_all captured its snapshot.
+                self._track_late_shutdown_turn(active)
             if initial_run_id is not None:
                 try:
                     self._bindings.mark_scheduled_turn_started(
@@ -636,19 +641,12 @@ class SubmissionRuntime(CompactionRuntime):
                 except BaseException as error:
                     # Native accepted the Turn. Keep its sole observer alive
                     # even when its scheduling handoff cannot be committed.
-                    self._track(active, attempt)
                     receipt_attempted.set()
                     self.close_admission()
                     raise TurnStartFailed(
                         "Codex 已接受本次定时任务，但首次 Turn 引用未能持久化；"
                         "服务已停止接收新任务，请重启后对账。"
                     ) from error
-            self._track(active, attempt)
-            if external and self._shutdown_requested:
-                # turn/start was already in flight when shutdown took its
-                # snapshot. Its newly accepted handle still needs the same
-                # exact interrupt/cleanup ownership as snapshot members.
-                self._track_late_shutdown_turn(active)
             try:
                 self._commit_context_cursor_locked(
                     binding=binding,

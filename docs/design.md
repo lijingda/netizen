@@ -3997,6 +3997,7 @@ SDK/App Server 升级的检查集合、触发条件和顺序统一见
   再在一个 60 秒 monotonic absolute budget 内排空 handlers、定时交接与 blocking I/O，最后
   interrupt/清理 Runtime、Codex 和 Store；systemd `TimeoutStopSec` 与 LaunchAgent
   `ExitTimeOut` 都以 75 秒外层 deadline 兜底，CLI 再以 90 秒完成精确退出确认。
+  普通 Turn 的启动回执若在 Runtime 拍下停机快照后才返回，也按回执中确切的 Turn 中断并清理该 Thread 的已登记后台终端。
   共享管理服务由 ServiceCore 统一关闭，ChannelApplication 只关闭自己的展示资源；
   首次管理 I/O 排空未完成时，ServiceCore 在同一总时限内再做一次有界补充清理。
 - 没有 durable prompt/final-delivery queue；崩溃后原生历史仍在，但飞书最终回复可能丢失。

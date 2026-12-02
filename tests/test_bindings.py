@@ -724,6 +724,35 @@ class BindingStoreTest(unittest.TestCase):
 
         self.assertFalse(lock.locked())
 
+    def test_failed_commit_rolls_back_before_the_writer_is_reused(self) -> None:
+        def deny_commit(action, argument, _second, _database, _trigger):
+            if action == sqlite3.SQLITE_TRANSACTION and argument == "COMMIT":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        connection = self.store._connection
+        connection.set_authorizer(deny_commit)
+        try:
+            with self.assertRaises(sqlite3.DatabaseError) as failure:
+                self.store.mark("uncommitted", ttl_seconds=60)
+        finally:
+            connection.set_authorizer(None)
+
+        self.assertEqual(failure.exception.sqlite_errorcode, sqlite3.SQLITE_AUTH)
+        self.assertFalse(self.store.seen("uncommitted"))
+        binding = self.create()
+        self.assertEqual(self.store.active_binding(self.scope.key), binding)
+
+    def test_automatic_rollback_preserves_the_body_error(self) -> None:
+        self.store.mark("existing", ttl_seconds=60)
+        with self.assertRaises(sqlite3.IntegrityError) as failure:
+            with self.store._transaction():
+                self.store._connection.execute(
+                    "INSERT OR ROLLBACK INTO dedup_keys(dedup_key, expires_at) VALUES (?, ?)",
+                    ("existing", 200),
+                )
+        self.assertEqual(failure.exception.sqlite_errorcode, sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY)
+
     def test_file_store_survives_restart_and_is_private(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "channel.sqlite3"
