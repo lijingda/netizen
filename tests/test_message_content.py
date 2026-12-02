@@ -24,6 +24,8 @@ from lark_channel import (
 from lark_channel.channel import normalize as sdk_normalize
 from lark_channel.channel.normalize.pipeline import PipelineConfig, PipelineDeps
 
+from tests.support.channel_messages import FakeMessage
+
 from netizen_cli.message_content import (
     HistoricalMessageContractError,
     HistoricalMessageUnavailable,
@@ -63,12 +65,9 @@ def project(
     **kwargs: object,
 ):
     sdk_text, resources = flatten_content(content)
-    message = SimpleNamespace(
-        content=content,
-        content_text=sdk_text if text is None else text,
-        resources=resources,
-        mentions=mentions,
-    )
+    message = FakeMessage(sdk_text if text is None else text, message_id="om_material",
+                          content=content, raw_content_type=content.kind,
+                          resources=resources, mentions=list(mentions))
     return project_message_content(message, message_type=content.kind, **kwargs)
 
 
@@ -345,7 +344,7 @@ class MessageContentTest(unittest.TestCase):
     def test_cycle_is_rejected_without_reaching_sdk_recursive_conversion(self) -> None:
         content = forward()
         content.items.append(MergeForwardItem(message_id="cycle", content=content))
-        message = SimpleNamespace(content=content, content_text="cycle", resources=[])
+        message = FakeMessage("cycle", message_id="om_cycle", content=content, raw_content_type=content.kind)
         with self.assertRaises(HistoricalMessageContractError):
             project_message_content(message, message_type="merge_forward")
 

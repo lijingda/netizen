@@ -304,6 +304,7 @@ def _project_merge_forward(
                 )
             _validate_forward_item(item)
             child = item.content
+            prepared_child: MergeForwardContent | TextContent
             if isinstance(child, MergeForwardContent):
                 prepared_child = prepare(child)
                 if not prepared_child.items and not prepared_child.truncated:

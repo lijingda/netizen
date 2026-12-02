@@ -11,10 +11,13 @@ import asyncio
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Literal, Protocol
+from typing import Literal, Protocol
+
+from lark_channel import InboundMessage
 
 from ..card_content import PreparedCardContent, request_locale
-from ..domain import FeishuScope, MessageContextAnchor, ScopeKind
+from ..domain import FeishuScope, MessageContextAnchor, ScheduledBindingOrigin, ScopeKind
+from .question_inputs import CardAnswerOrigin
 from ..attachments import AttachmentStore, PreparedAttachments
 from ..file_inputs import FileInputError, FileInputPreparer, file_references, render_file_attachments
 from ..prompt_inputs import PreparedPrompt
@@ -24,6 +27,7 @@ from ..image_inputs import (
     ImageInputUnavailable,
     ImagePromptReferences,
     ImageReference,
+    PreparedImage,
     compose_multimodal_input,
     image_prompt_references,
     image_references,
@@ -36,7 +40,7 @@ from ..message_history import (
     MessageHistoryRef,
     MessageHistoryUnavailable,
 )
-from ..message_preparation import MessagePreparationError, prepare_message_content
+from ..message_preparation import MessagePreparationError, QuotedContextReader, prepare_message_content
 from ..message_projection import (
     HistoricalMessageError,
     HistoricalMessageProjection,
@@ -75,12 +79,13 @@ _CONTEXT_MESSAGE_LIMIT = 50
 _CONTEXT_TEXT_LIMIT = 64_000
 
 
-class MessageInputChannel(ImageDownloadChannel, Protocol):
+InputSource = InboundMessage | ScheduledBindingOrigin | CardAnswerOrigin
+
+
+class MessageInputChannel(ImageDownloadChannel, QuotedContextReader, Protocol):
     """Only the public read operations required to prepare a prompt."""
 
-    async def fetch_inbound_message(self, message_id: str) -> Any: ...
-
-    async def fetch_quoted_context(self, message_id: str) -> Any: ...
+    async def fetch_inbound_message(self, message_id: str) -> InboundMessage | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,11 +120,12 @@ class MessageInputPreparer:
         if prepared.attachments is not None and self._attachment_store is not None:
             await self._attachment_store.discard_files(prepared.attachments)
 
-    async def _attach_files(self, prepared: PreparedInput, *, source_message: Any,
-                            current: MessageInputProjection, quoted: Any = None) -> PreparedInput:
+    async def _attach_files(self, prepared: PreparedInput, *, source_message: InputSource,
+                            current: MessageInputProjection, quoted: InboundMessage | None = None) -> PreparedInput:
         # Scheduled/card messages are feedback anchors, never attachment sources.
-        if self._files is None or not isinstance(current, CurrentMessageProjection):
+        if self._files is None or self._attachment_store is None or not isinstance(current, CurrentMessageProjection):
             return prepared
+        assert isinstance(source_message, InboundMessage)
         references = ((file_references(quoted, source="quoted_message") if quoted is not None else ())
                       + file_references(source_message, source="current_message"))
         batch = await self._files.prepare(references)
@@ -136,7 +142,7 @@ class MessageInputPreparer:
     async def prepare(
         self,
         *,
-        source_message: Any,
+        source_message: InputSource,
         quoted_target_id: str | None,
         current: MessageInputProjection,
         current_images: tuple[ImageReference, ...] = (),
@@ -146,6 +152,7 @@ class MessageInputPreparer:
         self._validate_anchor_material(current, quoted_target_id, current_images)
         if isinstance(current, (ScheduledInputProjection, CardAnswerProjection)):
             return PreparedInput(prompt=PreparedPrompt(render_plain_prompt(current)))
+        assert isinstance(source_message, InboundMessage)
         locale = request_locale(source_message)
 
         try:
@@ -241,7 +248,7 @@ class MessageInputPreparer:
     async def prepare_catch_up(
         self,
         *,
-        source_message: Any,
+        source_message: InputSource,
         scope: FeishuScope,
         lower: MessageContextAnchor,
         upper_id: str,
@@ -268,6 +275,7 @@ class MessageInputPreparer:
             async with asyncio.timeout(_CONTEXT_PREPARATION_TIMEOUT_SECONDS):
                 current_card = None
                 if isinstance(current, CurrentMessageProjection):
+                    assert isinstance(source_message, InboundMessage)
                     current_card = await self._prepare_message_content(
                         source_message, source="current", preferred_locale=locale,
                     )
@@ -286,7 +294,7 @@ class MessageInputPreparer:
                     for reference in window.candidates
                 }
 
-                quoted_input: tuple[Any, PreparedCardContent | None] | None = None
+                quoted_input: tuple[InboundMessage, PreparedCardContent | None] | None = None
                 quoted_projection: HistoricalMessageProjection | None = None
                 if quoted_target_id is not None:
                     quoted_input = by_id.get(quoted_target_id)
@@ -313,7 +321,7 @@ class MessageInputPreparer:
                     )
 
                 eligible_inputs: list[
-                    tuple[Any, PreparedCardContent | None, HistoricalMessageProjection]
+                    tuple[InboundMessage, PreparedCardContent | None, HistoricalMessageProjection]
                 ] = []
                 projection_omissions: list[SupplementalMessageOmission] = []
                 for message, card in fetched:
@@ -321,7 +329,7 @@ class MessageInputPreparer:
                         message,
                         prepared_card=card,
                         preferred_locale=locale,
-                        attribution_name=attribution_names.get(_message_id(message)),
+                        attribution_name=attribution_names.get(message.id),
                     )
                     if isinstance(projection, SupplementalMessageOmission):
                         projection_omissions.append(projection)
@@ -409,9 +417,9 @@ class MessageInputPreparer:
                 read_image_keys=self._prepared_image_keys(
                     prepared_images,
                     source="supplemental_message",
-                    message_id=_message_id(message),
+                    message_id=message.id,
                 ),
-                attribution_name=attribution_names.get(_message_id(message)),
+                attribution_name=attribution_names.get(message.id),
             )
             if isinstance(projection, SupplementalMessageOmission):
                 raise MessageHistoryUnavailable(
@@ -439,7 +447,7 @@ class MessageInputPreparer:
                 read_image_keys=self._prepared_image_keys(
                     prepared_images,
                     source="quoted_message",
-                    message_id=_message_id(quoted_message),
+                    message_id=quoted_message.id,
                 ),
             )
 
@@ -475,12 +483,12 @@ class MessageInputPreparer:
         references: tuple[MessageHistoryRef, ...],
         *,
         preferred_locale: str | None = None,
-    ) -> tuple[tuple[Any, PreparedCardContent | None], ...]:
+    ) -> tuple[tuple[InboundMessage, PreparedCardContent | None], ...]:
         semaphore = asyncio.Semaphore(_CONTEXT_FETCH_CONCURRENCY)
 
         async def fetch(
             reference: MessageHistoryRef,
-        ) -> tuple[Any, PreparedCardContent | None]:
+        ) -> tuple[InboundMessage, PreparedCardContent | None]:
             async with semaphore:
                 value = await self._fetch_normalized_history_message(
                     reference.message_id,
@@ -506,9 +514,9 @@ class MessageInputPreparer:
         self,
         message_id: str,
         *,
-        validate: Callable[[Any], None] | None = None,
+        validate: Callable[[InboundMessage], None] | None = None,
         preferred_locale: str | None = None,
-    ) -> tuple[Any, PreparedCardContent | None]:
+    ) -> tuple[InboundMessage, PreparedCardContent | None]:
         try:
             async with asyncio.timeout(_CONTEXT_FETCH_TIMEOUT_SECONDS):
                 message = await self._channel.fetch_inbound_message(message_id)
@@ -525,7 +533,7 @@ class MessageInputPreparer:
                 "补充上下文消息已不可读取，本条消息未执行；请重试。"
             )
 
-        if _message_id(message) != message_id:
+        if message.id != message_id:
             raise MessageHistoryUnavailable(
                 "补充上下文消息 ID 不一致，本条消息未执行。"
             )
@@ -540,7 +548,7 @@ class MessageInputPreparer:
 
     async def _prepare_message_content(
         self,
-        message: Any,
+        message: InboundMessage,
         *,
         source: Literal["current", "quoted", "historical"],
         preferred_locale: str | None = None,
@@ -590,18 +598,18 @@ class MessageInputPreparer:
     def _validate_history_candidate(
         scope: FeishuScope,
         reference: MessageHistoryRef,
-        message: Any,
+        message: InboundMessage,
     ) -> None:
-        if _message_id(message) != reference.message_id:
+        if message.id != reference.message_id:
             raise MessageHistoryUnavailable(
                 "补充上下文消息 ID 不一致，本条消息未执行。"
             )
-        conversation = getattr(message, "conversation", None)
-        if str(getattr(conversation, "chat_id", "") or "") != scope.chat_id:
+        conversation = message.conversation
+        if conversation.chat_id != scope.chat_id:
             raise MessageHistoryUnavailable(
                 "补充上下文消息不属于当前会话，本条消息未执行。"
             )
-        thread_id = str(getattr(conversation, "thread_id", "") or "") or None
+        thread_id = conversation.thread_id or None
         if scope.kind is ScopeKind.GROUP and thread_id is not None:
             raise MessageHistoryUnavailable(
                 "补充上下文消息不属于当前群聊主线，本条消息未执行。"
@@ -610,27 +618,17 @@ class MessageInputPreparer:
             raise MessageHistoryUnavailable(
                 "补充上下文消息不属于当前话题，本条消息未执行。"
             )
-        create_time = getattr(message, "create_time", None)
-        if isinstance(create_time, bool):
-            actual_create_time = None
-        elif isinstance(create_time, int):
-            actual_create_time = create_time
-        elif isinstance(create_time, str) and create_time.isdigit():
-            actual_create_time = int(create_time)
-        else:
-            actual_create_time = None
-        if actual_create_time != reference.create_time_ms:
+        if isinstance(message.create_time, bool) or message.create_time != reference.create_time_ms:
             raise MessageHistoryUnavailable(
                 "补充上下文消息时间与历史索引不一致，本条消息未执行；请重试。"
             )
         if historical_message_deleted(message):
             return
-        sender = getattr(message, "sender", None)
-        sender_id = str(getattr(sender, "open_id", "") or "")
+        sender = message.sender
         if (
-            sender_id != reference.sender_id
-            or bool(getattr(sender, "is_bot", False))
-            or str(getattr(sender, "sender_type", "user") or "") != "user"
+            sender.open_id != reference.sender_id
+            or sender.is_bot
+            or sender.sender_type != "user"
         ):
             raise MessageHistoryUnavailable(
                 "补充上下文消息发送者与历史索引不一致，本条消息未执行；请重试。"
@@ -644,16 +642,17 @@ class MessageInputPreparer:
 
     def _render_current_content(
         self,
-        message: Any,
+        message: InputSource,
         current: MessageInputProjection,
         *,
         prepared_card: PreparedCardContent | None,
         preferred_locale: str | None,
-        images: Sequence[Any],
+        images: Sequence[PreparedImage],
         image_prompt_refs: ImagePromptReferences,
     ) -> MessageInputProjection:
         if isinstance(current, (ScheduledInputProjection, CardAnswerProjection)):
             return current
+        assert isinstance(message, InboundMessage)
         current = project_current_content(
             message,
             current,
@@ -690,7 +689,7 @@ class MessageInputPreparer:
 
     @staticmethod
     def _prepared_image_keys(
-        images: Sequence[Any],
+        images: Sequence[PreparedImage],
         *,
         source: str,
         message_id: str,
@@ -701,7 +700,3 @@ class MessageInputPreparer:
             if image.reference.source == source
             and image.reference.message_id == message_id
         )
-
-
-def _message_id(message: Any) -> str:
-    return str(getattr(message, "message_id", None) or getattr(message, "id", ""))

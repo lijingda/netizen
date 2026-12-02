@@ -12,6 +12,7 @@ from lark_channel.channel.normalize.pipeline import PipelineConfig, PipelineDeps
 from lark_channel.channel.quote import QuoteResolver
 
 from netizen_cli.message_content import HistoricalMessageUnavailable, project_message_content
+from tests.support.channel_messages import FakeMessage
 from netizen_cli.message_preparation import MessagePreparationError, prepare_message_content
 
 
@@ -25,12 +26,8 @@ class MessagePreparationTest(unittest.IsolatedAsyncioTestCase):
     def message(self, content=None, text="[interactive]"):
         if content is None:
             content = InteractiveContent(card={})
-        return SimpleNamespace(
-            id="om_exact", content=content, raw={},
-            conversation=SimpleNamespace(chat_id="oc_chat"),
-            raw_content_type=content.kind, content_text=text,
-            body_text=text, safe_content_text=text,
-        )
+        return FakeMessage(text, message_id="om_exact", chat_id="oc_chat",
+                           raw_content_type=content.kind, content=content)
 
     def context(self, card, **changes):
         raw = {

@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from lark_channel import (
+    InboundMessage,
     SendResult,
 )
 
@@ -43,6 +44,7 @@ from ..turn_files import (
     TurnFileError,
 )
 
+from .question_inputs import CardAnswerOrigin
 from .topics import TopicMessage
 from . import constants
 
@@ -253,8 +255,12 @@ def _inbound_root_message_id(message: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _message_id(message: Any) -> str:
-    return str(getattr(message, "message_id", None) or getattr(message, "id", ""))
+def _message_id(message: object) -> str:
+    # Runtime transports opaque origins. Only Channel origins supply Feishu IDs.
+    if isinstance(message, (InboundMessage, _CardReplyTarget, CardAnswerOrigin,
+                            ScheduledOrigin, ScheduledBindingOrigin, SessionAgentOrigin)):
+        return message.id
+    return ""
 
 
 def _chat_id(message: Any) -> str:

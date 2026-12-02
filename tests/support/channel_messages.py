@@ -10,9 +10,13 @@ from lark_channel import (
     Identity,
     InboundMessage,
     MediaSource,
+    Mention,
+    MessageContent,
+    ReplyRef,
     ResourceDescriptor,
     SendResult,
     TextContent,
+    UnknownContent,
 )
 from netizen_cli.domain import FeishuScope, MessageContextAnchor
 from netizen_cli.message_history import MessageHistoryWindow
@@ -21,7 +25,9 @@ from netizen_cli.message_history import MessageHistoryWindow
 PNG = b"\x89PNG\r\n\x1a\nchannel-test"
 
 
-class FakeMessage:
+class FakeMessage(InboundMessage):
+    """Construct an SDK message with the default identity of the Channel fixture."""
+
     def __init__(
         self,
         text: str,
@@ -38,39 +44,26 @@ class FakeMessage:
         thread_id: str | None = None,
         mentioned_bot: bool = True,
         raw_content_type: str = "text",
-        resources: list[object] | None = None,
-        mentions: list[object] | None = None,
-        content: object | None = None,
+        resources: list[ResourceDescriptor] | None = None,
+        mentions: list[Mention] | None = None,
+        content: MessageContent | None = None,
         reply_id: str | None = None,
         raw: dict[str, object] | None = None,
         create_time: int = 123,
     ) -> None:
-        self.id = message_id
-        self.create_time = create_time
-        self.body_text = text
-        self.sender = SimpleNamespace(
-            open_id=sender_id,
-            display_name=display_name,
-            union_id=union_id,
-            user_id=user_id,
-            sender_type=sender_type,
-            is_bot=is_bot,
+        if content is None:
+            content = TextContent(text=text) if raw_content_type == "text" else UnknownContent(message_type=raw_content_type)
+        super().__init__(
+            id=message_id, create_time=create_time,
+            sender=Identity(open_id=sender_id, display_name=display_name, union_id=union_id,
+                            user_id=user_id, sender_type=sender_type, is_bot=is_bot),
+            conversation=Conversation(chat_id=chat_id, chat_type=chat_type, thread_id=thread_id),
+            mentioned_bot=mentioned_bot, mentions=mentions or [],
+            raw_content_type=raw_content_type, content=content, resources=resources or [],
+            body_text=text, content_text=text, safe_content_text=text,
+            reply=ReplyRef(reply_id) if reply_id is not None else None,
+            raw=raw or {},
         )
-        self.conversation = SimpleNamespace(
-            chat_id=chat_id,
-            chat_type=chat_type,
-            thread_id=thread_id,
-        )
-        self.mentioned_bot = mentioned_bot
-        self.resources = resources or []
-        self.raw_content_type = raw_content_type
-        self.mentions = mentions or []
-        self.content = content
-        self.content_text = text
-        self.reply = (
-            SimpleNamespace(message_id=reply_id) if reply_id is not None else None
-        )
-        self.raw = raw or {}
 
 
 class FakeChannel:
@@ -247,7 +240,7 @@ def quoted_inbound(
     *,
     message_id: str = "om_quoted",
     chat_id: str = "oc_direct",
-    content: object | None = None,
+    content: MessageContent | None = None,
     content_text: str = "quoted text",
     raw_content_type: str = "text",
     resources: list[ResourceDescriptor] | None = None,

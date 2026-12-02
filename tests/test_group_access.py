@@ -377,8 +377,9 @@ class EnableGroupChannelTest(unittest.IsolatedAsyncioTestCase):
                     service = self.configure(mode, ("oc_group",) if listed else ())
                     before = service.snapshot()
                     message = self.message(sender_id="ou_other")
-                    message.sender_id = "ou_admin"  # Only the actual sender open_id grants membership.
-                    await self.app.handle_message(message)
+                    # An inconsistent sender shortcut must never grant membership.
+                    with patch.object(type(message), "sender_id", property(lambda _: "ou_admin")):
+                        await self.app.handle_message(message)
                     self.assertEqual(before, service.snapshot())
                     self.assertEqual(self.channel.replies[-1][1], "只有实例管理员可以启用本群。")
 

@@ -6367,12 +6367,12 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         )
         invalid_contexts = [
             None,
-            SimpleNamespace(
+            QuotedContext(
                 message_id="om_other",
                 content_type="interactive",
                 text="visible",
             ),
-            SimpleNamespace(
+            QuotedContext(
                 message_id="om_card",
                 content_type="text",
                 text="visible",
@@ -7796,7 +7796,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_topic_root_post_repairs_sdk_bot_mention_before_command(self) -> None:
-        bot_mention = SimpleNamespace(
+        bot_mention = Mention(
             key="@_user_1",
             open_id="ou_bot",
             name="椰羊",
@@ -7811,7 +7811,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
             mentioned_bot=True,
             raw_content_type="post",
             mentions=[bot_mention],
-            content=SimpleNamespace(
+            content=PostContent(
                 post={
                     "title": "",
                     "content": [[
@@ -7879,7 +7879,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
             "turn-one",
             lambda: None,
         )
-        bot_mention = SimpleNamespace(
+        bot_mention = Mention(
             key="@_user_1",
             open_id="ou_bot",
             name="椰羊",
@@ -7938,18 +7938,18 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
             thread_id="omt_other_mention_first",
             raw_content_type="post",
             mentions=[
-                SimpleNamespace(
+                Mention(
                     key="@_user_1",
                     open_id="ou_colleague",
                     name="同事",
                 ),
-                SimpleNamespace(
+                Mention(
                     key="@_user_2",
                     open_id="ou_bot",
                     name="椰羊",
                 ),
             ],
-            content=SimpleNamespace(
+            content=PostContent(
                 post={
                     "title": "",
                     "content": [[
@@ -7994,7 +7994,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
             chat_type="group",
             thread_id="omt_with_resource",
             raw_content_type="post",
-            resources=[object()],
+            resources=[ResourceDescriptor(type="audio", file_key="audio_unsupported")],
         )
 
         await self.app.handle_message(message)

@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import json
 import unittest
-from types import SimpleNamespace
 
+from lark_channel import ImageContent, InboundMessage, MediaContent, PostContent, ResourceDescriptor
+
+from tests.support.channel_messages import FakeMessage
 from openai_codex import ImageInput, TextInput
 
 from netizen_cli.runtime.native_inputs import to_codex_input
@@ -31,26 +33,23 @@ def message(
     *,
     message_id: str = "om_message",
     content_text: str = "",
-    resources: list[object] | None = None,
+    resources: list[ResourceDescriptor] | None = None,
     image_key: str | None = None,
     post: dict[str, object] | None = None,
-) -> object:
-    content = SimpleNamespace(kind=message_type)
-    if image_key is not None:
-        content.image_key = image_key
-    if post is not None:
-        content.post = post
-    return SimpleNamespace(
-        id=message_id,
-        content=content,
-        content_text=content_text,
-        resources=resources or [],
-        raw_content_type=message_type,
-    )
+) -> InboundMessage:
+    if message_type == "image":
+        content = ImageContent(image_key=image_key or "")
+    elif message_type == "post":
+        content = PostContent(post=post or {})
+    else:
+        assert message_type == "video"
+        content = MediaContent()
+    return FakeMessage(content_text, message_id=message_id, content=content,
+                       resources=resources, raw_content_type=message_type)
 
 
-def resource(kind: str, key: str) -> object:
-    return SimpleNamespace(type=kind, file_key=key)
+def resource(kind: str, key: str) -> ResourceDescriptor:
+    return ResourceDescriptor(type=kind, file_key=key)
 
 
 class FakeDownloader:
@@ -292,7 +291,6 @@ class ImageReferenceTest(unittest.TestCase):
                 )
             )
         video = message("video")
-        video.content.kind = "media"
         with self.assertRaisesRegex(UnsupportedPromptMedia, "media"):
             current_message_image_references(video)
 

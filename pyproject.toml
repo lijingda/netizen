@@ -55,8 +55,12 @@ warn_redundant_casts = true
 
 [[tool.mypy.overrides]]
 # Third-party packages without inline types or stubs.
-module = ["lark_channel", "lark_channel.*", "lark_oapi", "lark_oapi.*", "psutil", "qrcode", "qrcode.*", "yaml"]
+module = ["lark_oapi", "lark_oapi.*", "psutil", "qrcode", "qrcode.*", "yaml"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["lark_channel", "lark_channel.*"]
+follow_untyped_imports = true
 
 # ---- Typing debt baseline -------------------------------------------------------
 # Each entry suppresses only the error codes that module still reports. New modules
@@ -96,8 +100,6 @@ module = [
     "netizen_cli.channel.questions",
     "netizen_cli.cli_setup",
     "netizen_cli.defaults.store",
-    "netizen_cli.file_inputs",
-    "netizen_cli.image_inputs",
     "netizen_cli.message_projection",
     "netizen_cli.runtime.shutdown",
 ]
@@ -117,7 +119,6 @@ disable_error_code = ["operator"]
 
 [[tool.mypy.overrides]]
 module = [
-    "netizen_cli.channel.input_preparation",
     "netizen_cli.mcp_transport",
     "netizen_cli.schedules.scheduler",
 ]

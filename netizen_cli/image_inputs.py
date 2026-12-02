@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal, Protocol
 
+from lark_channel import ImageContent, InboundMessage, PostContent
+
 from .prompt_inputs import PreparedPrompt, PromptImage
 
 from .message_content import MATERIAL_MESSAGE_TYPES, normalized_content_type
@@ -87,7 +89,7 @@ class ImageDownloadChannel(Protocol):
 
 
 def current_message_image_references(
-    message: Any, *, allow_files: bool = False,
+    message: InboundMessage, *, allow_files: bool = False,
 ) -> tuple[ImageReference, ...]:
     """Validate current prompt media and return its ordinary image refs.
 
@@ -99,7 +101,7 @@ def current_message_image_references(
     """
 
     message_type = normalized_message_type(message)
-    resources = tuple(getattr(message, "resources", None) or ())
+    resources = message.resources
     if message_type == "file" and allow_files:
         # The file preparation boundary separately validates exact resources.
         return ()
@@ -134,8 +136,8 @@ def current_message_image_references(
         # post.files zone is also sufficient file evidence without a body AST;
         # descriptors alone still cannot introduce files.
         has_unsupported_fallback_resource = elements is None and any(
-            _resource_type(resource) != "image" and not (
-                allow_files and has_top_level_attachments and _resource_type(resource) == "file"
+            resource.type != "image" and not (
+                allow_files and has_top_level_attachments and resource.type == "file"
             ) for resource in resources
         )
         if (
@@ -146,7 +148,7 @@ def current_message_image_references(
             raise UnsupportedPromptMedia(
                 "当前消息还包含暂不支持的附件；目前仅支持普通图片和富文本图片。"
             )
-    elif any(_resource_type(resource) != "image" for resource in resources):
+    elif any(resource.type != "image" for resource in resources):
         raise UnsupportedPromptMedia(
             "当前消息还包含暂不支持的附件；目前仅支持普通图片和富文本图片。"
         )
@@ -154,7 +156,7 @@ def current_message_image_references(
 
 
 def image_references(
-    message: Any,
+    message: InboundMessage,
     *,
     source: ImageSource,
 ) -> tuple[ImageReference, ...]:
@@ -163,7 +165,7 @@ def image_references(
     message_type = normalized_message_type(message)
     if message_type not in _SUPPORTED_MESSAGE_TYPES:
         return ()
-    message_id = _message_id(message)
+    message_id = message.id
     if not message_id:
         raise ImageInputContractError(
             "图片消息缺少可验证的消息 ID，本条消息未执行。"
@@ -171,10 +173,10 @@ def image_references(
 
     resource_keys: list[str] = []
     resource_seen: set[str] = set()
-    for resource in getattr(message, "resources", None) or ():
-        if _resource_type(resource) != "image":
+    for resource in message.resources:
+        if resource.type != "image":
             continue
-        key = _nonempty_string(getattr(resource, "file_key", None))
+        key = _nonempty_string(resource.file_key)
         if key is not None and key not in resource_seen:
             resource_seen.add(key)
             resource_keys.append(key)
@@ -193,37 +195,36 @@ def image_references(
                 "Channel SDK 没有提供可验证的富文本结构，"
                 "本条消息未执行；请联系维护者检查 SDK 兼容性。"
             )
-        keys = _deduplicated(_post_image_keys(elements))
+        post_keys = _deduplicated(_post_image_keys(elements))
         return tuple(
             ImageReference(
                 source=source,
                 message_id=message_id,
                 file_key=key,
             )
-            for key in keys
+            for key in post_keys
         )
 
-    if message_type == "image":
-        content = getattr(message, "content", None)
-        intrinsic_key = _nonempty_string(getattr(content, "image_key", None))
-        if intrinsic_key is not None:
-            if any(key != intrinsic_key for key in resource_keys):
-                raise ImageInputContractError(
-                    "Channel SDK 返回了相互冲突的普通图片资源，"
-                    "本条消息未执行；请联系维护者检查 SDK 兼容性。"
-                )
-            keys = [intrinsic_key]
-        else:
-            keys = list(resource_keys)
-            if len(keys) > 1:
-                raise ImageInputContractError(
-                    "普通图片消息包含多个相互冲突的资源，"
-                    "本条消息未执行；请联系维护者检查 SDK 兼容性。"
-                )
-        if not keys:
+    content = message.content
+    intrinsic_key = _nonempty_string(content.image_key if isinstance(content, ImageContent) else None)
+    if intrinsic_key is not None:
+        if any(key != intrinsic_key for key in resource_keys):
             raise ImageInputContractError(
-                "普通图片消息没有可验证的图片资源，本条消息未执行。"
+                "Channel SDK 返回了相互冲突的普通图片资源，"
+                "本条消息未执行；请联系维护者检查 SDK 兼容性。"
             )
+        keys = [intrinsic_key]
+    else:
+        keys = list(resource_keys)
+        if len(keys) > 1:
+            raise ImageInputContractError(
+                "普通图片消息包含多个相互冲突的资源，"
+                "本条消息未执行；请联系维护者检查 SDK 兼容性。"
+            )
+    if not keys:
+        raise ImageInputContractError(
+            "普通图片消息没有可验证的图片资源，本条消息未执行。"
+        )
 
     return tuple(
         ImageReference(source=source, message_id=message_id, file_key=key)
@@ -454,7 +455,7 @@ def _replace_image_marker(
     return rendered[:relative_start] + prompt_ref + rendered[relative_end:]
 
 
-def normalized_message_type(message: Any) -> str:
+def normalized_message_type(message: InboundMessage) -> str:
     return normalized_content_type(
         message,
         default="text",
@@ -462,26 +463,16 @@ def normalized_message_type(message: Any) -> str:
     )
 
 
-def _message_id(message: Any) -> str:
-    return str(getattr(message, "message_id", None) or getattr(message, "id", ""))
-
-
-def _resource_type(resource: Any) -> str | None:
-    return _nonempty_string(getattr(resource, "type", None))
-
-
-def _selected_post_elements(message: Any) -> tuple[dict[str, Any], ...] | None:
-    content = getattr(message, "content", None)
-    post = getattr(content, "post", None)
+def _selected_post_elements(message: InboundMessage) -> tuple[dict[str, Any], ...] | None:
+    content = message.content
+    post = content.post if isinstance(content, PostContent) else None
     if not isinstance(post, dict) or not post:
         return None
-    if "content" in post:
-        documents = (post,)
-    else:
-        documents = tuple(value for value in post.values() if isinstance(value, dict))
-    if not documents:
+    document = post if "content" in post else next(
+        (value for value in post.values() if isinstance(value, dict)), None,
+    )
+    if document is None:
         return None
-    document = documents[0]
     content_v2 = document.get("content_v2")
     paragraphs = (
         content_v2
@@ -499,7 +490,7 @@ def _selected_post_elements(message: Any) -> tuple[dict[str, Any], ...] | None:
     )
 
 
-def _post_has_top_level_attachments(message: Any) -> bool:
+def _post_has_top_level_attachments(message: InboundMessage) -> bool:
     """Return whether the public post AST declares a top-level files zone.
 
     SDK 1.4.0 renders ``post.files`` beside the locale documents. Files also
@@ -508,8 +499,8 @@ def _post_has_top_level_attachments(message: Any) -> bool:
     their own. Treat a malformed non-null zone as present and fail closed.
     """
 
-    content = getattr(message, "content", None)
-    post = getattr(content, "post", None)
+    content = message.content
+    post = content.post if isinstance(content, PostContent) else None
     if not isinstance(post, dict) or "files" not in post:
         return False
     files = post.get("files")
