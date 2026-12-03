@@ -70,6 +70,7 @@ Project，先通过 `/projects` 登记已有工作目录或创建项目并启用
 作为背景进入 Codex，不会让机器人自动响应。
 
 同群其他机器人也可以通过真实 `@Netizen` 提交任务或补充正在执行的任务，发送者仍标注
-为机器人。飞书应用需开通并发布 `im:message.group_at_msg.include_bot:readonly` 权限；
+为机器人；Agent 需要对方处理时会在回复中 @ 它，见[与群里的其他机器人协作](session-collaboration.md#与群里的其他机器人协作)。
+飞书应用需开通并发布 `im:message.group_at_msg.include_bot:readonly` 权限；
 CLI setup 默认申请并检查此权限；已有应用缺失时，由部署者在 setup 中完成补权，
 Admin 不执行应用绑定或程序升级。机器人的未 @ 消息不会自动加入“期间的群聊讨论”。
