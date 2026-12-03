@@ -14,6 +14,7 @@ from netizen_cli.turn_files import (
     resolve_evidenced_files, summarize_file_evidence, turn_patch_summary,
 )
 from netizen_cli.turn_patch_children import TaskPatchChildren, TurnPatchBatch
+from scripts.probe_turn_diff_root import temporary_directory_without_git
 
 
 def patch_item(
@@ -40,6 +41,7 @@ class TurnPatchStatisticsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name).resolve()
+        (self.root / ".git").mkdir()
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -256,6 +258,56 @@ class TurnPatchStatisticsTest(unittest.TestCase):
         summary = turn_patch_summary((), self.root, turn_diff=aggregate)
         self.assertIsNone(summary.additions)
         self.assertEqual(summary.files[0].path, str(self.root / "file"))
+
+    def test_aggregate_from_nested_cwd_does_not_send_same_named_file(self) -> None:
+        cwd = self.root / "app"
+        cwd.mkdir()
+        root_file = self.root / "README.md"
+        decoy = cwd / "README.md"
+        local = cwd / "new.txt"
+        root_file.write_text("new\n")
+        decoy.write_text("unchanged\n")
+        local.write_text("one\ntwo\n")
+        aggregate = "diff --git a/README.md b/README.md\ndiff --git a/app/new.txt b/app/new.txt\n"
+        root_patch = patch_item("edit", str(root_file), update("old\n", "new\n"))
+        # The fileChange uses the Turn cwd. Only the aggregate uses the repo root.
+        local_patch = patch_item("add", "new.txt", local.read_text(), kind="add")
+        for items, totals in (((root_patch, local_patch), (3, 1)), ((root_patch,), (None, None))):
+            with self.subTest(aggregate_only=local_patch not in items):
+                evidence = project_file_evidence(items, turn_diff=aggregate)
+                summary = summarize_file_evidence(evidence, cwd)
+                self.assertEqual((summary.additions, summary.deletions), totals)
+                files = resolve_evidenced_files(evidence, cwd, summary, home_directory=self.root)
+                self.assertEqual({f.resolved_path: f.display_path for f in files},
+                                 {root_file: "~/README.md", local: "new.txt"})
+
+    def test_worktree_git_file_takes_precedence_and_absolute_diff_path_stays_external(self) -> None:
+        cwd = self.root / "worktree"
+        cwd.mkdir()
+        (cwd / ".git").write_text("gitdir: elsewhere\n")
+        external = self.root / "outside.txt"
+        aggregate = f"diff --git a/file b/file\ndiff --git a/{external} b/{external}\n"
+        summary = turn_patch_summary((), cwd, turn_diff=aggregate)
+        self.assertEqual({f.path for f in summary.files}, {str(cwd / "file"), str(external)})
+
+    def test_diff_root_uses_lexical_ancestors_of_symlinked_cwd(self) -> None:
+        physical = self.root / "other" / "app"
+        physical.mkdir(parents=True)
+        (physical.parent / ".git").mkdir()
+        cwd = self.root / "linked-app"
+        cwd.symlink_to(physical, target_is_directory=True)
+        summary = turn_patch_summary((), cwd, turn_diff="diff --git a/file b/file\n")
+        self.assertEqual(summary.files[0].path, str(self.root / "file"))
+
+    def test_aggregate_without_git_ancestor_is_relative_to_cwd(self) -> None:
+        try:
+            temp = temporary_directory_without_git()
+        except FileNotFoundError as error:
+            self.skipTest(str(error))
+        with temp as directory:
+            cwd = Path(directory)
+            summary = turn_patch_summary((), cwd, turn_diff="diff --git a/file b/file\n")
+            self.assertEqual(summary.files[0].path, str(cwd / "file"))
 
     def test_images_keep_send_capability_without_per_file_numbers(self) -> None:
         image = self.root / "image.png"

@@ -395,7 +395,7 @@ provider 的热态、冷态分支证据；Side 与后台命名同样经原生 fo
 显式模型不在新默认 provider 的目录中时，每个新 Turn 都按选项下线在本地拒绝、不发给 Codex；
 `/config` 改为继承 Codex 后不再传模型，由原生按该 Thread 保存的 provider 与模型继续。
 持久分支复制来源的显式配置，同样按新默认 provider 的目录校验。
-按 0.172.0 源码，App Server 默认模型目录只在账号变化或本进程处理配置写入请求后重新加载
+按 0.172.0 源码（0.173.0 未变），App Server 默认模型目录只在账号变化或本进程处理配置写入请求后重新加载
 （[`ModelCatalog::current`](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server/src/model_catalog.rs#L82)），
 外部修改共享 Codex 配置中的默认 provider 不会触发刷新；新 Thread 则立即使用新默认（0.169.0
 双 mock provider 探针已验证）。0.171.0 起的 `modelProvider/default/set` 写入用户配置，成功后只刷新
@@ -1159,7 +1159,7 @@ shutdown 先禁止新 timer，取消并排空已有 timer，再关闭 Codex tran
 拒绝。`/status` 展示的也只是本 Netizen
 进程的瞬态订阅投影。`unsubscribed`、`notSubscribed` 或 `notLoaded` 不表示 Thread 被删除，
 也不表示 writer 立即释放：最后一个订阅者离开后何时卸载，由 Codex 的
-`thread_unload_delay_secs` 决定（0.172 默认 60 秒）；Netizen 不设置该值。
+`thread_unload_delay_secs` 决定（0.173 默认 60 秒）；Netizen 不设置该值。
 
 ### Side 运行与关闭
 
@@ -1309,7 +1309,7 @@ Turn。不把普通 Turn 的消费者改为 Goal route，不为竞争结果未�
 shutdown 不会对 `starting/unknown/external-active` 发起第二套 cleanup；
 最终 transport close 后才取消并关闭残留 consumer。
 
-SDK `0.172.0` 仍有自动 interrupted continuation 的观测缺口：例如 PreCompact hook
+SDK `0.173.0` 仍有自动 interrupted continuation 的观测缺口：例如 PreCompact hook
 中止一次自动压缩后，App Server 可以继续 Goal，但 Python logical stream 会在第一次
 interrupted 后注销 route。新版本在连续三次无活动的中断后可将原生 Goal 置为 blocked，
 这不恢复已丢失的通知。Netizen 做上述公开历史失配防护和按需空闲重检，不保证此路径
@@ -1380,7 +1380,7 @@ worker 和取消补偿不符合当前维护成本目标，因此保留
 [ADR 0014 的启动与取消边界](adr/0014-use-removable-sdk-gap-adapters.md#runtime-生命周期)。
 接口证据见固定版本的 [Goal helper](https://github.com/openai/codex/blob/rust-v0.161.0/sdk/python/src/openai_codex/client.py#L541)
 与 [App Server 处理器](https://github.com/openai/codex/blob/rust-v0.161.0/codex-rs/app-server/src/request_processors/thread_goal_processor.rs#L133)。
-0.170.0 与 0.172.0 复核均确认 SDK 的 `_goal.py` 和 `client.py` 与此前相同，Goal helper 仍不透传 `origin`。
+0.170.0、0.172.0 与 0.173.0 复核均确认 SDK 的 `_goal.py` 和 `client.py` 与此前相同，Goal helper 仍不透传 `origin`。
 
 重新评估的触发条件是 SDK 原有 helper 可透传来源且保留现有生命周期，或公开高层 API
 提供等价能力。届时区分用户新建、恢复、暂停、清除与内部前置 clear、自动完成清理、
@@ -1393,7 +1393,7 @@ SDK patch 或另一套 Goal 编排。
 使用本实例资源与关联清单；将来公开 SDK 提供等价管理能力时再评估替换。原生查询
 仅覆盖当前 App Server store，须完整分页，且不是原子的 cleanup 检查；不能替代
 ADR 0060 的 Project 精确清单或 ADR 0078 的原生 delete 成功证明，不为此新增私有 gateway。
-0.170.0 与 0.172.0 的公开 SDK 均无对应的附件归属查询能力，替换条件未变。
+0.170.0、0.172.0 与 0.173.0 的公开 SDK 均无对应的附件归属查询能力，替换条件未变。
 
 **原生 Project（`project/*` 与 `Thread.projectId`）**
 
@@ -1417,7 +1417,7 @@ SDK 没有 Project API，`thread_start` 也不接受 `projectId`。原生 Projec
 客户端可以赋值，它与 `projectAlias` 无关。CLI 的 `create_thread` 会继承来源 Thread 的原生
 归属（[dynamic_tools.rs](https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/tui/src/dynamic_tools.rs#L497)），
 Netizen 的同名工具不继承；这一差异随本条一并复审。
-0.170.0 与 0.172.0 的 `project/*` 方法均只在 experimental，`Project.position` 自 0.171.0 起删除，
+0.170.0、0.172.0 与 0.173.0 的 `project/*` 方法均只在 experimental，`Project.position` 自 0.171.0 起删除，
 公开 SDK 仍无 Project API，TUI 的 `create_thread` 仍
 [继承来源 Thread 的原生 Project](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/tui/src/dynamic_tools.rs#L539)。
 
@@ -1437,7 +1437,7 @@ App Server 均保留条目，将审核字段收敛为 `moderated=true, display=n
 [原生审核决定匹配](https://github.com/openai/codex/blob/rust-v0.170.0/codex-rs/core/src/stream_events_utils.rs#L335-L348)。
 
 协议将 `display` 定义为 Chat 恢复答案时的展示指令。热线替换、可信联系人检查属于 Chat 专属
-流程，飞书没有对应能力。Netizen 与 0.170.0、0.172.0 的官方 Codex TUI 一致，照常展示原生最终答案文本，
+流程，飞书没有对应能力。Netizen 与 0.170.0、0.172.0、0.173.0 的官方 Codex TUI 一致，照常展示原生最终答案文本，
 不按该字段隐藏、替换或标注。虽然原生审核决定只附在最终答案上，答案原文有多条交付或复用路径，
 包括回复卡 Result、阶段性答案、Goal 收尾、观测恢复、Admin 对话记录与列表预览、会话协作
 read/wait 摘要和后台命名。只改一个出口，其他出口仍会交付或使用原文。
@@ -1457,6 +1457,7 @@ Netizen 沿用原生默认压缩规则，长会话压缩后可能丢失委托原
 公开高层 SDK 构造 `turn/start` 或 `turn/steer` 请求，须为新适配器另立 ADR。待公开 `ExternalMessage`
 支持 `retain`，或出现压缩后丢失来信的具体问题时，以真实压缩、旧会话及访问范围重新验证。
 不为此新增私有适配器、补写 Prompt 或在本地保存来信。
+0.173.0 复核：TUI 仍设置 `retain: true`，公开 `ExternalMessage` 仍省略该字段，条件未变。
 
 **会话目录按 ID 过滤（`thread/list` 的 `includedThreadIds`）**
 
@@ -1467,7 +1468,7 @@ Netizen 沿用原生默认压缩规则，长会话压缩后可能丢失委托原
 未暴露该参数。会话目录与 Admin 列表仍扫描原生分页，再按本实例 Binding 过滤。按 ID 过滤可少扫描
 共享 `$CODEX_HOME` 中的其他会话，但会改变读取语义，超过 100 个 ID 还需跨批次合并排序；目前没有
 可测的慢查询，不为此新增适配器。待公开 SDK 支持该参数且目录或 Admin 列表出现可测的性能问题时，
-再验证访问范围、排序和分页完整性。
+再验证访问范围、排序和分页完整性。0.173.0 复核：协议上限与公开 `thread_list` 均未变，条件未变。
 
 ### 原生归档与删除
 
@@ -1671,8 +1672,11 @@ SDK `0.154.0` 的合法空目标 mailbox wait 不建立工作归属边；有目�
 交互仍保留引用语义。原生上下文继承不要求 child 的公开 Turn 列表包含祖先；若包含，
 仍按祖先 Turn IDs 排除。具体形状与验证边界见 ADR 0056。
 
-Project 仅作为相对路径解析基准，不是文件授权边界；子任务使用自己的 cwd，absolute
-或 `..` 路径同样规范化，其他 Project 的任务内修改同样计入。执行时的文件访问权限由所选原生后端决定。canonical 重复、缺失、目录和设备文件不进入发送列表；不扫描
+`fileChange` 的相对路径按条目所属 Turn 的 cwd 解析，子任务使用自己的 cwd。原生聚合 diff
+的相对路径按本轮 cwd 起最近的含 `.git` 的词法祖先解析（含 cwd 自身），找不到时使用 cwd。
+原生在 Turn 第一步确定基准，Netizen 在准备回复时查找。如果轮内创建或删除了 `.git`，两者可能不同，
+无法与成功 patch 对应时沿用总计未知的降级。绝对路径和 `..` 路径同样规范化，其他 Project 的任务内修改同样计入。
+执行时的文件访问权限由所选原生后端决定。canonical 重复、缺失、目录和设备文件不进入发送列表；不扫描
 工作区、不从最终文本发现 Files 条目，也不推断没有进入受支持 native 事实的 shell/MCP/第三方工具
 输出。选择普通消息时，没有文件条目仍发送原富文本/静态文本；存在
 条目（含已删除文件）时只发送一张包含最终回复与“本轮文件”的 Card 2.0。选择卡片时，completed 结果与文件条目进入已发送的同一张卡。
@@ -1912,7 +1916,7 @@ Thread 或文件目录，不增加数据库历史。
 Turn/item 身份并去重；重复/迟到事件、补读和重试不能重复追加或改换归属。普通观察
 不可用后停止周期观察 I/O；Side 的 observer/cursor 降级及 4096 high-water 仍转入唯一
 `run()`，不为提前推送增加消费者或 ephemeral history 轮询。终态从可取得的权威 typed
-items 补齐已知遗漏。SDK `0.172.0` 的 Side `handle.run()` 遇到 failed 直接抛错、不返回
+items 补齐已知遗漏。SDK `0.173.0` 的 Side `handle.run()` 遇到 failed 直接抛错、不返回
 items；若先因 high-water 或 observer 异常降级，只能保留此前已观察片段，之后未观察且
 未返回 items 的片段不能补齐。Goal 只补读最终物理 Turn，不追补旧轮。
 
@@ -2613,7 +2617,7 @@ MCP 连接；来源只能是可信 `_meta.threadId` 映射的普通 Binding，Pr
 它只由事项状态和调用方是否已关联决定，并计入结果大小。
 
 工具说明不使用 developer 或 base instructions。instructions 第一行说明何时使用事项及何时使用其他系统，多个工具共同遵守的流程
-写在 instructions 中，只影响单个参数的规则和 agent 必须遵守的限制写在参数说明中。Codex 0.172.0 在 code mode 下可能先只显示
+写在 instructions 中，只影响单个参数的规则和 agent 必须遵守的限制写在参数说明中。Codex 0.173.0 在 code mode 下可能先只显示
 第一行的前 250 个字符，并在查看每个工具时重复完整 instructions；这不是后端契约。修改说明后按 ADR 0114 用真实模型评测。
 
 实例 YAML 的 `workItems.enabled` 默认开启，只能在 Admin 修改。保存的开关与本次启动是否加载工具是两个独立状态：

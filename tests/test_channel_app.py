@@ -2003,6 +2003,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.send_calls, [])
 
     async def test_completed_turn_diff_alone_produces_the_file_card(self) -> None:
+        (self.project / ".git").mkdir()
         origin = await self.fixture.new()
         scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
         binding = self.store.active_binding(scope.key)

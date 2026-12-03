@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import logging
+import os
 import re
 import stat
 from collections.abc import Iterable, Iterator, Sequence
@@ -215,12 +216,13 @@ def summarize_file_evidence(evidence: FileEvidence, project_cwd: Path) -> TurnDi
             counts[path] = (previous[0] + value[0], previous[1] + value[1]) if previous and value else None
 
     # Aggregate diffs supplement discovery only, never the patch operation totals.
+    diff_root = _native_turn_diff_root(project_cwd) if evidence.aggregate_paths else project_cwd
     for block in evidence.aggregate_paths:
         if block.path is None:
             complete = False
             continue
         try:
-            path = _patch_path(block.path, project_cwd)
+            path = _patch_path(block.path, diff_root)
         except (OSError, RuntimeError, ValueError):
             complete = False
             continue
@@ -241,6 +243,18 @@ def summarize_file_evidence(evidence: FileEvidence, project_cwd: Path) -> TurnDi
             for path, value in counts.items()
         ),
     )
+
+
+def _native_turn_diff_root(cwd: Path) -> Path:
+    """Match the native Turn diff's lexical search for the nearest .git marker."""
+    cwd = cwd.absolute()
+    for ancestor in (cwd, *cwd.parents):
+        try:
+            os.stat(ancestor / ".git")
+        except OSError:
+            continue
+        return ancestor
+    return cwd
 
 
 def _patch_path(value: str, cwd: Path) -> str:
