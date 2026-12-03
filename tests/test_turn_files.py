@@ -59,6 +59,7 @@ class TurnFilesTest(unittest.TestCase):
         self.home = Path(self.tmp.name).resolve() / "home"
         self.root = self.home / "projects" / "test"
         self.root.mkdir(parents=True)
+        (self.root / ".git").mkdir()
 
     def tearDown(self) -> None:
         self.tmp.cleanup()

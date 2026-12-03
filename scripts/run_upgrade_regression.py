@@ -96,6 +96,8 @@ REGISTRY = (
          evidence="cases", evidence_source="json", case_count=4),
     Step("native-boundaries", "isolated", "probe_sdk_native_boundaries.py",
          ("--output", "{json}"), deadline=180, evidence="cases", evidence_source="json", case_count=7),
+    Step("turn-diff-root", "isolated", "probe_turn_diff_root.py",
+         ("--output", "{json}"), deadline=90, evidence="cases", evidence_source="json", case_count=3),
     Step("partial-answers", "isolated", "probe_sdk_partial_answers.py",
          ("--output", "{json}"), deadline=150, evidence="cases", evidence_source="json", case_count=6),
     Step("session-collaboration", "isolated", "probe_session_collaboration.py",

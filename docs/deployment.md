@@ -608,6 +608,10 @@ JSON UTF-8 bytes 的逐页容量检查、规范页码验证、单页无导航、
 `OutboundImage`/`OutboundFile`/`SendOpts` 合同。任一固定 SDK/Channel shape 变化都必须先
 更新兼容性结论，不能把本轮文件降级成工作区扫描、最终文本解析、私有 RPC 或静默截断。
 
+隔离步骤 `turn-diff-root` 通过随包 App Server 的 `apply_patch` 验证仓库根、仓库子目录和
+无 `.git` 祖先三种 cwd，核对原生聚合 diff 的路径、回复文件清单与累计行数。子目录用例
+核对清单包含仓库根下修改的文件和 cwd 下新增的文件，并排除 cwd 下未修改的同名文件。
+
 `models` phase 是只读探针：它必须通过公共 `codex.models()` 输出一个且仅一个默认
 Model，并列出每个 Model 的默认/支持 Effort、默认/支持 Speed。输出只用于核对本次
 目标环境，不能复制进生产代码或文档作为静态选项。它不会创建 Thread 或 Turn。
