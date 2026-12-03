@@ -7,6 +7,45 @@
 旧版本、mock provider、API ACK、浏览器 fixture 和真实客户端证据不可互相替代。
 不在这里记录私有主机坐标；原始私有证据继续留在忽略文件或运维系统。
 
+<a id="sdk-0173-20261203"></a>
+
+## 2026-12-03：SDK 0.173.0 升级
+
+`0.172.0` → `0.173.0` 升级完成精确 Python 包与 bundled App Server 源码复核，并经独立复核交叉检查；
+`rust-v0.172.0` 的两项回移也在目标树中，按两个 tag 的树比较。SDK 手写层逐字节相同，只有生成模型变化：
+hooks `onFailure`、`fs/getMetadata` 的 `sizeBytes`、启动 OAuth 目标，删除 `WebSearchProvider` 与
+`Config.client_search_provider`；通知注册不变。stable 协议的方法、通知与服务端请求集合不变，随附模型目录
+不变。App Server 默认跨会话共享本地 stdio MCP 连接，运行中 Turn 释放已持久化的 MCP 结果并在 resume 时
+按 ID 补回，resume 后的待处理请求改为后台重放，Guardian 策略刷新作用于运行中会话，旧搜索配置键被告警
+忽略。Netizen 无须适配，ADR 0093 的分类不扩大，六项既有延期的重新评估条件均未触发。cleanup 与 Activity
+保留原门禁，使用新版源码指纹 `b409001f137b43895bff89fa3042904869d9c4bba622a9e69ded56fbf9b84dcd`；
+没有字段门禁触发。
+
+独立复核另发现一个与升级无关的既有 Files 缺陷：原生聚合 diff 的路径相对 cwd 起最近的含 `.git` 的词法
+祖先（0.172.0 相同），Netizen 却按 cwd 解析。cwd 是仓库子目录时总计变为未知，只出现在聚合 diff 中的
+改动丢失，还可能把 cwd 下未改动的同名文件列为本轮文件。按维护者决定在同一 PR 单独修复（`415d243`），
+并新增 isolated 探针 `turn-diff-root`。审查主机的系统临时目录祖先恰有一个空 `.git` 目录，单测夹具因此
+改为自建仓库根，不依赖宿主。
+
+本机 `make check` 在升级提交上通过，执行 4,687 项测试（18 项条件跳过）；Files 修复后为 4,691 项，同样
+通过。PR CI 的 Linux 3.11–3.14、wheel/sdist、Native isolated 与 Admin browser smoke 通过，手动触发的
+完整 workflow 在 `415d243` 上通过，包括 macOS arm64。
+
+live 全集在干净提交 `415d243` 上经 `run_upgrade_regression.py --live` 执行，Linux x86_64 源码 checkout、
+CPython 3.11，共 52 项（17 个原生 phase、12 个账号专项、23 个隔离探针）。首轮 46 项通过，用时约 45 分钟。
+失败的 6 项（`sdk-skills`、`sdk-release`、`sdk-config`、`child-files`、`skill-execution`、`project-delete`）
+都停在等待模型响应，Codex 日志在同一时段对各自 Thread 记录了 `429 Too Many Requests` 或容量不足，
+服务端退避 90–476 秒；同期另有两项被限流但在时限内完成。同一提交上以新输出目录重跑：默认模型通过
+2 项；其余 4 项改用 `gpt-6.1-sol`（仅验证用的 `CodexConfig` 模型覆盖，不改用户配置和仓库）再次重跑，
+2 项通过、2 项仍因 429 超时；冷却约 25 分钟后这 2 项通过。合计 52 项均有一次通过，各轮均无残留进程、
+清理失败或超时，facade inventory 无候选迁移。idle 场景 unsubscribe ACK 约 1 ms 返回，10.002 秒出现
+慢关闭告警，慢关闭注入的读取前提在 0.173 未变；`turn-diff-root` 在三种 cwd 下的原生 diff 头路径与
+生产清单、总计均符合预期，定时话题挂载 6 例与事项工具挂载 35 例通过。
+
+运行中 Turn 累计 100 次成功 MCP 调用后的结果释放与补回、resume 后请求重放的背压与替换、托管 Guardian
+策略与启动 OAuth 均未验证。以上不包含真实飞书投递、客户端显示或 Linux/macOS 服务部署/ready 验收；
+本次没有发布、更新或重启已有实例。
+
 <a id="sdk-0172-20261128"></a>
 
 ## 2026-11-28：SDK 0.172.0 升级
