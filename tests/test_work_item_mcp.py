@@ -507,7 +507,7 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.call("update_item", {**change, **invalid}))["error"]["code"], "invalid_arguments")
 
     def test_agents_see_the_first_line_and_every_limit(self):
-        # Codex 0.172.0 may show only the first line of a server's instructions, cut to 250 characters.
+        # Codex 0.173.0 may show only the first line of a server's instructions, cut to 250 characters.
         for module in (items_mcp, sessions_mcp, schedules_mcp):
             with self.subTest(module=module.__name__):
                 self.assertLessEqual(len(module.INSTRUCTIONS.strip().splitlines()[0]), 250)
