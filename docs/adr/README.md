@@ -96,6 +96,7 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 | [0081](0081-coordinate-ordinary-sessions-with-native-external-messages.md) | 普通会话协作使用原生工具形态与 ExternalMessage | 架构决策 | 有效 | 被 [0083](0083-page-native-session-history-through-a-narrow-read-adapter.md)、[0092](0092-restrict-execution-to-enabled-group-chats-on-demand.md) 修订 |
 | [0085](0085-manage-worktrees-independently-of-sessions.md) | Worktree 作为独立受管资源，会话使用实际工作目录 | 架构决策 | 有效 |  |
 | [0114](0114-link-work-items-to-ordinary-sessions.md) | 用与普通会话关联的事项跟踪跨会话工作 | 架构决策 | 有效 | 修订 [0008](0008-use-python-sdk-for-native-turn-control.md)、[0023](0023-keep-service-environment-authoritative-for-tools.md) |
+| [0115](0115-collaborate-with-other-bots-through-feishu-mentions.md) | 用飞书 @ 承载 Agent 与其他机器人的协作 | 架构决策 | 有效 | 修订 [0063](0063-mention-task-initiators-in-terminal-results.md) |
 
 ## 消息输入
 
@@ -127,7 +128,7 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 | [0053](0053-show-exact-turn-line-statistics-in-files.md) | 在 Files 模块展示 exact Turn 行数统计 | 功能契约 | 有效 | 被 [0056](0056-count-successful-patches-in-task-files.md) 修订 |
 | [0056](0056-count-successful-patches-in-task-files.md) | 按成功 patch 累计本轮文件行数 | 功能契约 | 有效 |  |
 | [0058](0058-use-page-selection-for-file-cards.md) | 文件卡片统一使用页码选择与跳转 | 功能契约 | 有效 |  |
-| [0063](0063-mention-task-initiators-in-terminal-results.md) | 在任务结束时提及任务发起人 | 功能契约 | 有效 | 被 [0068](0068-run-saved-scheduled-plans-manually.md)、[0070](0070-schedule-inputs-in-existing-bindings.md) 修订 |
+| [0063](0063-mention-task-initiators-in-terminal-results.md) | 在任务结束时提及任务发起人 | 功能契约 | 有效 | 被 [0068](0068-run-saved-scheduled-plans-manually.md)、[0070](0070-schedule-inputs-in-existing-bindings.md)、[0115](0115-collaborate-with-other-bots-through-feishu-mentions.md) 修订 |
 | [0065](0065-preview-local-images-in-result-markdown.md) | 在结果正文中预览明确引用的本地图片 | 功能契约 | 有效 | 当前预览限额与失败提示见[工程设计](../design.md#最终正文中的本地图片) |
 | [0079](0079-deliver-partial-answers-with-existing-reply-presentation.md) | 在现有回复形态中交付阶段性答案 | 架构决策 | 有效 | 被 [0084](0084-separate-goal-controls-from-logical-turn-replies.md) 修订，[0107](0107-present-process-in-feishu-process-messages.md) 修订本条 |
 | [0086](0086-configure-progress-card-presentation-with-bounded-activity-segments.md) | 用有界活动分段配置过程卡展示 | 功能契约 | 有效 | 被 [0087](0087-use-instance-progress-card-settings-for-missing-session-intent.md) 修订，[0107](0107-present-process-in-feishu-process-messages.md)、[0113](0113-switch-process-display-independently-of-reply-type.md) 修订本条 |
@@ -207,4 +208,4 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 
 ## 统计
 
-共 114 个 ADR：架构决策 81 个，功能契约 31 个，升级记录 2 个；其中 104 个有效，10 个已被取代。
+共 115 个 ADR：架构决策 82 个，功能契约 31 个，升级记录 2 个；其中 105 个有效，10 个已被取代。
