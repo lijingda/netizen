@@ -383,6 +383,7 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         )
         for enabled, owner, expected in (
             (False, "ou_owner", None), (True, "ou_owner", "ou_owner"),
+            (True, "feishu_non_user:ou_owner", None),
             (True, "", None), (True, "scheduled:plan", None), (True, "all", None),
         ):
             with self.subTest(enabled=enabled, owner=owner):

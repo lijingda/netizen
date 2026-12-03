@@ -1094,7 +1094,8 @@ Python 包随版本提供 [netizen-lark Skill](../skills/netizen-lark/SKILL.md)�
 CLI 自行换取令牌，查询、分页和结果处理按上游 lark Skills 执行。应用凭据不进入 Prompt，
 无需修改用户默认 CLI 配置。上游 CLI 与 lark Skills 由用户另行安装，缺失不影响 Channel。
 `NETIZEN_ROOT` 缺失或被用户原生工具环境策略过滤时明确失败，不回退到默认实例。
-当前会话消息固定使用 Netizen 机器人；其他场景沿用原有 lark Skills 与用户 CLI 配置，
+当前会话消息，以及为在回复中 @ 而列出当前群的机器人，固定使用 Netizen 机器人（`open_id`
+按应用区分）；其他场景沿用原有 lark Skills 与用户 CLI 配置，
 失败后可酌情尝试 Netizen 机器人凭证，具体身份使用范围由该 Skill 说明。
 当前消息不额外投影聊天或话题定位字段，需要时从 `message_id` 查询。该路径不改变
 当前消息投影、Scope/Binding、SQLite 或 catch-up reader，也不增加原生 MCP entry；见
@@ -1775,7 +1776,8 @@ Task Feedback；Side 则在创建时一次性冻结 Parent 当时的 Task Feedba
 关闭 Reaction Pulse、选择卡片，并开启过程展示和 Completion Mention。`progress_card_enabled` 为 true 时选择卡片，为 false 时选择普通消息。
 Reaction Pulse 单独控制 `THINKING` 闪烁。普通、Side 与 Goal 的生命周期表情始终尽力展示。
 Goal 管理卡独立于任务反馈。Completion Mention 在普通/Side 终态和 Goal 逻辑终态
-提及 admission 捕获的发起人；停止、执行状态未知和系统定时输入新建的 Turn 不提及，
+提及 admission 捕获的真人发起人；停止、执行状态未知、系统定时输入新建的 Turn 和机器人
+消息发起的 Turn 不提及（[ADR 0115](adr/0115-collaborate-with-other-bots-through-feishu-mentions.md)），
 定时 steer 不改变原轮提及归属。提及只随
 终态投递，不进入运行卡、文件分页或 Goal 管理卡。新发送的最终回复在消息内 @；
 已有过程卡的更新不带 @，确认更新后另发一次引用结果卡的 @ 回复。Goal 同样按实际
@@ -1950,7 +1952,7 @@ Markdown 转换或私有补丁，也不将其表述为已验证的无损兜底�
 
 实例配置 `questionNotifications.mentionInitiator` 默认 false，由 Admin“提问通知”独立维护。
 每张新问题卡发送时读取有效配置，并使用 Runtime 在本轮捕获的真实 owner；没有合法真人
-发起人则不 @。独立于回复消息类型和结束提醒开关，没有会话级覆盖，不按问题组抑制。已发卡更新、
+发起人（定时、跨会话来源或机器人消息发起）则不 @。独立于回复消息类型和结束提醒开关，没有会话级覆盖，不按问题组抑制。已发卡更新、
 失败重绘、回答回执和提交反馈不再 @；复用现有问题身份、UUID 和去重，不额外发送文字提醒。
 提醒不是 Agent 必定暂停的证明，不增加未答计数、回补、定时催促或通知队列。
 
@@ -2555,6 +2557,25 @@ MCP 连接；来源只能是可信 `_meta.threadId` 映射的普通 Binding，Pr
 创建结果而非后台任务，不支持目标路径、命名分支或删除。省略 `ref` 使用缓存的仓库默认
 分支规则，无可解析默认时须指定 ref；人工入口默认 HEAD。新建 detached 工作区不改变
 调用会话 cwd，因此随后调用 `create_thread` 仍继承原来源目录，不能自动采用“刚创建”的工作区。
+
+### 与其他飞书机器人协作
+
+[ADR 0115](adr/0115-collaborate-with-other-bots-through-feishu-mentions.md) 让 Agent 通过
+飞书 @ 与其他机器人协作，不新增协作概念、协议或工具：
+
+- 入站：其他机器人 @Netizen 的消息与真人消息使用同一准入、准备和 start/steer；发送者在
+  来源投影中标注为机器人，正文中的 @ 按[当前消息与来源投影](#当前消息与来源投影)转换。
+- 出站：飞书只把 @ 了机器人的消息推给它。普通消息模式下，没有文件的最终回复以 Markdown
+  post 发送，Agent 写入的 `<at user_id="ou_…">名称</at>` 成为真实 @。是否 @ 由 Agent 决定，Netizen
+  不自动 @ 机器人发送者，也不解析或改写回复中的标签；约定由
+  [运行环境提示](#运行环境提示与使用指南的边界)说明。卡片中的 @ 能否触发其他机器人尚未
+  验证，需要 @ 其他机器人的会话暂用普通消息回复；带文件的结果仍并入 Result+Files 卡，
+  同样未验证。Goal 只提交目标、不带来源包装，机器人用 `/goal` 发起时 Agent 拿不到它的 ID。
+- 通知：结束提醒和提问通知只提及 `sender_type` 为 `user` 的真人发起人。机器人、种类缺失
+  或其他非真人消息发起的 Turn 记为带命名空间的发起人，与定时、跨会话来源一样不可提及，
+  输入照常执行；steer 不改变归属。
+- 范围：同一实例内的会话之间仍使用上述会话工具。补充上下文仍排除机器人消息，需要时由
+  Agent 按 netizen-lark 读取历史。不设互相 @ 的次数上限。
 
 ## 事项
 
@@ -3934,8 +3955,9 @@ SDK/Adapter 变更须验证 discovery、进程间额外根不串线及普通 sta
 ### 运行环境提示与使用指南的边界
 
 [netizen-runtime-guidance](../skills/netizen-runtime-guidance/SKILL.md) 独立承载 Netizen
-环境特有的简短执行约定与建议，当前只提示最终回复的本地图片使用 Markdown 图片语法，
-交付行为见[最终正文中的本地图片](#最终正文中的本地图片)。
+环境特有的简短执行约定与建议，当前提示最终回复的本地图片使用 Markdown 图片语法，交付
+行为见[最终正文中的本地图片](#最终正文中的本地图片)；以及需要其他机器人感知时在最终回复中
+@ 它，约定见[与其他飞书机器人协作](#与其他飞书机器人协作)。
 `netizen-user-guide` 继续负责产品使用咨询，其触发范围、手册结构和迭代不依赖本 Skill；
 也不要求先读取用户指南正文。宿主识别沿用其既有 description 约定，只依据当前输入，
 不以 Skill 存在或历史标记证明仍在 Netizen 中。

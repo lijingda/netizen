@@ -65,6 +65,7 @@ from .app_values import (
     _CardReplyConversation,
     _CardReplyTarget,
     _message_chat_type,
+    _message_turn_owner_id,
 )
 from .base import (
     CHANNEL_LOGGER_NAME,
@@ -241,7 +242,8 @@ class CommandChannel(CardControlChannel):
                 notice = "Goal 已结束；不会中断正在执行的任务。"
             else:
                 submission = await self._runtime.resume_goal(
-                    binding=binding, owner_id=intent.sender_id, origin=message,
+                    binding=binding, owner_id=_message_turn_owner_id(message, intent.sender_id),
+                    origin=message,
                     expected_created_at=before.created_at,
                 )
                 try:
@@ -257,7 +259,7 @@ class CommandChannel(CardControlChannel):
         submission = await self._runtime.start_goal(
             binding=binding, cwd=cwd,
             objective=self._model_task_text(message, argument, command="goal"),
-            owner_id=intent.sender_id, origin=message,
+            owner_id=_message_turn_owner_id(message, intent.sender_id), origin=message,
         )
         try:
             current = self._bindings.get(binding.id)
@@ -349,7 +351,7 @@ class CommandChannel(CardControlChannel):
             return
         submission = await self._runtime.compact(
             binding=binding,
-            owner_id=intent.sender_id,
+            owner_id=_message_turn_owner_id(message, intent.sender_id),
             origin=message,
         )
         try:

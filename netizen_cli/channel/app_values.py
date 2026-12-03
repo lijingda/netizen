@@ -279,6 +279,15 @@ def _sender_id(message: Any) -> str:
     )
 
 
+def _message_turn_owner_id(message: InboundMessage, sender_id: str) -> str:
+    """Keep the open_id only for a human sender, the sole mentionable owner.
+
+    Bots, omitted kinds and other non-user senders get a namespaced owner,
+    like scheduled and session-agent Turns, so no notification @-mentions them.
+    """
+    return sender_id if message.sender.sender_type == "user" else f"feishu_non_user:{sender_id}"
+
+
 def _body_text(message: Any, *, bot_open_id: str | None = None) -> str:
     # Channel SDK's ``body_text`` has already removed the bot mention.  Its
     # empty string is meaningful for a bare @bot and must not fall back to the

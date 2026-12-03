@@ -37,7 +37,7 @@ class FakeMessage(InboundMessage):
         display_name: str = "Current User",
         union_id: str | None = None,
         user_id: str | None = None,
-        sender_type: str = "user",
+        sender_type: str | None = "user",
         is_bot: bool = False,
         chat_id: str = "oc_direct",
         chat_type: str = "p2p",

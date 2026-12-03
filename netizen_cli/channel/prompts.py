@@ -66,6 +66,7 @@ from . import constants
 from .app_values import (
     _message_chat_type,
     _message_id,
+    _message_turn_owner_id,
 )
 from .reply_adapters import NativeReplyChannel
 
@@ -105,7 +106,8 @@ class PromptChannel(NativeReplyChannel):
         )
         await self._consume_prompt(
             binding=binding, scope=prompt.scope, message=message, current=current,
-            owner_id=prompt.sender_id, skill_names=prompt.skill_names,
+            owner_id=_message_turn_owner_id(message, prompt.sender_id),
+            skill_names=prompt.skill_names,
             target_id=target_id, current_images=current_images,
             initial_context_anchor=initial_context_anchor,
         )

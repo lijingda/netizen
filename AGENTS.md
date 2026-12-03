@@ -40,6 +40,7 @@ The usage guides are not implementation guides.
 - [Archive/delete](docs/design.md#原生归档与删除): native results, failure handling and cleanup.
 - [Auto-creation](docs/design.md#聊天默认配置与自动创建): chat defaults and creation when no current Binding exists.
 - [Collaboration](docs/design.md#普通会话协作): native Thread identity, access ranges and ExternalMessage delivery.
+- [Other bots](docs/design.md#与其他飞书机器人协作): Feishu @ addressing, agent-decided mentions and human-only notifications.
 - [Directory/history](docs/design.md#工具与可访问目录): session discovery, read/wait tools and cursor pagination.
 - [Work items](docs/design.md#事项): items linked to sessions, relations, labels, tools and the instance switch.
 
@@ -190,6 +191,10 @@ The usage guides are not implementation guides.
   Progress Card, never signal completion, and never create database answer history.
   Preserve Goal's four-proof completion and exact final-Turn Result/Files handoff contract,
   including confirmed explicit clear while the current Turn completes (ADR 0084).
+- Collaboration with other Feishu bots rides on Feishu @ (ADR 0115). The agent decides
+  whether its final answer mentions a bot; Netizen never auto-mentions bot senders or
+  rewrites answer @ tags. Completion mentions and question notifications @ only human
+  initiators.
 - Resolve a missing progress setting from the instance fallback only when capturing
   settings for execution; never persist the resolved fallback into a Binding,
   default rule or plan. Preserve all historical progress settings as explicit choices.
