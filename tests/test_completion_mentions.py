@@ -27,10 +27,13 @@ from netizen_cli.channel_app import _outcome_completion_mention_user_id
 from netizen_cli.runtime.contracts import NativeThreadMetadata
 from netizen_cli.bindings import BindingTaskFeedback
 from netizen_cli.codex_runtime import (
+    CompactSubmission,
     GoalFinalizationStatus,
     GoalOutcome,
     GoalSubmission,
     SideTurnOutcome,
+    Submission,
+    SubmitDisposition,
     TurnOutcome,
 )
 from netizen_cli.domain import (
@@ -61,7 +64,7 @@ from tests.support.channel_results import (
     side_turn_activity_snapshot,
     turn_activity_snapshot,
 )
-from tests.support.channel_fixtures import channel_fixture
+from tests.support.channel_fixtures import channel_fixture, side_channel_fixture
 
 
 class CompletionMentionTest(unittest.IsolatedAsyncioTestCase):
@@ -207,6 +210,82 @@ class CompletionMentionTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(len(self.channel.replies), 1)
                     self.assertEqual(self.channel.replies[0][0], outcome.origin.id)
                     self.assert_mention(self.channel.replies[0][1], enabled=enabled)
+
+    async def test_ordinary_completion_mentions_only_human_message_senders(self):
+        for card, is_bot in product((False, True), repeat=2):
+            with self.subTest(card=card, is_bot=is_bot):
+                origin = FakeMessage(
+                    "run task", message_id=f"om_input_{card}_{is_bot}", sender_id="ou_initiator",
+                    is_bot=is_bot, sender_type="app" if is_bot else "user",
+                )
+                feedback = BindingTaskFeedback(progress_card_enabled=card)
+                turn_id = f"turn-{card}-{is_bot}"
+                snapshot = turn_activity_snapshot(binding_id=self.binding.id, turn_id=turn_id)
+                self.runtime.turn_activity_values[self.binding.id] = snapshot
+                self.runtime.submission = Submission(
+                    SubmitDisposition.STARTED, self.binding.id, snapshot.thread_id, turn_id,
+                    lambda: None, task_feedback=feedback,
+                )
+                self.channel.replies.clear()
+                self.channel.updates.clear()
+                self.channel.send_calls.clear()
+                if card:
+                    self.channel.reply_results.append(sent_result("om_progress", chat_id=self.scope.chat_id))
+                    if not is_bot:
+                        self.queue_reminder()
+
+                await self.app.handle_message(origin)
+                submitted = self.runtime.submit_calls[-1]
+                self.assertIs(submitted["origin"], origin)
+                self.assertEqual(submitted["owner_id"], "feishu_bot:ou_initiator" if is_bot else "ou_initiator")
+                await self.app.handle_completion(self.outcome(
+                    owner_id=submitted["owner_id"], origin=origin, turn_id=turn_id,
+                    task_feedback=feedback, activity=snapshot,
+                ))
+
+                (reply_to, content), = self.channel.replies
+                self.assertEqual(reply_to, origin.id)
+                if card:
+                    self.assertIsInstance(content, OutboundCard)
+                    (card_id, terminal), = self.channel.updates
+                    self.assertEqual(card_id, "om_progress")
+                    self.assert_mention(terminal, enabled=False)
+                    self.assert_reminder(enabled=not is_bot)
+                else:
+                    self.assert_mention(content, enabled=not is_bot)
+                    if is_bot:
+                        self.assertNotIn("<at ", content)
+                    self.assertEqual(self.channel.send_calls, [])
+
+    async def test_command_turn_owners_use_the_source_message_sender(self):
+        for is_bot, expected_owner in ((False, "ou_initiator"), (True, "feishu_bot:ou_initiator")):
+            async with side_channel_fixture() as fx:
+                fx.runtime.available_capabilities = frozenset({NativeCapability.SIDE, NativeCapability.GOAL})
+                binding = fx.binding_for(FakeMessage("source", message_id="om_source"))
+                fx.runtime.goal_snapshot_value = native_goal()
+                fx.runtime.goal_submission = GoalSubmission(
+                    binding.id, binding.native_thread_id, "goal", lambda: None,
+                )
+                fx.runtime.compact_submission = CompactSubmission(
+                    binding.id, binding.native_thread_id, lambda: None,
+                )
+                fx.queue_promoted_topic(
+                    chat_id="oc_direct", root_id="om_root", seed_id="om_seed", topic_id="omt_side",
+                )
+                for command, calls in (
+                    ("/side investigate", fx.runtime.submit_side_calls),
+                    ("/goal investigate", fx.runtime.start_goal_calls),
+                    ("/goal resume", fx.runtime.resume_goal_calls),
+                    ("/compact", fx.runtime.compact_calls),
+                ):
+                    with self.subTest(command=command, is_bot=is_bot):
+                        source = FakeMessage(
+                            command, message_id="om_" + command[1:].replace(" ", "_"),
+                            sender_id="ou_initiator", is_bot=is_bot, sender_type="bot" if is_bot else "user",
+                        )
+                        await fx.app.handle_message(source)
+                        submission, = calls
+                        self.assertEqual(submission["owner_id"], expected_owner)
 
     async def test_independent_reminder_reads_exact_name_after_result_and_keeps_identity(self):
         name = "SDK 升级\n 讨论 <at user_id=all>everyone</at>"

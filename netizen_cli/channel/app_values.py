@@ -279,6 +279,10 @@ def _sender_id(message: Any) -> str:
     )
 
 
+def _message_turn_owner_id(message: InboundMessage, sender_id: str) -> str:
+    return f"feishu_bot:{sender_id}" if message.sender.is_bot else sender_id
+
+
 def _body_text(message: Any, *, bot_open_id: str | None = None) -> str:
     # Channel SDK's ``body_text`` has already removed the bot mention.  Its
     # empty string is meaningful for a bare @bot and must not fall back to the

@@ -76,6 +76,7 @@ from .app_values import (
     _side_reply_target,
     _message_chat_type,
     _message_id,
+    _message_turn_owner_id,
 )
 from .base import (
     CHANNEL_LOGGER_NAME,
@@ -201,7 +202,8 @@ class SideChannel(PromptChannel):
         )
         await self._consume_side_prompt(
             side_id=side_id, source_message=source_message, reply_origin=reply_origin,
-            current=current, owner_id=prompt.sender_id, skill_names=prompt.skill_names,
+            current=current, owner_id=_message_turn_owner_id(source_message, prompt.sender_id),
+            skill_names=prompt.skill_names,
             admission=admission, quoted_target_id=quoted_target_id,
             current_images=current_images,
         )
