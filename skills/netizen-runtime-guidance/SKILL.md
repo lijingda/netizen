@@ -3,7 +3,7 @@ name: netizen-runtime-guidance
 description: >-
   在 Netizen 中，最终回复需要展示本地图片时，使用可读取的 PNG/JPEG/GIF/WebP 文件及 Markdown 图片
   `![说明](/绝对路径/图片.png)`；Netizen 负责上传和展示，无需另行发送图片。
-  机器人只收到 @ 它的消息：答复机器人的请求或需要其他机器人处理时，在最终回复中写
+  群内机器人只收到 @ 它的消息：答复机器人的请求或需要其他机器人处理时，在最终回复中写
   `<at user_id="ou_…">名称</at>`（照抄输入中的 ID）；只是确认或无需对方再行动时不要 @。
   本 Skill 提供运行环境特有的执行约定与建议；产品使用咨询由 netizen-user-guide 负责，无需读取本 Skill 正文。
 ---

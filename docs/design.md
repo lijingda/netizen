@@ -1094,7 +1094,8 @@ Python 包随版本提供 [netizen-lark Skill](../skills/netizen-lark/SKILL.md)�
 CLI 自行换取令牌，查询、分页和结果处理按上游 lark Skills 执行。应用凭据不进入 Prompt，
 无需修改用户默认 CLI 配置。上游 CLI 与 lark Skills 由用户另行安装，缺失不影响 Channel。
 `NETIZEN_ROOT` 缺失或被用户原生工具环境策略过滤时明确失败，不回退到默认实例。
-当前会话消息固定使用 Netizen 机器人；其他场景沿用原有 lark Skills 与用户 CLI 配置，
+当前会话消息，以及为在回复中 @ 而列出当前群的机器人，固定使用 Netizen 机器人（`open_id`
+按应用区分）；其他场景沿用原有 lark Skills 与用户 CLI 配置，
 失败后可酌情尝试 Netizen 机器人凭证，具体身份使用范围由该 Skill 说明。
 当前消息不额外投影聊天或话题定位字段，需要时从 `message_id` 查询。该路径不改变
 当前消息投影、Scope/Binding、SQLite 或 catch-up reader，也不增加原生 MCP entry；见
@@ -2564,13 +2565,15 @@ MCP 连接；来源只能是可信 `_meta.threadId` 映射的普通 Binding，Pr
 
 - 入站：其他机器人 @Netizen 的消息与真人消息使用同一准入、准备和 start/steer；发送者在
   来源投影中标注为机器人，正文中的 @ 按[当前消息与来源投影](#当前消息与来源投影)转换。
-- 出站：飞书只把 @ 了机器人的消息推给它。普通消息模式的最终回复以 Markdown post 发送，
-  Agent 写入的 `<at user_id="ou_…">名称</at>` 成为真实 @。是否 @ 由 Agent 决定，Netizen
+- 出站：飞书只把 @ 了机器人的消息推给它。普通消息模式下，没有文件的最终回复以 Markdown
+  post 发送，Agent 写入的 `<at user_id="ou_…">名称</at>` 成为真实 @。是否 @ 由 Agent 决定，Netizen
   不自动 @ 机器人发送者，也不解析或改写回复中的标签；约定由
   [运行环境提示](#运行环境提示与使用指南的边界)说明。卡片中的 @ 能否触发其他机器人尚未
-  验证，需要 @ 其他机器人的会话暂用普通消息回复。
-- 通知：结束提醒和提问通知只提及真人发起人。机器人消息发起的 Turn 记为
-  `feishu_bot:<open_id>`，与定时、跨会话来源一样不可提及；steer 不改变归属。
+  验证，需要 @ 其他机器人的会话暂用普通消息回复；带文件的结果仍并入 Result+Files 卡，
+  同样未验证。Goal 只提交目标、不带来源包装，机器人用 `/goal` 发起时 Agent 拿不到它的 ID。
+- 通知：结束提醒和提问通知只提及 `sender_type` 为 `user` 的真人发起人。机器人、种类缺失
+  或其他非真人消息发起的 Turn 记为带命名空间的发起人，与定时、跨会话来源一样不可提及，
+  输入照常执行；steer 不改变归属。
 - 范围：同一实例内的会话之间仍使用上述会话工具。补充上下文仍排除机器人消息，需要时由
   Agent 按 netizen-lark 读取历史。不设互相 @ 的次数上限。
 

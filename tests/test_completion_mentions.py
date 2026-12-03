@@ -212,14 +212,16 @@ class CompletionMentionTest(unittest.IsolatedAsyncioTestCase):
                     self.assert_mention(self.channel.replies[0][1], enabled=enabled)
 
     async def test_ordinary_completion_mentions_only_human_message_senders(self):
-        for card, is_bot in product((False, True), repeat=2):
-            with self.subTest(card=card, is_bot=is_bot):
+        senders = (("user", False), ("app", True), (None, False), ("anonymous", False))
+        for card, (sender_type, is_bot) in product((False, True), senders):
+            human = sender_type == "user"
+            with self.subTest(card=card, sender_type=sender_type):
                 origin = FakeMessage(
-                    "run task", message_id=f"om_input_{card}_{is_bot}", sender_id="ou_initiator",
-                    is_bot=is_bot, sender_type="app" if is_bot else "user",
+                    "run task", message_id=f"om_input_{card}_{sender_type}", sender_id="ou_initiator",
+                    is_bot=is_bot, sender_type=sender_type,
                 )
                 feedback = BindingTaskFeedback(progress_card_enabled=card)
-                turn_id = f"turn-{card}-{is_bot}"
+                turn_id = f"turn-{card}-{sender_type}"
                 snapshot = turn_activity_snapshot(binding_id=self.binding.id, turn_id=turn_id)
                 self.runtime.turn_activity_values[self.binding.id] = snapshot
                 self.runtime.submission = Submission(
@@ -231,13 +233,13 @@ class CompletionMentionTest(unittest.IsolatedAsyncioTestCase):
                 self.channel.send_calls.clear()
                 if card:
                     self.channel.reply_results.append(sent_result("om_progress", chat_id=self.scope.chat_id))
-                    if not is_bot:
+                    if human:
                         self.queue_reminder()
 
                 await self.app.handle_message(origin)
                 submitted = self.runtime.submit_calls[-1]
                 self.assertIs(submitted["origin"], origin)
-                self.assertEqual(submitted["owner_id"], "feishu_bot:ou_initiator" if is_bot else "ou_initiator")
+                self.assertEqual(submitted["owner_id"], "ou_initiator" if human else "feishu_non_user:ou_initiator")
                 await self.app.handle_completion(self.outcome(
                     owner_id=submitted["owner_id"], origin=origin, turn_id=turn_id,
                     task_feedback=feedback, activity=snapshot,
@@ -250,15 +252,15 @@ class CompletionMentionTest(unittest.IsolatedAsyncioTestCase):
                     (card_id, terminal), = self.channel.updates
                     self.assertEqual(card_id, "om_progress")
                     self.assert_mention(terminal, enabled=False)
-                    self.assert_reminder(enabled=not is_bot)
+                    self.assert_reminder(enabled=human)
                 else:
-                    self.assert_mention(content, enabled=not is_bot)
-                    if is_bot:
+                    self.assert_mention(content, enabled=human)
+                    if not human:
                         self.assertNotIn("<at ", content)
                     self.assertEqual(self.channel.send_calls, [])
 
     async def test_command_turn_owners_use_the_source_message_sender(self):
-        for is_bot, expected_owner in ((False, "ou_initiator"), (True, "feishu_bot:ou_initiator")):
+        for is_bot, expected_owner in ((False, "ou_initiator"), (True, "feishu_non_user:ou_initiator")):
             async with side_channel_fixture() as fx:
                 fx.runtime.available_capabilities = frozenset({NativeCapability.SIDE, NativeCapability.GOAL})
                 binding = fx.binding_for(FakeMessage("source", message_id="om_source"))

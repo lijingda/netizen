@@ -67,5 +67,5 @@ LARKSUITE_CLI_CONFIG_DIR="$NETIZEN_ROOT/lark-app" \
 ## 当前群的机器人
 
 需要 @ 输入中没有的群内机器人时，先按上节取得 `chat_id`，再用 `lark-im` 的
-`+chat-members-list` 列出群成员，从返回的机器人列表中按名称选取 `open_id`；同名或无法
-确定时向用户确认，不要猜测。
+`+chat-members-list` 列出群成员（成员多时加 `--page-all`），从返回的 `bots` 中按名称选取
+`member_id`，默认即 `open_id`；同名或无法确定时向用户确认，不要猜测。
