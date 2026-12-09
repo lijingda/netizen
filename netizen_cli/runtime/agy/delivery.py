@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from ...channel.reply_events import PresentationKey, TurnSuperseded
 from ...ordinary_sessions import OrdinaryConclusion
+from ..contracts import ThreadActivityDiscardedOutcome
 from ..turn_start import StartedTurn
 from .execution import Segment
 
@@ -92,3 +93,17 @@ class AgyDelivery:
     async def drain(self) -> None:
         if self._tasks:
             await asyncio.gather(*tuple(self._tasks), return_exceptions=True)
+
+    def discarded(self, target: StartedTurn) -> asyncio.Task[None]:
+        key = PresentationKey(target.binding_id, target.thread_id, target.turn_id)
+        segment, opening = self._opening.pop(key)
+
+        async def retire() -> None:
+            opening.cancel()
+            await asyncio.gather(opening, return_exceptions=True)
+            if segment.opening_accepted:
+                await segment.opening_receipt.wait()
+            await self.channel.handle_discarded_activity(
+                ThreadActivityDiscardedOutcome(target.binding_id, target.thread_id, target.turn_id))
+
+        return self._schedule(retire())

@@ -53,14 +53,17 @@ class ExactRelease:
             binding = self.bindings.get(binding_id)
             if binding.native_thread_id is None:
                 return ReleaseDisposition.NOT_MATERIALIZED
-            state = self.turn_state(binding.id)
-            if state is ActiveState.STOPPING:
-                raise ThreadStopping("当前 Turn 正在停止，不能释放订阅。")
-            if state is ActiveState.OBSERVATION_UNAVAILABLE:
-                raise TurnObservationUnavailable("当前 Turn 观测不可用，不能释放订阅；请重新检查或停止。")
-            if state is not None:
-                raise ThreadRunningConfiguration("当前 Turn 正在执行，不能释放订阅。")
+            require_release_idle(self.turn_state(binding.id))
             return await self.release_idle(binding)
+
+
+def require_release_idle(state: ActiveState | None) -> None:
+    if state is ActiveState.STOPPING:
+        raise ThreadStopping("当前 Turn 正在停止，不能释放订阅。")
+    if state is ActiveState.OBSERVATION_UNAVAILABLE:
+        raise TurnObservationUnavailable("当前 Turn 观测不可用，不能释放订阅；请重新检查或停止。")
+    if state is not None:
+        raise ThreadRunningConfiguration("当前 Turn 正在执行，不能释放订阅。")
 
 
 def subscription_releasable(snapshot: BindingRuntimeSnapshot) -> bool:

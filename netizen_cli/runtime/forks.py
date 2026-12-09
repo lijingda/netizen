@@ -13,7 +13,6 @@ from openai_codex import (
 
 from .state import RUNTIME_LOGGER_NAME
 from ..bindings import (
-    ProjectDisabled,
     ThreadBinding,
 )
 from ..domain import (
@@ -22,11 +21,9 @@ from ..domain import (
 from ..error_messages import describe_error
 from .contracts import (
     NativeThread,
-    RuntimeClosed,
     ThreadStopping,
     ThreadRunningConfiguration,
     ThreadCompacting,
-    ThreadNotMaterialized,
     SteerRace,
     ThreadLifecycleError,
     TurnObservationUnavailable,
@@ -36,6 +33,7 @@ from . import limits
 from .native_values import (
     _thread_status_type,
 )
+from ..session_providers import ForkPublications
 from .occupancy import BindingOccupancyRuntime
 
 
@@ -46,28 +44,25 @@ class ForkRuntime(BindingOccupancyRuntime):
     """Persistent fork creation and topic-creation tracking."""
 
     def _init_fork_state(self) -> None:
-        self._fork_creations: dict[asyncio.Task[object], str] = {}
+        self._publications = ForkPublications(self._bindings, lambda: self._accepting)
 
     @asynccontextmanager
     async def track_topic_creation(self, project_alias: str) -> AsyncIterator[None]:
         """Own an ordinary topic creation through its final Binding handoff."""
 
-        task = asyncio.current_task()
-        if task is None or task in self._fork_creations:
-            raise RuntimeError("topic creation must have one non-nested owning task")
-        self._fork_creations[task] = project_alias
-        already_tracked = task in self._tasks
-        self._tasks.add(task)
-        try:
-            self.require_topic_creation_open(project_alias)
-            yield
-        finally:
-            self._fork_creations.pop(task, None)
-            if not already_tracked:
-                self._tasks.discard(task)
+        async with self._publications.track_fork_creation(project_alias):
+            task = asyncio.current_task()
+            assert task is not None
+            already_tracked = task in self._tasks
+            self._tasks.add(task)
+            try:
+                yield
+            finally:
+                if not already_tracked:
+                    self._tasks.discard(task)
 
     def project_has_fork_creation(self, project_alias: str) -> bool:
-        return project_alias in self._fork_creations.values()
+        return self._publications.project_has_fork_creation(project_alias)
 
     @asynccontextmanager
     async def track_fork_creation(self, project_alias: str) -> AsyncIterator[None]:
@@ -82,12 +77,7 @@ class ForkRuntime(BindingOccupancyRuntime):
     def require_topic_creation_open(self, project_alias: str) -> None:
         """Fence native creation and the final synchronous Binding commit."""
 
-        if not self._accepting:
-            raise RuntimeClosed("服务正在停止，本次会话创建未完成。")
-        task = asyncio.current_task()
-        if task is None or self._fork_creations.get(task) != project_alias:
-            raise RuntimeError("topic creation handoff is not owned by this task")
-        self._bindings.require_project_not_deleting(project_alias)
+        self._publications.require_fork_creation_open(project_alias)
 
     def _require_fork_source_locked(
         self, source: ThreadBinding, expected_project_revision: int,
@@ -95,26 +85,7 @@ class ForkRuntime(BindingOccupancyRuntime):
         self.require_fork_creation_open(source.project_alias)
         self._bindings.worktrees.require_binding_not_deleting(source.id)
         self._guard_no_lifecycle_locked(source.id)
-        current = self._bindings.get(source.id)
-        if (
-            not current.active
-            or current.scope_key != source.scope_key
-            or current.project_alias != source.project_alias
-            or current.native_thread_id != source.native_thread_id
-            or current.settings_revision != source.settings_revision
-            or current.context_revision != source.context_revision
-            or current.feedback_revision != source.feedback_revision
-        ):
-            raise SteerRace("来源会话或配置已变化，请重新发送 /fork。")
-        if current.native_thread_id is None:
-            raise ThreadNotMaterialized(
-                "当前会话尚无 Codex 上下文；请先发送一条任务，再使用 /fork。"
-            )
-        project = self._bindings.get_project(current.project_alias)
-        if not project.enabled:
-            raise ProjectDisabled("Project 已停用，不能创建分支。")
-        if project.revision != expected_project_revision:
-            raise SteerRace("Project 已变化，请重新发送 /fork。")
+        current = self._publications.check_source(source, expected_project_revision, "Codex")
         if current.id in self._compacting:
             raise ThreadCompacting("来源会话正在压缩上下文，完成前不能创建分支。")
         if current.id in self._goals:

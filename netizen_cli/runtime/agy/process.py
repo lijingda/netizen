@@ -6,17 +6,30 @@ import asyncio
 import logging
 import os
 import re
+import shutil
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from itertools import count
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from acp import Client, schema, spawn_agent_process
 from acp.client import ClientSideConnection
 from acp.connection import StreamDirection, StreamEvent
 from acp.schema import InitializeResponse, SessionNotification
+
+from ..contracts import ThreadDeleteRejected
+
+
+CLEAN_TIMEOUT_SECONDS = 30.0
+
+
+def valid_session_id(session_id: str) -> bool:
+    try:
+        return str(UUID(session_id)) == session_id
+    except ValueError:
+        return False
 
 
 class AgyUnavailable(RuntimeError):
@@ -85,6 +98,8 @@ class AgyProcess:
     ) -> None:
         # The service launcher has reloaded the login shell and reasserted NETIZEN_ROOT.
         self._environment = dict(os.environ)
+        self._executable: str | None = None
+        self._cleaners: set[asyncio.Task[None]] = set()
         self._client = client
         self._on_exit = on_exit
         self._initialize_timeout = initialize_timeout
@@ -97,6 +112,46 @@ class AgyProcess:
 
     def execution_id(self, binding_id: str, generation: int) -> str:
         return f"{self._boot_id}-{generation}-{next(self._segments)}-{binding_id}"
+
+    def _program(self) -> str:
+        if self._executable is None:
+            path = shutil.which("agy", path=self._environment.get("PATH", os.defpath))
+            if path is None:
+                raise FileNotFoundError("agy")
+            self._executable = os.path.abspath(path)
+        return self._executable
+
+    async def clean(self, session_id: str) -> None:
+        if self._closed or not valid_session_id(session_id):
+            raise ThreadDeleteRejected()
+        task = asyncio.create_task(self._run_cleaner(session_id))
+        self._cleaners.add(task)
+        try:
+            await task
+        finally:
+            self._cleaners.discard(task)
+
+    async def _run_cleaner(self, session_id: str) -> None:
+        null = asyncio.subprocess.DEVNULL
+        child = None
+        try:
+            async with asyncio.timeout(CLEAN_TIMEOUT_SECONDS):
+                try:
+                    child = await asyncio.create_subprocess_exec(
+                        self._program(), "conversations", "clean", session_id, "--yes",
+                        env=self._environment, stdin=null, stdout=null, stderr=null,
+                    )
+                except OSError:
+                    raise ThreadDeleteRejected() from None
+                code = await child.wait()
+        finally:
+            if child is not None and child.returncode is None:
+                self._kill(child)
+                await child.wait()
+        if code < 0:
+            raise AgyUnavailable("删除进程已中断，无法确认结果。")
+        if code != 0:
+            raise ThreadDeleteRejected()
 
     @property
     def native_home(self) -> Path | None:
@@ -145,7 +200,7 @@ class AgyProcess:
         sdk_log.setLevel(logging.CRITICAL + 1)
         try:
             async with spawn_agent_process(
-                self._client(current.number), "agy", "acp", "--dangerously-skip-permissions",
+                self._client(current.number), self._program(), "acp", "--dangerously-skip-permissions",
                 env=self._environment,
                 use_unstable_protocol=True, observers=[self._diagnostics],
                 transport_kwargs={"stderr": asyncio.subprocess.DEVNULL, "shutdown_timeout": 0.5},
@@ -190,15 +245,22 @@ class AgyProcess:
     async def close(self, *, deadline: float | None = None) -> None:
         """Stop admission, then confirm exit of our exact child within the budget."""
         self._closed = True
+        if deadline is None:
+            deadline = asyncio.get_running_loop().time() + 5.0
+        cleaners = tuple(self._cleaners)
+        for task in cleaners:
+            task.cancel()
         current = self._current
+        if current is not None:
+            current.stop.set()
+        if cleaners:
+            async with asyncio.timeout_at(deadline):
+                await asyncio.shield(asyncio.gather(*cleaners, return_exceptions=True))
         if current is None:
             return
-        current.stop.set()
         owner = current.owner
         assert owner is not None
         loop = asyncio.get_running_loop()
-        if deadline is None:
-            deadline = loop.time() + 5.0
         remaining = max(0.0, deadline - loop.time())
         done, _ = await asyncio.wait((owner,), timeout=remaining / 2)
         child = current.child

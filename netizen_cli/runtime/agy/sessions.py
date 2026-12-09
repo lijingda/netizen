@@ -9,11 +9,12 @@ from typing import cast
 
 from acp import Client, RequestError, schema
 
-from ...bindings import BindingStore, BindingTaskFeedback
+from ...bindings import BindingStore, BindingTaskFeedback, ThreadBinding
 from ...blocking_requests import BlockingRequests, Decision
 from ...mcp_callers import CallerIdentity, CallerUse
 from ...ordinary_sessions import ExecutionHostGone
 from ...progress_card_settings import ProgressCardSettings
+from ...session_models import SessionModelOptions
 from ..admission import OrdinaryAdmission
 from ..contracts import InputRejected, InputResultUnknown
 from ..execution_host import HostedExecutions
@@ -22,7 +23,7 @@ from .catalog import exact_workspace_row, session_directory
 from .models import model_options
 from .session_resources import AgySessionResources, decode_caller
 from .execution import SegmentDisplay, SessionStream
-from .process import AgyProcess
+from .process import AgyConnection, AgyProcess
 
 
 class _Client:
@@ -73,6 +74,8 @@ class AgySessions:
         self.number: int | None = None
         self._generation: object | None = None
         self.attached: dict[str, SessionStream] = {}
+        # A successful fork is attached before Feishu publishes its Binding.
+        self.unadopted: dict[str, tuple[Path, AgyConnection]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         # An unknown new session may persist. An unknown attachment ends with its process.
         self._uncertain: dict[str, int | None] = {}
@@ -83,6 +86,16 @@ class AgySessions:
 
     def lock(self, binding_id: str) -> asyncio.Lock:
         return self._locks.setdefault(binding_id, asyncio.Lock())
+
+    async def acquire_generation(self) -> AgyConnection:
+        handle = await self.process.acquire()
+        if self._generation is None:
+            self._generation = self._host.start_generation()
+            self.number = handle.generation
+        return handle
+
+    def uncertain_attachment(self, binding_id: str) -> bool:
+        return binding_id in self._uncertain and self._uncertain[binding_id] in (None, self.number)
 
     def caller(self, meta: object, use: CallerUse) -> CallerIdentity:
         def current_execution(session_id: str) -> str | None:
@@ -104,6 +117,7 @@ class AgySessions:
             elif not session.segment.opening_accepted:
                 session.segment.opening_receipt.set()
         self.attached.clear()
+        self.unadopted.clear()
         await self._host.host_gone(ExecutionHostGone(generation))
 
     async def attach_locked(
@@ -111,22 +125,25 @@ class AgySessions:
     ) -> SessionStream:
         """Called under the Binding lock. A cold native ID must bring its own proven cwd."""
         binding = self._bindings.get(binding_id)
-        handle = await self.process.acquire()
-        if binding_id in self._uncertain and self._uncertain[binding_id] in (None, handle.generation):
+        handle = await self.acquire_generation()
+        if self.uncertain_attachment(binding_id):
             raise InputResultUnknown("无法确认上一次创建或恢复会话的结果，请检查会话后重启服务。")
-        if self._generation is None:
-            self._generation = self._host.start_generation()
-            self.number = handle.generation
         session_id = binding.native_thread_id
+        if session_id is not None and session_id in self.unadopted:
+            raise InputRejected("分支会话正在交接，请稍后重试。")
         if session_id is not None and (attached := self.attached.get(session_id)):
             if attached.binding_id != binding_id:
                 raise InputRejected("此会话已绑定到其他位置。")
+            self._bindings.worktrees.require_cwd_not_deleting(attached.cwd)
+            if binding.working_cwd != str(attached.cwd):
+                self._bindings.sync_native_workspace(binding_id, expected_native_thread_id=session_id, working_cwd=str(attached.cwd))
             return attached
         cwd = chosen_cwd if session_id is None else Path((await exact_workspace_row(handle.client, session_id)).cwd)
         if cwd is None or not cwd.is_absolute():
             raise InputRejected("无法确认会话工作目录，本条消息未发送。")
         if self.number != handle.generation:
             raise InputRejected("执行进程已退出，本条消息未发送。")
+        self._bindings.worktrees.require_cwd_not_deleting(cwd)
         if before_attach is not None:
             before_attach()
         params = self.resources.for_binding(self._bindings, binding_id)
@@ -147,15 +164,21 @@ class AgySessions:
         if binding.native_thread_id is None:
             self._admission.register_target(binding_id, session_id)
         self._uncertain.pop(binding_id, None)
+        stream = self.register_stream(binding, session_id, cwd, handle, model_options(options))
+        self._bindings.sync_native_workspace(binding_id, expected_native_thread_id=session_id, working_cwd=str(cwd))
+        return stream
+
+    def register_stream(self, binding: ThreadBinding, session_id: str, cwd: Path, handle: AgyConnection,
+                        options: SessionModelOptions) -> SessionStream:
         if self.number != handle.generation or self._generation is None:
             raise InputRejected("执行进程已退出，本条消息未发送。")
 
         def feedback() -> tuple[BindingTaskFeedback, int]:
-            record = self._bindings.get(binding_id)
+            record = self._bindings.get(binding.id)
             return record.task_feedback.capture(self._defaults), record.feedback_revision
 
-        session = SessionStream(binding_id, session_id, cwd, handle, self.process, self._host,
+        session = SessionStream(binding.id, session_id, cwd, handle, self.process, self._host,
                                 self._generation, self._display, feedback, self._bindings.get_scope(binding.scope_key).scope,
-                                self.requests, self._blocked, model_options(options))
+                                self.requests, self._blocked, options)
         self.attached[session_id] = session
         return session

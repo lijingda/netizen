@@ -91,16 +91,25 @@ class HostedExecutions:
             return
         executions = tuple(self._active.values())
         self._generation = None
-        self._active.clear()
         # Revoke every owner and waiter before display I/O can yield to a successor.
+        self._discard(executions, "执行进程已退出，无法确认本条消息是否已被处理。")
+        await asyncio.gather(*(self._end_display(execution) for execution in executions))
+
+    def discard(self, execution: HostedExecution, notice: str) -> None:
+        """Close this exact observation without interpreting a missing prompt response."""
+        if self.owns(execution):
+            self._discard((execution,), notice)
+
+    def _discard(self, executions: tuple[HostedExecution, ...], notice: str) -> None:
         for execution in executions:
+            del self._active[execution.target.binding_id]
             self._admission.advance(execution.target.binding_id)
             for waiter in execution.waiters:
                 waiter.cancel()
         for execution in executions:
             for write in execution.writes:
                 try:
-                    write.resolve(InputResultUnknown("执行进程已退出，无法确认本条消息是否已被处理。"))
+                    write.resolve(InputResultUnknown(notice))
                 except Exception:
                     logging.getLogger(__name__).exception("could not persist unknown input proof")
             execution.writes.clear()
@@ -109,7 +118,6 @@ class HostedExecutions:
                     self._admission.mark_execution_unknown(execution.target)
                 except Exception:
                     logging.getLogger(__name__).exception("could not mark scheduled execution unavailable")
-        await asyncio.gather(*(self._end_display(execution) for execution in executions))
 
     async def _end_display(self, execution: HostedExecution) -> None:
         try:

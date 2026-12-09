@@ -176,6 +176,17 @@ class NativeReplyChannel(HostedTurnChannel):
                 "error_type": type(error).__name__,
             })
 
+    async def handle_discarded_activity(self, outcome: ThreadActivityDiscardedOutcome) -> None:
+        try:
+            await self._progress_cards.abandon_thread(
+                binding_id=outcome.binding_id,
+                thread_id=outcome.thread_id,
+            )
+        finally:
+            self._reply_suppression.discard_thread(outcome.thread_id)
+        if outcome.turn_id is not None:
+            await self._reactions.stop(outcome.turn_id)
+
     async def handle_codex_completion(self, outcome: FeatureCompletion) -> None:
         if isinstance(outcome, TurnResult):
             try:
@@ -193,15 +204,7 @@ class NativeReplyChannel(HostedTurnChannel):
                 self._reply_suppression.discard(outcome.thread_id, outcome.turn_id)
             return
         if isinstance(outcome, ThreadActivityDiscardedOutcome):
-            try:
-                await self._progress_cards.abandon_thread(
-                    binding_id=outcome.binding_id,
-                    thread_id=outcome.thread_id,
-                )
-            finally:
-                self._reply_suppression.discard_thread(outcome.thread_id)
-            if outcome.turn_id is not None:
-                await self._reactions.stop(outcome.turn_id)
+            await self.handle_discarded_activity(outcome)
             return
         if isinstance(outcome, SideLifecycleOutcome):
             await self._complete_side_lifecycle(outcome)

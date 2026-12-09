@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-from contextlib import AbstractAsyncContextManager
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
-from .bindings import BindingCursor, BindingInventoryRecord, BindingStore, ThreadBinding
+from .bindings import BindingCursor, BindingInventoryRecord, BindingStore, ProjectDisabled, ThreadBinding
+from .runtime.admission import revisions
+from .runtime.contracts import RuntimeClosed, SteerRace, ThreadNotMaterialized
 from .runtime.codex_contracts import BindingRuntimeSnapshot
 from .session_views import ContextUsageField, ModelStatusFields, SessionInventoryPage, SessionQuery
 from .session_inventory import NATIVE_SESSION_PAGE_SIZE, NativeSessionCursor, NativeSessionPage, query_native_sessions
@@ -17,6 +20,52 @@ from .runtime.contracts import NativeConversationPage, NativeThreadCatalogPage, 
 
 if TYPE_CHECKING:
     from .codex_runtime import CodexRuntime
+
+
+class ForkPublications:
+    """Keep a Project's creation in flight through the last Binding write."""
+
+    def __init__(self, bindings: BindingStore, accepting: Callable[[], bool]) -> None:
+        self.bindings = bindings
+        self.accepting = accepting
+        self.owners: dict[asyncio.Task[object], str] = {}
+
+    def project_has_fork_creation(self, project_alias: str) -> bool:
+        return project_alias in self.owners.values()
+
+    @asynccontextmanager
+    async def track_fork_creation(self, project_alias: str) -> AsyncIterator[None]:
+        task = asyncio.current_task()
+        if task is None or task in self.owners:
+            raise RuntimeError("topic creation must have one non-nested owning task")
+        self.owners[task] = project_alias
+        try:
+            self.require_fork_creation_open(project_alias)
+            yield
+        finally:
+            del self.owners[task]
+
+    def require_fork_creation_open(self, project_alias: str) -> None:
+        if not self.accepting():
+            raise RuntimeClosed("服务正在停止，本次会话创建未完成。")
+        task = asyncio.current_task()
+        if task is None or self.owners.get(task) != project_alias:
+            raise RuntimeError("topic creation handoff is not owned by this task")
+        self.bindings.require_project_not_deleting(project_alias)
+
+    def check_source(self, source: ThreadBinding, project_revision: int, backend: str) -> ThreadBinding:
+        current = self.bindings.get(source.id)
+        if (not current.active or current.scope_key != source.scope_key or current.project_alias != source.project_alias
+                or current.native_thread_id != source.native_thread_id or revisions(current) != revisions(source)):
+            raise SteerRace("来源会话或配置已变化，请重新发送 /fork。")
+        if current.native_thread_id is None:
+            raise ThreadNotMaterialized(f"当前会话尚无 {backend} 上下文；请先发送一条任务，再使用 /fork。")
+        project = self.bindings.get_project(current.project_alias)
+        if not project.enabled:
+            raise ProjectDisabled("Project 已停用，不能创建分支。")
+        if project.revision != project_revision:
+            raise SteerRace("Project 已变化，请重新发送 /fork。")
+        return current
 
 
 @dataclass(frozen=True, slots=True)

@@ -25,6 +25,7 @@ from ..turn_start import StartedTurn, StartFailure, TurnStartAttempt, acknowledg
 from .delivery import AgyDelivery
 from .catalog import exact_workspace_row
 from .execution import SessionStream
+from .lifecycle import AgyLifecycle
 from .process import AgyUnavailable
 from .models import AgyModelWriter
 from .session_resources import AgySessionResources
@@ -37,13 +38,15 @@ if TYPE_CHECKING:
 class AgyOrdinarySessions(AgySessions):
     def __init__(
         self, bindings: BindingStore, *, defaults: Callable[[], ProgressCardSettings],
-        blocked_by_lifecycle: Callable[[str], bool], resources: AgySessionResources,
+        resources: AgySessionResources, blocked_by_lifecycle: Callable[[str], bool] = lambda _: False,
     ) -> None:
         self._delivery = AgyDelivery()
         admission = OrdinaryAdmission(bindings, self.close_admission, "agy")
         super().__init__(bindings, admission, HostedExecutions(admission, self._delivery.host_gone),
-                         self._delivery, defaults, resources, blocked_by_lifecycle)
+                         self._delivery, defaults, resources,
+                         lambda bid: self.lifecycle.blocked(bid) or blocked_by_lifecycle(bid))
         self._accepting = True
+        self.lifecycle = AgyLifecycle(self)
         self._starting: dict[str, TurnStartAttempt] = {}
         self._feeds: set[asyncio.Task[None]] = set()
 
@@ -272,8 +275,9 @@ class AgyOrdinarySessions(AgySessions):
             deadline = asyncio.get_running_loop().time() + 5
         await self.process.close(deadline=deadline)
         # Confirmed exit settled every owned write. Old prompt tasks can now be withdrawn.
-        for task in self._feeds:
+        tasks = {*self._feeds, *self.lifecycle.owners}
+        for task in tasks:
             task.cancel()
         async with asyncio.timeout_at(deadline):
-            await asyncio.gather(*self._feeds, return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
             await self._delivery.drain()

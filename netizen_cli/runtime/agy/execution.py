@@ -178,6 +178,8 @@ class SessionStream:
                 raise
             return
         else:
+            if not self._host.owns(execution):
+                return
             detail = None
             status = "interrupted" if reply.stop_reason == "cancelled" else "completed"
             suffix = _SUFFIX.get(reply.stop_reason)

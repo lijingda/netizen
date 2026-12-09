@@ -24,8 +24,19 @@ def packet(step, ids):
 
 def main():
     directory = Path(os.environ["SCRIPTED_ACP_DIR"])
-    assert sys.argv[1:] == ["acp", "--dangerously-skip-permissions"]
     assert os.environ["SCRIPTED_LOGIN_VALUE"] == "from-launcher"
+    if sys.argv[1:3] == ["conversations", "clean"]:
+        with (directory / "clean-calls").open("a") as calls:
+            print(json.dumps([sys.argv, os.getpid()]), file=calls)
+        mode = (directory / "clean-mode").read_text()
+        if mode == "signal":
+            os.kill(os.getpid(), signal.SIGTERM)
+        if mode == "wait":
+            signal.pause()
+        # Misleading output must never affect the exit-code-only contract.
+        print("failure" if mode == "ok" else "success", flush=True)
+        sys.exit(0 if mode == "ok" else 5)
+    assert sys.argv[1:] == ["acp", "--dangerously-skip-permissions"]
     steps = json.loads((directory / "steps.json").read_text())
     with (directory / "starts").open("a") as starts:
         print(os.getpid(), file=starts)
@@ -43,6 +54,8 @@ def main():
             while expected:
                 frame = json.loads(sys.stdin.readline())
                 assert frame.pop("jsonrpc") == "2.0"
+                if "method" in frame and "id" in frame:
+                    ids[frame["method"]] = frame.pop("id")
                 expected.remove(frame)
         elif "batch" in step:
             os.write(1, "".join(packet(item, ids) for item in step["batch"]).encode())

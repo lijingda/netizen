@@ -13,7 +13,6 @@ from pathlib import Path
 import re
 import stat
 from typing import BinaryIO
-from uuid import UUID
 
 from ...bindings import ThreadBinding
 from ...management.blocking_io import BoundedBlockingIOExecutor
@@ -21,14 +20,7 @@ from ...management_errors import ConversationReadError
 from ...prompt_projection import project_conversation_input
 from ..contracts import ActiveTurnSnapshot, NativeConversationPage, NativeConversationTurn
 from .catalog import native_timestamp
-from .process import AgyProcess
-
-
-def valid_session_id(session_id: str) -> bool:
-    try:
-        return str(UUID(session_id)) == session_id
-    except ValueError:
-        return False
+from .process import AgyProcess, valid_session_id
 
 
 @contextmanager

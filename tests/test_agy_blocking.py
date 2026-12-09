@@ -103,19 +103,31 @@ class NativeBlockingTests(AgyChannelFixture, ScriptedAcpTest):
         await self.runtime._delivery.drain()
         self.assertEqual(self.transport.replies[-1], ("opener", "任务已中断。"))
 
-    async def test_cancel_for_session_close_or_delete_refuses_late_request_during_handoff(self):
-        no_once = dict(PERMISSION, id=68, params=dict(PERMISSION["params"], options=PERMISSION["params"]["options"][:1]))
+    async def test_delete_cancels_requests_and_ignores_prompt_response_after_confirmed_close(self):
+        session = "a0000000-0000-4000-8000-000000000001"
+        permission = dict(PERMISSION, params=dict(PERMISSION["params"], sessionId=session))
+        no_once = dict(permission, id=68, params=dict(permission["params"], options=permission["params"]["options"][:1]))
         foreign = dict(PERMISSION, id=69, params=dict(PERMISSION["params"], sessionId="other"))
+        late = dict(FORM, params=dict(FORM["params"], sessionId=session))
         cancelled = {"outcome": {"outcome": "cancelled"}}
-        owner = self.start({"batch": [no_once, foreign]}, {"receive": [answer(no_once, cancelled), answer(foreign, cancelled)]},
-            PERMISSION, {"receive": [answer(PERMISSION, cancelled), {"method": "session/cancel", "params": {"sessionId": "s"}}]},
-            FORM, {"receive": [answer(FORM, {"action": "cancel"})]}, response("open", "cancelled"))
+        self.script({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": session}},
+            expect_prompt("open", session), {"batch": [no_once, foreign]},
+            {"receive": [answer(no_once, cancelled), answer(foreign, cancelled)]}, permission,
+            {"receive": [answer(permission, cancelled), {"method": "session/cancel", "params": {"sessionId": session}},
+                         {"method": "session/close", "params": {"sessionId": session}}]},
+            late, {"receive": [answer(late, {"action": "cancel"})]}, {"reply": "session/close", "result": {}},
+            {"barrier": "late-prompt"}, response("open"), {"barrier": "done"})
+        (self.directory / "clean-mode").write_text("ok")
+        owner = asyncio.create_task(self.message("opener"))
         old = await self.posted()
-        self.blocked.return_value = True
-        async with self.runtime.lock(self.binding.id):
-            await self.runtime.attached["s"].cancel_native_work()
+        await asyncio.wait_for(self.runtime.lifecycle.deletions.delete_exact(
+            self.binding.id, expected_native_thread_id=session), 5)
         await asyncio.wait_for(owner, 4)
+        self.assertTrue(any(mid == "opener" and "无法确认" in str(text) for mid, text in self.transport.replies))
+        (self.directory / "late-prompt").touch()
+        await self.until(lambda: not self.runtime._feeds)
+        (self.directory / "done").touch()
         await self.click(old)
         self.assertIn("失效", str(self.transport.replies[-1]))
-        self.assertIn(("opener", "Typing"), self.transport.reactions)
+        self.assertNotIn(("opener", "Typing"), self.transport.reactions)
         self.assertTrue(self.posts.empty())
