@@ -1,0 +1,194 @@
+"""One initialized ACP connection per service instance, fenced by child exit."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
+from dataclasses import dataclass, field
+
+from acp import Client, spawn_agent_process
+from acp.client import ClientSideConnection
+from acp.connection import StreamDirection, StreamEvent
+from acp.schema import InitializeResponse, SessionNotification
+
+
+class AgyUnavailable(RuntimeError):
+    """Safe startup diagnostic suitable for display without ACP payloads."""
+
+
+def _check_handshake(response: InitializeResponse) -> None:
+    if response.protocol_version != 1:
+        raise AgyUnavailable("agy 未使用 ACP v1。")
+    version = response.agent_info.version if response.agent_info else ""
+    if (not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+            or tuple(map(int, version.split("."))) < (1, 5, 26)):
+        raise AgyUnavailable("需要 agy 1.5.26 或更高版本。")
+    caps = response.agent_capabilities
+    if caps is None or caps.session_capabilities is None:
+        raise AgyUnavailable("agy 缺少所需的会话功能。")
+    sessions = caps.session_capabilities
+    required = (sessions.list, sessions.resume, sessions.close, sessions.fork, sessions.additional_directories)
+    if any(item is None for item in required):
+        raise AgyUnavailable("agy 缺少所需的会话功能。")
+    if caps.mcp_capabilities is None or caps.mcp_capabilities.http is not True:
+        raise AgyUnavailable("agy 不支持 HTTP MCP。")
+    if caps.prompt_capabilities is None or caps.prompt_capabilities.image is not True:
+        raise AgyUnavailable("agy 不支持图片输入。")
+
+
+class _UpdateDiagnostics:
+    def __init__(self) -> None:
+        update = SessionNotification.model_json_schema()["properties"]["update"]
+        self._known = frozenset(update["discriminator"]["mapping"])
+        self._reported: set[str] = set()
+
+    def __call__(self, event: StreamEvent) -> None:
+        if event.direction != StreamDirection.INCOMING or event.message.get("method") != "session/update":
+            return
+        params = event.message.get("params")
+        update = params.get("update") if isinstance(params, dict) else None
+        kind = update.get("sessionUpdate") if isinstance(update, dict) else None
+        if isinstance(kind, str) and kind not in self._known and kind not in self._reported:
+            self._reported.add(kind)
+            logging.getLogger(__name__).warning("Unrecognized ACP session update %.100r", kind)
+
+
+@dataclass(frozen=True, slots=True)
+class AgyConnection:
+    generation: int
+    client: ClientSideConnection
+
+
+@dataclass(slots=True)
+class _Generation:
+    number: int
+    ready: asyncio.Future[AgyConnection | AgyUnavailable]
+    stop: asyncio.Event = field(default_factory=asyncio.Event)
+    child: asyncio.subprocess.Process | None = None
+    owner: asyncio.Task[None] | None = None
+
+
+class AgyProcess:
+    def __init__(
+        self,
+        client: Callable[[int], Client],
+        on_exit: Callable[[int], Awaitable[None]],
+        *,
+        initialize_timeout: float = 30.0,
+    ) -> None:
+        # The service launcher has reloaded the login shell and reasserted NETIZEN_ROOT.
+        self._environment = dict(os.environ)
+        self._client = client
+        self._on_exit = on_exit
+        self._initialize_timeout = initialize_timeout
+        self._diagnostics = _UpdateDiagnostics()
+        self._current: _Generation | None = None
+        self._number = 0
+        self._closed = False
+
+    async def acquire(self) -> AgyConnection:
+        """Start on demand. Concurrent callers share startup, never a request lock."""
+        while not self._closed:
+            current = self._current
+            if current is None:
+                self._number += 1
+                current = _Generation(self._number, asyncio.get_running_loop().create_future())
+                self._current = current
+                current.owner = asyncio.create_task(self._run(current))
+            elif current.child is not None and current.child.returncode is not None:
+                # The exit handoff completes before another generation can be admitted.
+                assert current.owner is not None
+                await asyncio.shield(current.owner)
+                continue
+            result = await asyncio.shield(current.ready)
+            if isinstance(result, AgyUnavailable):
+                raise result
+            if self._closed or current.child is None or current.child.returncode is not None:
+                break
+            return result
+        raise AgyUnavailable("agy 当前不可用。")
+
+    async def _serve(self, current: _Generation, conn: ClientSideConnection,
+                     child: asyncio.subprocess.Process) -> None:
+        async with asyncio.timeout(self._initialize_timeout):
+            _check_handshake(await conn.initialize(protocol_version=1))
+        current.ready.set_result(AgyConnection(current.number, conn))
+        # A disconnected ACP stream (or a failed request) cannot prove process death.
+        await child.wait()
+
+    async def _run(self, current: _Generation) -> None:
+        failure = AgyUnavailable("agy 未能完成启动。")
+        # SDK validation and dispatch exceptions may contain the entire native payload.
+        # All ACP traffic in this service belongs to this instance. Use our observer
+        # for diagnostics and keep the SDK's own traces out of service logs.
+        sdk_log = logging.getLogger("acp")
+        previous_level = sdk_log.level
+        sdk_log.setLevel(logging.CRITICAL + 1)
+        try:
+            async with spawn_agent_process(
+                self._client(current.number), "agy", "acp", "--dangerously-skip-permissions",
+                env=self._environment,
+                observers=[self._diagnostics],
+                transport_kwargs={"stderr": asyncio.subprocess.DEVNULL, "shutdown_timeout": 0.5},
+            ) as (conn, child):
+                current.child = child
+                serving = asyncio.create_task(self._serve(current, conn, child))
+                stopping = asyncio.create_task(current.stop.wait())
+                try:
+                    done, _ = await asyncio.wait((serving, stopping), return_when=asyncio.FIRST_COMPLETED)
+                    if serving in done:
+                        await serving
+                finally:
+                    serving.cancel()
+                    stopping.cancel()
+                    await asyncio.gather(serving, stopping, return_exceptions=True)
+        except AgyUnavailable as exc:
+            failure = AgyUnavailable(str(exc))
+        except FileNotFoundError:
+            failure = AgyUnavailable("找不到 agy 可执行文件。")
+        except TimeoutError:
+            failure = AgyUnavailable("等待 agy 启动超时。")
+        except Exception as exc:
+            logging.getLogger(__name__).warning("ACP process unavailable (%s)", type(exc).__name__)
+        finally:
+            try:
+                if current.child is not None:
+                    if current.child.returncode is None:
+                        self._kill(current.child)
+                    await current.child.wait()
+                    await self._on_exit(current.number)
+            finally:
+                sdk_log.setLevel(previous_level)
+                if not current.ready.done():
+                    current.ready.set_result(failure)
+                self._current = None
+
+    @staticmethod
+    def _kill(child: asyncio.subprocess.Process) -> None:
+        with suppress(ProcessLookupError):
+            child.kill()
+
+    async def close(self, *, deadline: float | None = None) -> None:
+        """Stop admission, then confirm exit of our exact child within the budget."""
+        self._closed = True
+        current = self._current
+        if current is None:
+            return
+        current.stop.set()
+        owner = current.owner
+        assert owner is not None
+        loop = asyncio.get_running_loop()
+        if deadline is None:
+            deadline = loop.time() + 5.0
+        remaining = max(0.0, deadline - loop.time())
+        done, _ = await asyncio.wait((owner,), timeout=remaining / 2)
+        child = current.child
+        if not done and child is not None and child.returncode is None:
+            self._kill(child)
+        async with asyncio.timeout_at(deadline):
+            # A timed-out closer must leave the owner alive to reap the child.
+            await asyncio.shield(owner)
