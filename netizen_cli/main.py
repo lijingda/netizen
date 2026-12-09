@@ -62,7 +62,7 @@ from .admin.feishu import FeishuClient
 from .cli_setup import require_admin_binding, SetupError
 from .backends import BackendPolicy, instance_backend
 from .bindings import BindingStore, SideTopicRecord
-from .builtin_skills import builtin_skill_root
+from .builtin_skills import prepare_builtin_skills
 from .cli_data import (
     InstanceDataError,
     StartupRejected,
@@ -107,6 +107,7 @@ from .sessions.policy import SessionPolicyService
 from .sessions.service import SessionService
 from .ordinary_sessions import OrdinarySessionPort, SessionShutdownPort
 from .runtime.codex_ordinary import CodexOrdinarySessions
+from .model_settings import StoredModelSettings
 from .session_providers import ConversationRecords, ExactThreadRecords, SessionDirectory, StatusSource
 from .runtime.codex_session_reads import CodexSessionReads
 from .thread_history import AppServerThreadHistory
@@ -194,6 +195,7 @@ class BackendAssembly:
     management: ManagementRuntimePort
     policy: BackendPolicy
     modules: ChannelModules
+    stored_models: StoredModelSettings | None = None
     directory: SessionDirectory | None = None
     conversation_records: ConversationRecords | None = None
     status_source: StatusSource | None = None
@@ -310,7 +312,7 @@ class ServiceCore:
         await self._codex.__aenter__()
         # Release-local Skills must be active before catalogs, recovery or
         # any native Thread can be reached. Failure closes this startup.
-        await AppServerSkillRoots(self._codex).set_roots((builtin_skill_root(),))
+        await prepare_builtin_skills(AppServerSkillRoots(self._codex))
         recovery_started_at = _log_startup_timing("Codex connection", stage_started_at)
         terminal_cleanup = PinnedExperimentalTerminalCleanup(self._codex)
         thread_subscription_control = AppServerThreadSubscriptionControl(
@@ -396,7 +398,7 @@ class ServiceCore:
                 self._outcome_mcp.attach(application.report_run_outcome)
 
         return BackendAssembly(
-            ordinary=ordinary, management=management_port, directory=directory,
+            ordinary=ordinary, management=management_port, directory=directory, stored_models=runtime,
             conversation_records=ExactThreadRecords(lambda thread, **kw: runtime.thread_conversation_exact(thread, **kw)),
             status_source=management_port.status_source(policy),
             modules=codex_channel_modules(runtime), policy=policy, shutdown=runtime, schedule_reader=runtime,
@@ -453,6 +455,7 @@ class ServiceCore:
                 projects=self._projects,
                 runtime=backend.management, policy=backend.policy, directory=backend.directory,
                 status_source=backend.status_source, conversation_records=backend.conversation_records,
+                stored_models=backend.stored_models,
                 scope_coordinator=scope_coordinator,
                 chat_labels=self._channel,
                 chat_directory=FeishuChatDirectory(self._feishu_read_client),

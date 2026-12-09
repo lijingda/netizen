@@ -11,7 +11,7 @@ from ..bindings import BindingQueryBusy, BindingQueryClosed, BindingQueryTimeout
 from ..channel.messages import public_chat_kind
 from ..chat_targets import ChatTargetError, ChatTargetValidator
 from ..domain import MentionContextMode
-from ..model_settings import ModelCatalogError, STANDARD_SERVICE_TIER_ID
+from ..model_settings import ModelCatalogError, STANDARD_SERVICE_TIER_ID, StoredModelSettings
 from ..projects import Project, ProjectError, ProjectRegistry
 from ..worktrees.policy import WorkspacePolicy, WorkspacePolicyError
 from ..session_settings import SessionFormView, SessionSettings, SessionSettingsError
@@ -39,14 +39,14 @@ _FIELDS = {
 class SessionDefaultsService:
     def __init__(
         self, *, bindings: BindingStore, projects: ProjectRegistry,
-        runtime: Any, app_id: str, form_view: SessionFormView = SessionFormView(), chat_info: Any = None, blocking_io: Any = None,
+        runtime: StoredModelSettings | None, app_id: str, form_view: SessionFormView = SessionFormView(), chat_info: Any = None, blocking_io: Any = None,
         chat_target_validator: ChatTargetValidator | None = None,
         worktrees: Callable[[], WorktreeService | None] | None = None,
     ) -> None:
         self.app_id = app_id
         self._store = bindings.defaults
         self._projects = projects
-        self._runtime = runtime
+        self._stored_models = runtime
         self._form = form_view
         self._chat_info = chat_info
         self._chat_target_validator = chat_target_validator
@@ -120,7 +120,8 @@ class SessionDefaultsService:
             return project
         try:
             async with asyncio.timeout(5):
-                catalog = await self._runtime.model_catalog()
+                assert self._stored_models is not None
+                catalog = await self._stored_models.model_catalog()
                 rule.session_settings.validate_catalog(catalog)
         except ModelCatalogError as error:
             raise DefaultConfigurationError(f"默认配置的模型、思考强度或速度不可用：{error}", code="invalid_model_settings") from error
@@ -272,7 +273,8 @@ class SessionDefaultsService:
         try:
             async with asyncio.timeout(5):
                 if self._form.model_editable:
-                    catalog = await self._runtime.model_catalog()
+                    assert self._stored_models is not None
+                    catalog = await self._stored_models.model_catalog()
         except Exception:
             error = "Codex 模型目录暂不可用；可以选择继承 Codex，稍后再选择模型。"
         workspace_options = None

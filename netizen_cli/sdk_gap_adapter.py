@@ -316,6 +316,9 @@ class AppServerSkillRoots:
             self._response_model, capability=capability, aliases={}
         )
 
+    async def prepare_root(self, skills_directory: Path) -> None:
+        await self.set_roots((skills_directory,))
+
     async def set_roots(self, roots: tuple[Path, ...]) -> None:
         canonical: list[str] = []
         for root in roots:

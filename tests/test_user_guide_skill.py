@@ -30,8 +30,11 @@ class BuiltinSkillsTest(unittest.TestCase):
             self.assertEqual(local_link_errors(skill, skill.rglob("*.md")), [])
 
     def test_development_source_is_derived_from_module_not_cwd(self) -> None:
-        with patch("pathlib.Path.cwd", side_effect=AssertionError("do not read cwd")):
-            self.assertEqual(builtin_skill_root(), ROOT / "skills")
+        with tempfile.TemporaryDirectory() as raw, patch("pathlib.Path.cwd", side_effect=AssertionError("do not read cwd")):
+            source = Path(raw)
+            (source / "pyproject.toml").touch()
+            shutil.copytree(ROOT / "skills", source / "skills")
+            self.assertEqual(builtin_skill_root(package_file=source / "netizen_cli/builtin_skills.py"), source / "skills")
 
     def test_installed_runtime_uses_its_own_package_resources(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -39,10 +42,10 @@ class BuiltinSkillsTest(unittest.TestCase):
             for prefix in (root / "arbitrary-venv", root / "global", root / "user-site"):
                 module = prefix / "lib" / "netizen_cli" / "builtin_skills.py"
                 resources = module.parent / "resources"
-                shutil.copytree(ROOT / "skills", resources / "skills")
+                shutil.copytree(ROOT / "skills", resources / "skill-root/.agents/skills")
                 module.touch()
                 with self.subTest(prefix=prefix), patch("pathlib.Path.cwd", side_effect=AssertionError):
-                    self.assertEqual(builtin_skill_root(package_file=module), resources / "skills")
+                    self.assertEqual(builtin_skill_root(package_file=module), resources / "skill-root/.agents/skills")
 
     def test_damaged_package_resources_do_not_fall_back_to_source(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

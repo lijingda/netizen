@@ -27,6 +27,7 @@ from openai_codex.types import (
     TurnError,
 )
 
+from netizen_cli.runtime.native_inputs import CodexSkillSelection
 from netizen_cli.bindings import (
     BindingConflict,
     BindingNotFound,
@@ -6944,7 +6945,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_multiple_skills_compile_one_typed_new_turn(self) -> None:
         catalog = FakeSkillCatalog(fake_skills())
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         binding = self.binding()
 
         submission = await self.runtime.submit(
@@ -6973,7 +6974,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_skill_reference_preserves_native_multimodal_input(self) -> None:
         catalog = FakeSkillCatalog(fake_skills())
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         binding = self.binding()
         multimodal_input = [
             TextInput("inspect this image"),
@@ -6998,7 +6999,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_running_skill_message_steers_exact_turn_once(self) -> None:
         catalog = FakeSkillCatalog(fake_skills())
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         binding = self.binding()
         first = await self.submit(binding, "first")
 
@@ -7021,7 +7022,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_skill_resolution_failures_do_not_start_or_steer(self) -> None:
         catalog = FakeSkillCatalog(fake_skills())
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         binding = self.binding()
         with self.assertRaisesRegex(SkillReferenceError, "找不到"):
             await self.runtime.submit(
@@ -7058,7 +7059,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     ) -> None:
         catalog = FakeSkillCatalog(fake_skills())
         catalog.gate = asyncio.Event()
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         binding = self.binding()
         first = await self.submit(binding, "first")
         delayed = asyncio.create_task(
@@ -7145,7 +7146,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         origin = self.runtime._goals[binding.id].origin
         handle.rollover("physical-turn-2")
         catalog = FakeSkillCatalog(fake_skills())
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         inputs = [
             TextInput("$code-review inspect"),
             ImageInput("data:image/png;base64,AA=="),
@@ -7204,7 +7205,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         binding, handle, _ = await self.start_fake_goal()
         catalog = FakeSkillCatalog(fake_skills())
         catalog.gate = asyncio.Event()
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         pending = asyncio.create_task(self.runtime.submit(
             binding=binding, cwd=self.cwd, input="$code-review delayed",
             owner_id="ou_user", origin=object(), skill_names=("code-review",),
@@ -10275,7 +10276,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_provider_resume_rejection_is_local_with_or_without_skills(self) -> None:
         binding = self.binding()
         self.store.assign_native_thread_id(binding.id, "native-existing")
-        self.runtime._skill_catalog = FakeSkillCatalog(fake_skills())
+        self.runtime._skill_selection = CodexSkillSelection(FakeSkillCatalog(fake_skills()))
         for skill_names in ((), ("code-review",)):
             with self.subTest(skill_names=skill_names):
                 self.codex.resume_errors.append(provider_error())
@@ -10417,7 +10418,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_verified_resume_rejections_are_local_with_or_without_skills(self) -> None:
         binding = self.binding()
         self.store.assign_native_thread_id(binding.id, "native-existing")
-        self.runtime._skill_catalog = FakeSkillCatalog(fake_skills())
+        self.runtime._skill_selection = CodexSkillSelection(FakeSkillCatalog(fake_skills()))
         for skill_names in ((), ("code-review",)):
             for message in (
                 "session native-existing is archived. Run `codex unarchive native-existing` to unarchive it first.",

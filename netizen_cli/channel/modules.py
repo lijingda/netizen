@@ -11,7 +11,7 @@ from openai_codex import ExternalMessage
 from ..account_rate_limits import AccountRateLimitsSnapshot
 from ..bindings import SideTopicState, ThreadBinding
 from ..domain import NativeCapability
-from ..model_settings import ModelCatalog, TurnModelSettings
+from ..model_settings import ModelCatalog
 from ..prompt_inputs import PreparedPrompt
 from ..runtime.codex_contracts import ActiveGoalSnapshot
 from ..runtime.admission import InputWrite
@@ -78,20 +78,14 @@ class SidePort(SideLookup, Protocol):
     ) -> SideLifecycleOutcome: ...
 
 
-class ModelPort(Protocol):
-    async def model_catalog(self) -> ModelCatalog: ...
-    async def native_thread_model(self, binding_id: str) -> str: ...
-    async def resolve_model_settings(
-        self, *, model_id: str, effort_id: str, service_tier_id: str
-    ) -> TurnModelSettings: ...
-
-
 class CompactionPort(Protocol):
     def is_compacting(self, binding_id: str) -> bool: ...
     async def compact(self, *, binding: ThreadBinding, owner_id: str, origin: object) -> CompactSubmission: ...
 
 
 class CollaborationPort(Protocol):
+    async def model_catalog(self) -> ModelCatalog: ...
+    async def native_thread_model(self, binding_id: str) -> str: ...
     def track_topic_creation(self, project_alias: str) -> AbstractAsyncContextManager[None]: ...
     def require_topic_creation_open(self, project_alias: str) -> None: ...
     async def submit_external(
@@ -140,7 +134,6 @@ class ChannelModules:
     probes: Callable[[], frozenset[NativeCapability]] = frozenset
     goals: GoalPort | None = None
     sides: SidePort | None = None
-    models: ModelPort | None = None
     compaction: CompactionPort | None = None
     collaboration: CollaborationPort | None = None
     scheduled_topic: ScheduledTopicPort | None = None

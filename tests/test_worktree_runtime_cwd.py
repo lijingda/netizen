@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 from openai_codex import ExternalMessage, ImageInput, SkillInput, TextInput
 from openai_codex.generated.v2_all import AbsolutePathBuf
 
+from netizen_cli.runtime.native_inputs import CodexSkillSelection
 from netizen_cli.bindings import BindingStore
 from netizen_cli.codex_runtime import (
     CodexRuntime, ReleaseDisposition, SkillReferenceError, SteerRace,
@@ -225,7 +226,7 @@ class WorktreeRuntimeCwdTest(unittest.IsolatedAsyncioTestCase):
         self.materialize()
         original_resume = self.codex.thread_resume
         catalog = fixtures.FakeSkillCatalog(())
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         skill_path = str(self.main / "skills/review/SKILL.md")
 
         async def moved_resume(thread_id, **kwargs):
@@ -259,7 +260,7 @@ class WorktreeRuntimeCwdTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_lazy_skill_rejects_identity_materialized_by_failed_goal_start(self):
         catalog = fixtures.FakeSkillCatalog(())
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
 
         async def discover(cwd, *, force_reload=True):
             self.assertEqual(cwd, self.selected)
@@ -298,7 +299,7 @@ class WorktreeRuntimeCwdTest(unittest.IsolatedAsyncioTestCase):
         self.materialize()
         catalog = fixtures.FakeSkillCatalog(fixtures.fake_skills())
         catalog.gate = asyncio.Event()
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         admission = await self.runtime.capture_submission_admission(self.binding.id)
         delayed = asyncio.create_task(self.runtime.submit(
             binding=self.binding, cwd=self.selected, input="$code-review delayed",
@@ -323,7 +324,7 @@ class WorktreeRuntimeCwdTest(unittest.IsolatedAsyncioTestCase):
         self.materialize()
         catalog = fixtures.FakeSkillCatalog(fixtures.fake_skills())
         catalog.gate = asyncio.Event()
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         delayed = asyncio.create_task(self.runtime.submit(
             binding=self.binding, cwd=self.selected, input="$code-review delayed",
             owner_id="user", origin=object(), skill_names=("code-review",),
@@ -340,7 +341,7 @@ class WorktreeRuntimeCwdTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_materialized_skill_failure_leaves_normal_idle_release(self):
         self.materialize()
-        self.runtime._skill_catalog = fixtures.FakeSkillCatalog(())
+        self.runtime._skill_selection = CodexSkillSelection(fixtures.FakeSkillCatalog(()))
         with self.assertRaises(SkillReferenceError):
             await self.runtime.submit(
                 binding=self.binding, cwd=self.selected, input="$missing inspect",
@@ -354,7 +355,7 @@ class WorktreeRuntimeCwdTest(unittest.IsolatedAsyncioTestCase):
         self.materialize()
         catalog = fixtures.FakeSkillCatalog(fixtures.fake_skills())
         catalog.gate = asyncio.Event()
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         delayed = asyncio.create_task(self.runtime.submit(
             binding=self.binding, cwd=self.selected, input="$code-review delayed",
             owner_id="user", origin=object(), skill_names=("code-review",),
@@ -470,7 +471,7 @@ class WorktreeRuntimeCwdTest(unittest.IsolatedAsyncioTestCase):
         self.materialize()
         first = await self.submit()
         catalog = fixtures.FakeSkillCatalog(fixtures.fake_skills())
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         resume_count, read_count = len(self.codex.resume_calls), len(self.codex.read_calls)
         steered = await self.runtime.submit(
             binding=self.binding, cwd=self.main, input="$code-review inspect",
@@ -576,7 +577,7 @@ class WorktreeRuntimeCwdTest(unittest.IsolatedAsyncioTestCase):
         )
         started.release_receipt_attempt()
         catalog = fixtures.FakeSkillCatalog(fixtures.fake_skills())
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         resume_count, read_count = len(self.codex.resume_calls), len(self.codex.read_calls)
         handle = self.goals.handles[0]
         handle.rollover("physical-turn-2")

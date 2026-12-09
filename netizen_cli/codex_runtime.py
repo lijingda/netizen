@@ -141,6 +141,7 @@ from .turn_plan_observer import TurnActivityObserver
 
 from .runtime import limits
 from .runtime.admission import OrdinaryAdmission
+from .runtime.native_inputs import CodexSkillSelection
 from .runtime.state import (
     QuestionHandler,
     InputReceivedHandler,
@@ -291,7 +292,7 @@ class CodexRuntime(ShutdownRuntime):
         self._bindings = bindings
         self._outcome_thread_config = outcome_thread_config
         self._terminal_cleanup = terminal_cleanup
-        self._skill_catalog = skill_catalog
+        self._skill_selection = CodexSkillSelection(skill_catalog) if skill_catalog is not None else None
         self._account_rate_limits = account_rate_limits
         self._goal_control = goal_control
         self._side_boundary_control = side_boundary_control

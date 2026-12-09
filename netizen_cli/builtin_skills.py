@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from importlib.metadata import distributions
+import json
 from pathlib import Path
+from typing import Protocol
 from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
@@ -16,26 +19,41 @@ class BuiltinSkillError(RuntimeError):
     """The imported installation cannot provide its complete built-in Skills."""
 
 
+class SkillRootPreparation(Protocol):
+    async def prepare_root(self, skills_directory: Path) -> None: ...
+
+
+async def prepare_builtin_skills(port: SkillRootPreparation) -> None:
+    await port.prepare_root(builtin_skill_root())
+
+
 def builtin_skill_root(
     *,
     package_file: Path | None = None,
 ) -> Path:
     """Resolve from the actual imported package, never cwd, PATH or an instance.
 
-    Wheels contain their resources beside the modules. An explicit source-tree
-    import (including an editable install) uses the canonical repository tree.
-    An incomplete installed resource tree fails instead of using another copy.
+    Wheels and sdists carry the packaged tree. An editable install builds
+    the same tree beside its source. A bare checkout can register its canonical
+    skills/ directly with Codex.
     """
     module = (package_file or Path(__file__)).resolve()
-    source = module.parent / "resources"
-    if source.exists() or source.is_symlink():
-        if source.is_symlink():
-            raise BuiltinSkillError(f"package resources directory is a symlink: {source}")
-        return validate_builtin_skills(source)
     source = module.parent.parent
-    if module.parent.name != "netizen_cli" or not (source / "pyproject.toml").is_file():
-        raise BuiltinSkillError("cannot identify the installed Netizen resources")
-    return validate_builtin_skills(source)
+    resources = module.parent / "resources"
+    if not (resources.exists() or resources.is_symlink()):
+        if module.parent.name != "netizen_cli" or not (source / "pyproject.toml").is_file():
+            raise BuiltinSkillError("cannot identify the installed Netizen resources")
+        resources = source / "build/editable/netizen_cli/resources"
+        if not (resources.exists() or resources.is_symlink()):
+            for dist in distributions(name="netizen-cli"):
+                origin = json.loads(dist.read_text("direct_url.json") or "{}")
+                if origin.get("dir_info", {}).get("editable") and origin.get("url") == source.as_uri():
+                    raise BuiltinSkillError(f"editable installation is missing its built-in Skills: {resources}")
+            return validate_builtin_skills(source)
+    parent = resources / "skill-root" / ".agents"
+    if parent.resolve() != parent:
+        raise BuiltinSkillError(f"package Skill resources contain a symlink: {parent}")
+    return validate_builtin_skills(parent)
 
 
 def validate_builtin_skills(source_root: Path) -> Path:

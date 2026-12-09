@@ -295,6 +295,28 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fx.runtime.rename_binding_calls, [(self.binding.id, "🦊" * 30)])
 
 
+    async def test_stored_model_port_is_shared_by_new_defaults_and_scheduled_topics(self):
+        for stored in (True, False):
+            items = {CapabilityItem.SCHEDULE_TOPIC}
+            if stored:
+                items.add(CapabilityItem.MODEL_INTENT)
+            policy = BackendPolicy("sample", declaration=BackendDeclaration("sample", "Sample", frozenset(items)))
+            models = AsyncMock()
+            models.model_catalog.return_value = self.fx.runtime.catalog
+            async with channel_fixture(policy=policy, stored_models=models) as fx:
+                await fx.app.handle_message(FakeMessage("/new", message_id="picker"))
+                options = await fx.management.defaults.manage({"mode": "options"})
+                plan_catalog, error = await fx.management.schedules.model_catalog_options()
+                self.assertIsNone(error)
+                self.assertEqual(bool(options["models"]), stored)
+                self.assertEqual(plan_catalog, self.fx.runtime.catalog if stored else None)
+                self.assertEqual(models.model_catalog.await_count, 3 if stored else 0)
+                self.assertEqual(fx.runtime.model_catalog_calls, 0)
+                if not stored:
+                    with self.assertRaises(BackendUnsupported):
+                        await fx.management.resolve_turn_settings(model_id="stale", effort_id="high", service_tier_id="fast")
+                    models.resolve_model_settings.assert_not_awaited()
+
     def test_model_and_progress_authority_are_independent(self):
         for model_editable, progress_editable in ((True, False), (False, True)):
             view = SessionFormView(model_editable, progress_editable)

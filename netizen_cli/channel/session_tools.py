@@ -357,8 +357,8 @@ class SessionToolChannel(ForkChannel):
                 self._policy.require_item(CapabilityItem.MODEL_INTENT, "保存模型设置")
             settings = None
             if self._policy.supports(CapabilityItem.MODEL_INTENT):
-                selected_model = model or await required(self._modules.models).native_thread_model(source.id)
-                catalog = await required(self._modules.models).model_catalog()
+                selected_model = model or await required(self._modules.collaboration).native_thread_model(source.id)
+                catalog = await required(self._management.stored_models).model_catalog()
                 option = next((item for item in catalog.models if selected_model in {item.id, item.model}), None)
                 if option is None:
                     raise SessionToolError("invalid_model", "指定或继承的模型当前不可用。")
@@ -461,7 +461,7 @@ class SessionToolChannel(ForkChannel):
         try:
             if model is not None:
                 self._policy.require_item(CapabilityItem.MODEL_APPLY, "模型设置")
-                catalog = await required(self._modules.models).model_catalog()
+                catalog = await required(self._modules.collaboration).model_catalog()
                 if not any(model in {item.id, item.model} for item in catalog.models):
                     raise SessionToolError("invalid_model", "指定模型当前不可用。")
             cwd = self._binding_creation_cwd(binding)

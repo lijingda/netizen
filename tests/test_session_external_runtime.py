@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from openai_codex import ExternalMessage, InvalidRequestError
 
+from netizen_cli.runtime.native_inputs import CodexSkillSelection
 from netizen_cli.bindings import BindingStore, BindingTurnSettings
 from netizen_cli.codex_runtime import (
     ActiveState, CodexRuntime, ExternalGoalActive, GoalStateUnknown, RuntimeClosed, SteerRace,
@@ -260,7 +261,7 @@ class SessionExternalRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.codex.read_calls), read_count)
         self.assertEqual(self.codex.resume_calls, [])
         catalog = fixtures.FakeSkillCatalog(fixtures.fake_skills())
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         steered = await self.runtime.submit(
             binding=self.binding, input="$code-review inspect",
             skill_names=("code-review",), owner_id="user", origin=object(),

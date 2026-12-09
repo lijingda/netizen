@@ -320,7 +320,7 @@ class CommandChannel(CardControlChannel):
         catalog_error = None
         try:
             if self._session_form.model_editable:
-                catalog = await required(self._modules.models).model_catalog()
+                catalog = await required(self._management.stored_models).model_catalog()
         except Exception as error:
             logger.warning(
                 "native model catalog unavailable for /config settings",

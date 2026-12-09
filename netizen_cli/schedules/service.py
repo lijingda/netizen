@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from ..bindings import BindingNotFound, BindingQuery, BindingQueryBusy, BindingQueryClosed, BindingQueryTimeout, BindingStore, ProjectConflict, ProjectDeleting, ProjectDisabled, ProjectNotFound, ScopeNotFound
 from ..channel.messages import public_chat_kind
 from ..chat_targets import ChatTargetError, ChatTargetValidator
-from ..model_settings import ModelCatalog, ModelCatalogError, STANDARD_SERVICE_TIER_ID
+from ..model_settings import ModelCatalog, ModelCatalogError, STANDARD_SERVICE_TIER_ID, StoredModelSettings
 from ..backends import BackendPolicy, BackendUnsupported, CapabilityItem, OperationId
 from ..skill_references import InvalidSkillReference, parse_skill_references
 from ..session_settings import SessionSettings, SessionSettingsError
@@ -96,7 +96,7 @@ def require_schedule_inputs(policy: BackendPolicy, kind: str, *, instructions: s
             policy.require(OperationId.SKILLS)
     if settings:
         if settings.get("turn_settings") is not None:
-            policy.require_item(CapabilityItem.MODEL_INTENT, "保存模型设置")
+            policy.require(OperationId.STORED_MODEL)
         if settings.get("message_context_mode") == "catch-up":
             policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
 
@@ -114,13 +114,14 @@ class ScheduleService:
         default_timezone: str | None = None,
         chat_target_validator: ChatTargetValidator | None = None,
         worktrees: Callable[[], WorktreeService | None] | None = None,
-        policy: BackendPolicy = BackendPolicy("codex"),
+        policy: BackendPolicy = BackendPolicy("codex"), stored_models: StoredModelSettings | None = None,
     ) -> None:
         self._policy = policy
         self.app_id = app_id
         self._bindings = bindings
         self._store = bindings.schedules
         self._runtime = runtime
+        self._stored_models: StoredModelSettings | None = stored_models or (runtime if policy.allows(OperationId.STORED_MODEL) else None)
         self._chat_info = chat_info
         self._chat_target_validator = chat_target_validator
         self._worktrees = worktrees
@@ -484,11 +485,12 @@ class ScheduleService:
 
     async def model_catalog_options(self) -> tuple[ModelCatalog | None, dict[str, str] | None]:
         """Load only model choices when an existing form draft is redrawn."""
-        if not self._policy.supports(CapabilityItem.SCHEDULE_TOPIC, CapabilityItem.MODEL_INTENT):
+        if not self._policy.supports(CapabilityItem.SCHEDULE_TOPIC) or not self._policy.allows(OperationId.STORED_MODEL):
             return None, None
         try:
             async with asyncio.timeout(5):
-                return await self._runtime.model_catalog(), None
+                assert self._stored_models is not None
+                return await self._stored_models.model_catalog(), None
         except Exception:
             return None, {"code": "model_catalog_unavailable", "message": "Codex 模型目录暂不可用；可保留已有模型设置或选择继承 Codex，稍后再选择新模型。"}
 

@@ -43,6 +43,7 @@ class Provider(Enum):
     ORDINARY = "ordinary"
     CODEX_RUNTIME = "codex-runtime"
     SCHEDULER = "scheduler"
+    STORED_MODELS = "stored-models"
     ARCHIVED_DIRECTORY = "archived-directory"
     CONVERSATION_RECORDS = "conversation-records"
     TITLE_WRITER = "title-writer"
@@ -229,7 +230,7 @@ OPERATIONS = {
         "删除项目", Provider.HOST, requires=(CapabilityItem.PROJECT_DELETE,),
         routes=(("POST", "/projects/delete"), ("POST", "/projects/delete-preview")),
     ),
-    OperationId.STORED_MODEL: Operation("保存模型设置", Provider.CODEX_RUNTIME, requires=(CapabilityItem.MODEL_INTENT,)),
+    OperationId.STORED_MODEL: Operation("保存模型设置", Provider.STORED_MODELS, requires=(CapabilityItem.MODEL_INTENT,)),
     OperationId.WORKTREES: Operation(
         "worktree", Provider.HOST, cards=("binding.workspace.prepare",),
         requires=(CapabilityItem.WORKTREES,),

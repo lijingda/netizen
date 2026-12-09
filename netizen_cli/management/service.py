@@ -107,7 +107,7 @@ from ..projects import (
 from ..sdk_gap_adapter import GoalControlError, GoalSnapshot
 from ..schedules.service import ScheduleService
 from ..defaults.service import SessionDefaultsService
-from ..model_settings import ModelCatalog
+from ..model_settings import StoredModelSettings
 from ..session_inventory import NativeSessionCursor as SessionNativeCursor
 from ..worktrees.errors import WorktreeError
 from ..worktrees.models import WorktreeConflict, WorktreeNotFound
@@ -522,27 +522,8 @@ class ManagementRuntimePort:
             context_anchor=context_anchor,
         )
 
-    async def model_catalog(self) -> ModelCatalog:
-        return await self.__runtime.model_catalog()
-
-    async def resolve_turn_settings(
-        self,
-        *,
-        model_id: str,
-        effort_id: str,
-        service_tier_id: str,
-    ) -> BindingTurnSettings:
-        resolved = await self.__runtime.resolve_model_settings(
-            model_id=model_id,
-            effort_id=effort_id,
-            service_tier_id=service_tier_id,
-        )
-        return BindingTurnSettings(
-            model_id=resolved.model_id,
-            effort_id=resolved.effort_id,
-            service_tier_id=resolved.service_tier_id,
-        )
-
+    def stored_model_settings(self) -> StoredModelSettings:
+        return self.__runtime
 
     async def archive_exact(self, binding_id: str) -> ThreadBinding:
         return await self.__runtime.archive_exact(binding_id)
@@ -740,6 +721,7 @@ class InstanceManagementService:
         directory: SessionDirectory | None = None,
         conversation_records: ConversationRecords | None = None,
         status_source: StatusSource | None = None,
+        stored_models: StoredModelSettings | None = None,
     ) -> None:
         self._bindings = bindings
         self._projects = projects
@@ -747,6 +729,9 @@ class InstanceManagementService:
         self.forks = runtime.fork_provider(bindings) if isinstance(runtime, ManagementRuntimePort) else None
         self.names = runtime.names if isinstance(runtime, ManagementRuntimePort) else SessionNames.from_runtime(runtime)
         self.policy = policy.bind(self.has_provider)
+        self.stored_models = stored_models
+        if self.stored_models is None and isinstance(runtime, ManagementRuntimePort) and policy.supports(CapabilityItem.MODEL_INTENT):
+            self.stored_models = runtime.stored_model_settings()
         self.status_source: StatusSource
         self.status_source = status_source or (
             runtime.status_source(policy) if isinstance(runtime, ManagementRuntimePort)
@@ -943,6 +928,8 @@ class InstanceManagementService:
                 return True
             case Provider.SCHEDULER:
                 return self.schedules is not None
+            case Provider.STORED_MODELS:
+                return self.stored_models is not None
             case Provider.ARCHIVED_DIRECTORY:
                 return self.directory.archived_page is not None
             case Provider.CONVERSATION_RECORDS:
@@ -985,7 +972,7 @@ class InstanceManagementService:
                 bindings=self._bindings, runtime=self._runtime,
                 app_id=app_id, chat_info=chat_info,
                 chat_target_validator=self.validate_chat_target,
-                worktrees=lambda: self.worktrees, policy=self.policy,
+                worktrees=lambda: self.worktrees, policy=self.policy, stored_models=self.stored_models,
             )
         elif self.schedules.app_id != app_id:
             raise ValueError("schedule management App identity cannot change")
@@ -1001,7 +988,7 @@ class InstanceManagementService:
             self.defaults = SessionDefaultsService(
                 form_view=self.session_form,
                 bindings=self._bindings, projects=self._projects,
-                runtime=self._runtime, app_id=app_id, chat_info=chat_info,
+                runtime=self.stored_models, app_id=app_id, chat_info=chat_info,
                 chat_target_validator=self.validate_chat_target,
                 blocking_io=self._blocking_io,
                 worktrees=lambda: self.worktrees,
@@ -1913,11 +1900,12 @@ class InstanceManagementService:
         effort_id: str,
         service_tier_id: str,
     ) -> BindingTurnSettings:
-        return await self._runtime.resolve_turn_settings(
-            model_id=model_id,
-            effort_id=effort_id,
-            service_tier_id=service_tier_id,
+        self.policy.require(OperationId.STORED_MODEL)
+        assert self.stored_models is not None
+        resolved = await self.stored_models.resolve_model_settings(
+            model_id=model_id, effort_id=effort_id, service_tier_id=service_tier_id,
         )
+        return BindingTurnSettings(resolved.model_id, resolved.effort_id, resolved.service_tier_id)
 
     async def resume_current_binding(
         self,

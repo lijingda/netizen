@@ -186,7 +186,7 @@ class PromptChannel(NativeReplyChannel):
         try:
             async with asyncio.timeout(5):
                 if self._session_form.model_editable:
-                    catalog = await required(self._modules.models).model_catalog()
+                    catalog = await required(self._management.stored_models).model_catalog()
         except Exception:
             # Existing defaults must remain inspectable/deletable even when
             # the native model catalog is unavailable.

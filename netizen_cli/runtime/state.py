@@ -64,10 +64,10 @@ from ..sdk_gap_adapter import (
     GoalSnapshot,
     GoalStreamTerminal,
     SideBoundaryControl,
-    SkillCatalog,
     ThreadDeleteControl,
     ThreadSubscriptionControl,
 )
+from ..skill_references import ExplicitSkillSelection
 from ..terminal_cleanup import BackgroundTerminalInspector, TerminalCleanup
 from ..user_questions import (
     BindingQuestionTarget,
@@ -314,7 +314,7 @@ class RuntimeState:
     _outcome_thread_config: Callable[[str], dict[str, object] | None] | None
     _bindings: BindingStore
     _terminal_cleanup: TerminalCleanup
-    _skill_catalog: SkillCatalog | None
+    _skill_selection: ExplicitSkillSelection | None
     _account_rate_limits: AccountRateLimits | None
     _goal_control: GoalControl | None
     _side_boundary_control: SideBoundaryControl | None
@@ -428,7 +428,7 @@ class RuntimeState:
         capabilities: set[NativeCapability] = set()
         if self._account_rate_limits is not None:
             capabilities.add(NativeCapability.ACCOUNT_RATE_LIMITS)
-        if self._skill_catalog is not None:
+        if self._skill_selection is not None:
             capabilities.add(NativeCapability.SKILLS)
         if self._goal_control is not None:
             capabilities.add(NativeCapability.GOAL)

@@ -864,12 +864,12 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
         self.builtin_root = Path("/physical-release/source/skills")
 
         def make_skill_roots(codex: object) -> object:
-            async def set_roots(roots: tuple[Path, ...]) -> None:
+            async def prepare_root(directory: Path) -> None:
                 self.schedule_events.append("skills:set")
-                self.skill_root_calls.append((codex, roots))
+                self.skill_root_calls.append((codex, (directory,)))
                 if self.skill_roots_error is not None:
                     raise self.skill_roots_error
-            return SimpleNamespace(set_roots=set_roots)
+            return SimpleNamespace(prepare_root=prepare_root)
 
         def make_mcp(policy) -> FakeScheduleMcpRunner:
             runner = FakeScheduleMcpRunner(self.schedule_events)
@@ -898,7 +898,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch("netizen_cli.main.Scheduler", make_scheduler))
         self.enterContext(patch("netizen_cli.main.AppServerSkillRoots", make_skill_roots))
         self.history_factory = self.enterContext(patch("netizen_cli.main.AppServerThreadHistory"))
-        self.enterContext(patch("netizen_cli.main.builtin_skill_root", return_value=self.builtin_root))
+        self.enterContext(patch("netizen_cli.builtin_skills.builtin_skill_root", return_value=self.builtin_root))
         self.enterContext(patch("netizen_cli.main.AdminWebRunner", side_effect=lambda **_kwargs: SimpleNamespace(
             bind=AsyncMock(), close_listener=AsyncMock(), drain=AsyncMock(),
             close_auth=Mock(), attach_management=Mock(), open_admission=Mock(),
@@ -1348,7 +1348,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                     config_snapshot=None,
                 )
                 error = RuntimeError("builtin Skills unavailable")
-                roots = SimpleNamespace(set_roots=AsyncMock(side_effect=error))
+                roots = SimpleNamespace(prepare_root=AsyncMock(side_effect=error))
                 with (
                     patch("netizen_cli.main.AdminWebRunner", return_value=admin),
                     patch("netizen_cli.main.AsyncCodex", return_value=codex),

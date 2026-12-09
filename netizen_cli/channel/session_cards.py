@@ -72,7 +72,7 @@ class SessionCardChannel(QuestionChannel):
         assert intent.model_id is not None
         assert intent.effort_id is not None
         assert intent.service_tier_id is not None
-        return await required(self._modules.models).resolve_model_settings(
+        return await required(self._management.stored_models).resolve_model_settings(
             model_id=intent.model_id,
             effort_id=intent.effort_id,
             service_tier_id=intent.service_tier_id,
@@ -280,7 +280,7 @@ class SessionCardChannel(QuestionChannel):
         catalog_error = None
         try:
             if self._session_form.model_editable:
-                catalog = await required(self._modules.models).model_catalog()
+                catalog = await required(self._management.stored_models).model_catalog()
         except Exception as error:
             logger.warning("native model catalog unavailable for /new settings",
                            extra={"error_type": type(error).__name__})

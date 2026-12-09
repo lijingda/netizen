@@ -78,7 +78,7 @@ from netizen_cli.management import (
 from netizen_cli.management.chat_directory import AvailableChat, AvailableChatPage, ChatDirectoryError
 from netizen_cli.chat_targets import ValidatedChatTarget
 from netizen_cli.projects import ProjectRegistry
-from netizen_cli.model_settings import ModelCatalogError
+from netizen_cli.model_settings import ModelCatalogError, TurnModelSettings
 from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettingsError
 from netizen_cli.sdk_gap_adapter import GoalControlError, GoalSnapshot
 from netizen_cli.management.service import _project_binding_status
@@ -115,9 +115,10 @@ class FakeManagementRuntime:
         self.calls.append(("configure", values["binding_id"]))
         return self.store.set_configuration(**values)
 
-    async def resolve_turn_settings(self, **values):
+    async def resolve_model_settings(self, **values):
         self.calls.append(("resolve-settings", values))
-        return BindingTurnSettings(**values)
+        return TurnModelSettings(values["model_id"], "wire-model", values["effort_id"], values["effort_id"],
+                                 values["service_tier_id"], "native tier")
 
     async def activate_exact(self, binding_id: str, *, context_anchor=None):
         self.calls.append(("activate", binding_id))
@@ -394,7 +395,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         self.service = InstanceManagementService(
             bindings=self.store,
             projects=self.projects,
-            runtime=self.runtime,  # type: ignore[arg-type]
+            runtime=self.runtime, stored_models=self.runtime,  # type: ignore[arg-type]
             scope_coordinator=self.coordinator,
         )
         self.scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
@@ -584,7 +585,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         binding = self.store.create_channel_binding(
             scope=self.scope, project_alias="test", creator_id="ou_user", turn_settings=settings,
         )
-        with patch.object(self.runtime, "resolve_turn_settings", AsyncMock(side_effect=ModelCatalogError("unavailable"))) as resolve:
+        with patch.object(self.runtime, "resolve_model_settings", AsyncMock(side_effect=ModelCatalogError("unavailable"))) as resolve:
             configured = await self._configure_binding(binding, task_feedback=BindingTaskFeedback(True, True, False))
             resolve.assert_not_called()
             with self.assertRaises(ModelCatalogError):

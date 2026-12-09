@@ -29,9 +29,9 @@ REQUIRED_WHEEL_FILES = frozenset({
     "netizen_cli/__init__.py", "netizen_cli/__main__.py", "netizen_cli/cli.py",
     "netizen_cli/service_launcher.py", "netizen_cli/cli_update_worker.py",
     "netizen_cli/resources/config.example.yaml",
-    "netizen_cli/resources/skills/netizen-lark/SKILL.md",
-    "netizen_cli/resources/skills/netizen-user-guide/SKILL.md",
-    "netizen_cli/resources/skills/netizen-runtime-guidance/SKILL.md",
+    "netizen_cli/resources/skill-root/.agents/skills/netizen-lark/SKILL.md",
+    "netizen_cli/resources/skill-root/.agents/skills/netizen-user-guide/SKILL.md",
+    "netizen_cli/resources/skill-root/.agents/skills/netizen-runtime-guidance/SKILL.md",
     "netizen_cli/admin/static/index.html",
     "netizen_cli/admin/static/netizen.svg",
     "netizen_cli/admin/static/project-files.js",
@@ -138,11 +138,10 @@ def verify_sdist(path: Path, version: str, *, extract_to: Path | None = None) ->
         root = next(iter(roots))
         required = {f"{root}/{name}" for name in (
             "PKG-INFO", "pyproject.toml", "_build.py", "config.example.yaml",
-            "netizen_cli/cli.py", "skills/netizen-lark/SKILL.md", "skills/netizen-user-guide/SKILL.md",
-            "skills/netizen-runtime-guidance/SKILL.md",
+            "netizen_cli/cli.py",
         )}
         required.update(f"{root}/{name}" for name in REQUIRED_WHEEL_FILES
-                        if name.startswith("netizen_cli/admin/static/"))
+                        if name.startswith(("netizen_cli/admin/static/", "netizen_cli/resources/skill-root/")))
         if not required.issubset(names):
             raise DistributionError("sdist is missing package or build resources")
         metadata = archive.extractfile(f"{root}/PKG-INFO")

@@ -957,33 +957,10 @@ class SubmissionRuntime(CompactionRuntime):
             )
         if len(set(names)) != len(names):
             raise SkillReferenceError("同一条消息不能重复引用一个 Skill。")
-        catalog = self._skill_catalog
-        if catalog is None:
+        if self._skill_selection is None:
             raise SkillReferenceError("当前 Codex Skills 发现功能不可用。")
-        snapshot = await catalog.list(cwd, force_reload=True)
-        if snapshot.errors:
-            raise SkillReferenceError(
-                "Codex 扫描当前 Project 的 Skills 时报告错误："
-                + "；".join(snapshot.errors)[:1_000]
-            )
-        resolved: list[SkillInput] = []
-        for name in names:
-            matches = tuple(skill for skill in snapshot.skills if skill.name == name)
-            if not matches:
-                raise SkillReferenceError(
-                    f"当前 Project 中找不到 Skill ${name}；本条消息未执行。"
-                )
-            if len(matches) != 1:
-                raise SkillReferenceError(
-                    f"Skill ${name} 在当前目录中存在歧义；本条消息未执行。"
-                )
-            skill = matches[0]
-            if not skill.enabled:
-                raise SkillReferenceError(
-                    f"Skill ${name} 当前未启用；本条消息未执行。"
-                )
-            resolved.append(SkillInput(name=skill.name, path=skill.path))
-        return [*native_input, *resolved]
+        selected = await self._skill_selection.select(cwd, names)
+        return [*native_input, *(SkillInput(name=skill.name, path=skill.path) for skill in selected)]
 
     def _redeem_submission_admission(
         self,

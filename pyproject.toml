@@ -33,6 +33,7 @@ include = ["netizen_cli*"]
 
 [tool.setuptools.cmdclass]
 build_py = "_build.BuildPy"
+sdist = "_build.BuildSdist"
 
 [tool.setuptools.package-data]
 "netizen_cli.admin" = ["static/*.html", "static/*.css", "static/*.js", "static/*.svg", "static/vendor/ace/*.js", "static/vendor/ace/LICENSE", "static/vendor/ace/README.md"]

@@ -22,6 +22,7 @@ from netizen_cli.management import (
     ManagementRuntimePort,
     ScopeCoordinator,
 )
+from netizen_cli.model_settings import StoredModelSettings
 from netizen_cli.ordinary_sessions import OrdinarySessionPort
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.runtime.contracts import Submission, SubmitDisposition
@@ -165,7 +166,7 @@ async def _assembled_channel(
     root: Path, project: Path, store: BindingStore, *, app_id: str,
     project_alias: str, fixture_type: type[ChannelFixture],
     history: FakeMessageHistory | None, ordinary: OrdinarySessionPort | None = None,
-    policy: BackendPolicy = BackendPolicy("codex"),
+    policy: BackendPolicy = BackendPolicy("codex"), stored_models: StoredModelSettings | None = None,
 ):
     channel = FakeChannel()
     runtime = StubRuntime()
@@ -175,7 +176,7 @@ async def _assembled_channel(
     projects = ProjectRegistry(store=store, project_root=root, projects={project_alias: project})
     management = InstanceManagementService(
         bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
-        scope_coordinator=ScopeCoordinator(), policy=policy,
+        scope_coordinator=ScopeCoordinator(), policy=policy, stored_models=stored_models,
         chat_directory=FakeChatTargetDirectory(channel),
     )
     async with AsyncExitStack() as resources:
@@ -190,7 +191,8 @@ async def _assembled_channel(
 
 
 @asynccontextmanager
-async def channel_fixture(*, ordinary: OrdinarySessionPort | None = None, policy: BackendPolicy = BackendPolicy("codex")):
+async def channel_fixture(*, ordinary: OrdinarySessionPort | None = None, policy: BackendPolicy = BackendPolicy("codex"),
+                          stored_models: StoredModelSettings | None = None):
     """The standard direct/group Channel fixture, including message history."""
     ids = iter((
         "11111111-0000-0000-0000-000000000001",
@@ -204,7 +206,7 @@ async def channel_fixture(*, ordinary: OrdinarySessionPort | None = None, policy
         project.mkdir()
         async with _assembled_channel(
             root, project, store, app_id="cli_test", project_alias="test",
-            fixture_type=ChannelFixture, history=FakeMessageHistory(), ordinary=ordinary, policy=policy,
+            fixture_type=ChannelFixture, history=FakeMessageHistory(), ordinary=ordinary, policy=policy, stored_models=stored_models,
         ) as fixture:
             yield fixture
 
