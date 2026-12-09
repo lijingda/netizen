@@ -13,7 +13,7 @@ from lark_channel import (
     OutboundCard,
 )
 
-from ..backends import OperationId
+from ..backends import CapabilityItem, OperationId
 from ..bindings import (
     SideTopicState, ThreadBinding,
 )
@@ -116,6 +116,9 @@ class CommandChannel(CardControlChannel):
                 scope=scope, message_id=message_id, sender_id=sender_id,
                 value=getattr(action, "value", None),
             )
+            refusal = self._policy.command_refusal(decoded.command.name.value, archived=bool(decoded.command.arguments))
+            if refusal:
+                raise InvalidInteraction(refusal)
             side = self._bindings.side_topic_for_message(
                 app_id=self._app_id, chat_id=chat_id, topic_id=scope.topic_id,
                 root_message_id=None,
@@ -278,8 +281,9 @@ class CommandChannel(CardControlChannel):
         if binding is None:
             await self._reply_no_current_binding(message, intent.scope)
             return
-        goal = await self._runtime.goal_snapshot(binding)
-        active_goal = self._runtime.active_goal(binding.id)
+        has_goal = self._policy.allows(OperationId.GOAL)
+        goal = await self._runtime.goal_snapshot(binding) if has_goal else None
+        active_goal = self._runtime.active_goal(binding.id) if has_goal else None
         if active_goal is not None or (
             goal is not None and goal.status is GoalStatus.ACTIVE
         ):
@@ -290,7 +294,7 @@ class CommandChannel(CardControlChannel):
             )
             return
         active = self._runtime.active_turn(binding.id)
-        if self._runtime.is_compacting(binding.id):
+        if self._policy.allows(OperationId.COMPACT) and self._runtime.is_compacting(binding.id):
             await self._reply(
                 message,
                 "当前会话正在压缩上下文，完成前不能修改会话配置。",
@@ -315,7 +319,8 @@ class CommandChannel(CardControlChannel):
         catalog = None
         catalog_error = None
         try:
-            catalog = await self._runtime.model_catalog()
+            if self._session_form.model_editable:
+                catalog = await self._runtime.model_catalog()
         except Exception as error:
             logger.warning(
                 "native model catalog unavailable for /config settings",
@@ -525,6 +530,8 @@ class CommandChannel(CardControlChannel):
         if binding is None:
             await self._reply_no_current_binding(message, intent.scope)
             return
+        if binding.native_thread_id is not None:
+            self._policy.require(OperationId.DELETE)
         if (
             binding.native_thread_id is not None
             and NativeCapability.DELETE
@@ -615,18 +622,20 @@ class CommandChannel(CardControlChannel):
             git_branch_lines = (f"工作目录：{cwd}", *await _git_branch_status_lines(cwd))
             if not cwd.is_dir():
                 git_branch_lines += ("工作目录当前不可用；保留原目录，执行结果以 Codex 返回为准。",)
-        context = self._context_usage_field(binding, active_turn=state in ACTIVE_STATE_VALUES)
+        context_line = (codex_context_line(self._context_usage_field(binding, active_turn=state in ACTIVE_STATE_VALUES))
+                        if self._policy.supports(CapabilityItem.CONTEXT_USAGE) else "")
         progress_lines = _turn_progress_status_lines(
             self._runtime.turn_progress(binding.id)
-        )
-        model = await self._binding_model_status(binding)
+        ) if self._policy.supports(CapabilityItem.ACTIVITY) else ()
+        model_lines = (codex_model_lines(await self._binding_model_status(binding))
+                       if self._policy.supports(CapabilityItem.MODEL_STATUS) else ("", "", "", ""))
         subscription_line = _thread_subscription_status_line(
             binding,
             self._runtime.thread_subscription_snapshot(binding.id),
-        )
+        ) if self._policy.supports(CapabilityItem.SUBSCRIPTION_STATUS) else ""
         context_mode_lines = (
             ()
-            if _message_chat_type(message) == "p2p"
+            if _message_chat_type(message) == "p2p" or not self._session_form.catch_up
             else (
                 "@ 时读取的消息范围："
                 f"{context_mode_display(binding.message_context_mode)}",
@@ -637,10 +646,10 @@ class CommandChannel(CardControlChannel):
             session_status_card(
                 scope=intent.scope, binding_id=binding.id, short_id=binding.short_id, project_alias=binding.project_alias,
                 native_thread_id=binding.native_thread_id, state=state, metadata_lines=thread_metadata_lines,
-                git_branch_lines=git_branch_lines, context_window_line=codex_context_line(context),
+                git_branch_lines=git_branch_lines, context_window_line=context_line,
                 context_mode_lines=(*context_mode_lines, f"回复消息类型：{binding.task_feedback.reply_type_label}",
                                     f"过程展示：{binding.task_feedback.process_label}"),
-                model_lines=codex_model_lines(model),
+                model_lines=model_lines,
                 progress_lines=progress_lines, subscription_line=subscription_line,
             ),
         )

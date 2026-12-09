@@ -17,6 +17,7 @@ from ..bindings import (
     BindingTurnSettings,
     ThreadBinding,
 )
+from ..backends import OperationId
 from ..cards import (
     ArchivedSessionCardItem,
     CardActionError,
@@ -225,7 +226,8 @@ class SessionCardChannel(QuestionChannel):
         previous = navigation.previous()
         return archived_sessions_card(
             scope=scope, sessions=sessions,
-            native_delete_available=NativeCapability.DELETE in self._runtime.available_capabilities,
+            allow_restore=self._policy.allows(OperationId.UNARCHIVE),
+            native_delete_available=self._policy.allows(OperationId.DELETE) and NativeCapability.DELETE in self._runtime.available_capabilities,
             page=navigation.page, session_cursor=_session_card_cursor(navigation, scope),
             previous_cursor=_session_card_cursor(previous, scope) if previous is not None else None,
             next_cursor=(
@@ -320,7 +322,7 @@ class SessionCardChannel(QuestionChannel):
             logger.warning("native model catalog unavailable for /new settings",
                            extra={"error_type": type(error).__name__})
             catalog_error = "Model / Effort / Speed 暂不可用。"
-        worktrees = self._management.worktrees
+        worktrees = self._management.worktrees if self._policy.allows(OperationId.WORKTREES) else None
         workspace_options = None
         workspace_error = None
         if worktrees is not None and initial_project_alias is not None:

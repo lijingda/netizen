@@ -83,7 +83,7 @@ from .channel.app_values import (
     _goal_reply_activity,
     _outcome_completion_mention_user_id,
 )
-from .backends import Provider
+from .backends import OperationId, Provider
 from .channel.entry import ChannelEntry
 
 
@@ -147,7 +147,7 @@ class ChannelApplication(ChannelEntry):
         self._instance_root = instance_root
         self._input_preparer = MessageInputPreparer(channel=channel, attachment_store=attachment_store)
         self._management = management
-        if management.has_provider(Provider.CODEX_RUNTIME):
+        if self._policy.declares(OperationId.SCHEDULE) and management.has_provider(Provider.CODEX_RUNTIME):
             self._management.enable_schedules(app_id=app_id, chat_info=channel)
         self._management.enable_defaults(app_id=app_id, chat_info=channel)
         self._scope_coordinator = management.scope_coordinator

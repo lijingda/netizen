@@ -15,7 +15,7 @@ from lark_channel import (
     SendOpts,
 )
 
-from ..backends import OperationId
+from ..backends import CapabilityItem, OperationId
 from .base import CHANNEL_LOGGER_NAME
 from ..bindings import (
     BindingConflict,
@@ -76,6 +76,7 @@ from ..message_history import (
 )
 from ..sdk_gap_adapter import SkillCatalogError
 from ..skill_references import parse_skill_references
+from ..schedules.service import require_plan
 from ..schedules.models import Claim, ScheduleConflict, ScheduleError
 
 from . import constants
@@ -96,6 +97,7 @@ class ScheduleChannel(SessionToolChannel):
     async def dispatch_scheduled_run(self, claim: Claim) -> None:
         """Publish one claimed occurrence and hand it to the ordinary Runtime."""
         self._policy.require(OperationId.SCHEDULE)
+        require_plan(self._policy, claim.plan)
         group_rule, _ = self._group_access.snapshot()
         if claim.run.target_kind == "binding":
             await self._dispatch_binding_input(claim, group_rule)
@@ -288,6 +290,8 @@ class ScheduleChannel(SessionToolChannel):
                 raise ScheduleError("计划所属飞书应用不一致。")
             store.require_binding_target(plan)
             binding = self._bindings.get(plan.target_binding_id)
+            if binding.message_context_mode is MentionContextMode.CATCH_UP:
+                self._policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
             scope_record = self._bindings.get_scope(binding.scope_key)
             scope = FeishuScope(scope_record.app_id, scope_record.chat_id,
                                 scope_record.kind, scope_record.topic_id)
@@ -453,7 +457,8 @@ class ScheduleChannel(SessionToolChannel):
         binding = self._bindings.active_binding(scope.key)
         return schedule_manager_card(scope, listed, navigation=navigation, selected=selected,
                                      runs=runs, notice=notice,
-                                     current_binding_id=binding.id if binding else None)
+                                     allow_new_topic=self._policy.supports(CapabilityItem.SCHEDULE_TOPIC),
+                                     current_binding_id=binding.id if binding and self._policy.supports(CapabilityItem.SCHEDULE_BINDING) else None)
 
     async def _handle_schedule_card_action(self, event: Any) -> None:
         message_id = str(getattr(event, "message_id", "") or "")
@@ -483,6 +488,7 @@ class ScheduleChannel(SessionToolChannel):
                 target_binding_id = payload.get("target_binding_id") if decoded.action == "new" else None
                 target = (plan or {}).get("chat_id") or scope.chat_id
                 fixed_target_id = (plan or {}).get("target_binding_id") or target_binding_id
+                self._policy.require_item(CapabilityItem.SCHEDULE_BINDING if fixed_target_id else CapabilityItem.SCHEDULE_TOPIC, "定时任务目标")
                 fixed_display: dict[str, Any] = {}
                 if fixed_target_id is not None:
                     fixed_binding = self._bindings.get(fixed_target_id)

@@ -342,7 +342,8 @@ def _navigation_form(scope: FeishuScope, *, kind: str, label: str, options: Sequ
 
 def schedule_manager_card(scope: FeishuScope, result: dict[str, Any], *, navigation: Any = None,
                           selected: dict[str, Any] | None = None, runs: dict[str, Any] | None = None,
-                          notice: str | None = None, current_binding_id: str | None = None) -> OutboundCard:
+                          notice: str | None = None, current_binding_id: str | None = None,
+                          allow_new_topic: bool = True) -> OutboundCard:
     state = schedule_navigation(navigation)
     plan = selected.get("plan") if selected else None
     if plan is not None:
@@ -379,7 +380,8 @@ def schedule_manager_card(scope: FeishuScope, result: dict[str, Any], *, navigat
     elif plans:
         builder.raw(_plain("选择一个任务后，在这里查看详情和管理。"))
     builder.divider()
-    builder.raw(_button(scope, "新建定时任务", "new", navigation=state, primary=True))
+    if allow_new_topic:
+        builder.raw(_button(scope, "新建定时任务", "new", navigation=state, primary=True))
     if current_binding_id:
         builder.raw(_button(scope, "在当前 Agent 会话中定时执行", "new",
             {"target_kind": "binding", "target_binding_id": current_binding_id}, navigation=state))

@@ -95,7 +95,7 @@ class SessionDefaultsService:
     async def validate(self, rule: DefaultRule, *, expected_project_revision: int | None = None) -> Project:
         """Validate at use time; no Project revision or effective config is saved."""
         settings = rule.session_settings
-        self._form.validate(settings.turn_settings is not None, settings.task_feedback)
+        self._form.validate(settings.turn_settings is not None, settings.task_feedback, settings.message_context_mode)
         if rule.app_id != self.app_id:
             raise DefaultConfigurationError("当前应用下没有这个默认配置。", code="not_found")
         try:
@@ -287,7 +287,7 @@ class SessionDefaultsService:
             except Exception:
                 workspace_error = "worktree 选项暂不可用，请稍后刷新。"
         return {"models": _models(catalog), "session_settings": self._form.defaults(catalog).to_dict(),
-                "context_mode_available": kind != "p2p", "model_catalog_error": error,
+                "context_mode_available": self._form.catch_up and kind != "p2p", "model_catalog_error": error,
                 "workspace_options": workspace_options, "workspace_options_error": workspace_error}
 
 

@@ -14,7 +14,8 @@ from collections.abc import Awaitable, Callable
 from typing import Protocol
 
 from ..bindings import BindingStore, ProjectDeleting
-from .models import Claim, MutationResult, Run, ScheduleError, ScheduleNotFound
+from ..backends import BackendUnsupported
+from .models import Claim, MutationResult, Plan, Run, ScheduleError, ScheduleNotFound
 from ..worktrees.models import WorktreeNotFound
 
 
@@ -48,12 +49,14 @@ class Scheduler:
         app_id: str,
         dispatch: Callable[[Claim], Awaitable[None]],
         wall_clock: Callable[[], float] = time.time,
+        *, validate_plan: Callable[[Plan], None] | None = None,
     ) -> None:
         self._bindings = bindings
         self._store = bindings.schedules
         self._runtime = runtime
         self._app_id = app_id
         self._dispatch = dispatch
+        self._validate_plan = validate_plan
         self._wall_clock = wall_clock
         self._loop: asyncio.AbstractEventLoop | None = None
         self._timer: asyncio.Task[None] | None = None
@@ -74,6 +77,29 @@ class Scheduler:
         elif self._loop is not loop:
             raise RuntimeError("Scheduler must run on its owning event loop")
         return loop
+
+    async def _due_batch(self) -> list[Plan]:
+        # Closed plans stay untouched. Seek past them so they cannot starve other targets.
+        selected: list[Plan] = []
+        after = None
+        now = self._wall_clock()
+        while len(selected) < DUE_BATCH_SIZE:
+            limit = DUE_BATCH_SIZE - len(selected)
+            page = self._store.due_plans(app_id=self._app_id, now=now, limit=limit, after=after)
+            for plan in page:
+                try:
+                    if self._validate_plan:
+                        self._validate_plan(plan)
+                except BackendUnsupported:
+                    continue
+                selected.append(plan)
+            if len(page) < limit or len(selected) == DUE_BATCH_SIZE:
+                break
+            last = page[-1]
+            assert last.next_due_at is not None
+            after = (last.next_due_at, last.id)
+            await asyncio.sleep(0)
+        return selected
 
     async def recover(self) -> None:
         """Reconcile pending metadata once, then skip all offline due points."""
@@ -98,15 +124,15 @@ class Scheduler:
             # A persisted unknown is not retried by every service restart.
         seen: set[str] = set()
         while True:
-            plans = self._store.due_plans(app_id=self._app_id, now=self._wall_clock())
+            plans = await self._due_batch()
             fresh = [plan for plan in plans if plan.id not in seen]
             if not fresh:
                 break
             for plan in fresh:
                 seen.add(plan.id)
                 try:
-                    self._store.claim_due(plan.id, app_id=self._app_id, now=self._wall_clock(), recover=True)
-                except (ProjectDeleting, ScheduleNotFound):
+                    self._store.claim_due(plan.id, app_id=self._app_id, now=self._wall_clock(), recover=True, validate=self._validate_plan)
+                except (BackendUnsupported, ProjectDeleting, ScheduleNotFound):
                     continue
             await asyncio.sleep(0)
         self._recovered = True
@@ -135,7 +161,7 @@ class Scheduler:
             raise SchedulerUnavailable("调度服务尚未就绪或正在停止，暂不能立即运行。")
         result, claim = self._store.claim_manual(
             plan_id, app_id=self._app_id, expected_revision=expected_revision,
-            request_id=request_id, request_payload=request_payload, now=self._wall_clock(),
+            request_id=request_id, request_payload=request_payload, now=self._wall_clock(), validate=self._validate_plan,
         )
         if claim is not None:
             self._dispatch_claim(claim)
@@ -188,7 +214,7 @@ class Scheduler:
         processed = 0
         try:
             deadline = loop.time() + RECOVERY_TIMEOUT_SECONDS
-            plans = self._store.due_plans(app_id=self._app_id, now=self._wall_clock(), limit=DUE_BATCH_SIZE)
+            plans = await self._due_batch()
             for index, plan in enumerate(plans):
                 if not self._admission:
                     break
@@ -200,8 +226,8 @@ class Scheduler:
                 if not self._admission:
                     break
                 try:
-                    claim = self._store.claim_due(plan.id, app_id=self._app_id, now=self._wall_clock())
-                except (ProjectDeleting, ScheduleNotFound):
+                    claim = self._store.claim_due(plan.id, app_id=self._app_id, now=self._wall_clock(), validate=self._validate_plan)
+                except (BackendUnsupported, ProjectDeleting, ScheduleNotFound):
                     continue
                 processed += 1
                 if claim is not None:

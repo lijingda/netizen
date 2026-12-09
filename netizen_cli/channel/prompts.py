@@ -12,6 +12,7 @@ from lark_channel import (
 )
 
 from .base import CHANNEL_LOGGER_NAME
+from ..backends import CapabilityItem, OperationId
 from ..attachments import PreparedAttachments
 from ..bindings import (
     ThreadBinding,
@@ -86,6 +87,8 @@ class PromptChannel(NativeReplyChannel):
         *,
         current_images: tuple[ImageReference, ...] = (),
     ) -> None:
+        if current_images:
+            self._policy.require_item(CapabilityItem.IMAGE_INPUT, "图片输入")
         binding = self._bindings.active_binding(prompt.scope.key)
         initial_context_anchor = None
         if binding is None:
@@ -191,7 +194,7 @@ class PromptChannel(NativeReplyChannel):
         project_alias = draft["project"] if draft is not None else effective["project"] if effective else None
         workspace_options = None
         workspace_error = None
-        worktrees = self._management.worktrees
+        worktrees = self._management.worktrees if self._policy.allows(OperationId.WORKTREES) else None
         if worktrees is not None and project_alias is not None:
             try:
                 workspace_options = await worktrees.options(
@@ -218,8 +221,14 @@ class PromptChannel(NativeReplyChannel):
         on_accepted: Callable[[], None] | None = None,
     ) -> None:
         """Share preparation, exact admission, acceptance and feedback for inputs."""
+        if skill_names:
+            self._policy.require(OperationId.SKILLS)
+        if binding.message_context_mode is MentionContextMode.CATCH_UP:
+            self._policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
         if admission is None:
             admission = await self._ordinary.capture_submission_admission(binding.id)
+        if admission.turn_id is not None:
+            self._policy.require_item(CapabilityItem.STEER, "运行中追加")
         cwd = self._binding_creation_cwd(binding)
         if revisions(binding) != revisions(admission):
             raise SteerRace("准备本条消息期间会话配置或上下文已变化，本条消息未执行。")
@@ -271,8 +280,6 @@ class PromptChannel(NativeReplyChannel):
                 current_images=current_images,
             )
 
-        if scheduled_run_id is not None:
-            self._bindings.schedules.begin_binding_submission(scheduled_run_id, binding.id)
         attachments = prepared.attachments
         attempted = False
         accepted = False
@@ -293,6 +300,10 @@ class PromptChannel(NativeReplyChannel):
                 )
 
         try:
+            if prepared.prompt.images:
+                self._policy.require_item(CapabilityItem.IMAGE_INPUT, "图片输入")
+            if scheduled_run_id is not None:
+                self._bindings.schedules.begin_binding_submission(scheduled_run_id, binding.id)
             if prepared.context_stats is not None:
                 await self._send_context_receipt(message, prepared.context_stats)
             attempted = True

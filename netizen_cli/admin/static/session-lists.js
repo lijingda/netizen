@@ -121,7 +121,8 @@ window.NetizenSessionLists = (() => {
         const selected = button.dataset.sortBy === sort.by;
         const descending = selected && sort.direction === "desc";
         const label = button.dataset.sortBy === "createdAt" ? lazy ? "登记时间" : "创建时间" : "最近更新";
-        button.disabled = (lazy) && button.dataset.sortBy === "updatedAt";
+        const nativeSortClosed = kind === "session" && !lazy && (document.body?.dataset?.missingItems || "").split(" ").includes("directory-sort");
+        button.disabled = nativeSortClosed || (lazy && button.dataset.sortBy === "updatedAt");
         const labelNode = button.querySelector(".sort-label");
         if (labelNode) {
           labelNode.textContent = label;

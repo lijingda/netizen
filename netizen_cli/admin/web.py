@@ -89,7 +89,7 @@ from .queries import (
 )
 from .transport import AdminHttpState, AdminHttpTransport, Request, Response
 from .port_config import ConfigConflict, ConfigUnavailable, AdminPortConfigurationError, ConfigFileSnapshot, persist_admin_port
-from ..backends import OperationId, OPERATIONS
+from ..backends import CapabilityItem, OperationId, OPERATIONS
 from ..backends import BackendUnsupported
 from ..instance import instance_digest
 from ..error_messages import describe_error
@@ -648,11 +648,14 @@ class AdminWebApplication:
             return Response(200, ((b"Content-Type", mime),), self._assets[name])
         if context.method == "GET" and context.path in _ADMIN_PAGE_PATHS:
             page = self._assets["index.html"]
-            attributes = [f'data-backend-name="{self._backend_policy.display_name}"']
+            attributes = [f'data-backend-name="{html.escape(self._backend_policy.display_name)}"']
+            missing_items = [item.value for item in CapabilityItem if not self._backend_policy.supports(item)]
+            if missing_items:
+                attributes.append('data-missing-items="' + " ".join(missing_items) + '"')
             disabled = [operation.value for operation in OperationId if not self._backend_policy.allows(operation)]
             if disabled:
                 attributes.append('data-unavailable="' + " ".join(disabled) + '"')
-            if not self._backend_policy.allows(OperationId.MODEL):
+            if not self._backend_policy.allows(OperationId.STORED_MODEL):
                 attributes.append(f'data-inherited-model="{html.escape(self._backend_policy.inherited_model_label)}"')
             page = page.replace(b"<body>", ("<body " + " ".join(attributes) + ">").encode(), 1)
             can_generate = self._backend_policy.allows(OperationId.GENERATE_NAME)
@@ -1567,12 +1570,9 @@ class AdminWebApplication:
                     project_target,
                     preconditions,
                 ),
-                "previewDelete": grants.add(
-                    "projects.delete-preview",
-                    project_target,
-                    preconditions,
-                ),
             } if not item.deleting else {}
+            if not item.deleting and self._backend_policy.allows(OperationId.PROJECT_DELETE):
+                project_actions["previewDelete"] = grants.add("projects.delete-preview", project_target, preconditions)
             items.append(
                 {
                     "alias": project.alias,
@@ -1745,6 +1745,8 @@ class AdminWebApplication:
             current=_current_query(context.query),
         )
         inventory_state = _session_inventory_state(context.query)
+        if inventory_state is not SessionInventoryState.LAZY and {"sortBy", "sortDirection"}.intersection(context.query):
+            self._backend_policy.require_item(CapabilityItem.DIRECTORY_SORT, "会话排序")
         search_term = _optional_text_query(context.query, "searchTerm")
         if search_term and inventory_state is SessionInventoryState.LAZY:
             raise AdminWebError(400, "invalid_query", "Lazy 会话不支持搜索。")
@@ -1868,7 +1870,7 @@ class AdminWebApplication:
             actions["activate"] = grants.add(
                 "sessions.activate", target, preconditions
             )
-        if binding.native_thread_id is None and self._backend_policy.allows(OperationId.DELETE):
+        if binding.native_thread_id is None and self._backend_policy.allows(OperationId.DELETE_BINDING):
             actions["deleteLazy"] = grants.add(
                 "sessions.delete-lazy", target, preconditions
             )

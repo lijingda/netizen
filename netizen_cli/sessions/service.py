@@ -19,10 +19,11 @@ from .location import session_location
 from ..thread_history import ThreadHistory
 from ..session_inventory import NativeSessionCursor, query_native_sessions
 from ..worktrees.errors import WorktreeError
+from ..backends import BackendPolicy
 from .errors import SessionToolError
 from .policy import SessionAccessPolicy, SessionPolicyService
 from .presentation import fit_result, result_bytes, truncate, turn_summary
-from .schema import validate_arguments
+from .schema import TOOL_ITEMS, validate_arguments
 from .sources import SIDE_SESSION_TOOLS, resolve_session_source
 
 logger = logging.getLogger(__name__)
@@ -53,12 +54,14 @@ class SessionService:
                  policy: SessionPolicyService, create_thread: Callable[..., Awaitable[dict[str, Any]]],
                  send_message: Callable[..., Awaitable[dict[str, Any]]],
                  reads: CodexSessionReads | None = None, history: ThreadHistory | None = None, worktrees: Any = None,
+                 backend_policy: BackendPolicy = BackendPolicy("codex"),
                  suppress_reply: Callable[..., Awaitable[dict[str, Any]]] | None = None) -> None:
         if (reads is None) == (codex is None):
             raise TypeError("SessionService requires exactly one of reads or codex")
         if reads is not None and history is not None:
             raise TypeError("history cannot be supplied with reads")
         self._bindings, self._runtime = bindings, runtime
+        self._backend_policy = backend_policy
         self._app_id, self._policy = app_id, policy
         self._create, self._send = create_thread, send_message
         self._reads = reads if reads is not None else CodexSessionReads(codex, history)
@@ -102,7 +105,9 @@ class SessionService:
         fit = _fit_worktree_result if tool_name in _WORKTREE_TOOLS else fit_result
         invoked = False
         try:
-            data = validate_arguments(tool_name, arguments)
+            if tool_name in TOOL_ITEMS and not self._backend_policy.supports(*TOOL_ITEMS[tool_name]):
+                raise SessionToolError("backend_unsupported", "This tool is unavailable.")
+            data = validate_arguments(tool_name, arguments, self._backend_policy)
             if tool_name == "suppress_reply":
                 if any(not isinstance(value, str) or not value.strip() for value in (native_thread_id, source_turn_id)):
                     raise SessionToolError("invalid_call_context", "Native per-call Thread and physical Turn IDs are required.")

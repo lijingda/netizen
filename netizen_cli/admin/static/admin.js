@@ -1,7 +1,8 @@
 "use strict";
 
 const unavailableOperations = new Set((document.body.dataset.unavailable || "").split(" "));
-const inheritedModel = unavailableOperations.has("model");
+const missingItems = new Set((document.body.dataset.missingItems || "").split(" "));
+const inheritedModel = unavailableOperations.has("stored_model");
 const replyCardUnavailable = unavailableOperations.has("reply_card");
 const progressUnavailable = unavailableOperations.has("progress");
 function hideProviderElement(node) {
@@ -10,9 +11,21 @@ function hideProviderElement(node) {
 }
 for (const [operation, id] of [
   ["side", "nav-temporary"], ["schedule", "nav-schedules"], ["progress", "nav-progress-card"],
-  ["questions", "nav-question-notifications"], ["collaboration", "nav-session-tools"],
+  ["worktrees", "nav-worktrees"], ["questions", "nav-question-notifications"], ["collaboration", "nav-session-tools"],
 ]) {
   if (unavailableOperations.has(operation)) hideProviderElement(document.getElementById(id));
+}
+for (const [item, selector] of [
+  ["archived-directory", "#session-inventory-state option[value=archived]"],
+  ["directory-search", "#session-search, #schedule-session-search"],
+  ["schedule-binding", "#schedule-target-kind input[value=binding]"],
+  ["schedule-topic", "#schedule-target-kind input[value=new_topic]"],
+  ["archive", "#schedule-auto-archive-field"],
+]) {
+  if (missingItems.has(item)) for (const node of document.querySelectorAll(selector)) {
+    node.disabled = true;
+    hideProviderElement(node.tagName === "INPUT" ? node.closest("label") : node);
+  }
 }
 const state = {
   tab: "projects",
@@ -3204,7 +3217,7 @@ function scheduleEditorHasChanges() {
 function scheduleSessionQuery() {
   const inventory = scheduleInput("session-state").value;
   const query = new URLSearchParams({ inventoryState: inventory, pageSize: "20",
-    sortBy: inventory === "lazy" ? "createdAt" : "updatedAt", sortDirection: "desc" });
+    ...(inventory === "lazy" || !missingItems.has("directory-sort") ? {sortBy: inventory === "lazy" ? "createdAt" : "updatedAt", sortDirection: "desc"} : {}) });
   const search = scheduleInput("session-search").value.trim();
   if (search && inventory !== "lazy") query.set("searchTerm", search);
   const project = scheduleInput("session-project").value;
@@ -3517,6 +3530,7 @@ function scheduleSelectOptions(node, choices, selected) {
 }
 
 function renderSessionSettingsFields(input, settings, models, contextAvailable) {
+  if (missingItems.has("catch-up")) hideProviderElement(input("context").closest("label"));
   input("context").value = settings.message_context_mode;
   for (const option of input("context").querySelectorAll("option")) {
     option.disabled = option.value === "catch-up" && contextAvailable === false;
@@ -3850,7 +3864,7 @@ function openScheduleEditor(plan = null, source = {}) {
   scheduleInput("editor-title").textContent = plan ? `编辑计划 · ${plan.name}` : "创建计划";
   scheduleInput("name").value = plan?.name || "";
   for (const input of scheduleInput("target-kind").querySelectorAll("input")) {
-    input.checked = input.value === (source.targetSession ? "binding" : plan?.target_kind || "new_topic");
+    input.checked = input.value === (source.targetSession ? "binding" : plan?.target_kind || (missingItems.has("schedule-topic") ? "binding" : "new_topic"));
   }
   scheduleInput("binding").value = plan?.target_binding_id || source.targetSession?.bindingId || "";
   scheduleInput("project").value = plan?.project_alias || "";
@@ -4416,6 +4430,10 @@ function pageQuery(tab, sessionTab, raw = "") {
     if (!query.has("pageSize")) query.set("pageSize", "20");
     if (!query.has("sortBy")) query.set("sortBy", "updatedAt");
     if (!query.has("sortDirection")) query.set("sortDirection", "desc");
+    if (sessionTab === "ordinary" && query.get(field) !== "lazy" && missingItems.has("directory-sort")) {
+      query.delete("sortBy");
+      query.delete("sortDirection");
+    }
   }
   if (tab === "schedules" && !query.has("ended")) query.set("ended", "false");
   return query;

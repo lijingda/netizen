@@ -188,11 +188,11 @@ class ChannelEntry(CommandChannel):
         handler = None
         operation = None
         if is_status_command(value):
-            handler = self._handle_status_command
+            handler, operation = self._handle_status_command, OperationId.STATUS
         elif is_fork_card_action(value, form):
             handler, operation = self._handle_fork_card_action, OperationId.FORK
         elif is_defaults_card_action(value, form):
-            handler = self._handle_defaults_card_action
+            handler, operation = self._handle_defaults_card_action, OperationId.DEFAULTS
         elif is_question_card_action(value, form):
             handler, operation = self._handle_question_card_action, OperationId.QUESTIONS
         elif is_schedule_card_action(value, form):

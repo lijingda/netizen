@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from lark_channel import (
@@ -14,6 +14,7 @@ from lark_channel import (
     SendResult,
 )
 
+from ..backends import CapabilityItem
 from ..cards import (
     TurnFileCardLimitError,
     turn_files_card,
@@ -106,9 +107,11 @@ class CompletionPresentationChannel(ChannelReplies):
         )
 
     async def _complete_task(self, outcome: TurnResult) -> None:
+        if not self._policy.supports(CapabilityItem.PARTIAL_ANSWER):
+            outcome = replace(outcome, partials=())
         self._progress_cards.process_result(outcome.target.key, outcome.process_reason, outcome.activity)
-        file_evidence = outcome.file_evidence
-        silent = (outcome.allow_suppression and outcome.status == "completed"
+        file_evidence = outcome.file_evidence if self._policy.supports(CapabilityItem.TURN_FILES) else FileEvidence
+        silent = (self._policy.supports(CapabilityItem.SILENCE) and outcome.allow_suppression and outcome.status == "completed"
                   and not outcome.final_response
                   and self._reply_suppression.is_suppressed(
                       outcome.thread_id, outcome.turn_id, outcome.physical_turn_id,

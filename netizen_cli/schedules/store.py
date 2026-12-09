@@ -6,6 +6,7 @@ import hashlib
 import json
 import sqlite3
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -560,9 +561,12 @@ class ScheduleStore:
 
         return await self.owner._submit_query(operation, deadline_seconds=deadline_seconds)
 
-    def due_plans(self, *, app_id: str, now: float | None = None, limit: int = 100) -> tuple[Plan, ...]:
+    def due_plans(self, *, app_id: str, now: float | None = None, limit: int = 100,
+                  after: tuple[float, str] | None = None) -> tuple[Plan, ...]:
+        seek = " AND (next_due_at, plan_id) > (?, ?)" if after else ""
         with self.owner._lock:
-            rows = self._db.execute("SELECT * FROM schedule_plans WHERE app_id=? AND deleted=0 AND enabled=1 AND next_due_at <= ? ORDER BY next_due_at, plan_id LIMIT ?", (app_id, self._now(now), limit)).fetchall()
+            rows = self._db.execute("SELECT * FROM schedule_plans WHERE app_id=? AND deleted=0 AND enabled=1 AND next_due_at <= ?"
+                                    + seek + " ORDER BY next_due_at, plan_id LIMIT ?", (app_id, self._now(now), *(after or ()), limit)).fetchall()
             return tuple(_plan(row) for row in rows)
 
     def get_run(self, run_id: str) -> Run:
@@ -652,7 +656,8 @@ class ScheduleStore:
         )
         return self.get_run(run_id)
 
-    def claim_manual(self, plan_id: str, *, app_id: str, expected_revision: int, request_id: str, request_payload: object | None = None, now: float | None = None) -> tuple[MutationResult, Claim | None]:
+    def claim_manual(self, plan_id: str, *, app_id: str, expected_revision: int, request_id: str, request_payload: object | None = None, now: float | None = None,
+                     validate: Callable[[Plan], None] | None = None) -> tuple[MutationResult, Claim | None]:
         """Claim the saved plan once without consuming a scheduled occurrence."""
         now = self._now(now)
         payload = request_payload if request_payload is not None else dict(
@@ -668,6 +673,8 @@ class ScheduleStore:
                 raise ScheduleRevisionConflict("计划已经修改，请刷新后重试。")
             self._project(plan.project_alias)
             self.require_binding_target(plan)
+            if validate:
+                validate(plan)
             pending = self.pending_for_plan(plan.id)
             if pending is not None:
                 if pending.barrier == "unknown":
@@ -679,13 +686,16 @@ class ScheduleStore:
             self._prune(plan.id)
             return result, Claim(run, plan)
 
-    def claim_due(self, plan_id: str, *, app_id: str, now: float | None = None, recover: bool = False) -> Claim | None:
+    def claim_due(self, plan_id: str, *, app_id: str, now: float | None = None, recover: bool = False,
+                  validate: Callable[[Plan], None] | None = None) -> Claim | None:
         now = self._now(now)
         with self.owner._transaction():
             plan = self.get(plan_id, include_deleted=True)
             due = plan.next_due_at
             if plan.deleted or not plan.enabled or plan.app_id != app_id or due is None or due > now:
                 return None
+            if validate:
+                validate(plan)
             assert plan.schedule is not None
             self.owner.require_project_not_deleting(plan.project_alias)
             high = plan.processed_through

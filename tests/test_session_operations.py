@@ -15,8 +15,11 @@ from netizen_cli.admin.auth import AdminAuth
 from netizen_cli.admin.transport import Request
 from netizen_cli.admin.users import AdminUsers
 from netizen_cli.admin.web import API_ROUTES, AdminWebApplication
-from netizen_cli.backends import CORE_API_ROUTES, CORE_COMMANDS, OPERATIONS, BackendPolicy, BackendUnsupported, Provider
-from netizen_cli.domain import CardControlName, ControlName, FeishuScope, ScopeKind
+from netizen_cli.backends import (
+    CORE_API_ROUTES, CORE_COMMANDS, OPERATIONS, BackendDeclaration, BackendPolicy, BackendUnsupported,
+    CapabilityItem, OperationId, Provider,
+)
+from netizen_cli.domain import CardControlName, ControlName, FeishuScope, NativeCapability, ScopeKind
 from netizen_cli.experience import COMMAND_SPECS, InvalidInteraction, parse_message
 from netizen_cli.codex_runtime import CodexRuntime
 from netizen_cli.delegation_envelope import delegated_prompt
@@ -210,6 +213,54 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
                 "grants": {key: action["target"] for key, action in actions.items()}}
         result["missingOne"] = {name: sorted(c.value for c in resolved(probes | {name: None})) for name in probes}
         assert_reference(self, "probe_surfaces", result)
+
+    async def test_sparse_declaration_closes_each_entry_before_execution(self):
+        from netizen_cli.sessions.mcp import SessionMcpRunner
+        from netizen_cli.schedules.mcp import ScheduleMcpRunner
+        from netizen_cli.work_items.mcp import WorkItemMcpRunner
+        from netizen_cli.schedules.outcome_mcp import OutcomeMcpRunner
+        from types import SimpleNamespace
+
+        declaration = BackendDeclaration("fixture", "Fixture", frozenset({CapabilityItem.SILENCE, CapabilityItem.ACTIVE_DIRECTORY}))
+        self.fx = await self.enterAsyncContext(channel_fixture(policy=BackendPolicy("fixture", declaration=declaration)))
+        policy = self.fx.management.policy
+        self.assertTrue(policy.allows(OperationId.NEW))
+        self.binding = self.fx.store.create_channel_binding(scope=self.scope, project_alias="test", creator_id="ou_owner")
+        self.fx.runtime.materialize(self.binding.id, "native", cwd=self.fx.project)
+        self.fx.runtime.thread_metadata_values["native"] = NativeThreadMetadata("native", "Before", "")
+        self.open_admin(self.fx.project_root, self.fx.management, "ou_admin")
+        self.fx.runtime.available_capabilities = frozenset(NativeCapability)
+        help_text = await self.command("/help")
+        self.assertNotIn("/goal", str(help_text))
+        self.assertIn("不支持", str(await self.command("/archive")))
+        with patch.object(self.fx.app, "_handle_fork_card_action", new_callable=AsyncMock) as fork:
+            await self.fx.app.handle_card_action(direct_button_event({"kind": "netizen_fork"}))
+            fork.assert_not_awaited()
+        card = await self.request("/api/v1/sessions/archive", {})
+        self.assertEqual((card.status, json.loads(card.body)["code"]), (409, "backend_unsupported"))
+        with self.assertRaises(BackendUnsupported):
+            await self.fx.management.archive_current_binding(target=CurrentBindingTarget(self.scope.key, self.binding.id))
+        self.assertNotIn("archive", await self.actions())
+        self.assertEqual(self.fx.runtime.thread_summary_calls, [])
+        self.fx.runtime.thread_catalog_calls.clear()
+        for query in ("searchTerm=test", "sortBy=updatedAt", "inventoryState=archived"):
+            response = await self.request("/api/v1/sessions?" + query)
+            self.assertEqual((response.status, json.loads(response.body)["code"]), (409, "backend_unsupported"))
+        self.assertEqual(self.fx.runtime.thread_catalog_calls, [])
+        self.assertEqual(self.fx.runtime.submit_calls, [])
+        with self.assertRaises(BackendUnsupported):
+            await self.fx.app.dispatch_scheduled_run(Mock())
+        runner = SessionMcpRunner(policy)
+        self.assertEqual([t.name for t in (await runner._list_tools(None, None)).tools], ["suppress_reply"])
+        for mcp, name in ((runner, "create_thread"), (ScheduleMcpRunner(policy), "cron_manage"),
+                          (OutcomeMcpRunner(policy), "report_run_outcome"),
+                          (WorkItemMcpRunner(policy), "create_item")):
+            if mcp is not runner:
+                self.assertEqual((await mcp._list_tools(None, None)).tools, [])
+            mcp._callback, mcp._admission = AsyncMock(), True
+            result = await mcp._call_tool(None, SimpleNamespace(name=name, arguments={}))
+            self.assertTrue(result.is_error)
+            mcp._callback.assert_not_called()
 
     def payload(self, grant, **extra):
         return {

@@ -13,6 +13,7 @@ from lark_channel import (
 
 from ..admin.port_config import AdminPortConfigurationError
 from ..group_access import GroupAccessLimitExceeded
+from ..backends import CapabilityItem, OperationId
 from ..bindings import (
     SideTopicConflict,
     SideTopicNotFound,
@@ -187,6 +188,8 @@ class SideChannel(PromptChannel):
         current_images: tuple[ImageReference, ...] = (),
         source_command: str | None = None,
     ) -> None:
+        if current_images:
+            self._policy.require_item(CapabilityItem.IMAGE_INPUT, "图片输入")
         admission = await self._runtime.capture_side_submission_admission(side_id)
         current = project_current_message(
             source_message,
@@ -216,6 +219,10 @@ class SideChannel(PromptChannel):
         on_accepted: Callable[[], None] | None = None,
     ) -> None:
         """Use the same Side preparation, exact admission and feedback for all inputs."""
+        if admission.turn_id is not None:
+            self._policy.require_item(CapabilityItem.STEER, "向运行中的任务补充输入")
+        if skill_names:
+            self._policy.require(OperationId.SKILLS)
         prepared = await self._input_preparer.prepare(
             source_message=source_message,
             quoted_target_id=quoted_target_id,
@@ -232,6 +239,8 @@ class SideChannel(PromptChannel):
         )
         accepted = False
         try:
+            if prepared.prompt.images:
+                self._policy.require_item(CapabilityItem.IMAGE_INPUT, "图片输入")
             submission = await self._runtime.submit_side(**submit_kwargs)
             accepted = True
             if on_accepted is not None:
@@ -288,6 +297,9 @@ class SideChannel(PromptChannel):
         intent: ControlIntent,
         record: SideTopicRecord,
     ) -> None:
+        refusal = self._policy.command_refusal(intent.name.value)
+        if refusal:
+            raise InvalidInteraction(refusal)
         if intent.name is ControlName.ENABLE:
             await self._command_enable(message, intent)
             return
@@ -301,7 +313,7 @@ class SideChannel(PromptChannel):
             await self._reply(
                 message,
                 side_command_help(
-                    requires_mention=record.requires_mention,
+                    requires_mention=record.requires_mention, policy=self._policy,
                     available_capabilities=self._runtime.available_capabilities,
                 ),
             )
@@ -502,6 +514,8 @@ class SideChannel(PromptChannel):
                 initial_skill_names = parse_skill_references(initial_text)
             except InvalidSkillReference as error:
                 raise InvalidInteraction(str(error)) from error
+            if initial_skill_names:
+                self._policy.require(OperationId.SKILLS)
             if (
                 initial_skill_names
                 and NativeCapability.SKILLS

@@ -74,7 +74,7 @@ from ..domain import (
     SettingsSection,
     ScopeKind,
 )
-from ..backends import BackendPolicy
+from ..backends import BackendPolicy, CapabilityItem
 from ..experience import (
     command_help,
     parse_message,
@@ -751,6 +751,7 @@ class ChannelState:
         scope: FeishuScope,
         message_id: str,
     ) -> MessageContextAnchor:
+        self._policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
         reader = self._message_history
         if reader is None:
             raise MessageHistoryUnavailable(

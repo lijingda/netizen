@@ -15,7 +15,7 @@ from lark_channel import (
 )
 from openai_codex import ExternalMessage, InvalidRequestError
 
-from ..backends import OperationId
+from ..backends import CapabilityItem, OperationId
 from ..bindings import (
     BindingNotFound,
     BindingTurnSettings,
@@ -91,7 +91,7 @@ class SessionToolChannel(ForkChannel):
     """Session collaboration tool entries and reply suppression."""
 
     async def report_run_outcome(self, *, source_thread_id: str, source_turn_id: str, outcome: str) -> dict[str, Any]:
-        if not self._policy.allows(OperationId.SCHEDULE):
+        if not self._policy.allows(OperationId.SCHEDULE) or not self._policy.supports(CapabilityItem.SCHEDULE_TOPIC):
             return {"error": {"code": "backend_unsupported", "message": self._policy.refusal("定时任务")}}
         binding = self._bindings.find_by_native_thread_id(source_thread_id)
         if binding is None or self._bindings.get_scope(binding.scope_key).app_id != self._app_id:
@@ -117,8 +117,8 @@ class SessionToolChannel(ForkChannel):
 
     async def suppress_reply(self, *, source_thread_id: str, source_turn_id: str) -> dict[str, Any]:
         """Record a caller's exact physical Turn choice without changing execution."""
-        if not self._policy.allows(OperationId.COLLABORATION):
-            return {"error": {"code": "backend_unsupported", "message": self._policy.refusal("会话协作")}}
+        if not self._policy.supports(CapabilityItem.SILENCE):
+            return {"error": {"code": "backend_unsupported", "message": self._policy.refusal("结果静默")}}
         source = resolve_session_source(
             self._bindings, self._runtime, self._app_id, source_thread_id,
         )
@@ -175,8 +175,9 @@ class SessionToolChannel(ForkChannel):
         if isinstance(source, ThreadBinding):
             source_title = source.short_id
             try:
-                metadata = await self._runtime.thread_summary(source.native_thread_id)
-                source_title = _normalized_thread_text(metadata.name, max_chars=120) or source_title
+                if self._policy.supports(CapabilityItem.SESSION_SUMMARY):
+                    metadata = await self._runtime.thread_summary(source.native_thread_id)
+                    source_title = _normalized_thread_text(metadata.name, max_chars=120) or source_title
             except Exception:
                 pass
             content = (
@@ -331,26 +332,33 @@ class SessionToolChannel(ForkChannel):
         model: str | None = None,
     ) -> dict[str, Any]:
         """Create an ordinary sibling topic after the session tool's admission."""
-        if not self._policy.allows(OperationId.COLLABORATION):
+        if not self._policy.supports(CapabilityItem.COLLABORATION_CREATE):
             return {"error": {"code": "backend_unsupported", "message": self._policy.refusal("会话协作")}}
         group_rule, _ = self._group_access.snapshot()
         binding = root = destination = card = None
         submission_attempted = False
         try:
             source, source_scope = self._session_tool_binding(source_thread_id)
+            if source.message_context_mode is MentionContextMode.CATCH_UP:
+                self._policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
             if title is not None:
+                self._policy.require_item(CapabilityItem.RENAME, "会话命名")
                 title = " ".join(title.split())
                 if not title or len(title) > 120:
                     raise SessionToolError("invalid_title", "会话名称必须为 1 到 120 个字符。")
-            selected_model = model or await self._runtime.native_thread_model(source.id)
-            catalog = await self._runtime.model_catalog()
-            option = next((item for item in catalog.models if selected_model in {item.id, item.model}), None)
-            if option is None:
-                raise SessionToolError("invalid_model", "指定或继承的模型当前不可用。")
-            settings = source.turn_settings
-            if settings is None or settings.model_id != option.id:
-                settings = BindingTurnSettings(option.id, option.default_effort_id, option.default_service_tier_id)
-            catalog.resolve(model_id=settings.model_id, effort_id=settings.effort_id, service_tier_id=settings.service_tier_id)
+            if model is not None or source.turn_settings is not None:
+                self._policy.require_item(CapabilityItem.MODEL_INTENT, "保存模型设置")
+            settings = None
+            if self._policy.supports(CapabilityItem.MODEL_INTENT):
+                selected_model = model or await self._runtime.native_thread_model(source.id)
+                catalog = await self._runtime.model_catalog()
+                option = next((item for item in catalog.models if selected_model in {item.id, item.model}), None)
+                if option is None:
+                    raise SessionToolError("invalid_model", "指定或继承的模型当前不可用。")
+                settings = source.turn_settings
+                if settings is None or settings.model_id != option.id:
+                    settings = BindingTurnSettings(option.id, option.default_effort_id, option.default_service_tier_id)
+                catalog.resolve(model_id=settings.model_id, effort_id=settings.effort_id, service_tier_id=settings.service_tier_id)
             project = self._bindings.get_project(source.project_alias)
             self._bindings.require_project_not_deleting(project.alias)
             if not project.enabled:
@@ -427,7 +435,7 @@ class SessionToolChannel(ForkChannel):
         model: str | None = None,
     ) -> dict[str, Any]:
         """Deliver an admitted session tool call to its still-current exact Thread."""
-        if not self._policy.allows(OperationId.COLLABORATION):
+        if not self._policy.supports(CapabilityItem.COLLABORATION_SEND):
             return {"error": {"code": "backend_unsupported", "message": self._policy.refusal("会话协作")}}
         group_rule, _ = self._group_access.snapshot()
         source = resolve_session_source(self._bindings, self._runtime, self._app_id, source_thread_id)
@@ -444,6 +452,7 @@ class SessionToolChannel(ForkChannel):
         submission_attempted = False
         try:
             if model is not None:
+                self._policy.require_item(CapabilityItem.MODEL_APPLY, "模型设置")
                 catalog = await self._runtime.model_catalog()
                 if not any(model in {item.id, item.model} for item in catalog.models):
                     raise SessionToolError("invalid_model", "指定模型当前不可用。")

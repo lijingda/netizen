@@ -159,10 +159,10 @@ def session_status_card(
                     subscription_line=subscription_line)
     view = SessionStatusView(
         project_alias=project_alias, state=state, state_label=state, metadata_lines=metadata_lines,
-        workspace_lines=git_branch_lines, model_rows=((model_lines[0],), (model_lines[1], model_lines[2]), (model_lines[3],)),
-        context_lines=(context_window_line, *context_mode_lines), progress_lines=progress_lines,
+        workspace_lines=git_branch_lines, model_rows=((model_lines[0],), (model_lines[1], model_lines[2]), (model_lines[3],)) if any(model_lines) else (),
+        context_lines=tuple(line for line in (context_window_line, *context_mode_lines) if line), progress_lines=progress_lines,
         identity_lines=session_identity_lines(short_id=short_id, native_thread_id=native_thread_id),
-        subscription_lines=(subscription_line,),
+        subscription_lines=(subscription_line,) if subscription_line else (),
     )
     return render_session_status(view, (_command_buttons(scope, "binding", binding_id, snapshot),))
 

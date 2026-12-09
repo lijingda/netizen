@@ -8,7 +8,7 @@ from dataclasses import replace
 from functools import partial
 
 
-from ..backends import OperationId
+from ..backends import CapabilityItem, OperationId
 from ..bindings import (
     SideTopicNotFound,
     SideTopicState,
@@ -289,6 +289,7 @@ class NativeReplyChannel(CompletionPresentationChannel):
         reply = self._reply_to_origin if routed else self._channel.reply
         event = CodexReplyEvents(self._runtime, self._ordinary).opened(
             key, origin, submission.task_feedback, goal=isinstance(submission, GoalSubmission),
+            allow_partials=self._policy.supports(CapabilityItem.PARTIAL_ANSWER),
             root_message_id=submission.root_message_id if isinstance(submission, SideSubmission) else None,
             reply=partial(reply, origin) if not ordinary or self._policy.allows(OperationId.REPLY_CARD) else None,
             reply_partial=lambda post: self._reply_to_origin(origin, post),

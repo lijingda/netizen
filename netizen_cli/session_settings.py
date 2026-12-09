@@ -26,16 +26,20 @@ class SessionFormView:
     progress_editable: bool = True
     inherited_source: str = "继承 Codex"
     backend_name: str = "Codex"
+    catch_up: bool = True
 
     @classmethod
-    def from_operations(cls, allows: Callable[[OperationId], bool], *, inherited_source: str, backend_name: str) -> SessionFormView:
-        return cls(allows(OperationId.MODEL), allows(OperationId.REPLY_CARD), inherited_source, backend_name)
+    def from_operations(cls, allows: Callable[[OperationId], bool], *, inherited_source: str, backend_name: str,
+                        catch_up: bool = True) -> SessionFormView:
+        return cls(allows(OperationId.STORED_MODEL), allows(OperationId.REPLY_CARD), inherited_source, backend_name, catch_up)
 
     def defaults(self, catalog: ModelCatalog | None) -> SessionSettings:
         settings = SessionSettings.new_defaults(catalog if self.model_editable else None)
         return replace(settings, task_feedback=replace(settings.task_feedback, progress_card_enabled=self.progress_editable))
 
-    def validate(self, has_model: bool, feedback: BindingTaskFeedback) -> None:
+    def validate(self, has_model: bool, feedback: BindingTaskFeedback, mode: MentionContextMode | None = None) -> None:
+        if mode is MentionContextMode.CATCH_UP and not self.catch_up:
+            raise BackendUnsupported("群聊消息补齐")
         if has_model and not self.model_editable:
             raise BackendUnsupported("模型、思考强度或速度设置")
         if not self.progress_editable and (feedback.progress_card_enabled or feedback.progress_card_settings is not None):

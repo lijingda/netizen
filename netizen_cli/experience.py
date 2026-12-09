@@ -7,7 +7,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from enum import Enum
 
-from .backends import BackendPolicy, OperationId, OPERATIONS, command_operation
+from .backends import BackendPolicy, CapabilityItem, OperationId, OPERATIONS, command_operation
 from .domain import (
     ChannelInteraction,
     ControlIntent,
@@ -545,16 +545,16 @@ def command_help(
             "### 使用提示",
             "",
             "- **群聊**：群主线和群话题中的每条消息都需要 @机器人；单聊及单聊话题无需 @。",
-            "- **补充任务**：普通任务执行中继续发消息，会补充到当前任务，不会排队成下一轮。",
+            *(("- **补充任务**：普通任务执行中继续发消息，会补充到当前任务，不会排队成下一轮。",) if policy.supports(CapabilityItem.STEER) else ()),
             "- **发送斜杠**：用 `//` 开头可把首个 `/` 作为普通消息发送。",
-            "- **发送图片**：普通图片和富文本图片可直接发送，也可随逐条引用一起交给 Codex。",
+            *((f"- **发送图片**：普通图片和富文本图片可直接发送，也可随逐条引用一起交给 {policy.display_name}。",) if policy.supports(CapabilityItem.IMAGE_INPUT) else ()),
         )
     )
     return "\n".join(lines)
 
 
 def side_command_help(
-    *, requires_mention: bool,
+    *, requires_mention: bool, policy: BackendPolicy = BackendPolicy("codex"),
     available_capabilities: Collection[NativeCapability] = (),
 ) -> str:
     lines = [
@@ -573,7 +573,7 @@ def side_command_help(
         "- `/admin` — 查看当前实例的管理地址和根目录",
         *(
             ["- `/usage` — 查看共享 Codex 账号的剩余额度和重置时间"]
-            if NativeCapability.ACCOUNT_RATE_LIMITS in available_capabilities else []
+            if policy.allows(OperationId.USAGE) and NativeCapability.ACCOUNT_RATE_LIMITS in available_capabilities else []
         ),
         "- `/help` 或 `/` — 显示本帮助",
         "",

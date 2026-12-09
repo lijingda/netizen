@@ -5,6 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from ..backends import BackendPolicy, CapabilityItem
 from .errors import SessionToolError
 
 
@@ -83,6 +84,19 @@ class CreateWorktreeArguments(Arguments):
         return True
 
 
+TOOL_ITEMS = {
+    "list_threads": (CapabilityItem.COLLABORATION_DISCOVERY, CapabilityItem.ACTIVE_DIRECTORY),
+    "list_archived_threads": (CapabilityItem.COLLABORATION_DISCOVERY, CapabilityItem.ARCHIVED_DIRECTORY),
+    "read_thread": (CapabilityItem.COLLABORATION_READ,),
+    "wait_threads": (CapabilityItem.COLLABORATION_READ,),
+    "create_thread": (CapabilityItem.COLLABORATION_CREATE,),
+    "send_message_to_thread": (CapabilityItem.COLLABORATION_SEND,),
+    "list_worktrees": (CapabilityItem.WORKTREES,),
+    "create_worktree": (CapabilityItem.WORKTREES,),
+    "suppress_reply": (CapabilityItem.SILENCE,),
+}
+
+
 TOOL_ARGUMENTS: dict[str, type[Arguments]] = {
     "list_threads": ListArguments,
     "list_archived_threads": ListArguments,
@@ -154,12 +168,23 @@ def _argument_error_message(model: type[Arguments], issue: dict[str, Any]) -> st
     return f"{path}: {message}" if path else message
 
 
-def validate_arguments(name: str, arguments: Any) -> dict[str, Any]:
+FIELD_ITEMS = {"searchTerm": CapabilityItem.DIRECTORY_SEARCH, "title": CapabilityItem.RENAME}
+
+
+def field_items(name: str) -> dict[str, CapabilityItem]:
+    return {**FIELD_ITEMS, "model": CapabilityItem.MODEL_INTENT if name == "create_thread" else CapabilityItem.MODEL_APPLY}
+
+
+def validate_arguments(name: str, arguments: Any, policy: BackendPolicy = BackendPolicy("codex")) -> dict[str, Any]:
     model = TOOL_ARGUMENTS.get(name)
     if model is None:
         raise SessionToolError("unknown_tool", "Unknown session tool.")
     try:
-        return model.model_validate(arguments).model_dump(exclude_none=True)
+        data = model.model_validate(arguments).model_dump(exclude_none=True)
+        for field, item in field_items(name).items():
+            if field in data and not policy.supports(item):
+                raise SessionToolError("backend_unsupported", f"The {field} argument is unavailable.")
+        return data
     except ValidationError as error:
         # Do not reflect invalid values, unknown field names, or prompts in errors.
         known = set(model.model_fields)

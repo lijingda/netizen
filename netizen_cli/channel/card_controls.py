@@ -215,6 +215,7 @@ class CardControlChannel(TurnFileChannel):
             bool(intent.model_id or intent.effort_id or intent.service_tier_id),
             BindingTaskFeedback(progress_card_enabled=bool(intent.progress_card_enabled),
                                 progress_card_settings=intent.progress_card_settings),
+            intent.message_context_mode,
         )
         handler = self._card_control_handlers().get(intent.name)
         if handler is None:
@@ -751,6 +752,8 @@ class CardControlChannel(TurnFileChannel):
             raise CardActionError(
                 "会话的 Codex 历史已变化，请重新发送 /sessions 后再删除。"
             )
+        if binding.native_thread_id is not None:
+            self._policy.require(OperationId.DELETE, "card")
         if (
             binding.native_thread_id is not None
             and NativeCapability.DELETE

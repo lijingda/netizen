@@ -523,7 +523,7 @@ def _session_settings_sections(
                 for label, select in zip(model_fields[2::2], model_fields[3::2], strict=True)
             )))
         sections = [_form_section("模型配置", model_elements)]
-    if context_fields:
+    if context_fields and form_view.catch_up:
         context = context_fields
         if form_view.model_editable:
             context = [context_fields[1], _form_hint("机器人始终只响应 @。选择“自动带上”会把两次 @ 之间未 @ 机器人的群聊消息交给 Codex。")]
@@ -1362,7 +1362,7 @@ def archived_sessions_card(
     *,
     scope: FeishuScope,
     sessions: tuple[ArchivedSessionCardItem, ...],
-    native_delete_available: bool,
+    native_delete_available: bool, allow_restore: bool = True,
     notice: str | None = None,
     notice_is_error: bool = False,
     page: int = 0,
@@ -1388,7 +1388,7 @@ def archived_sessions_card(
         builder.raw(
             _archived_session_row(
                 scope=scope,
-                session=session,
+                session=session, allow_restore=allow_restore,
                 native_delete_available=native_delete_available,
                 session_cursor=session_cursor,
             )
@@ -1593,7 +1593,7 @@ def _session_row(
                 ),
             )
         )
-    if policy.allows(OperationId.DELETE) and (
+    if policy.allows(OperationId.DELETE if session.native_thread_id else OperationId.DELETE_BINDING) and (
         (
             session.native_thread_id is None
             and session.state == SESSION_IDLE_STATE
@@ -2709,7 +2709,7 @@ def _archived_session_row(
     *,
     scope: FeishuScope,
     session: ArchivedSessionCardItem,
-    native_delete_available: bool,
+    native_delete_available: bool, allow_restore: bool = True,
     session_cursor: str | None = None,
 ) -> dict[str, Any]:
     controls = [
@@ -2722,7 +2722,7 @@ def _archived_session_row(
             ),
             style="primary_filled",
         )
-    ]
+    ] if allow_restore else []
     if native_delete_available:
         controls.append(
             _repeatable_callback_button(

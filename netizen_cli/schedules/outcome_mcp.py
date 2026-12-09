@@ -10,6 +10,7 @@ from typing import Any
 from mcp.server import ServerRequestContext
 from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, PaginatedRequestParams, TextContent, Tool
 
+from ..backends import BackendPolicy, CapabilityItem
 from ..mcp_transport import EmbeddedMcpRunner, native_subagent_kind, native_thread_id, native_turn_id
 
 logger = logging.getLogger(__name__)
@@ -37,23 +38,28 @@ def _error(code: str, message: str) -> CallToolResult:
 
 
 class OutcomeMcpRunner(EmbeddedMcpRunner):
-    def __init__(self) -> None:
+    def __init__(self, policy: BackendPolicy = BackendPolicy("codex")) -> None:
+        tools = (TOOL,) if policy.supports(CapabilityItem.SCHEDULE_TOPIC) else ()
         super().__init__(name="Netizen scheduled task outcome", namespace_prefix="netizen_run_outcome",
-                         env_prefix="NETIZEN_RUN_OUTCOME_TOKEN", instructions=INSTRUCTIONS, tool_names=(TOOL,))
+                         env_prefix="NETIZEN_RUN_OUTCOME_TOKEN", instructions=INSTRUCTIONS if tools else "", tool_names=tools)
 
     def thread_config(self) -> dict[str, object]:
         return {f"mcp_servers.{self.namespace}": {
             "url": self.url, "bearer_token_env_var": self._env_key, "enabled": True,
-            "enabled_tools": [TOOL], "default_tools_approval_mode": "approve",
+            "enabled_tools": list(self._tool_names), "default_tools_approval_mode": "approve",
         }}
 
     async def _list_tools(self, ctx: ServerRequestContext, params: PaginatedRequestParams | None) -> ListToolsResult:
+        if not self._tool_names:
+            return ListToolsResult(tools=[])
         return ListToolsResult(tools=[Tool(name=TOOL, description=INSTRUCTIONS, input_schema={
             "type": "object", "properties": {"outcome": {"type": "string", "enum": ["succeeded", "failed"]}},
             "required": ["outcome"], "additionalProperties": False,
         })])
 
     async def _call_tool(self, ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
+        if not self._tool_names:
+            return _error("backend_unsupported", "This tool is unavailable.")
         if not self._admission or self._callback is None:
             return _error("unavailable", "Scheduled task assessment is unavailable.")
         args = params.arguments

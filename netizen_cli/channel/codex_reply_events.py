@@ -49,6 +49,7 @@ class CodexReplyEvents:
         reply_partial: Callable[[OutboundPost], Awaitable[SendResult]],
         validate_reply: Callable[[SendResult], Awaitable[bool]] | None = None,
         goal: bool = False,
+        allow_partials: bool = True,
         root_message_id: str | None = None,
     ) -> TurnOpened:
         target = ReplyTarget(key, origin)
@@ -66,6 +67,8 @@ class CodexReplyEvents:
 
         def observe() -> ActivityChanged | None:
             snapshot = read()
+            if snapshot is not None and not allow_partials:
+                return ActivityChanged(target, snapshot, ())
             return ActivityChanged.from_snapshot(target, snapshot, presentation_id=turn if goal else None)
 
         def blocked_by_lifecycle() -> bool:

@@ -60,7 +60,7 @@ from .worktrees.settings import WorktreeSettingsService
 from .admin.users import AdminIdentity, AdminUsers, AdminUsersError
 from .admin.feishu import FeishuClient
 from .cli_setup import require_admin_binding, SetupError
-from .backends import instance_backend
+from .backends import BackendPolicy, instance_backend
 from .bindings import BindingStore, SideTopicRecord
 from .builtin_skills import builtin_skill_root
 from .cli_data import (
@@ -96,6 +96,7 @@ from .settings import Settings
 from .schedules.mcp import ScheduleMcpRunner
 from .schedules.outcome_mcp import OutcomeMcpRunner
 from .schedules.scheduler import Scheduler
+from .schedules.service import require_plan
 from .work_items.mcp import WorkItemMcpRunner
 from .work_items.service import WorkItemService
 from .work_items.settings import WorkItemConfigService
@@ -188,6 +189,7 @@ class BackendAssembly:
     ordinary: OrdinarySessionPort
     shutdown: SessionShutdownPort
     management: ManagementRuntimePort
+    policy: BackendPolicy
     expired_sides: tuple[SideTopicRecord, ...] = ()
     recovery_started_at: float | None = None
 
@@ -253,18 +255,19 @@ class ServiceCore:
         self._session_policy = SessionPolicyService(self._settings.session_tools, config_editor=editor)
         # Bind the native MCP transport before App Server initializes its
         # catalog. Calls remain closed until the shared application is ready.
-        self._schedule_mcp = ScheduleMcpRunner()
+        policy = BackendPolicy("codex")
+        self._schedule_mcp = ScheduleMcpRunner(policy)
         await self._schedule_mcp.bind()
-        self._session_mcp = SessionMcpRunner()
+        self._session_mcp = SessionMcpRunner(policy)
         await self._session_mcp.bind()
-        self._outcome_mcp = OutcomeMcpRunner()
+        self._outcome_mcp = OutcomeMcpRunner(policy)
         try:
             await self._outcome_mcp.bind()
         except Exception as error:
             logger.warning("scheduled outcome MCP bind failed: %s", type(error).__name__)
             self._outcome_mcp = None
         if self._settings.work_items.enabled:
-            self._item_mcp = WorkItemMcpRunner()
+            self._item_mcp = WorkItemMcpRunner(policy)
             try:
                 await self._item_mcp.bind()
             except Exception as error:
@@ -353,7 +356,7 @@ class ServiceCore:
         ordinary = CodexOrdinarySessions(self._runtime)
         return BackendAssembly(
             ordinary, self._runtime,
-            ManagementRuntimePort(self._runtime, ordinary=ordinary), expired_sides, recovery_started_at,
+            ManagementRuntimePort(self._runtime, ordinary=ordinary), policy, expired_sides, recovery_started_at,
         )
 
     async def start(self) -> None:
@@ -403,7 +406,7 @@ class ServiceCore:
             self._management = InstanceManagementService(
                 bindings=self._store,
                 projects=self._projects,
-                runtime=backend.management,
+                runtime=backend.management, policy=backend.policy,
                 scope_coordinator=scope_coordinator,
                 chat_labels=self._channel,
                 chat_directory=FeishuChatDirectory(self._feishu_read_client),
@@ -459,7 +462,7 @@ class ServiceCore:
                 bindings=self._store,
                 runtime=self._runtime,
                 app_id=self._settings.app_id,
-                policy=self._session_policy,
+                policy=self._session_policy, backend_policy=backend.policy,
                 create_thread=self.application.create_session_thread,
                 send_message=self.application.send_session_message,
                 suppress_reply=self.application.suppress_reply,
@@ -480,7 +483,7 @@ class ServiceCore:
             self._scheduler = Scheduler(
                 bindings=self._store, runtime=self._runtime,
                 app_id=self._settings.app_id,
-                dispatch=self.application.dispatch_scheduled_run,
+                dispatch=self.application.dispatch_scheduled_run, validate_plan=lambda plan: require_plan(backend.policy, plan),
             )
             schedules.set_wake_handler(self._scheduler.wake)
             schedules.set_refresh_handler(self._scheduler.refresh)

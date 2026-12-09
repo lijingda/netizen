@@ -8,6 +8,7 @@ from typing import Any
 from mcp.server import ServerRequestContext
 from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, PaginatedRequestParams, TextContent, Tool, ToolAnnotations
 
+from ..backends import BackendPolicy, OperationId
 from ..mcp_transport import ProcessMcpRunner
 from .errors import WorkItemError
 from .pages import text_content
@@ -37,9 +38,10 @@ _RETRY = {"create_item": "Retry identical arguments with the same requestId.",
 
 
 class WorkItemMcpRunner(ProcessMcpRunner):
-    def __init__(self) -> None:
+    def __init__(self, policy: BackendPolicy = BackendPolicy("codex")) -> None:
+        tools = tuple(TOOLS) if policy.declares(OperationId.WORK_ITEM_TOOLS) else ()
         super().__init__(name="Netizen items", namespace_prefix="netizen_items",
-                         env_prefix="NETIZEN_ITEMS_MCP_TOKEN", instructions=INSTRUCTIONS, tool_names=tuple(TOOLS))
+                         env_prefix="NETIZEN_ITEMS_MCP_TOKEN", instructions=INSTRUCTIONS if tools else "", tool_names=tools)
 
     @property
     def config_overrides(self) -> tuple[str, ...]:
@@ -47,11 +49,15 @@ class WorkItemMcpRunner(ProcessMcpRunner):
         return (entry[:-1] + ', default_tools_approval_mode="approve"}',)
 
     async def _list_tools(self, ctx: ServerRequestContext, params: PaginatedRequestParams | None) -> ListToolsResult:
+        if not self._tool_names:
+            return ListToolsResult(tools=[])
         return ListToolsResult(tools=[Tool(name=name, description=DESCRIPTIONS[name],
             input_schema=model.model_json_schema(), annotations=ToolAnnotations(read_only_hint=name not in _RETRY))
             for name, model in TOOLS.items()])
 
     async def _call_tool(self, ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
+        if not self._tool_names:
+            return _result(WorkItemError("backend_unsupported", "Work-item tools are unavailable.").result())
         if not self._admission or self._callback is None:
             return _result(WorkItemError("unavailable", "Work-item tools are not ready.").result())
         task = asyncio.current_task()

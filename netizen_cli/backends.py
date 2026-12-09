@@ -48,6 +48,82 @@ class Provider(Enum):
     NAME_GENERATOR = "name-generator"
 
 
+class CapabilityItem(str, Enum):
+    """An independently declared backend capability, separate from a live SDK probe."""
+
+    STEER = "steer"
+    IMAGE_INPUT = "image-input"
+    CATCH_UP = "catch-up"
+    MODEL_STATUS = "model-status"
+    CONTEXT_USAGE = "context-usage"
+    SUBSCRIPTION_STATUS = "subscription-status"
+    ACTIVE_DIRECTORY = "active-directory"
+    ARCHIVED_DIRECTORY = "archived-directory"
+    SESSION_SUMMARY = "session-summary"
+    DIRECTORY_SEARCH = "directory-search"
+    DIRECTORY_SORT = "directory-sort"
+    CONVERSATION_RECORDS = "conversation-records"
+    ARCHIVE = "archive"
+    RESTORE = "restore"
+    DELETE = "delete"
+    RENAME = "rename"
+    GENERATE_NAME = "generate-name"
+    FORK = "fork"
+    RELEASE = "release"
+    MODEL_APPLY = "model-apply"
+    MODEL_INTENT = "model-intent"
+    SPEED = "speed"
+    COMPACT = "compact"
+    GOAL = "goal"
+    SIDE = "side"
+    QUOTA = "quota"
+    SKILL_ROOT = "skill-root"
+    EXPLICIT_SKILL = "explicit-skill"
+    ACTIVITY = "activity"
+    PARTIAL_ANSWER = "partial-answer"
+    TURN_FILES = "turn-files"
+    QUESTIONS = "questions"
+    SILENCE = "silence"
+    SCHEDULE_BINDING = "schedule-binding"
+    SCHEDULE_TOPIC = "schedule-topic"
+    COLLABORATION_DISCOVERY = "collaboration-discovery"
+    COLLABORATION_READ = "collaboration-read"
+    COLLABORATION_CREATE = "collaboration-create"
+    COLLABORATION_SEND = "collaboration-send"
+    WORK_ITEM_TOOLS = "work-item-tools"
+    WORKTREES = "worktrees"
+    PROJECT_DELETE = "project-delete"
+
+
+@dataclass(frozen=True, slots=True)
+class BackendDeclaration:
+    id: str
+    display_name: str
+    items: frozenset[CapabilityItem]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "items", frozenset(self.items))
+
+
+CODEX_DECLARATION = BackendDeclaration("codex", "Codex", frozenset({
+    CapabilityItem.STEER, CapabilityItem.IMAGE_INPUT, CapabilityItem.CATCH_UP,
+    CapabilityItem.MODEL_STATUS, CapabilityItem.CONTEXT_USAGE, CapabilityItem.SUBSCRIPTION_STATUS,
+    CapabilityItem.ACTIVE_DIRECTORY, CapabilityItem.ARCHIVED_DIRECTORY, CapabilityItem.SESSION_SUMMARY,
+    CapabilityItem.DIRECTORY_SEARCH, CapabilityItem.DIRECTORY_SORT, CapabilityItem.CONVERSATION_RECORDS,
+    CapabilityItem.ARCHIVE, CapabilityItem.RESTORE, CapabilityItem.DELETE,
+    CapabilityItem.RENAME, CapabilityItem.GENERATE_NAME, CapabilityItem.FORK,
+    CapabilityItem.RELEASE, CapabilityItem.MODEL_APPLY, CapabilityItem.MODEL_INTENT,
+    CapabilityItem.SPEED, CapabilityItem.COMPACT, CapabilityItem.GOAL,
+    CapabilityItem.SIDE, CapabilityItem.QUOTA, CapabilityItem.SKILL_ROOT,
+    CapabilityItem.EXPLICIT_SKILL, CapabilityItem.ACTIVITY, CapabilityItem.PARTIAL_ANSWER,
+    CapabilityItem.TURN_FILES, CapabilityItem.QUESTIONS, CapabilityItem.SILENCE,
+    CapabilityItem.SCHEDULE_BINDING, CapabilityItem.SCHEDULE_TOPIC, CapabilityItem.COLLABORATION_READ,
+    CapabilityItem.COLLABORATION_DISCOVERY, CapabilityItem.COLLABORATION_CREATE, CapabilityItem.COLLABORATION_SEND,
+    CapabilityItem.WORK_ITEM_TOOLS, CapabilityItem.WORKTREES,
+    CapabilityItem.PROJECT_DELETE,
+}))
+
+
 class OperationId(str, Enum):
     HELP = "help"
     NEW = "new"
@@ -57,12 +133,15 @@ class OperationId(str, Enum):
     LIST = "list_bindings"
     ACTIVATE = "activate_binding"
     PROJECTS = "projects"
+    PROJECT_DELETE = "project_delete"
+    STORED_MODEL = "stored_model"
     WORKTREES = "worktrees"
     CONTEXT = "context"
     DEFAULTS = "defaults"
     ADMIN = "admin"
     ENABLE_GROUP = "enable_group"
     MODEL = "model"
+    SPEED = "speed"
     SIDE = "side"
     GOAL = "goal"
     FORK = "fork"
@@ -73,6 +152,7 @@ class OperationId(str, Enum):
     ARCHIVE = "archive"
     UNARCHIVE = "unarchive"
     DELETE = "delete"
+    DELETE_BINDING = "delete_binding"
     MANUAL_RENAME = "rename"
     GENERATE_NAME = "generate_name"
     ARCHIVED = "archived"
@@ -97,6 +177,8 @@ class Operation:
     grant: str = ""
     action_key: str = ""
     excluded_surfaces: tuple[Surface, ...] = ()
+    requires: tuple[CapabilityItem, ...] = ()
+    requires_any: tuple[CapabilityItem, ...] = ()
 
 # Each route is an actual authenticated endpoint. The router retains ownership
 # of unknown paths, HTTP methods, request schemas and one-time grant redemption.
@@ -141,8 +223,14 @@ OPERATIONS = {
             "project.enabled.set",
         ),
     ),
+    OperationId.PROJECT_DELETE: Operation(
+        "删除项目", Provider.HOST, requires=(CapabilityItem.PROJECT_DELETE,),
+        routes=(("POST", "/projects/delete"), ("POST", "/projects/delete-preview")),
+    ),
+    OperationId.STORED_MODEL: Operation("保存模型设置", Provider.CODEX_RUNTIME, requires=(CapabilityItem.MODEL_INTENT,)),
     OperationId.WORKTREES: Operation(
-        "worktree", Provider.HOST, cards=("binding.workspace.prepare",)
+        "worktree", Provider.HOST, cards=("binding.workspace.prepare",),
+        requires=(CapabilityItem.WORKTREES,),
     ),
     OperationId.CONTEXT: Operation(
         "会话设置",
@@ -167,8 +255,11 @@ OPERATIONS = {
     OperationId.MODEL: Operation(
         "模型、思考强度或速度设置",
         Provider.CODEX_RUNTIME,
-        ("model", "effort", "fast", "speed"),
+        ("model", "effort"),
+        requires=(CapabilityItem.MODEL_APPLY,),
     ),
+    OperationId.SPEED: Operation("速度设置", Provider.CODEX_RUNTIME, ("fast", "speed"),
+                                 requires=(CapabilityItem.MODEL_APPLY, CapabilityItem.SPEED)),
     OperationId.SIDE: Operation(
         "Side",
         Provider.CODEX_RUNTIME,
@@ -180,6 +271,7 @@ OPERATIONS = {
             ("POST", "/side-topics/close"),
         ),
         NativeCapability.SIDE,
+        requires=(CapabilityItem.SIDE,),
     ),
     OperationId.GOAL: Operation(
         "Goal",
@@ -187,14 +279,16 @@ OPERATIONS = {
         ("goal",),
         ("goal.refresh", "goal.pause", "goal.resume", "goal.clear"),
         command_probe=NativeCapability.GOAL,
+        requires=(CapabilityItem.GOAL,),
     ),
-    OperationId.FORK: Operation("会话分支", Provider.PERSISTENT_FORK, ("fork",)),
-    OperationId.COMPACT: Operation("上下文压缩", Provider.CODEX_RUNTIME, ("compact",)),
+    OperationId.FORK: Operation("会话分支", Provider.PERSISTENT_FORK, ("fork",), requires=(CapabilityItem.FORK,)),
+    OperationId.COMPACT: Operation("上下文压缩", Provider.CODEX_RUNTIME, ("compact",), requires=(CapabilityItem.COMPACT,)),
     OperationId.USAGE: Operation(
         "账号额度",
         Provider.CODEX_RUNTIME,
         ("usage",),
         command_probe=NativeCapability.ACCOUNT_RATE_LIMITS,
+        requires=(CapabilityItem.QUOTA,),
     ),
     OperationId.SCHEDULE: Operation(
         "定时任务",
@@ -207,6 +301,7 @@ OPERATIONS = {
             ("POST", "/schedules/delete"),
             ("POST", "/schedules/run-now"),
         ),
+        requires_any=(CapabilityItem.SCHEDULE_BINDING, CapabilityItem.SCHEDULE_TOPIC,),
     ),
     OperationId.RELEASE: Operation(
         "释放会话",
@@ -215,6 +310,7 @@ OPERATIONS = {
         routes=(("POST", "/sessions/release"),),
         command_probe=NativeCapability.RELEASE,
         excluded_surfaces=("card",),
+        requires=(CapabilityItem.RELEASE,),
     ),
     OperationId.ARCHIVE: Operation(
         "会话归档",
@@ -222,6 +318,7 @@ OPERATIONS = {
         ("archive",),
         ("binding.archive", "binding.archive.exact"),
         (("POST", "/sessions/archive"),),
+        requires=(CapabilityItem.ARCHIVE,),
     ),
     OperationId.UNARCHIVE: Operation(
         "会话恢复",
@@ -229,19 +326,18 @@ OPERATIONS = {
         ("unarchive",),
         ("binding.unarchive",),
         (("POST", "/sessions/unarchive"),),
+        requires=(CapabilityItem.RESTORE,),
+    ),
+    OperationId.DELETE_BINDING: Operation(
+        "会话删除", Provider.ORDINARY, ("delete",),
+        ("binding.delete", "binding.delete.exact.prepare", "binding.delete.exact"),
+        (("POST", "/sessions/delete-lazy"),),
     ),
     OperationId.DELETE: Operation(
-        "会话删除",
-        Provider.CODEX_RUNTIME,
-        ("delete",),
-        (
-            "binding.delete",
-            "binding.delete.exact.prepare",
-            "binding.delete.exact",
-            "binding.delete.archived.prepare",
-            "binding.delete.archived",
-        ),
-        (("POST", "/sessions/delete-lazy"), ("POST", "/sessions/delete-materialized")),
+        "原生会话删除", Provider.CODEX_RUNTIME,
+        cards=("binding.delete.archived.prepare", "binding.delete.archived"),
+        routes=(("POST", "/sessions/delete-materialized"),),
+        requires=(CapabilityItem.DELETE,),
     ),
     OperationId.MANUAL_RENAME: Operation(
         "会话命名",
@@ -251,6 +347,7 @@ OPERATIONS = {
         (("POST", "/sessions/rename"),),
         grant="sessions.rename",
         action_key="rename",
+        requires=(CapabilityItem.RENAME,),
     ),
     OperationId.GENERATE_NAME: Operation(
         "生成会话名称",
@@ -259,22 +356,27 @@ OPERATIONS = {
         routes=(("POST", "/sessions/generate-name"),),
         grant="sessions.generate-name",
         action_key="generateName",
+        requires=(CapabilityItem.GENERATE_NAME,),
     ),
     OperationId.ARCHIVED: Operation(
-        "已归档会话", Provider.CODEX_RUNTIME, cards=("sessions.archived.refresh",)
+        "已归档会话", Provider.CODEX_RUNTIME, cards=("sessions.archived.refresh",),
+        requires=(CapabilityItem.ARCHIVED_DIRECTORY,),
     ),
     OperationId.HISTORY: Operation(
         "原生会话目录或历史",
         Provider.CODEX_RUNTIME,
         routes=(("GET", "/sessions/conversation"),),
+        requires=(CapabilityItem.CONVERSATION_RECORDS,),
     ),
-    OperationId.WORK_ITEM_TOOLS: Operation("事项工具", Provider.CODEX_RUNTIME),
+    OperationId.WORK_ITEM_TOOLS: Operation("事项工具", Provider.CODEX_RUNTIME, requires=(CapabilityItem.WORK_ITEM_TOOLS,)),
     OperationId.COLLABORATION: Operation(
         "会话协作权限",
         Provider.CODEX_RUNTIME,
         routes=(("GET", "/session-tool-access"), ("POST", "/session-tool-access/save")),
+        requires_any=(CapabilityItem.COLLABORATION_DISCOVERY, CapabilityItem.COLLABORATION_READ,
+                      CapabilityItem.COLLABORATION_CREATE, CapabilityItem.COLLABORATION_SEND, CapabilityItem.WORK_ITEM_TOOLS),
     ),
-    OperationId.REPLY_CARD: Operation("执行回复卡", Provider.REPLY_PROGRESS),
+    OperationId.REPLY_CARD: Operation("执行回复卡", Provider.REPLY_PROGRESS, requires=(CapabilityItem.ACTIVITY,)),
     OperationId.PROGRESS: Operation(
         "过程展示设置",
         Provider.REPLY_PROGRESS,
@@ -282,6 +384,7 @@ OPERATIONS = {
             ("GET", "/progress-card/settings"),
             ("POST", "/progress-card/settings"),
         ),
+        requires=(CapabilityItem.ACTIVITY,),
     ),
     OperationId.QUESTIONS: Operation(
         "原生提问通知",
@@ -290,11 +393,13 @@ OPERATIONS = {
             ("GET", "/question-notifications/settings"),
             ("POST", "/question-notifications/settings"),
         ),
+        requires=(CapabilityItem.QUESTIONS,),
     ),
     OperationId.SKILLS: Operation(
-        "显式 Skill 调用", Provider.CODEX_RUNTIME
+        "显式 Skill 调用", Provider.CODEX_RUNTIME,
+        requires=(CapabilityItem.EXPLICIT_SKILL,),
     ),
-    OperationId.FILES: Operation("本轮文件", Provider.REPLY_PROGRESS),
+    OperationId.FILES: Operation("本轮文件", Provider.REPLY_PROGRESS, requires=(CapabilityItem.TURN_FILES,)),
 }
 _COMMANDS = {
     command: name for name, op in OPERATIONS.items() for command in op.commands
@@ -347,8 +452,6 @@ CORE_API_ROUTES = frozenset({
     ("POST", "/attachment-files/delete"),
     ("POST", "/group-access/save"),
     ("POST", "/projects/create-directory"),
-    ("POST", "/projects/delete"),
-    ("POST", "/projects/delete-preview"),
     ("POST", "/projects/register"),
     ("POST", "/projects/set-enabled"),
     ("POST", "/updates/check"),
@@ -366,6 +469,7 @@ _API_FAMILIES = {
     path: operation for (_, path), operation in _ROUTES.items()
     if path.startswith("/sessions/") or path in ("/side-topics", "/schedules", "/session-tool-access")
 } | {
+    "/worktrees": OperationId.WORKTREES,
     "/session-tools": OperationId.COLLABORATION,
     "/progress-card": OperationId.PROGRESS,
     "/question-notifications": OperationId.QUESTIONS,
@@ -381,9 +485,10 @@ def command_operation(command: str, *, archived: bool = False) -> OperationId | 
 class BackendPolicy:
     backend: str
     providers: Callable[[Provider], bool] | None = None
+    declaration: BackendDeclaration = CODEX_DECLARATION
 
     def __post_init__(self) -> None:
-        if self.backend not in KNOWN_BACKENDS:
+        if self.backend != self.declaration.id:
             raise BackendError("unknown backend policy")
 
     def bind(self, providers: Callable[[Provider], bool]) -> "BackendPolicy":
@@ -391,12 +496,25 @@ class BackendPolicy:
 
     @property
     def display_name(self) -> str:
-        return "Codex"
+        return self.declaration.display_name
 
 
     @property
     def inherited_model_label(self) -> str:
-        return "继承 Codex"
+        return f"继承 {self.display_name}"
+
+    def supports(self, *items: CapabilityItem) -> bool:
+        return self.declaration.items.issuperset(items)
+
+    def require_item(self, item: CapabilityItem, label: str) -> None:
+        if not self.supports(item):
+            raise BackendUnsupported(label, detail=self.refusal(label))
+
+    def declares(self, operation: OperationId) -> bool:
+        spec = OPERATIONS[operation]
+        return self.supports(*spec.requires) and (
+            not spec.requires_any or not self.declaration.items.isdisjoint(spec.requires_any)
+        )
 
     def has_provider(self, provider: Provider) -> bool:
         if self.providers is not None:
@@ -411,7 +529,7 @@ class BackendPolicy:
 
     def provider_for(self, operation: OperationId, surface: Surface) -> Provider | None:
         definition = OPERATIONS[operation]
-        return None if surface in definition.excluded_surfaces else definition.provider
+        return None if surface in definition.excluded_surfaces or not self.declares(operation) else definition.provider
 
     def require_provider(self, provider: Provider, label: str) -> None:
         if not self.has_provider(provider):

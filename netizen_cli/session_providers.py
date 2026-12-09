@@ -30,7 +30,7 @@ class PersistentForkProvider(Protocol):
     def track_fork_creation(self, project_alias: str) -> AbstractAsyncContextManager[None]: ...
     def require_fork_creation_open(self, project_alias: str) -> None: ...
     async def copy_fork(self, source: ThreadBinding, *, expected_project_revision: int,
-                        title: str) -> PersistentFork: ...
+                        title: str | None) -> PersistentFork: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +45,7 @@ class CodexPersistentForks:
         self.runtime.require_fork_creation_open(project_alias)
 
     async def copy_fork(self, source: ThreadBinding, *, expected_project_revision: int,
-                        title: str) -> PersistentFork:
+                        title: str | None) -> PersistentFork:
         current = self.bindings.get(source.id)
         cwd = await self.runtime.resolve_binding_cwd(
             current.id, default_cwd=Path(self.bindings.get_project(current.project_alias).cwd))
