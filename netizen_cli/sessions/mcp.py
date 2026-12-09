@@ -10,7 +10,10 @@ from mcp.server import ServerRequestContext
 from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, PaginatedRequestParams, TextContent, Tool, ToolAnnotations
 
 from ..backends import BackendPolicy, CapabilityItem
-from ..mcp_transport import ProcessMcpRunner, native_subagent_kind, native_thread_id, native_turn_id
+from ..mcp_callers import CallerDecoder
+from ..mcp_tools import McpToolNames
+from ..runtime.codex_mcp import codex_caller
+from ..mcp_transport import ProcessMcpRunner
 from .errors import SessionToolError
 from .presentation import fit_result
 from .schema import TOOL_ARGUMENTS, TOOL_DESCRIPTIONS, TOOL_ITEMS, field_items, validate_arguments
@@ -26,9 +29,10 @@ _MUTATIONS = {"create_thread", "send_message_to_thread", "create_worktree"}
 
 
 class SessionMcpRunner(ProcessMcpRunner):
-    def __init__(self, policy: BackendPolicy = BackendPolicy("codex")) -> None:
+    def __init__(self, policy: BackendPolicy = BackendPolicy("codex"), *, decode_caller: CallerDecoder = codex_caller) -> None:
+        self._decode_caller = decode_caller
         self._policy = policy
-        tools = tuple(name for name in TOOL_ARGUMENTS if policy.supports(*TOOL_ITEMS[name]))
+        tools = McpToolNames.from_policy(policy).sessions
         instructions = INSTRUCTIONS if len(tools) == len(TOOL_ARGUMENTS) else (
             "Available Netizen tools: " + ", ".join(tools) + ". "
             "Use full native session IDs. Discovery and read/send access are independent. "
@@ -74,12 +78,13 @@ class SessionMcpRunner(ProcessMcpRunner):
             return _result({"error": {"code": "backend_unsupported", "message": "This tool is unavailable."}})
         try:
             arguments = validate_arguments(params.name, params.arguments or {}, self._policy)
-            source_id = native_thread_id(ctx.meta)
+            caller = self._decode_caller(ctx.meta, "suppress_reply" if params.name == "suppress_reply" else "session")
+            source_id = caller.session_id
             if not source_id:
                 raise SessionToolError("invalid_call_context", "A native per-call Thread ID is required; arguments cannot supply the caller identity.")
-            if params.name == "suppress_reply" and native_subagent_kind(ctx.meta) is not None:
+            if params.name == "suppress_reply" and caller.is_child is not False:
                 raise SessionToolError("invalid_call_context", "Subagents must not call suppress_reply. No reply suppression state was changed; return your result to the parent agent normally.")
-            source_turn_id = native_turn_id(ctx.meta) if params.name == "suppress_reply" else None
+            source_turn_id = caller.execution_id if params.name == "suppress_reply" else None
             if params.name == "suppress_reply" and not source_turn_id:
                 raise SessionToolError("invalid_call_context", "A native per-call physical Turn ID is required; arguments cannot supply it.")
         except SessionToolError as error:

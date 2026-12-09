@@ -26,8 +26,11 @@ from mcp.types import (
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 
-from ..backends import BackendPolicy, CapabilityItem, OperationId
-from ..mcp_transport import ProcessMcpRunner, native_thread_id as _native_thread_id
+from ..backends import BackendPolicy, CapabilityItem
+from ..mcp_callers import CallerDecoder
+from ..mcp_tools import McpToolNames
+from ..runtime.codex_mcp import codex_caller
+from ..mcp_transport import ProcessMcpRunner
 from ..mcp_transport import MAX_BODY_BYTES  # noqa: F401 - re-exported with the schedule MCP limits
 from ..worktrees.policy import WorkspacePolicy, WorkspacePolicyError
 
@@ -353,9 +356,10 @@ def _error(code: str, message: str) -> CallToolResult:
 class ScheduleMcpRunner(ProcessMcpRunner):
     """The scheduled-plan adapter over the shared process MCP transport."""
 
-    def __init__(self, policy: BackendPolicy = BackendPolicy("codex")) -> None:
+    def __init__(self, policy: BackendPolicy = BackendPolicy("codex"), *, decode_caller: CallerDecoder = codex_caller) -> None:
+        self._decode_caller = decode_caller
         self._policy = policy
-        tools = ("cron_manage",) if policy.declares(OperationId.SCHEDULE) else ()
+        tools = McpToolNames.from_policy(policy).schedules
         full = policy.supports(CapabilityItem.SCHEDULE_TOPIC, CapabilityItem.SCHEDULE_BINDING, CapabilityItem.ARCHIVE,
                                CapabilityItem.MODEL_INTENT, CapabilityItem.CATCH_UP, CapabilityItem.WORKTREES)
         guidance = "Use cron_manage to manage saved plans. Follow its schema. Use the saved revision and reuse request_id on retry."
@@ -391,7 +395,7 @@ class ScheduleMcpRunner(ProcessMcpRunner):
         except ValidationError as error:
             return _invalid_arguments(params.arguments, error)
         try:
-            native_thread_id = _native_thread_id(ctx.meta)
+            native_thread_id = self._decode_caller(ctx.meta, "schedule").session_id
         except (ValueError, TypeError):
             return _error("invalid_call_context", "Native Thread metadata is malformed or conflicting.")
         task = asyncio.current_task()

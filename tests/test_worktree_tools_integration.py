@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import os
+from types import SimpleNamespace
 from pathlib import Path
 import shutil
 import subprocess
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
+from mcp.types import CallToolRequestParams
+
+from netizen_cli.backends import BackendDeclaration, BackendPolicy, CapabilityItem
+from netizen_cli.mcp_callers import CallerIdentity
+from netizen_cli.sessions.mcp import SessionMcpRunner
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule, SessionPolicyService
 from netizen_cli.runtime.codex_session_reads import CodexSessionReads
@@ -61,6 +67,41 @@ class WorktreeToolIntegrationTest(unittest.IsolatedAsyncioTestCase):
 
     async def call(self, name, arguments=None):
         return await self.service.call(name, arguments or {}, "source-native")
+
+    async def test_worktree_only_server_uses_the_callers_project_without_collaboration(self):
+        policy = BackendPolicy("sample", declaration=BackendDeclaration("sample", "Sample", frozenset({CapabilityItem.WORKTREES})))
+        decode = Mock(side_effect=lambda meta, use: CallerIdentity(meta.get("session")))
+        runner = SessionMcpRunner(policy, decode_caller=decode)
+        await runner.bind()
+        self.addAsyncCleanup(runner.close)
+        names = ["list_worktrees", "create_worktree"]
+        self.assertEqual([tool.name for tool in (await runner._list_tools(None, None)).tools], names)
+        self.assertEqual(runner.endpoint.tool_names, tuple(names))
+        self.assertEqual(runner.endpoint.url, runner.url)
+        self.assertEqual(runner.endpoint.bearer_token, next(iter(runner.app_server_env.values())))
+        self.assertNotIn(runner.endpoint.bearer_token, repr(runner.endpoint))
+        service = SessionService(bindings=self.store, app_id="cli_test", policy=SessionPolicyService(),
+            backend_policy=policy, worktrees=self.worktrees, workspace=self.fixture.management.handoffs.workspace)
+        dispatch = AsyncMock(side_effect=service.call)
+        runner.attach(dispatch)
+        runner.open_admission()
+        ctx = SimpleNamespace(meta={"session": "source-native", "threadId": "irrelevant"})
+
+        async def call(name):
+            return (await runner._call_tool(ctx, CallToolRequestParams(name=name, arguments={}))).structured_content
+
+        for name in ("create_thread", "read_thread", "list_threads", "list_archived_threads",
+                     "send_message_to_thread", "wait_threads", "suppress_reply"):
+            self.assertEqual((await call(name))["error"]["code"], "backend_unsupported")
+            self.assertEqual((await service.call(name, {}, "source-native"))["error"]["code"], "backend_unsupported")
+        dispatch.assert_not_awaited()
+        decode.assert_not_called()
+        self.assertEqual((await call("list_worktrees"))["items"], [])
+        created = await call("create_worktree")
+        self.assertEqual([row["id"] for row in (await call("list_worktrees"))["items"]], [created["id"]])
+        self.assertEqual(self.store.worktrees.get(created["id"]).origin_binding_id, self.source.id)
+        ctx.meta = {"session": "other-instance", "threadId": "source-native"}
+        self.assertEqual((await call("create_worktree"))["error"]["code"], "invalid_call_context")
 
     async def test_create_and_list_traverse_real_application_git_store(self):
         self.git("checkout", "-b", "feature")

@@ -13,7 +13,6 @@ from lark_channel import (
     OutboundCard,
     SendOpts,
 )
-from openai_codex import ExternalMessage, InvalidRequestError
 
 from ..backends import CapabilityItem, OperationId
 from ..bindings import (
@@ -61,7 +60,6 @@ from ..message_history import (
 from ..sdk_gap_adapter import SkillCatalogError
 from ..sdk_gap_adapter import GoalControlError
 from ..schedules.service import iso_minutes
-from ..delegation_envelope import SIDE_SOURCE_NOTICE, delegated_prompt
 from ..sessions.errors import SessionToolError
 from ..sessions.sources import SessionSource, resolve_session_source
 
@@ -202,18 +200,6 @@ class SessionToolChannel(ForkChannel):
             "body": {"elements": [{"tag": "div", "text": {"tag": "plain_text", "content": content}}]},
         })
 
-    @staticmethod
-    def _session_message(source: SessionSource, prompt: str, *, tool_name: str) -> ExternalMessage:
-        if isinstance(source, ThreadBinding):
-            thread_id = source.native_thread_id
-        else:
-            thread_id = source.thread_id
-            prompt = SIDE_SOURCE_NOTICE + prompt
-        return ExternalMessage(
-            namespace="codex_tui", tool_name=tool_name,
-            content=delegated_prompt(thread_id, prompt),
-        )
-
     def _session_receipt(self, binding: ThreadBinding, scope: FeishuScope, submission: Submission) -> dict[str, Any]:
         result: dict[str, Any] = {"threadId": submission.thread_id, "turnId": submission.turn_id, "netizen": {
             "bindingId": binding.id, "chatId": scope.chat_id, "topicId": scope.topic_id,
@@ -289,7 +275,7 @@ class SessionToolChannel(ForkChannel):
         known_rejection = isinstance(error, (
             SessionToolError, RuntimeClosed, SteerRace, ThreadStopping, ThreadCompacting,
             ThreadOccupied, ThreadGoalActive, ThreadLifecycleError, ModelCatalogError,
-            SkillCatalogError, SkillReferenceError, InvalidRequestError,
+            SkillCatalogError, SkillReferenceError,
             ProjectConflict, ProjectNotFound, BindingNotFound, GoalStateUnknown,
             WorktreeError, WorktreeConflict,
         )) or type(error) is GoalControlError
@@ -427,7 +413,7 @@ class SessionToolChannel(ForkChannel):
                 submission_attempted = True
                 submission = await collaboration.submit_external(
                     binding=binding, cwd=cwd,
-                    message=self._session_message(source, prompt, tool_name="create_thread"),
+                    source=source, prompt=prompt, tool_name="create_thread",
                     owner_id="session_agent:" + source.id, origin=origin, title=title,
                 )
                 await self._present_session_submission(submission, origin)
@@ -497,7 +483,7 @@ class SessionToolChannel(ForkChannel):
             submission_attempted = True
             submission = await required(self._modules.collaboration).submit_external(
                 binding=binding, cwd=cwd,
-                message=self._session_message(source, prompt, tool_name="send_message_to_thread"),
+                source=source, prompt=prompt, tool_name="send_message_to_thread",
                 owner_id=owner_id, origin=origin, model=model,
             )
             await self._present_session_submission(submission, origin)

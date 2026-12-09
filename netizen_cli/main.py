@@ -106,6 +106,7 @@ from .sessions.mcp import SessionMcpRunner
 from .sessions.policy import SessionPolicyService
 from .sessions.service import SessionService
 from .ordinary_sessions import OrdinarySessionPort, SessionShutdownPort
+from .runtime.codex_mcp import codex_caller
 from .runtime.codex_ordinary import CodexOrdinarySessions
 from .model_settings import StoredModelSettings
 from .session_deletion import SessionDeletion
@@ -273,18 +274,18 @@ class ServiceCore:
         # Bind the native MCP transport before App Server initializes its
         # catalog. Calls remain closed until the shared application is ready.
         policy = BackendPolicy("codex")
-        self._schedule_mcp = ScheduleMcpRunner(policy)
+        self._schedule_mcp = ScheduleMcpRunner(policy, decode_caller=codex_caller)
         await self._schedule_mcp.bind()
-        self._session_mcp = SessionMcpRunner(policy)
+        self._session_mcp = SessionMcpRunner(policy, decode_caller=codex_caller)
         await self._session_mcp.bind()
-        self._outcome_mcp = OutcomeMcpRunner(policy)
+        self._outcome_mcp = OutcomeMcpRunner(policy, decode_caller=codex_caller)
         try:
             await self._outcome_mcp.bind()
         except Exception as error:
             logger.warning("scheduled outcome MCP bind failed: %s", type(error).__name__)
             self._outcome_mcp = None
         if self._settings.work_items.enabled:
-            self._item_mcp = WorkItemMcpRunner(policy)
+            self._item_mcp = WorkItemMcpRunner(policy, decode_caller=codex_caller)
             try:
                 await self._item_mcp.bind()
             except Exception as error:
@@ -389,7 +390,7 @@ class ServiceCore:
             schedule_mcp.attach(manage_schedule)
             self._session_service = SessionService(
                 bindings=self._store,
-                runtime=runtime,
+                sides=runtime,
                 app_id=self._settings.app_id,
                 policy=session_policy, backend_policy=policy,
                 create_thread=application.create_session_thread,

@@ -871,7 +871,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                     raise self.skill_roots_error
             return SimpleNamespace(prepare_root=prepare_root)
 
-        def make_mcp(policy) -> FakeScheduleMcpRunner:
+        def make_mcp(policy, *, decode_caller) -> FakeScheduleMcpRunner:
             runner = FakeScheduleMcpRunner(self.schedule_events)
             runner.bind_error = self.mcp_bind_error
             self.mcp_runners.append(runner)
@@ -883,7 +883,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
             self.schedulers.append(scheduler)
             return scheduler
 
-        def make_session_mcp(policy) -> FakeSessionMcpRunner:
+        def make_session_mcp(policy, *, decode_caller) -> FakeSessionMcpRunner:
             runner = FakeSessionMcpRunner(self.session_events)
             runner.bind_error = self.session_mcp_bind_error
             self.session_mcp_runners.append(runner)

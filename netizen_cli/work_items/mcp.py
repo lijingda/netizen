@@ -8,7 +8,10 @@ from typing import Any
 from mcp.server import ServerRequestContext
 from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, PaginatedRequestParams, TextContent, Tool, ToolAnnotations
 
-from ..backends import BackendPolicy, OperationId
+from ..backends import BackendPolicy
+from ..mcp_callers import CallerDecoder
+from ..mcp_tools import McpToolNames
+from ..runtime.codex_mcp import codex_caller
 from ..mcp_transport import ProcessMcpRunner
 from .errors import WorkItemError
 from .pages import text_content
@@ -38,8 +41,9 @@ _RETRY = {"create_item": "Retry identical arguments with the same requestId.",
 
 
 class WorkItemMcpRunner(ProcessMcpRunner):
-    def __init__(self, policy: BackendPolicy = BackendPolicy("codex")) -> None:
-        tools = tuple(TOOLS) if policy.declares(OperationId.WORK_ITEM_TOOLS) else ()
+    def __init__(self, policy: BackendPolicy = BackendPolicy("codex"), *, decode_caller: CallerDecoder = codex_caller) -> None:
+        self._decode_caller = decode_caller
+        tools = McpToolNames.from_policy(policy).items
         super().__init__(name="Netizen items", namespace_prefix="netizen_items",
                          env_prefix="NETIZEN_ITEMS_MCP_TOKEN", instructions=INSTRUCTIONS if tools else "", tool_names=tools)
 
@@ -52,11 +56,11 @@ class WorkItemMcpRunner(ProcessMcpRunner):
         if not self._tool_names:
             return ListToolsResult(tools=[])
         return ListToolsResult(tools=[Tool(name=name, description=DESCRIPTIONS[name],
-            input_schema=model.model_json_schema(), annotations=ToolAnnotations(read_only_hint=name not in _RETRY))
-            for name, model in TOOLS.items()])
+            input_schema=TOOLS[name].model_json_schema(), annotations=ToolAnnotations(read_only_hint=name not in _RETRY))
+            for name in self._tool_names])
 
     async def _call_tool(self, ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
-        if not self._tool_names:
+        if not self._tool_names or (params.name in TOOLS and params.name not in self._tool_names):
             return _result(WorkItemError("backend_unsupported", "Work-item tools are unavailable.").result())
         if not self._admission or self._callback is None:
             return _result(WorkItemError("unavailable", "Work-item tools are not ready.").result())
@@ -64,7 +68,11 @@ class WorkItemMcpRunner(ProcessMcpRunner):
         assert task is not None
         self._calls.add(task)
         try:
-            value = await self._callback(params.name, params.arguments or {}, ctx.meta)
+            try:
+                caller = self._decode_caller(ctx.meta, "work_item")
+            except (TypeError, ValueError):
+                caller = None
+            value = await self._callback(params.name, params.arguments or {}, caller)
             return _result(value)
         except WorkItemError as error:
             return _result(error.result())

@@ -6,6 +6,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from netizen_cli.backends import BackendPolicy, BackendDeclaration, CapabilityItem, Provider
 from netizen_cli.admin.auth import AdminAuth
 from netizen_cli.admin.port_config import ConfigFileSnapshot, write_configuration
 from netizen_cli.admin.users import AdminUsers
@@ -43,6 +44,19 @@ class SessionToolAccessWebTest(unittest.IsolatedAsyncioTestCase):
         response = await self.app.handle(_request(method, "/api/v1/session-tool-access" + ("/save" if method == "POST" else ""),
             cookies={self.cookie_name: session or self.session}, origin=origin if method == "POST" else None, payload=payload))
         return response.status, json.loads(response.body)
+
+    async def test_access_settings_with_item_only_or_collaboration_only_backend(self):
+        for item in (CapabilityItem.WORK_ITEM_TOOLS, CapabilityItem.COLLABORATION_SEND, CapabilityItem.WORKTREES):
+            policy = BackendPolicy("sample", lambda p: p is Provider.HOST, BackendDeclaration("sample", "Sample", frozenset({item})))
+            with patch.object(self.app, "_backend_policy", policy), patch.object(self.app._management, "policy", policy):
+                status, view = await self.request()
+                if item is CapabilityItem.WORKTREES:
+                    self.assertEqual((status, view["code"]), (409, "backend_unsupported"))
+                    continue
+                self.assertEqual(status, 200)
+                rule = {"mode": "only", "chatIds": ["oc_allowed"]}
+                saved, _ = await self.request("POST", payload=_action_payload(view["saveAction"], discovery=rule, readSend=rule))
+                self.assertEqual(saved, 200)
 
     async def test_authorized_save_updates_both_rules_and_is_one_shot(self) -> None:
         status, view = await self.request()

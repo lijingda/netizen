@@ -756,7 +756,8 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply.status, 404)
 
     async def test_protected_api_descendants_and_delete_grant(self):
-        policy = BackendPolicy("codex").bind(lambda provider: provider in {Provider.ORDINARY, Provider.HOST})
+        declaration = BackendDeclaration("sample", "Sample", frozenset())
+        policy = BackendPolicy("sample", declaration=declaration).bind(lambda p: p in {Provider.ORDINARY, Provider.HOST})
         with patch.object(self.admin, "_backend_policy", policy):
             for family in ("schedules", "side-topics", "session-tools", "session-tool-access", "progress-card",
                            "question-notifications", "sessions/conversation", "sessions/delete-materialized"):

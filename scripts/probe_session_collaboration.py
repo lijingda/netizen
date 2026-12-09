@@ -360,7 +360,7 @@ async def runtime_naming_case(root: Path, *, supplied_title: bool) -> dict[str, 
     if source_root not in sys.path:
         sys.path.insert(0, source_root)
     from netizen_cli.bindings import BindingStore
-    from netizen_cli.channel_app import ChannelApplication
+    from netizen_cli.runtime.codex_channel import codex_external_message
     from netizen_cli.codex_runtime import CodexRuntime
     from netizen_cli.domain import FeishuScope, ScopeKind
     from netizen_cli.sdk_gap_adapter import AppServerThreadSubscriptionControl
@@ -396,7 +396,7 @@ async def runtime_naming_case(root: Path, *, supplied_title: bool) -> dict[str, 
             async with AsyncCodex(CodexConfig(cwd=str(cwd), env=env)) as codex:
                 source_thread = await codex.thread_start(cwd=str(cwd))
                 store.assign_native_thread_id(source_binding.id, source_thread.id)
-                external = ChannelApplication._session_message(
+                external = codex_external_message(
                     store.get(source_binding.id), task_text, tool_name="create_thread",
                 )
                 envelope = external.content

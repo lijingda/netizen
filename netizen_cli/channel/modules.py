@@ -6,8 +6,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, TypeVar
 
-from openai_codex import ExternalMessage
-
 from ..account_rate_limits import AccountRateLimitsSnapshot
 from ..bindings import SideTopicState, ThreadBinding
 from ..domain import NativeCapability
@@ -29,7 +27,7 @@ from ..runtime.contracts import (
     TurnProgressSnapshot,
 )
 from ..sdk_gap_adapter import GoalSnapshot
-from ..sessions.sources import SideLookup
+from ..sessions.sources import SessionSource, SideLookup
 
 
 class GoalPort(Protocol):
@@ -93,7 +91,9 @@ class CollaborationPort(Protocol):
         *,
         binding: ThreadBinding,
         cwd: Path | None,
-        message: ExternalMessage,
+        source: SessionSource,
+        prompt: str,
+        tool_name: str,
         owner_id: str,
         origin: object,
         model: str | None = None,

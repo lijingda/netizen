@@ -77,7 +77,6 @@ module = [
     "netizen_cli.channel.forks",
     "netizen_cli.channel.presentation",
     "netizen_cli.channel.reply_presenter",
-    "netizen_cli.channel.session_tools",
     "netizen_cli.cli_update_worker",
     "netizen_cli.defaults.service",
     "netizen_cli.management.blocking_io",
@@ -88,7 +87,6 @@ module = [
     "netizen_cli.runtime.naming",
     "netizen_cli.runtime.queries",
     "netizen_cli.runtime.state",
-    "netizen_cli.sessions.mcp",
     "netizen_cli.sessions.presentation",
     "netizen_cli.sessions.schema",
 ]
@@ -195,7 +193,7 @@ disable_error_code = ["arg-type", "assignment", "attr-defined", "index"]
 module = [
     "netizen_cli.schedules.mcp",
 ]
-disable_error_code = ["arg-type", "assignment", "dict-item", "union-attr"]
+disable_error_code = ["assignment", "dict-item", "union-attr"]
 
 [[tool.mypy.overrides]]
 module = [

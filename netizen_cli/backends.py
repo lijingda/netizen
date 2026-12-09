@@ -427,10 +427,10 @@ OPERATIONS = {
         routes=(("GET", "/sessions/conversation"),),
         requires=(CapabilityItem.CONVERSATION_RECORDS,),
     ),
-    OperationId.WORK_ITEM_TOOLS: Operation("事项工具", Provider.CODEX_RUNTIME, requires=(CapabilityItem.WORK_ITEM_TOOLS,)),
+    OperationId.WORK_ITEM_TOOLS: Operation("事项工具", Provider.HOST, requires=(CapabilityItem.WORK_ITEM_TOOLS,)),
     OperationId.COLLABORATION: Operation(
         "会话协作权限",
-        Provider.CODEX_RUNTIME,
+        Provider.HOST,
         routes=(("GET", "/session-tool-access"), ("POST", "/session-tool-access/save")),
         requires_any=(CapabilityItem.COLLABORATION_DISCOVERY, CapabilityItem.COLLABORATION_READ,
                       CapabilityItem.COLLABORATION_CREATE, CapabilityItem.COLLABORATION_SEND, CapabilityItem.WORK_ITEM_TOOLS),

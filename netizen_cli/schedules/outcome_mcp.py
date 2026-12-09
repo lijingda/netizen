@@ -10,8 +10,11 @@ from typing import Any
 from mcp.server import ServerRequestContext
 from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, PaginatedRequestParams, TextContent, Tool
 
-from ..backends import BackendPolicy, CapabilityItem
-from ..mcp_transport import EmbeddedMcpRunner, native_subagent_kind, native_thread_id, native_turn_id
+from ..backends import BackendPolicy
+from ..mcp_callers import CallerDecoder
+from ..mcp_tools import McpToolNames
+from ..runtime.codex_mcp import codex_caller
+from ..mcp_transport import EmbeddedMcpRunner
 
 logger = logging.getLogger(__name__)
 TOOL = "report_run_outcome"
@@ -38,15 +41,17 @@ def _error(code: str, message: str) -> CallToolResult:
 
 
 class OutcomeMcpRunner(EmbeddedMcpRunner):
-    def __init__(self, policy: BackendPolicy = BackendPolicy("codex")) -> None:
-        tools = (TOOL,) if policy.supports(CapabilityItem.SCHEDULE_TOPIC) else ()
+    def __init__(self, policy: BackendPolicy = BackendPolicy("codex"), *, decode_caller: CallerDecoder = codex_caller) -> None:
+        self._decode_caller = decode_caller
+        tools = McpToolNames.from_policy(policy).outcomes
         super().__init__(name="Netizen scheduled task outcome", namespace_prefix="netizen_run_outcome",
                          env_prefix="NETIZEN_RUN_OUTCOME_TOKEN", instructions=INSTRUCTIONS if tools else "", tool_names=tools)
 
     def thread_config(self) -> dict[str, object]:
-        return {f"mcp_servers.{self.namespace}": {
-            "url": self.url, "bearer_token_env_var": self._env_key, "enabled": True,
-            "enabled_tools": list(self._tool_names), "default_tools_approval_mode": "approve",
+        endpoint = self.endpoint
+        return {f"mcp_servers.{endpoint.namespace}": {
+            "url": endpoint.url, "bearer_token_env_var": self._env_key, "enabled": True,
+            "enabled_tools": list(endpoint.tool_names), "default_tools_approval_mode": "approve",
         }}
 
     async def _list_tools(self, ctx: ServerRequestContext, params: PaginatedRequestParams | None) -> ListToolsResult:
@@ -67,12 +72,9 @@ class OutcomeMcpRunner(EmbeddedMcpRunner):
                 or args["outcome"] not in ("succeeded", "failed")):
             return _error("invalid_call_context", "Supply only the outcome, succeeded or failed.")
         try:
-            if not isinstance(ctx.meta, dict):
-                raise ValueError("Missing native call metadata")
-            meta = dict(ctx.meta)
-            thread_id = native_thread_id(meta, require_turn_thread=True)
-            turn_id = native_turn_id(meta)
-            if not thread_id or not turn_id or native_subagent_kind(meta) is not None:
+            caller = self._decode_caller(ctx.meta, "report_run_outcome")
+            thread_id, turn_id = caller.session_id, caller.execution_id
+            if not thread_id or not turn_id or caller.is_child is not False:
                 return _error("invalid_call_context", "Only the parent agent's current physical Turn may report.")
         except (ValueError, TypeError):
             return _error("invalid_call_context", "The native caller metadata is malformed or conflicting.")

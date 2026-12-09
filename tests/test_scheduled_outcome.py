@@ -6,6 +6,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from netizen_cli.mcp_callers import CallerIdentity
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.schedules.outcome_mcp import OutcomeMcpRunner, TOOL
@@ -91,6 +92,32 @@ class OutcomeChannelTest(unittest.IsolatedAsyncioTestCase):
     async def report(self, turn_id, outcome="succeeded", thread=None):
         return await self.f.app.report_run_outcome(
             source_thread_id=thread or self.thread_id, source_turn_id=turn_id, outcome=outcome)
+
+    async def test_decoded_execution_is_rechecked_at_the_outcome_write(self):
+        current = "first"
+        def decode(meta, use):
+            self.assertEqual(use, "report_run_outcome")
+            return CallerIdentity(self.thread_id, is_child=meta.get("child", False), execution_id=current)
+
+        runner = OutcomeMcpRunner(decode_caller=decode)
+        async def dispatch(**kwargs):
+            self.f.runtime.turn_activity_values[self.binding.id] = turn_activity_snapshot(
+                binding_id=self.binding.id, thread_id=self.thread_id, turn_id="replacement")
+            return await self.f.app.report_run_outcome(**kwargs)
+
+        callback = AsyncMock(side_effect=dispatch)
+        runner.attach(callback)
+        runner._admission = True
+        params = SimpleNamespace(name=TOOL, arguments={"outcome": "failed"})
+        for child, execution in ((True, "first"), (False, None), (False, "first")):
+            current = execution
+            reply = await runner._call_tool(SimpleNamespace(meta={"child": child}), params)
+            self.assertEqual(reply.structured_content["error"]["code"], "invalid_call_context")
+        callback.assert_awaited_once_with(source_thread_id=self.thread_id, source_turn_id="first", outcome="failed")
+        self.assertNotEqual(self.f.store.schedules.get_run(self.run_id).self_reported_outcome, "failed")
+        current = "replacement"
+        self.assertFalse((await runner._call_tool(SimpleNamespace(meta={}), params)).is_error)
+        self.assertEqual(self.f.store.schedules.get_run(self.run_id).self_reported_outcome, "failed")
 
     async def test_initial_followup_goal_and_deleted_plan_receipts(self):
         for turn_id, outcome in (("turn-initial", "failed"), ("followup", "succeeded")):

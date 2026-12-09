@@ -28,6 +28,7 @@ from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule, 
 from netizen_cli.work_items.errors import WorkItemError
 from netizen_cli.work_items.mcp import WorkItemMcpRunner
 from netizen_cli.work_items.schema import TOOLS, CreateItem
+from netizen_cli.mcp_callers import CallerIdentity
 from netizen_cli.work_items.service import WorkItemService
 from netizen_cli.work_items.settings import WorkItemConfigService, WorkItemSettings
 
@@ -46,7 +47,7 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
         self.policy = SessionPolicyService(config_editor=self.editor)
         self.sides = {}
         self.supported = True
-        self.backend = BackendPolicy("codex", lambda p: self.supported and p is Provider.CODEX_RUNTIME)
+        self.backend = BackendPolicy("codex", lambda p: self.supported and p is Provider.HOST)
         self.service = WorkItemService(
             self.owner,
             "app",
@@ -166,12 +167,50 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(self.failureException):
             assert_reference(self, "mcp_callers", rows | {"parent": rows["parent"] | {"suppress_reply": other}})
 
+    async def test_codex_metadata_validation_is_specific_to_each_tool(self):
+        from unittest.mock import AsyncMock
+        session, cron, outcome = sessions_mcp.SessionMcpRunner(), schedules_mcp.ScheduleMcpRunner(), OutcomeMcpRunner()
+        for runner in (session, cron, outcome):
+            runner.attach(AsyncMock(return_value={"accepted": True}))
+            runner._admission = True
+        for runner, name, arguments, invalid, rejected in (
+            (session, "list_worktrees", {}, {"turn_id": 1, "subagent_kind": []}, False),
+            (cron, "cron_manage", {"mode": "list"}, {"turn_id": 1, "subagent_kind": []}, False),
+            (self.runner, "list_items", {}, {"turn_id": 1}, False),
+            (self.runner, "list_items", {}, {"subagent_kind": []}, True),
+            (session, "suppress_reply", {}, {"turn_id": 1}, True),
+            (outcome, "report_run_outcome", {"outcome": "failed"}, {"turn_id": 1}, True),
+        ):
+            with self.subTest(tool=name, fields=invalid):
+                meta = {"threadId": "caller", "x-codex-turn-metadata": {"thread_id": "caller", **invalid}}
+                result = await runner._call_tool(SimpleNamespace(meta=meta), CallToolRequestParams(name=name, arguments=arguments))
+                self.assertEqual(result.is_error, rejected)
+                if rejected:
+                    self.assertEqual(result.structured_content["error"]["code"], "invalid_call_context")
+
+    async def test_backend_decoded_identity_preserves_child_and_side_boundaries(self):
+        self.side("side")
+        def decode(meta, use):
+            self.assertEqual(use, "work_item")
+            return CallerIdentity(meta["source"], is_child=meta.get("child", False))
+
+        self.runner = WorkItemMcpRunner(decode_caller=decode)
+        self.runner.attach(self.service.call)
+        self.runner._admission = True
+        for name, child in itertools.product(("list_items", "create_item"), (True, None)):
+            result = await self.call(name, meta={"source": "caller", "child": child})
+            self.assertEqual(result["error"]["code"], "invalid_call_context")
+        result = await self.call("create_item", meta={"source": "side", "threadId": "caller"})
+        self.assertEqual(result["error"]["code"], "invalid_call_context")
+        self.assertEqual((await self.call("list_items", meta={"source": "side"}))["total"], 0)
+        self.assertNotIn("error", await self.call("create_item", meta={"source": "caller"}))
+
     async def test_caller_and_backend_matrix(self):
         self.assertEqual(set(TOOLS), set(self.args))
         self.assertEqual(set(OPERATIONS), set(OperationId))
         op = OPERATIONS[OperationId.WORK_ITEM_TOOLS]
         self.assertEqual(
-            (op.provider, op.commands, op.routes, op.cards), (Provider.CODEX_RUNTIME, (), (), ())
+            (op.provider, op.commands, op.routes, op.cards), (Provider.HOST, (), (), ())
         )
         await self.call("create_item")
         await self.call("create_item", {"title": "other", "requestId": "r2"})
@@ -324,12 +363,12 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
             for enabled in (False, True):
                 config.update(WorkItemSettings(enabled), expected_revision=config.revision)
                 if enabled and loaded:
-                    self.assertEqual((await service.call("list_items", {}, {"threadId": "caller"}))["total"], 1)
-                    self.assertEqual((await service.call("list_labels", {}, {"threadId": "caller"}))["labels"], [])
+                    self.assertEqual((await service.call("list_items", {}, CallerIdentity("caller", is_child=False)))["total"], 1)
+                    self.assertEqual((await service.call("list_labels", {}, CallerIdentity("caller", is_child=False)))["labels"], [])
                 else:
                     for name in ("list_items", "list_labels"):
                         with self.assertRaises(WorkItemError) as caught:
-                            await service.call(name, {}, {"threadId": "caller"})
+                            await service.call(name, {}, CallerIdentity("caller", is_child=False))
                         self.assertEqual(caught.exception.code, "unavailable" if enabled else "work_items_disabled")
                 if enabled:
                     self.assertEqual((await service.list_items())["total"], 1)

@@ -16,6 +16,7 @@ from netizen_cli.admin.users import AdminUsers
 from netizen_cli.admin.web import AdminWebApplication
 from netizen_cli.bindings import BindingNotFound, BindingQueryBusy, BindingQueryTimeout
 from netizen_cli.domain import FeishuScope, ScopeKind
+from netizen_cli.mcp_callers import CallerIdentity
 from netizen_cli.runtime.contracts import NativeThreadMetadata
 from netizen_cli.session_providers import SessionDirectory, StatusSource
 from netizen_cli.sessions.policy import SessionAccessRule, SessionPolicyService
@@ -212,18 +213,18 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
         config = WorkItemConfigService(WorkItemSettings(), editor=None, tools_loaded=True)
         tools = WorkItemService(self.env.store, "cli_test", config, SessionPolicyService(),
                                 self.management.policy, self.env.runtime)
-        meta = {"threadId": self.binding.native_thread_id}
+        caller = CallerIdentity(self.binding.native_thread_id, is_child=False)
         for raw, spelling, equivalent in [
             ("　展示　：　 Ａ   Ｂ ", "展示:A B", "展示 : a b"),
             ("Straße", "Straße", "ＳＴＲＡＳＳＥ"),
             ("　" + "ß" * 40 + "　", "ß" * 40, "ß" * 40),
         ]:
-            made = await tools.call("create_item", dict(title=spelling, requestId=spelling, labels=[raw]), meta)
+            made = await tools.call("create_item", dict(title=spelling, requestId=spelling, labels=[raw]), caller)
             self.assertEqual(made["item"]["labels"], [spelling])
             wanted = [{"label": spelling, "itemCount": 1}]
             for value in (raw, equivalent):
                 self.assertEqual((await self.storage.list_labels("cli_test", keyword=value))["labels"], wanted)
-                self.assertEqual((await tools.call("list_labels", {"keyword":value}, meta))["labels"], wanted)
+                self.assertEqual((await tools.call("list_labels", {"keyword":value}, caller))["labels"], wanted)
                 status, catalog = await self.request("/labels?" + urlencode(dict(keyword=value)))
                 self.assertEqual((status, catalog["labels"]), (200, wanted))
                 status, items = await self.request("?" + urlencode(dict(label=value)))
@@ -234,7 +235,7 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(WorkItemError):
                     await self.storage.list_labels("cli_test", keyword=raw)
                 with self.assertRaises(WorkItemError):
-                    await tools.call("list_labels", {"keyword":raw}, meta)
+                    await tools.call("list_labels", {"keyword":raw}, caller)
                 if not 0xd800 <= ord(raw[0]) <= 0xdfff:
                     self.assertEqual((await self.request("/labels?" + urlencode(dict(keyword=raw))))[0], 400)
 
@@ -242,7 +243,7 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
         config = WorkItemConfigService(WorkItemSettings(), editor=None, tools_loaded=True)
         tools = WorkItemService(self.env.store, "cli_test", config, SessionPolicyService(),
                                 self.management.policy, self.env.runtime)
-        meta = {"threadId": self.binding.native_thread_id}
+        caller = CallerIdentity(self.binding.native_thread_id, is_child=False)
         letters = " ".join(chr(0x4e00 + index) for index in range(100))
         longest = letters + " "
         self.assertEqual(len(longest), 200)
@@ -256,13 +257,13 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(keyword=keyword):
                 status, admin = await self.request("?" + urlencode(dict(keyword=keyword)))
                 self.assertEqual(status, 200)
-                agent = await tools.call("list_items", {"keyword":keyword}, meta)
+                agent = await tools.call("list_items", {"keyword":keyword}, caller)
                 for result in (admin, agent):
                     self.assertEqual(result["total"], len(wanted))
                     self.assertEqual([row["itemId"] for row in result["items"]], wanted)
         for oversized in (longest + " ", "常" * 201):
             with self.assertRaises(WorkItemError) as invalid:
-                await tools.call("list_items", {"keyword":oversized}, meta)
+                await tools.call("list_items", {"keyword":oversized}, caller)
             self.assertEqual(invalid.exception.code, "invalid_arguments")
             status, error = await self.request("?" + urlencode(dict(keyword=oversized)))
             self.assertEqual(status, 400)

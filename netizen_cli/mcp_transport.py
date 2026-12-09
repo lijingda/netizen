@@ -7,60 +7,28 @@ import json
 import secrets
 import socket
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 import uvicorn
 from mcp.server import Server
 from mcp.server.transport_security import TransportSecuritySettings
 
+from .runtime.codex_mcp import (
+    native_subagent_kind as native_subagent_kind, native_thread_id as native_thread_id,
+    native_turn_id as native_turn_id,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class McpEndpoint:
+    namespace: str
+    url: str
+    tool_names: tuple[str, ...]
+    bearer_token: str = field(repr=False)
+
+
 MAX_BODY_BYTES = 65536
-
-
-def native_thread_id(meta: dict[str, Any] | None, *, require_turn_thread: bool = False) -> str | None:
-    """Read only native per-call metadata, never arguments or connection state."""
-    if meta is None:
-        return None
-    if not isinstance(meta, dict):
-        raise ValueError("Invalid native call metadata")
-    thread_id = meta.get("threadId")
-    other_id = _native_turn_metadata(meta).get("thread_id")
-    if require_turn_thread and other_id is None:
-        raise ValueError("Missing native turn metadata Thread ID")
-    for value in (thread_id, other_id):
-        if value is not None and (not isinstance(value, str) or not value.strip()):
-            raise ValueError("Invalid native Thread ID")
-    if thread_id is not None and other_id is not None and thread_id != other_id:
-        raise ValueError("Conflicting native Thread IDs")
-    # The second metadata form is a cross-check, not an alternative source.
-    return thread_id
-
-
-def native_turn_id(meta: dict[str, Any] | None) -> str | None:
-    """Read the physical Turn from native per-call metadata, with Thread cross-checks."""
-    native_thread_id(meta)
-    turn_id = _native_turn_metadata(meta).get("turn_id")
-    if turn_id is not None and (not isinstance(turn_id, str) or not turn_id.strip()):
-        raise ValueError("Invalid native Turn ID")
-    return turn_id
-
-
-def native_subagent_kind(meta: dict[str, Any] | None) -> str | None:
-    """Read Codex's caller classification, never a model-supplied argument."""
-    kind = _native_turn_metadata(meta).get("subagent_kind")
-    if kind is not None and (not isinstance(kind, str) or not kind.strip()):
-        raise ValueError("Invalid native subagent kind")
-    return kind
-
-
-def _native_turn_metadata(meta: dict[str, Any] | None) -> dict[str, Any]:
-    if meta is None:
-        return {}
-    turn_metadata = meta.get("x-codex-turn-metadata")
-    if isinstance(turn_metadata, str):
-        turn_metadata = json.loads(turn_metadata)
-    if turn_metadata is not None and not isinstance(turn_metadata, dict):
-        raise ValueError("Invalid native turn metadata")
-    return turn_metadata or {}
 
 
 class _EmbeddedServer(uvicorn.Server):
@@ -107,6 +75,10 @@ class EmbeddedMcpRunner:
         if self._url is None:
             raise RuntimeError("Embedded MCP listener has not been bound")
         return self._url
+
+    @property
+    def endpoint(self) -> McpEndpoint:
+        return McpEndpoint(self.namespace, self.url, self._tool_names, self._token)
 
     @property
     def app_server_env(self) -> dict[str, str]:
@@ -258,9 +230,10 @@ class ProcessMcpRunner(EmbeddedMcpRunner):
     @property
     def config_overrides(self) -> tuple[str, ...]:
         # A single owned table entry cannot replace the user's mcp_servers table.
+        endpoint = self.endpoint
         entry = (
-            f'{{url={json.dumps(self.url)}, '
+            f'{{url={json.dumps(endpoint.url)}, '
             f'bearer_token_env_var={json.dumps(self._env_key)}, '
-            f'enabled=true, enabled_tools={json.dumps(self._tool_names)}}}'
+            f'enabled=true, enabled_tools={json.dumps(endpoint.tool_names)}}}'
         )
-        return (f"mcp_servers.{self.namespace}={entry}",)
+        return (f"mcp_servers.{endpoint.namespace}={entry}",)

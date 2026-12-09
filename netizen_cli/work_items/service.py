@@ -6,7 +6,7 @@ from typing import Any
 
 from ..backends import BackendPolicy, OperationId
 from ..bindings import BindingStore, ThreadBinding
-from ..mcp_transport import native_subagent_kind, native_thread_id
+from ..mcp_callers import CallerIdentity
 from ..sessions.errors import SessionToolError
 from ..sessions.policy import SessionPolicyService
 from ..sessions.sources import SideLookup, resolve_session_source
@@ -47,18 +47,16 @@ class WorkItemService:
         return await self._items.view_item(self._app_id, item_id, relation_cursor=relation_cursor,
                                            session_cursor=session_cursor, limit=limit, section=section)
 
-    async def call(self, name: str, arguments: object, meta: dict[str, Any] | None) -> dict[str, Any]:
+    async def call(self, name: str, arguments: object, identity: CallerIdentity | None) -> dict[str, Any]:
         self._require_enabled()
         if not self.config.tools_loaded:
             raise WorkItemError("unavailable", "Work-item tools were not loaded for this process.")
         if not self._backend.allows(OperationId.WORK_ITEM_TOOLS):
             raise WorkItemError("backend_unsupported", "The backend does not provide work-item tools.")
-        try:
-            thread_id = native_thread_id(meta)
-            subagent = native_subagent_kind(meta)
-        except (TypeError, ValueError):
-            raise WorkItemError("invalid_call_context", "Native caller metadata is malformed or conflicting.") from None
-        if not thread_id or subagent is not None:
+        if identity is None:
+            raise WorkItemError("invalid_call_context", "Native caller metadata is malformed or conflicting.")
+        thread_id = identity.session_id
+        if not thread_id or identity.is_child is not False:
             raise WorkItemError("invalid_call_context", "A main-agent Thread ID is required. Subagents report back.")
         try:
             source = resolve_session_source(self._bindings, self._sides, self._app_id, thread_id)
