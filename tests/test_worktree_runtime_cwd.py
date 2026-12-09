@@ -191,7 +191,7 @@ class WorktreeRuntimeCwdTest(unittest.IsolatedAsyncioTestCase):
             return await original_resume(thread_id, **kwargs)
 
         with patch.object(self.codex, "thread_resume", side_effect=moved_resume), patch.object(
-            self.runtime, "_commit_context_cursor_locked",
+            self.runtime._admission, "accept", wraps=self.runtime._admission.accept,
         ) as commit:
             native_input = [TextInput("same input"), ImageInput("data:image/png;base64,aW1n")]
             submission = await self.runtime.submit(
@@ -280,7 +280,7 @@ class WorktreeRuntimeCwdTest(unittest.IsolatedAsyncioTestCase):
             ), ())
 
         with patch.object(catalog, "list", side_effect=discover), patch.object(
-            self.runtime, "_commit_context_cursor_locked",
+            self.runtime._admission, "accept", wraps=self.runtime._admission.accept,
         ) as commit:
             with self.assertRaisesRegex(SteerRace, "Codex 会话身份已变化"):
                 await self.runtime.submit(
