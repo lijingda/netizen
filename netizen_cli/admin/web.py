@@ -90,7 +90,7 @@ from .queries import (
 from .transport import AdminHttpState, AdminHttpTransport, Request, Response
 from .port_config import ConfigConflict, ConfigUnavailable, AdminPortConfigurationError, ConfigFileSnapshot, persist_admin_port
 from ..session_providers import SessionDirectory
-from ..backends import CapabilityItem, OperationId, OPERATIONS
+from ..backends import BackendDeclaration, CapabilityItem, OperationId, OPERATIONS
 from ..backends import BackendUnsupported
 from ..instance import instance_digest
 from ..error_messages import describe_error
@@ -342,6 +342,16 @@ class _ActionGrantPlan:
         for placeholder, grant in zip(self._placeholders, issued, strict=True):
             placeholder["csrfToken"] = grant.csrf_token
             placeholder["actionToken"] = grant.action_token
+
+
+def render_delete_notices(page: bytes, backend: BackendDeclaration) -> bytes:
+    warning = html.escape(backend.delete_warning())
+    attributes = f'data-delete-warning="{warning}"'
+    if backend.deletion.stops_tasks:
+        attributes += f' data-delete-running="{html.escape(backend.display_name)} 会关闭正在运行的任务"'
+    return page.replace(b"<body", f"<body {attributes}".encode(), 1).replace(
+        b"__NETIZEN_PROJECT_DELETE_WARNING__", html.escape(backend.delete_warning(project=True)).encode()
+    )
 
 
 class AdminWebApplication:
@@ -663,6 +673,7 @@ class AdminWebApplication:
             if not self._backend_policy.allows(OperationId.STORED_MODEL):
                 attributes.append(f'data-inherited-model="{html.escape(self._backend_policy.inherited_model_label)}"')
             page = page.replace(b"<body>", ("<body " + " ".join(attributes) + ">").encode(), 1)
+            page = render_delete_notices(page, self._backend_policy.declaration)
             can_generate = self._backend_policy.allows(OperationId.GENERATE_NAME)
             if can_generate:
                 rename_hint = "自动生成会清空当前输入；生成后可继续编辑，保存后才会改名。"

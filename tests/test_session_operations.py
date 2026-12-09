@@ -1,5 +1,6 @@
 """Exercise the same operation through the published Feishu and Admin entries."""
 
+import asyncio
 import json
 from collections import Counter
 from contextlib import asynccontextmanager
@@ -26,9 +27,11 @@ from netizen_cli.codex_runtime import CodexRuntime
 from netizen_cli.delegation_envelope import delegated_prompt
 from netizen_cli.management.blocking_io import BlockingIOExecutorSaturated
 from tests.support.codex_contract import assert_reference
-from netizen_cli.management import CurrentBindingTarget
+from netizen_cli.management import CurrentBindingTarget, ExactBindingTarget
 from netizen_cli.runtime.contracts import ActiveTurnSnapshot, NativeThreadMetadata
 from netizen_cli.schedules.models import ScheduleRule
+from netizen_cli.session_deletion import DeleteReservation, SessionDeletion
+from netizen_cli.runtime.contracts import ThreadDeleteUnavailable, ThreadLifecycleError
 from netizen_cli.session_providers import SessionNames
 from netizen_cli.session_settings import SessionFormView, SessionSettings, SessionSettingsError
 from netizen_cli.session_models import ModelField, ModelWriteRejected, SessionModelOptions
@@ -306,6 +309,95 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
             result = await mcp._call_tool(None, SimpleNamespace(name=name, arguments={}))
             self.assertTrue(result.is_error)
             mcp._callback.assert_not_called()
+
+    async def test_delete_port_rechecks_grants_and_cards_without_native_summary_or_archive(self):
+        native = AsyncMock()
+        probe_open = True
+        lock = asyncio.Lock()
+        owner = None
+        reserved = []
+
+        def reserve(binding):
+            nonlocal owner
+            self.assertTrue(lock.locked())
+            self.assertIsNone(owner)
+            owner = binding
+            reserved.append(binding.id)
+
+            def finish():
+                nonlocal owner
+                self.assertTrue(lock.locked())
+                owner = None
+
+            return DeleteReservation(lambda: owner is binding, finish, finish, self.fail, lambda: AsyncMock())
+
+        def require_native():
+            if not probe_open:
+                raise ThreadDeleteUnavailable("Readiness gate closed.")
+            return native
+
+        def guard(binding_id):
+            self.assertTrue(lock.locked())
+            if owner is not None and owner.id == binding_id:
+                raise ThreadLifecycleError("Delete in progress")
+
+        def deletion_factory(store):
+            return SessionDeletion(store, lambda _: lock, lambda: None, guard, reserve, require_native, "Sample")
+
+        policy = BackendPolicy("sample", declaration=BackendDeclaration("sample", "Sample", frozenset({
+            CapabilityItem.ACTIVE_DIRECTORY, CapabilityItem.DELETE,
+        })))
+        self.fx = await self.enterAsyncContext(channel_fixture(policy=policy, deletion_factory=deletion_factory))
+        self.binding = self.fx.store.create_channel_binding(scope=self.scope, project_alias="test", creator_id="ou_user")
+        self.fx.runtime.materialize(self.binding.id, "exact", cwd=self.fx.project)
+        self.fx.runtime.thread_metadata_values["exact"] = NativeThreadMetadata("exact", None, "")
+        self.open_admin(self.fx.project_root, self.fx.management, "ou_admin")
+
+        # Feishu and Admin both use the installed deletion port, independent of the Codex SDK probe.
+        confirmation = await self.command("/delete")
+        self.assertIn("Sample 会话", str(confirmation.card))
+        self.assertNotIn("派生会话", str(confirmation.card))
+        self.assertNotIn("App/CLI", str(confirmation.card))
+        page = (await self.request("/")).body.decode()
+        self.assertIn('data-delete-warning="Sample 会话和 Netizen 中的会话记录都会永久消失，无法恢复。"', page)
+        self.assertNotIn('data-delete-running=', page)
+        confirm = _card_button_value(confirmation, "永久删除当前会话")
+        grant = (await self.actions())["deleteMaterialized"]
+        self.assertEqual(self.fx.runtime.thread_summary_calls, [])
+
+        direct_card_event(self.fx.channel, {})
+        for intent in ("binding.delete.archived.prepare", "binding.delete.archived"):
+            await self.fx.app.handle_card_action(direct_button_event(dict(confirm, intent=intent)))
+        target = ExactBindingTarget(self.scope.key, self.binding.id, self.binding.id)
+        with self.assertRaises(BackendUnsupported):
+            await self.fx.management.delete_archived_exact_binding(target=target, expected_native_thread_id="exact")
+        self.assertEqual(reserved, [])
+        native.delete.assert_not_awaited()
+
+        probe_open = False
+        self.assertNotIn("deleteMaterialized", await self.actions())
+        denied = await self.request("/api/v1/sessions/delete-materialized", self.payload(grant))
+        self.assertEqual((denied.status, json.loads(denied.body)["code"]), (409, "stale_or_conflict"))
+        await self.fx.app.handle_card_action(direct_button_event(confirm))
+        self.assertEqual(self.fx.store.active_binding(self.scope.key).id, self.binding.id)
+        self.assertEqual(reserved, [])
+        native.delete.assert_not_awaited()
+
+        async def exact_write(thread_id):
+            self.assertEqual(thread_id, "exact")
+            self.assertEqual(owner.id, self.binding.id)
+            async with asyncio.timeout(1), lock, self.fx.management._scope_coordinator.hold(self.scope.key):
+                self.assertEqual(self.fx.store.get(owner.id).native_thread_id, thread_id)
+            with self.assertRaisesRegex(ThreadLifecycleError, "Delete in progress"):
+                await self.fx.management.delete_exact_binding(target=target, expected_native_thread_id=thread_id)
+
+        native.delete.side_effect = exact_write
+        probe_open = True
+        await self.fx.app.handle_card_action(direct_button_event(confirm))
+        native.delete.assert_awaited_once_with("exact")
+        self.assertEqual(reserved, [self.binding.id])
+        self.assertIsNone(self.fx.store.active_binding(self.scope.key))
+        self.assertEqual(self.fx.runtime.delete_binding_calls, [])
 
     def payload(self, grant, **extra):
         return {

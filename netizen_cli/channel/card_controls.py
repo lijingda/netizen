@@ -46,7 +46,6 @@ from ..domain import (
     CardControlIntent,
     CardControlName,
     MentionContextMode,
-    NativeCapability,
     SettingsSection,
     ScopeKind,
 )
@@ -636,7 +635,7 @@ class CardControlChannel(TurnFileChannel):
                 project_alias=deleted.project_alias,
                 message=(
                     (
-                        "✅ Codex 会话及 Netizen 中的会话记录已永久删除，"
+                        f"✅ {self._policy.display_name} 会话及 Netizen 中的会话记录已永久删除，"
                         "当前 Scope 已没有 active 会话。"
                         if deleted.native_thread_id is not None
                         else "✅ 当前 Lazy 会话已删除，当前 Scope 已没有 active 会话。"
@@ -763,24 +762,24 @@ class CardControlChannel(TurnFileChannel):
             raise BindingNotFound(intent.binding_id)
         if binding.native_thread_id != intent.expected_native_thread_id:
             raise CardActionError(
-                "会话的 Codex 历史已变化，请重新发送 /sessions 后再删除。"
+                f"会话的 {self._policy.display_name} 历史已变化，请重新发送 /sessions 后再删除。"
             )
         if binding.native_thread_id is not None:
             self._policy.require(OperationId.DELETE, "card")
         if (
             binding.native_thread_id is not None
-            and NativeCapability.DELETE
-            not in self._modules.probes()
+            and not self._management.native_delete_available
         ):
             raise ThreadDeleteUnavailable(
-                "当前 SDK/App Server 的 Thread Delete 兼容契约未通过；"
-                "本次未调用 Codex。"
+                f"{self._policy.declaration.deletion.unavailable_reason}；"
+                f"本次未调用 {self._policy.display_name}。"
             )
         metadata = await self._management.binding_metadata_exact(
             binding.id,
             deadline=asyncio.get_running_loop().time() + constants.SESSION_QUERY_TIMEOUT_SECONDS,
         )
         confirmation = sessions_delete_binding_card(
+            backend=self._policy.declaration,
             scope=intent.scope,
             binding_id=binding.id,
             short_id=binding.short_id,
@@ -820,12 +819,12 @@ class CardControlChannel(TurnFileChannel):
             )
         except ThreadDeleteTargetChanged as error:
             raise CardActionError(
-                "会话的 Codex 历史已变化，本次删除未执行；"
+                f"会话的 {self._policy.display_name} 历史已变化，本次删除未执行；"
                 "请重新发送 /sessions。"
             ) from error
         success_notice = (
             (
-                f"✅ 已永久删除 Codex 会话 {deleted.short_id}"
+                f"✅ 已永久删除 {self._policy.display_name} 会话 {deleted.short_id}"
                 f"（{deleted.project_alias}）及 Netizen 中的会话记录。"
             )
             if deleted.native_thread_id is not None
@@ -950,18 +949,19 @@ class CardControlChannel(TurnFileChannel):
             raise BindingNotFound(intent.binding_id)
         if binding.native_thread_id != intent.expected_native_thread_id:
             raise CardActionError(
-                "归档会话的 Codex 历史已变化，请刷新后再删除。"
+                f"归档会话的 {self._policy.display_name} 历史已变化，请刷新后再删除。"
             )
-        if NativeCapability.DELETE not in self._modules.probes():
+        if not self._management.native_delete_available:
             raise ThreadDeleteUnavailable(
-                "当前 SDK/App Server 的 Thread Delete 兼容契约未通过；"
-                "本次未调用 Codex。"
+                f"{self._policy.declaration.deletion.unavailable_reason}；"
+                f"本次未调用 {self._policy.display_name}。"
             )
         metadata = await self._management.binding_metadata_exact(
             binding.id,
             deadline=asyncio.get_running_loop().time() + constants.SESSION_QUERY_TIMEOUT_SECONDS,
         )
         confirmation = archived_sessions_delete_binding_card(
+            backend=self._policy.declaration,
             scope=intent.scope,
             binding_id=binding.id,
             short_id=binding.short_id,
@@ -1000,11 +1000,12 @@ class CardControlChannel(TurnFileChannel):
             )
         except ThreadDeleteTargetChanged as error:
             raise CardActionError(
-                "归档会话的 Codex 历史已变化，本次删除未执行；请刷新。"
+                f"归档会话的 {self._policy.display_name} 历史已变化，本次删除未执行；请刷新。"
             ) from error
         success_notice = (
             f"✅ 已永久删除归档会话 {deleted.short_id}"
-            f"（{deleted.project_alias}）、派生会话及 Netizen 中的会话记录。"
+            f"（{deleted.project_alias}）"
+            + ("、派生会话" if self._policy.declaration.deletion.descendants else "") + "及 Netizen 中的会话记录。"
         )
         try:
             refreshed = await self._safe_update_card(

@@ -222,6 +222,10 @@ class ThreadNotArchived(ThreadLifecycleError):
     pass
 
 
+class ThreadDeleteRejected(RuntimeError):
+    """The native service rejected deletion, possibly after stopping activity."""
+
+
 class ThreadDeleteUnavailable(ThreadLifecycleError):
     pass
 

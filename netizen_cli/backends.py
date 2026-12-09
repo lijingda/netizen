@@ -42,6 +42,7 @@ class Provider(Enum):
     HOST = "host"
     ORDINARY = "ordinary"
     CODEX_RUNTIME = "codex-runtime"
+    SESSION_DELETE = "session-delete"
     SCHEDULER = "scheduler"
     MODEL_SETTINGS = "model-settings"
     STORED_MODELS = "stored-models"
@@ -100,14 +101,39 @@ class CapabilityItem(str, Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class DeleteEffects:
+    """Native consequences the user should confirm before deleting a session."""
+
+    descendants: bool = False
+    history_client: str | None = None
+    stops_tasks: bool = False
+    unavailable_reason: str = "原生会话删除能力不可用"
+
+
+@dataclass(frozen=True, slots=True)
 class BackendDeclaration:
     id: str
     display_name: str
     items: frozenset[CapabilityItem]
+    deletion: DeleteEffects = DeleteEffects()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "items", frozenset(self.items))
 
+    def delete_subject(self, *, possessive: bool = False) -> str:
+        descendants = "、其派生会话" if possessive else "、派生会话"
+        if not self.deletion.descendants:
+            descendants = ""
+        return f"{self.display_name} 会话{descendants}与 Netizen 中的会话记录"
+
+    def delete_warning(self, *, project: bool = False) -> str:
+        subjects = [f"{self.display_name} 会话"]
+        if self.deletion.descendants:
+            subjects.append("派生子会话" if project else "派生会话")
+        if self.deletion.history_client:
+            subjects.append(f"{self.deletion.history_client} 历史")
+        records = "本地会话登记将永久删除" if project else " Netizen 中的会话记录都会永久消失"
+        return "、".join(subjects) + f"和{records}，无法恢复。"
 
 CODEX_DECLARATION = BackendDeclaration("codex", "Codex", frozenset({
     CapabilityItem.STEER, CapabilityItem.IMAGE_INPUT, CapabilityItem.CATCH_UP,
@@ -125,7 +151,8 @@ CODEX_DECLARATION = BackendDeclaration("codex", "Codex", frozenset({
     CapabilityItem.COLLABORATION_DISCOVERY, CapabilityItem.COLLABORATION_CREATE, CapabilityItem.COLLABORATION_SEND,
     CapabilityItem.WORK_ITEM_TOOLS, CapabilityItem.WORKTREES,
     CapabilityItem.PROJECT_DELETE,
-}))
+}), deletion=DeleteEffects(descendants=True, history_client="Codex App/CLI", stops_tasks=True,
+    unavailable_reason="当前 SDK/App Server 的 Thread Delete 兼容契约未通过"))
 
 
 class OperationId(str, Enum):
@@ -157,6 +184,7 @@ class OperationId(str, Enum):
     UNARCHIVE = "unarchive"
     DELETE = "delete"
     DELETE_BINDING = "delete_binding"
+    DELETE_ARCHIVED = "delete_archived"
     MANUAL_RENAME = "rename"
     GENERATE_NAME = "generate_name"
     ARCHIVED = "archived"
@@ -338,10 +366,13 @@ OPERATIONS = {
         (("POST", "/sessions/delete-lazy"),),
     ),
     OperationId.DELETE: Operation(
-        "原生会话删除", Provider.CODEX_RUNTIME,
-        cards=("binding.delete.archived.prepare", "binding.delete.archived"),
+        "原生会话删除", Provider.SESSION_DELETE,
         routes=(("POST", "/sessions/delete-materialized"),),
         requires=(CapabilityItem.DELETE,),
+    ),
+    OperationId.DELETE_ARCHIVED: Operation(
+        "归档会话删除", Provider.ARCHIVED_DIRECTORY, cards=("binding.delete.archived.prepare", "binding.delete.archived"),
+        requires=(CapabilityItem.ARCHIVED_DIRECTORY, CapabilityItem.DELETE),
     ),
     OperationId.MANUAL_RENAME: Operation(
         "会话命名",

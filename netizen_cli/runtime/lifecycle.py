@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
+from functools import partial
 
 from openai_codex import (
     InvalidRequestError,
@@ -32,16 +34,15 @@ from .contracts import (
     ThreadRestoreRejected,
     ThreadNotArchived,
     ThreadDeleteUnavailable,
-    ThreadDeleteTargetChanged,
     ThreadLifecycleState,
     NativeThreadCatalogState,
     ThreadActivityDiscardedOutcome,
 )
 from ..sdk_gap_adapter import (
     GoalHandle,
-    ThreadDeleteRejected,
 )
 
+from ..session_deletion import DeleteReservation, NativeDeletion, SessionDeletion
 from . import limits
 from .native_values import (
     _model_provider_rejection,
@@ -59,6 +60,8 @@ logger = logging.getLogger(RUNTIME_LOGGER_NAME)
 
 class ThreadLifecycleRuntime(TurnActivityRuntime):
     """Exact archive, delete and restore reservations for native Threads."""
+
+    session_deletion: SessionDeletion
 
     async def archive_exact(self, binding_id: str) -> ThreadBinding:
         if not self._accepting:
@@ -148,155 +151,50 @@ class ThreadLifecycleRuntime(TurnActivityRuntime):
     ) -> ThreadBinding:
         """Delete one exact Lazy or materialized Binding."""
 
-        return await self._delete_binding_exact(
-            binding_id,
-            allow_materialized=True,
-            expected_native_thread_id=expected_native_thread_id,
-        )
+        return await self.session_deletion.delete_exact(binding_id, expected_native_thread_id=expected_native_thread_id)
 
-    async def delete_archived_exact(
-        self,
-        binding_id: str,
-        *,
-        expected_native_thread_id: str,
-    ) -> ThreadBinding:
-        """Delete one exact persisted Thread through the shared primitive."""
-
-        return await self.delete_exact(
-            binding_id,
-            expected_native_thread_id=expected_native_thread_id,
-        )
+    async def delete_archived_exact(self, binding_id: str, *, expected_native_thread_id: str) -> ThreadBinding:
+        return await self.delete_exact(binding_id, expected_native_thread_id=expected_native_thread_id)
 
     async def delete_lazy_exact(self, binding_id: str) -> ThreadBinding:
-        """Delete one exact Lazy Binding without reaching native delete."""
+        return await self.session_deletion.delete_lazy_exact(binding_id)
 
-        return await self._delete_binding_exact(
-            binding_id,
-            allow_materialized=False,
-            expected_native_thread_id=None,
+    def _build_session_deletion(self) -> SessionDeletion:
+        return SessionDeletion(
+            bindings=self._bindings, lock=self._lock, require_open=self._require_delete_open,
+            guard_lifecycle=self._guard_no_lifecycle_locked, reserve=self._reserve_delete_locked,
+            require_native=self._require_native_delete, backend_name="Codex",
         )
 
-    async def _delete_binding_exact(
-        self,
-        binding_id: str,
-        *,
-        allow_materialized: bool,
-        expected_native_thread_id: str | None,
-    ) -> ThreadBinding:
+    def _require_delete_open(self) -> None:
         if not self._accepting:
             raise RuntimeClosed("服务正在停止，暂不能删除会话。")
-        async with self._lock(binding_id):
-            if not self._accepting:
-                raise RuntimeClosed("服务正在停止，暂不能删除会话。")
-            self._guard_no_lifecycle_locked(binding_id)
-            binding = self._bindings.get(binding_id)
-            if binding.native_thread_id != expected_native_thread_id:
-                if not allow_materialized and binding.native_thread_id is not None:
-                    raise ThreadDeleteUnavailable(
-                        "已有 Codex 历史的会话不支持 Lazy 删除；本次未调用 Codex。"
-                    )
-                raise ThreadDeleteTargetChanged(
-                    "会话对应的 Codex 会话已变化，本删除确认未执行；"
-                    "请重新发送 /delete。"
-                )
 
-            if binding.native_thread_id is None:
-                operation = self._begin_lifecycle_locked(
-                    binding,
-                    ThreadLifecycleState.DELETING,
-                )
-                try:
-                    deleted = self._bindings.delete_binding(binding.id)
-                except Exception as error:
-                    self._retain_unknown_lifecycle(operation)
-                    raise ThreadLifecycleStateUnknown(
-                        "Lazy 会话删除结果未确认。"
-                    ) from error
-                self._finish_lifecycle_locked(operation)
-                return deleted
-
-            if not allow_materialized:
-                raise ThreadDeleteUnavailable(
-                    "已有 Codex 历史的会话不支持删除；本次未调用 Codex。"
-                )
-
-            control = self._thread_delete_control
-            if control is None:
-                raise ThreadDeleteUnavailable(
-                    "当前 SDK/App Server 的 Thread Delete 兼容契约未通过；"
-                    "本次未调用 Codex，会话与 Codex 历史均未改变。"
-                )
-            operation = self._begin_lifecycle_locked(
-                binding,
-                ThreadLifecycleState.DELETING,
-            )
-            thread_id = binding.native_thread_id
-
-        return await self._delete_materialized_reserved(operation, thread_id)
-
-    async def _delete_materialized_reserved(
-        self,
-        operation: _ActiveThreadLifecycle,
-        thread_id: str,
-    ) -> ThreadBinding:
-        control = self._thread_delete_control
-        if control is None:
-            await self._release_lifecycle_reservation(operation)
+    def _require_native_delete(self) -> NativeDeletion:
+        if self._thread_delete_control is None:
             raise ThreadDeleteUnavailable(
-                "当前 SDK/App Server 的 Thread Delete 兼容契约未通过；"
-                "本次未调用 Codex，会话与 Codex 历史均未改变。"
-            )
+                "当前 SDK/App Server 的 Thread Delete 兼容契约未通过；本次未调用 Codex，会话与 Codex 历史均未改变。")
+        return self._thread_delete_control
 
-        try:
-            await control.delete(thread_id)
-        except asyncio.CancelledError:
-            await self._mark_lifecycle_unknown(operation)
-            raise
-        except ThreadDeleteRejected as error:
-            # Rejection may precede or follow native shutdown. Leave execution
-            # state to its existing observers. Completion or an idle timer may
-            # have skipped release while this reservation was busy.
-            async with self._lock(operation.binding_id):
-                if self._lifecycles.get(operation.binding_id) is operation:
-                    self._finish_lifecycle_locked(operation)
-                    self._schedule_known_subscription_locked(
-                        operation.binding_id,
-                        thread_id,
-                    )
-            raise ThreadLifecycleError(
-                "Codex 未完成本次删除，会话已保留。"
-            ) from error
-        except Exception as error:
-            await self._mark_lifecycle_unknown(operation)
-            raise ThreadLifecycleStateUnknown(
-                "Codex 会话删除结果未确认；会话已保留，"
-                "当前会话生命周期状态未知，不能自动重试。"
-            ) from error
+    def _reserve_delete_locked(self, binding: ThreadBinding) -> DeleteReservation:
+        operation = self._begin_lifecycle_locked(binding, ThreadLifecycleState.DELETING)
 
-        local_commit_error: Exception | None = None
-        async with self._lock(operation.binding_id):
-            binding = self._require_reserved_lifecycle_binding_locked(operation)
-            discarded = self._discard_local_thread_activity_locked(
-                binding.id,
-                thread_id,
-            )
-            try:
-                deleted = self._bindings.delete_binding(binding.id)
-            except Exception as error:
-                self._retain_unknown_lifecycle(operation)
-                local_commit_error = error
+        def rejected() -> None:
+            if self._lifecycles.get(binding.id) is operation:
+                self._finish_lifecycle_locked(operation)
+                assert operation.thread_id is not None
+                self._schedule_known_subscription_locked(binding.id, operation.thread_id)
 
-        try:
-            await self._deliver_thread_activity_discarded(discarded)
-        finally:
-            if local_commit_error is None:
-                async with self._lock(operation.binding_id):
-                    self._finish_lifecycle_locked(operation)
-        if local_commit_error is not None:
-            raise ThreadLifecycleStateUnknown(
-                "Codex 会话已删除，但 Netizen 中的会话记录删除结果未确认。"
-            ) from local_commit_error
-        return deleted
+        def discard() -> Callable[[], Awaitable[None]]:
+            assert operation.thread_id is not None
+            discarded = self._discard_local_thread_activity_locked(binding.id, operation.thread_id)
+            return partial(self._deliver_thread_activity_discarded, discarded)
+
+        return DeleteReservation(
+            owns_target=lambda: self._lifecycles.get(binding.id) is operation,
+            finish=partial(self._finish_lifecycle_locked, operation), rejected=rejected,
+            unknown=partial(self._retain_unknown_lifecycle, operation), discard=discard,
+        )
 
     async def restore_exact(self, binding_id: str) -> ThreadBinding:
         """Restore one archived Binding without changing its Scope pointer."""

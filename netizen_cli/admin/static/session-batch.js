@@ -100,7 +100,10 @@ window.NetizenSessionBatch = (() => {
     const current = targets.filter((item) => item.pointerState === "current").length;
     const running = targets.filter(sessionRunningOrUnconfirmed).length;
     if (current) body.push(`其中 ${current} 个是所在聊天的当前会话，执行后该聊天没有当前会话。`);
-    if (running) body.push(`其中 ${running} 个正在运行或状态未确认，Codex 会关闭正在运行的任务。`);
+    if (running) {
+      const effect = archive ? "Codex 会关闭正在运行的任务" : document.body.dataset.deleteRunning;
+      body.push(`其中 ${running} 个正在运行或状态未确认${effect ? "，" + effect : ""}。`);
+    }
     const skipped = [dropped ? `${dropped} 个已移出本页` : "", unsupported ? `${unsupported} 个不支持该操作` : ""].filter(Boolean);
     if (skipped.length) body.push(`另有 ${skipped.join("、")}，不会执行。`);
     return { title: archive ? "批量归档会话" : lazy ? "批量删除未开始的会话" : "批量永久删除会话",

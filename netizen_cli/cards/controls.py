@@ -11,7 +11,7 @@ from typing import Any
 
 from lark_channel import OutboundCard
 
-from ..backends import BackendPolicy, OperationId
+from ..backends import BackendDeclaration, BackendPolicy, CODEX_DECLARATION, OperationId
 from ..bindings import (
     BindingTaskFeedback,
     BindingTurnSettings,
@@ -1260,8 +1260,14 @@ def archive_binding_card(
     return OutboundCard(card=builder.to_dict())
 
 
+def _delete_description(backend: BackendDeclaration) -> str:
+    history = f"；{backend.deletion.history_client} 中的对应历史也会消失" if backend.deletion.history_client else ""
+    return f"确认后将永久删除 {backend.delete_subject(possessive=True)}{history}。"
+
+
 def delete_binding_card(
     *,
+    backend: BackendDeclaration = CODEX_DECLARATION,
     scope: FeishuScope,
     binding_id: str,
     short_id: str,
@@ -1277,19 +1283,18 @@ def delete_binding_card(
     if native_thread_id is None:
         builder.markdown(
             f"即将删除：`{_md_code(title)}`\n"
-            "该 Lazy 会话尚无 Codex 历史；确认后只删除 Netizen 中的会话记录。"
+            f"该 Lazy 会话尚无 {backend.display_name} 历史；确认后只删除 Netizen 中的会话记录。"
         )
         confirm_body = "请再次确认：该本地会话映射将被永久删除。"
         callback_extra: dict[str, object] = {}
     else:
         builder.markdown(
             f"即将删除：`{_md_code(title)}`\n"
-            "Codex 会处理该 Thread 当前的活动。确认后将永久删除 "
-            "Codex 会话、其派生会话与 "
-            "Netizen 中的会话记录；Codex App/CLI 中的对应历史也会消失。"
+            + (f"{backend.display_name} 会处理该 Thread 当前的活动。" if backend.deletion.stops_tasks else "")
+            + _delete_description(backend)
         )
         confirm_body = (
-            "请再次确认：Codex 会话、派生会话与 Netizen 中的会话记录都将永久删除，无法恢复。"
+            f"请再次确认：{backend.delete_subject()}都将永久删除，无法恢复。"
         )
         callback_extra = {
             "expected_native_thread_id": _native_thread_reference(
@@ -1316,6 +1321,7 @@ def delete_binding_card(
 
 def sessions_delete_binding_card(
     *,
+    backend: BackendDeclaration = CODEX_DECLARATION,
     scope: FeishuScope,
     binding_id: str,
     short_id: str,
@@ -1333,17 +1339,16 @@ def sessions_delete_binding_card(
     if native_thread_id is None:
         builder.markdown(
             f"即将删除：`{_md_code(title)}`\n"
-            "该 Lazy 会话尚无 Codex 历史；确认后只永久删除 Netizen 中的会话记录。"
+            f"该 Lazy 会话尚无 {backend.display_name} 历史；确认后只永久删除 Netizen 中的会话记录。"
         )
         confirm_body = "请再次确认：该本地会话映射将被永久删除。"
     else:
         builder.markdown(
             f"即将删除：`{_md_code(title)}`\n"
-            "确认后将永久删除 Codex 会话、其派生会话与 "
-            "Netizen 中的会话记录；Codex App/CLI 中的对应历史也会消失。"
+            + _delete_description(backend)
         )
         confirm_body = (
-            "请再次确认：Codex 会话、派生会话与 Netizen 中的会话记录都将永久删除，无法恢复。"
+            f"请再次确认：{backend.delete_subject()}都将永久删除，无法恢复。"
         )
     expected_native_thread_id = (
         _native_thread_reference(native_thread_id)
@@ -1376,6 +1381,7 @@ def sessions_delete_binding_card(
 
 def archived_sessions_card(
     *,
+    backend: BackendDeclaration = CODEX_DECLARATION,
     scope: FeishuScope,
     sessions: tuple[ArchivedSessionCardItem, ...],
     native_delete_available: bool, allow_restore: bool = True,
@@ -1392,7 +1398,7 @@ def archived_sessions_card(
         builder.raw(_notice(notice, error=notice_is_error))
     builder.markdown(
         "已归档会话不会出现在普通 `/sessions` 中。恢复不会修改历史或会话配置；"
-        "删除会永久移除 Codex 会话、其派生会话与 Netizen 中的会话记录。\n"
+        f"删除会永久移除 {backend.delete_subject(possessive=True)}。\n"
         "更多管理请使用 Admin 会话列表，发送 `/admin` 打开。"
     )
     if not sessions:
@@ -1418,6 +1424,7 @@ def archived_sessions_card(
 
 def archived_sessions_delete_binding_card(
     *,
+    backend: BackendDeclaration = CODEX_DECLARATION,
     scope: FeishuScope,
     binding_id: str,
     short_id: str,
@@ -1433,8 +1440,7 @@ def archived_sessions_delete_binding_card(
     )
     builder.markdown(
         f"即将删除：`{_md_code(title)}`\n"
-        "确认后将永久删除 Codex 会话、其派生会话与 "
-        "Netizen 中的会话记录；Codex App/CLI 中的对应历史也会消失。"
+        + _delete_description(backend)
     )
     builder.raw(
         _button_row(
@@ -1452,7 +1458,7 @@ def archived_sessions_delete_binding_card(
                 style="danger",
                 confirm=(
                     "永久删除且无法恢复",
-                    "Codex 会话、派生会话与 Netizen 中的会话记录都将永久删除。",
+                    f"{backend.delete_subject()}都将永久删除。",
                 ),
             ),
             _repeatable_callback_button(
@@ -1486,13 +1492,14 @@ def sessions_card(
     policy: BackendPolicy,
 ) -> OutboundCard:
     session_cursor = _session_action_cursor(scope, session_cursor)
-    subtitle = "尚未开始对话的会话" if lazy else "按 Codex 更新时间排序"
+    subtitle = "尚未开始对话的会话" if lazy else f"按 {policy.display_name} 更新时间排序"
     builder = _builder("会话", subtitle)
     if notice:
         builder.raw(_notice(notice, error=notice_is_error))
     builder.markdown(
         "切换不会停止其他会话正在运行的任务。"
-        "归档保留历史，可恢复；删除需红色确认，并级联删除派生会话。\n"
+        + ("归档保留历史，可恢复；" if policy.allows(OperationId.ARCHIVE) else "")
+        + "删除需红色确认" + ("，并级联删除派生会话" if policy.declaration.deletion.descendants else "") + "。\n"
         "更多管理请使用 Admin 会话列表，发送 `/admin` 打开。"
     )
     if current is not None:

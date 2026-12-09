@@ -11,7 +11,8 @@ import unittest
 from unittest.mock import Mock
 
 from netizen_cli.admin.auth import AdminAuth, IssuedActionGrant
-from netizen_cli.admin.web import AdminActionTarget, _ActionGrantPlan, _empty_preconditions
+from netizen_cli.admin.web import AdminActionTarget, _ActionGrantPlan, _empty_preconditions, render_delete_notices
+from netizen_cli.backends import CODEX_DECLARATION
 
 
 # Component-only harnesses explicitly choose their dependencies and skip bootstrap.
@@ -77,7 +78,10 @@ def harness_source(
     static = Path(__file__).resolve().parents[2] / "netizen_cli/admin/static"
     if isinstance(page, str):
         tree = _HtmlTree()
-        tree.feed((static / page).read_text(encoding="utf-8"))
+        template = (static / page).read_bytes()
+        if page == "index.html":
+            template = render_delete_notices(template, CODEX_DECLARATION)
+        tree.feed(template.decode())
         html_tree = tree.root
         if scripts is None:
             scripts = tree.scripts

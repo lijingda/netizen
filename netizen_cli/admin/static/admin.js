@@ -641,7 +641,7 @@ async function saveProject(event) {
   }
 }
 
-const materializedDeleteWarning = "Codex 会话、派生会话、Codex App/CLI 历史和 Netizen 中的会话记录都会永久消失，无法恢复。";
+const materializedDeleteWarning = document.body.dataset.deleteWarning;
 
 function confirmMaterializedDelete(session) {
   const name = session.nativeTitle || "未命名会话";

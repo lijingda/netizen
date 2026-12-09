@@ -109,6 +109,7 @@ from ..sdk_gap_adapter import GoalControlError, GoalSnapshot
 from ..schedules.service import ScheduleService
 from ..defaults.service import SessionDefaultsService
 from ..model_settings import StoredModelSettings
+from ..session_deletion import BindingDeletion
 from ..session_models import MaterializedModelSettings, ModelWriteReceipt, SessionModelChanged, SessionModelView, apply_model_fields
 from ..session_inventory import NativeSessionCursor as SessionNativeCursor
 from ..worktrees.errors import WorktreeError
@@ -725,10 +726,12 @@ class InstanceManagementService:
         status_source: StatusSource | None = None,
         stored_models: StoredModelSettings | None = None,
         session_models: MaterializedModelSettings | None = None,
+        deletions: BindingDeletion | None = None,
     ) -> None:
         self._bindings = bindings
         self._projects = projects
         self._runtime = runtime
+        self.deletions: BindingDeletion = runtime if deletions is None else deletions
         self.forks = runtime.fork_provider(bindings) if isinstance(runtime, ManagementRuntimePort) else None
         self.names = runtime.names if isinstance(runtime, ManagementRuntimePort) else SessionNames.from_runtime(runtime)
         self.policy = policy.bind(self.has_provider)
@@ -928,7 +931,7 @@ class InstanceManagementService:
         match provider:
             case Provider.HOST | Provider.ORDINARY | Provider.REPLY_PROGRESS:
                 return True
-            case Provider.CODEX_RUNTIME:
+            case Provider.SESSION_DELETE | Provider.CODEX_RUNTIME:
                 return True
             case Provider.SCHEDULER:
                 return self.schedules is not None
@@ -1043,7 +1046,7 @@ class InstanceManagementService:
 
     @property
     def native_delete_available(self) -> bool:
-        return self.policy.supports(CapabilityItem.DELETE) and self._runtime.native_delete_available
+        return self.policy.supports(CapabilityItem.DELETE) and self.deletions.native_delete_available
 
     async def close(self, *, deadline: float | None = None) -> None:
         self.path_reads.close_admission()
@@ -1198,7 +1201,7 @@ class InstanceManagementService:
         if not self.native_delete_available and any(
             item.binding.native_thread_id is not None for item in snapshot.bindings
         ):
-            raise ThreadDeleteUnavailable("Codex 会话删除能力不可用，Project 未删除。")
+            raise ThreadDeleteUnavailable(f"{self.policy.display_name} 会话删除能力不可用，Project 未删除。")
 
     def _project_side_ids(self, alias: str) -> tuple[str, ...]:
         if not self.policy.supports(CapabilityItem.SIDE):
@@ -2077,7 +2080,7 @@ class InstanceManagementService:
                     "the current Binding native Thread changed"
                 )
         try:
-            deleted = await self._runtime.delete_exact(
+            deleted = await self.deletions.delete_exact(
                 binding.id,
                 expected_native_thread_id=expected_native_thread_id,
             )
@@ -2247,7 +2250,7 @@ class InstanceManagementService:
         self.policy.require(OperationId.DELETE_BINDING)
         async with self._scope_coordinator.hold(target.scope_key):
             binding, previous_id = self._require_exact(target)
-            deleted = await self._runtime.delete_lazy_exact(binding.id)
+            deleted = await self.deletions.delete_lazy_exact(binding.id)
             current_id = self._active_id(target.scope_key)
             await self._runtime.binding_pointer_changed(previous_id, current_id)
             return deleted
@@ -2263,9 +2266,9 @@ class InstanceManagementService:
             binding, previous_id = self._require_exact_lifecycle_target(target)
             if binding.native_thread_id != expected_native_thread_id:
                 raise ThreadDeleteTargetChanged(
-                    "会话对应的 Codex 会话已变化，本删除确认未执行。"
+                    f"会话对应的 {self.policy.display_name} 会话已变化，本删除确认未执行。"
                 )
-        deleted = await self._runtime.delete_exact(
+        deleted = await self.deletions.delete_exact(
             binding.id,
             expected_native_thread_id=expected_native_thread_id,
         )
@@ -2281,14 +2284,15 @@ class InstanceManagementService:
         target: ExactBindingTarget,
         expected_native_thread_id: str,
     ) -> ThreadBinding:
+        self.policy.require(OperationId.DELETE_ARCHIVED)
         self.policy.require(OperationId.DELETE)
         async with self._scope_coordinator.hold(target.scope_key):
             binding, previous_id = self._require_exact_lifecycle_target(target)
             if binding.native_thread_id != expected_native_thread_id:
                 raise ThreadDeleteTargetChanged(
-                    "归档会话对应的 Codex 会话已变化，本删除确认未执行。"
+                    f"归档会话对应的 {self.policy.display_name} 会话已变化，本删除确认未执行。"
                 )
-        deleted = await self._runtime.delete_archived_exact(
+        deleted = await self.deletions.delete_archived_exact(
             binding.id,
             expected_native_thread_id=expected_native_thread_id,
         )

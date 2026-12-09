@@ -299,6 +299,7 @@ class CodexRuntime(ShutdownRuntime):
         self._thread_subscription_control = thread_subscription_control
         self._background_terminal_inspector = background_terminal_inspector
         self._thread_delete_control = thread_delete_control
+        self.session_deletion = self._build_session_deletion()
         self._progress_card_defaults = progress_card_defaults
         self._on_completion = on_completion
         self._on_question: QuestionHandler | None = None

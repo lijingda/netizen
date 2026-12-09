@@ -48,7 +48,6 @@ from ..domain import (
     ControlName,
     GoalStatus,
     MentionContextMode,
-    NativeCapability,
 )
 from ..experience import (
     InvalidInteraction,
@@ -541,12 +540,11 @@ class CommandChannel(CardControlChannel):
             self._policy.require(OperationId.DELETE)
         if (
             binding.native_thread_id is not None
-            and NativeCapability.DELETE
-            not in self._modules.probes()
+            and not self._management.native_delete_available
         ):
             raise ThreadDeleteUnavailable(
-                "当前 SDK/App Server 的 Thread Delete 兼容契约未通过；"
-                "本次未调用 Codex，会话与 Codex 历史均未改变。"
+                f"{self._policy.declaration.deletion.unavailable_reason}；"
+                f"本次未调用 {self._policy.display_name}，会话与 {self._policy.display_name} 历史均未改变。"
             )
         metadata = (
             await self._read_thread_metadata((binding,))
@@ -556,6 +554,7 @@ class CommandChannel(CardControlChannel):
         await self._reply(
             message,
             delete_binding_card(
+                backend=self._policy.declaration,
                 scope=intent.scope,
                 binding_id=binding.id,
                 short_id=binding.short_id,

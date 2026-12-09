@@ -1906,7 +1906,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
 
         class FakeRuntime:
             def __init__(self, **_kwargs: object) -> None:
-                return None
+                self.session_deletion = SimpleNamespace(native_delete_available=False)
 
             def set_completion_handler(self, _handler: object) -> None:
                 return None

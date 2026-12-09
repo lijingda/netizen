@@ -232,7 +232,7 @@ COMMAND_SPECS = (
         ControlName.DELETE,
         CommandOwner.HYBRID,
         "/delete",
-        "永久删除当前会话及其 Codex 历史",
+        "永久删除当前会话及其 {backend} 历史",
         group=CommandGroup.SESSION,
     ),
     CommandSpec(
@@ -538,7 +538,7 @@ def command_help(
         entries = tuple(spec for spec in available if spec.group is group)
         if entries:
             lines.extend(("", "---", "", f"### {group.value}", ""))
-            lines.extend(f"- `{spec.usage}` — {spec.summary}" for spec in entries)
+            lines.extend(f"- `{spec.usage}` — {spec.summary.replace('{backend}', policy.display_name)}" for spec in entries)
     lines.extend(
         (
             "",

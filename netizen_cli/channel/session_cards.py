@@ -36,7 +36,6 @@ from ..domain import (
     FeishuScope,
     MessageContextAnchor,
     MentionContextMode,
-    NativeCapability,
 )
 from ..worktrees.errors import WorktreeError
 from ..model_settings import TurnModelSettings
@@ -225,9 +224,10 @@ class SessionCardChannel(QuestionChannel):
         )
         previous = navigation.previous()
         return archived_sessions_card(
+            backend=self._policy.declaration,
             scope=scope, sessions=sessions,
             allow_restore=self._policy.allows(OperationId.UNARCHIVE),
-            native_delete_available=self._policy.allows(OperationId.DELETE) and NativeCapability.DELETE in self._modules.probes(),
+            native_delete_available=self._management.native_delete_available,
             page=navigation.page, session_cursor=_session_card_cursor(navigation, scope),
             previous_cursor=_session_card_cursor(previous, scope) if previous is not None else None,
             next_cursor=(
