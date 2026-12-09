@@ -598,6 +598,7 @@ class NativeConversationPage:
     thread_id: str
     turns: tuple[NativeConversationTurn, ...] = ()
     next_cursor: str | None = None
+    cursor_reset: bool = False
 
 
 @dataclass(frozen=True, slots=True)

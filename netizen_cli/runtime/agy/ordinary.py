@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
-
-from acp.client import ClientSideConnection
 
 from ...bindings import BindingStore, ThreadBinding
 from ...domain import ActiveState, MentionContextMode
@@ -25,6 +23,7 @@ from ...session_models import ModelWriteRejected, SessionModelChanged, SessionMo
 from ..execution_host import HostedExecutions
 from ..turn_start import StartedTurn, StartFailure, TurnStartAttempt, acknowledge_stop
 from .delivery import AgyDelivery
+from .catalog import exact_workspace_row
 from .execution import SessionStream
 from .process import AgyUnavailable
 from .models import AgyModelWriter
@@ -38,13 +37,12 @@ if TYPE_CHECKING:
 class AgyOrdinarySessions(AgySessions):
     def __init__(
         self, bindings: BindingStore, *, defaults: Callable[[], ProgressCardSettings],
-        prove_cwd: Callable[[ClientSideConnection, str], Awaitable[Path]],
         blocked_by_lifecycle: Callable[[str], bool], resources: AgySessionResources,
     ) -> None:
         self._delivery = AgyDelivery()
         admission = OrdinaryAdmission(bindings, self.close_admission, "agy")
         super().__init__(bindings, admission, HostedExecutions(admission, self._delivery.host_gone),
-                         self._delivery, defaults, prove_cwd, resources, blocked_by_lifecycle)
+                         self._delivery, defaults, resources, blocked_by_lifecycle)
         self._accepting = True
         self._starting: dict[str, TurnStartAttempt] = {}
         self._feeds: set[asyncio.Task[None]] = set()
@@ -91,10 +89,10 @@ class AgyOrdinarySessions(AgySessions):
         if stream := self._stream(binding_id):
             return stream.cwd
         client = (await self.process.acquire()).client
-        cwd = await self._prove_cwd(client, binding.native_thread_id)
-        if not cwd.is_absolute() or self._bindings.get(binding_id).native_thread_id != binding.native_thread_id:
+        row = await exact_workspace_row(client, binding.native_thread_id)
+        if self._bindings.get(binding_id).native_thread_id != binding.native_thread_id:
             raise SteerRace("无法确认当前会话的工作目录。")
-        return cwd
+        return Path(row.cwd)
 
     def active_turn(self, binding_id: str) -> ActiveTurnSnapshot | None:
         stream = self._stream(binding_id)

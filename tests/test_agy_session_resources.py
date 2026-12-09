@@ -66,8 +66,12 @@ class SessionResourcesTests(AgyChannelFixture, ScriptedAcpTest):
         self.script({"expect": "session/new", "params": mounts(base, outcome)}, {"reply": "session/new", "result": {"sessionId": "s"}},
                     {"expect": "session/fork", "params": {"sessionId": "s", "cwd": str(self.directory), **mounts(base)}},
                     {"reply": "session/fork", "result": {"sessionId": "child", "configOptions": []}},
+                    {"expect": "session/list"}, {"reply": "session/list", "result": {
+                        "sessions": [{"sessionId": "cold", "cwd": str(self.directory)}]}},
                     {"expect": "session/resume", "params": {"sessionId": "cold", **mounts(base)}},
                     {"reply": "session/resume", "result": {"configOptions": configs("b")}},
+                    {"expect": "session/list"}, {"reply": "session/list", "result": {
+                        "sessions": [{"sessionId": "cold-run", "cwd": str(self.directory)}]}},
                     {"expect": "session/resume", "params": {"sessionId": "cold-run", **mounts(base, outcome)}},
                     {"reply": "session/resume", "result": {}},
                     {"expect": "session/new", "params": mounts(base)}, {"reply": "session/new", "result": {"sessionId": "foreign"}})

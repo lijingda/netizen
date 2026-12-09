@@ -1,5 +1,5 @@
 import asyncio
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 from netizen_cli.bindings import BindingConflict, BindingStore
 from netizen_cli.domain import ActiveState, FeishuScope, ScopeKind
@@ -44,12 +44,11 @@ class ExecutionTests(ScriptedAcpTest):
         self.closed = Mock()
         self.admission = OrdinaryAdmission(self.store, self.closed, "agy")
         self.host = HostedExecutions(self.admission, self.gone)
-        self.prove_cwd = AsyncMock(return_value=self.directory)
         self.runtime = self.runtime_start()
 
     def runtime_start(self):
         with self.environment():
-            runtime = AgySessions(self.store, self.admission, self.host, self, ProgressCardSettings, self.prove_cwd,
+            runtime = AgySessions(self.store, self.admission, self.host, self, ProgressCardSettings,
                                   self.resources, blocked_by_lifecycle=lambda _: False)
         self.addAsyncCleanup(runtime.process.close)
         return runtime
@@ -246,11 +245,12 @@ class ExecutionTests(ScriptedAcpTest):
         await self.runtime.process.close()
         self.runtime = self.runtime_start()  # Same persisted Binding, process generation and first segment.
         cwd = self.directory / "verified"
-        self.prove_cwd.return_value = cwd
-        self.script({"expect": "session/resume", "params": {"cwd": str(cwd), "sessionId": "s"}},
+        self.script({"expect": "session/list"}, {"reply": "session/list", "result": {
+                    "sessions": [{"sessionId": "s", "cwd": str(cwd)}]}},
+                    {"expect": "session/resume", "params": {"cwd": str(cwd), "sessionId": "s"}},
                     {"reply": "session/resume", "result": {}}, expect_prompt("two"), response("two"))
         resumed = await self.attach()
-        self.prove_cwd.assert_awaited_once_with(resumed.connection.client, "s")
+        self.assertEqual(resumed.cwd, cwd)
         write, task = await self.dispatch(resumed, "second")
         proof = await write.wait_accepted()
         proof.release_receipt_attempt()

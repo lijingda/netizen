@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from itertools import count
+from pathlib import Path
 from uuid import uuid4
 
 from acp import Client, schema, spawn_agent_process
@@ -96,6 +97,11 @@ class AgyProcess:
 
     def execution_id(self, binding_id: str, generation: int) -> str:
         return f"{self._boot_id}-{generation}-{next(self._segments)}-{binding_id}"
+
+    @property
+    def native_home(self) -> Path | None:
+        path = Path(self._environment.get("HOME", ""))
+        return path if path.is_absolute() else None
 
     async def acquire(self) -> AgyConnection:
         """Start on demand. Concurrent callers share startup, never a request lock."""

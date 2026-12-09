@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
 from acp import Client, RequestError, schema
-from acp.client import ClientSideConnection
 
 from ...bindings import BindingStore, BindingTaskFeedback
 from ...blocking_requests import BlockingRequests, Decision
@@ -19,6 +18,7 @@ from ..admission import OrdinaryAdmission
 from ..contracts import InputRejected, InputResultUnknown
 from ..execution_host import HostedExecutions
 from .blocking import approval, form, form_answer, permission_answer
+from .catalog import exact_workspace_row, session_directory
 from .models import model_options
 from .session_resources import AgySessionResources, decode_caller
 from .execution import SegmentDisplay, SessionStream
@@ -59,7 +59,7 @@ class _Client:
 class AgySessions:
     def __init__(
         self, bindings: BindingStore, admission: OrdinaryAdmission, host: HostedExecutions, display: SegmentDisplay,
-        defaults: Callable[[], ProgressCardSettings], prove_cwd: Callable[[ClientSideConnection, str], Awaitable[Path]],
+        defaults: Callable[[], ProgressCardSettings],
         resources: AgySessionResources, blocked_by_lifecycle: Callable[[str], bool],
     ) -> None:
         self.resources = resources
@@ -70,7 +70,6 @@ class AgySessions:
         self._host = host
         self._display = display
         self._defaults = defaults
-        self._prove_cwd = prove_cwd
         self.number: int | None = None
         self._generation: object | None = None
         self.attached: dict[str, SessionStream] = {}
@@ -80,6 +79,7 @@ class AgySessions:
         # Client is the SDK's full protocol. Its public router supports partial clients,
         # returning method-not-found for omitted callbacks.
         self.process = AgyProcess(lambda n: cast(Client, _Client(self, n)), self._exited)
+        self.directory = session_directory(self.process)
 
     def lock(self, binding_id: str) -> asyncio.Lock:
         return self._locks.setdefault(binding_id, asyncio.Lock())
@@ -122,7 +122,7 @@ class AgySessions:
             if attached.binding_id != binding_id:
                 raise InputRejected("此会话已绑定到其他位置。")
             return attached
-        cwd = chosen_cwd if session_id is None else await self._prove_cwd(handle.client, session_id)
+        cwd = chosen_cwd if session_id is None else Path((await exact_workspace_row(handle.client, session_id)).cwd)
         if cwd is None or not cwd.is_absolute():
             raise InputRejected("无法确认会话工作目录，本条消息未发送。")
         if self.number != handle.generation:

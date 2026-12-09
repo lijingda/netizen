@@ -1,5 +1,5 @@
 import asyncio
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback
@@ -20,7 +20,7 @@ class AgyChannelFixture:
         self.blocked = Mock(return_value=False)
         with self.environment():
             self.runtime = AgyOrdinarySessions(self.store, defaults=ProgressCardSettings,
-                prove_cwd=AsyncMock(return_value=self.directory), blocked_by_lifecycle=self.blocked,
+                blocked_by_lifecycle=self.blocked,
                 resources=self.resources)
         f = await self.enterAsyncContext(_assembled_channel(self.directory, self.directory, self.store,
             app_id="cli_test", project_alias="test", fixture_type=ChannelFixture, history=None, ordinary=self.runtime, policy=policy,

@@ -75,7 +75,9 @@ def render_conversation_page(page: NativeConversationPage, *, preview: bool = Tr
             except PreviewUnavailable:
                 item["previewMessage"] = "回答超出排版预览限制，已显示原文。"
         turns.append(item)
-    result = {"threadId": page.thread_id, "turns": turns, "nextCursor": page.next_cursor}
+    result: dict[str, object] = {"threadId": page.thread_id, "turns": turns, "nextCursor": page.next_cursor}
+    if page.cursor_reset:
+        result["cursorReset"] = True
     if not preview and any(turn.answer for turn in page.turns):
         result["previewMessage"] = "排版预览暂不可用，已显示原文。"
     return result
