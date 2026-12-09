@@ -13,8 +13,9 @@ from netizen_cli.cli_setup import SetupError, require_agy_available, resolve_set
 from netizen_cli.feishu_app_onboarding import _registration_options
 from netizen_cli.domain import FeishuScope, ScheduledConversation, ScheduledOrigin, ScopeKind
 from netizen_cli.main import ServiceCore
+from netizen_cli.ordinary_sessions import PreparedPrompt
 from netizen_cli.projects import ProjectRegistry
-from netizen_cli.runtime.contracts import ScheduledInitialStartConflict, ScheduledTurnReadError
+from netizen_cli.runtime.contracts import ScheduledInitialStartConflict, ScheduledTurnReadError, SubmitDisposition
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.settings import Settings
 from netizen_cli.lark_app import encode_lark_app
@@ -150,7 +151,8 @@ class AgyAssemblyTests(ScriptedAcpTest):
 
     async def test_scheduled_initial_owns_exact_segment_and_has_no_historical_reader(self):
         app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "native"}},
-            expect_prompt("scheduled", "native"), {"barrier": "complete"}, response("scheduled"),
+            expect_prompt("scheduled", "native"), expect_prompt("follow", "native"), response("follow"),
+            {"barrier": "complete"}, response("scheduled"),
             {"expect": "session/cancel", "params": {"sessionId": "native"}})
         plan = self.store.schedules.create(workspace=WorkspacePolicy(), name="test", instructions="fixture", project_alias="test",
             app_id="cli_test", chat_id="chat", schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
@@ -165,10 +167,15 @@ class AgyAssemblyTests(ScriptedAcpTest):
         write = await port.initial.submit_initial(run_id=run_id, binding=binding, cwd=self.directory, input="scheduled input",
             owner_id="scheduled_plan:" + plan.plan_id, origin=ScheduledOrigin("cli_test", "chat", "seed",
                 ScheduledConversation("topic"), plan.plan_id, run_id))
+        opened = runtime.active_turn(binding.id)
+        follow = await runtime.submit(binding=self.store.get(binding.id), cwd=self.directory, input=PreparedPrompt("follow"),
+            admission=await runtime.capture_submission_admission(binding.id), owner_id="human", origin=FakeMessage("follow", message_id="follow"),
+            context_commit=None, skill_names=())
+        joined = await asyncio.wait_for(follow.wait_accepted(), 5)
+        self.assertEqual((joined.disposition, joined.turn_id), (SubmitDisposition.STEERED, opened.turn_id))
         await self.at_barrier()
         run = self.store.schedules.get_run(run_id)
         self.assertEqual((run.phase, run.barrier, run.initial_turn_id), ("starting_turn", "held", None))
-        opened = runtime.active_turn(binding.id)
         outcome = self.core._mcp["outcome"]
         params = SimpleNamespace(name="report_run_outcome", arguments={"outcome": "succeeded"})
         self.assertTrue((await outcome._call_tool(SimpleNamespace(meta={"threadId": "native"}), params)).is_error)

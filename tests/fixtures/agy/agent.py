@@ -22,6 +22,46 @@ def packet(step, ids):
     return json.dumps({"jsonrpc": "2.0", **frame}) + "\n"
 
 
+def ordinary_contract():
+    """The contract driver advances real, outstanding ACP requests at explicit barriers."""
+    pending = {}
+    starts = steers = stops = 0
+    for line in sys.stdin:
+        frame = json.loads(line)
+        method, params = frame["method"], frame["params"]
+        sid = params.get("sessionId")
+        if method == "session/new":
+            sid = f"contract-{len(pending)}"
+            pending[sid] = []
+            result = {"sessionId": sid}
+        elif method == "session/prompt":
+            if pending[sid]:
+                steers += 1
+            else:
+                starts += 1
+            pending[sid].append(frame["id"])
+            continue
+        elif method == "session/cancel":
+            stops += 1
+            continue
+        elif method == "session/list":
+            # The peer's opaque cursor carries a test control. The adapter never uses this value.
+            control = json.loads(params["cursor"])
+            if control:
+                sid = control["session"]
+                assert pending[sid]
+                chunk = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": control["answer"]}}
+                sys.stdout.write(packet({"session": sid, "update": chunk}, {}))
+                for rpc_id in reversed(pending[sid]):
+                    sys.stdout.write(packet({"reply": "prompt", "result": {"stopReason": control["reason"]}}, {"prompt": rpc_id}))
+                pending[sid].clear()
+            result = {"sessions": [], "nextCursor": json.dumps([starts, steers, stops])}
+        else:
+            raise AssertionError(method)
+        sys.stdout.write(packet({"reply": "control", "result": result}, {"control": frame["id"]}))
+        sys.stdout.flush()
+
+
 def main():
     directory = Path(os.environ["SCRIPTED_ACP_DIR"])
     assert os.environ["SCRIPTED_LOGIN_VALUE"] == "from-launcher"
@@ -66,6 +106,8 @@ def main():
             (directory / "waiting").touch()
             while not (directory / step["barrier"]).exists():
                 time.sleep(0.01)
+        elif step == "ordinary-contract":
+            return ordinary_contract()
         elif step == "disconnect":
             os.close(sys.stdout.fileno())
         elif step == "exit":

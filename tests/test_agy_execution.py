@@ -1,5 +1,8 @@
 import asyncio
-from unittest.mock import Mock
+from itertools import permutations
+from unittest.mock import Mock, patch
+
+from acp import schema
 
 from netizen_cli.bindings import BindingConflict, BindingStore
 from netizen_cli.domain import ActiveState, FeishuScope, ScopeKind
@@ -142,6 +145,37 @@ class ExecutionTests(ScriptedAcpTest):
                          ("open", next_proof.turn_id, "next"), ("end", next_proof.turn_id)])
         await self.next_outcome()
 
+    async def test_each_wire_position_of_update_and_two_proofs_assigns_it_to_exactly_one_segment(self):
+        orders = list(permutations(("open", "steer", "chunk")))
+        steps = []
+        for order in orders:
+            packets = {"open": response("first"), "steer": response("second"), "chunk": text_update("marker")}
+            steps.extend((expect_prompt("first"), expect_prompt("second"), {"batch": [packets[key] for key in order]},
+                          {"expect": "session/list"}, {"reply": "session/list", "result": {"sessions": []}}))
+        self.script(*self.new_session(), *steps)
+        stream = await self.attach()
+        for order in orders:
+            with self.subTest(order=order):
+                first, task = await self.dispatch(stream, "first")
+                join, joined = await self.dispatch(stream, "second")
+                receipt = await first.wait_accepted()
+                receipt.release_receipt_attempt()
+                self.assertEqual((await join.wait_accepted()).turn_id, receipt.turn_id)
+                await asyncio.gather(task, joined)
+                await stream.connection.client.list_sessions()
+                conclusion, _ = await self.next_outcome()
+                self.assertEqual((conclusion.turn_id, conclusion.origin), (receipt.turn_id, "first"))
+                if order[-1] == "chunk":
+                    self.assertIsNone(conclusion.final_response)
+                    wake = stream.snapshot()
+                    self.assertIsInstance(wake, BackgroundActivity)
+                    self.assertNotEqual(wake.turn_id, receipt.turn_id)
+                    self.assertEqual([row.text for row in wake.commentary], ["marker"])
+                else:
+                    self.assertEqual(conclusion.final_response, "marker")
+                    self.assertIsNone(stream.segment)
+                self.assertTrue(self.outcomes.empty())
+
     async def test_mixed_sessions_out_of_order_replies_rejection_and_stop(self):
         other = self.binding_for("other")
         self.script(*self.new_session(), *self.new_session("b"), expect_prompt("first"), expect_prompt("join"),
@@ -257,6 +291,41 @@ class ExecutionTests(ScriptedAcpTest):
         self.assertEqual(resumed.connection.generation, stream.connection.generation)
         self.assertNotEqual(proof.turn_id, old.target.turn_id)
         await task
+
+    async def test_late_callback_and_exit_from_previous_child_cannot_touch_resumed_execution(self):
+        process = self.runtime.process
+        callbacks = []
+        factory = process._client
+
+        def capture(number):
+            client = factory(number)
+            callbacks.append(client)
+            return client
+
+        self.script(*self.new_session(), expect_prompt("old"), "exit")
+        with patch.object(process, "_client", capture):
+            first = await self.attach()
+            write, task = await self.dispatch(first, "old")
+            with self.assertRaises(InputResultUnknown):
+                await write.wait_accepted()
+            await task
+            await asyncio.wait_for(self.unknown.get(), 4)
+        self.script({"expect": "session/list"}, {"reply": "session/list", "result": {
+            "sessions": [{"sessionId": "s", "cwd": str(self.directory)}]}},
+            {"expect": "session/resume"}, {"reply": "session/resume", "result": {}},
+            expect_prompt("current"), {"barrier": "settle"}, text_update("new"), response("current"))
+        current = await self.attach()
+        write, task = await self.dispatch(current, "current")
+        await self.at_barrier()
+        await callbacks[0].session_update("s", schema.AgentMessageChunk(content=schema.TextContentBlock(text="stale")))
+        await process._on_exit(first.connection.generation)
+        self.assertIs(self.runtime.attached["s"], current)
+        (self.directory / "settle").touch()
+        (await write.wait_accepted()).release_receipt_attempt()
+        await task
+        end, _ = await self.next_outcome()
+        self.assertEqual((end.origin, end.final_response), ("current", "new"))
+        self.assertTrue(self.unknown.empty())
 
     async def test_conflicting_new_id_never_gets_an_input(self):
         self.store.assign_native_thread_id(self.binding_for("conflict").id, "s")

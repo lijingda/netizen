@@ -126,6 +126,7 @@ REGISTRY = (
          deadline=90, grace=5, evidence_source="json"),
 )
 EXCLUDED_PROBES = {
+    "probe_agy_adapter.py": "Antigravity 一次性实时验收，需要可丢弃的原生账号和维护者手动设置审批规则",
     "probe_sdk_turn_plan.py": "check_sdk.py / make check 固定 synthetic 门禁",
     "probe_sdk_completion_race.py": "check_sdk.py / make check 固定 synthetic 门禁",
     "probe_feishu_completion_mention.py": "需另行授权真实飞书测试群与客户端验收",
