@@ -21,25 +21,16 @@ from ..cards import (
 )
 from .messages import _nonempty_field, _object_field, _send_result_error_code
 from .ports import ReplyChannel
-from ..completion_mention import valid_completion_mention_user_id
-from ..runtime.contracts import (
-    GoalActivitySnapshot,
-    SideTurnOutcome,
-    TurnActivitySnapshot,
-)
 from ..domain import (
-    ActiveState,
     FeishuScope,
-    GoalOperationState,
     ScheduledBindingOrigin,
     ScheduledOrigin,
     SessionAgentOrigin,
     ScopeKind,
     TurnFileActionIntent,
 )
-from ..error_messages import describe_error
-from ..ordinary_sessions import OrdinaryConclusion
-from ..runtime.codex_replies import native_failure_detail
+from ..runtime.codex_activity import goal_reply_activity
+from ..runtime.codex_replies import outcome_completion_mention_user_id
 from ..turn_files import (
     TurnFileError,
 )
@@ -47,6 +38,11 @@ from ..turn_files import (
 from .question_inputs import CardAnswerOrigin
 from .topics import TopicMessage
 from . import constants
+
+
+# Previous import paths used by Channel callers.
+_goal_reply_activity = goal_reply_activity
+_outcome_completion_mention_user_id = outcome_completion_mention_user_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -390,95 +386,6 @@ def _first_post_node(message: Any) -> dict[str, Any] | None:
             if isinstance(node, dict):
                 return node
     return None
-
-
-def _task_has_error(outcome: OrdinaryConclusion | SideTurnOutcome) -> bool:
-    if isinstance(outcome, OrdinaryConclusion):
-        return outcome.error_detail is not None
-    return outcome.error is not None
-
-
-def _task_interruption_text(outcome: OrdinaryConclusion | SideTurnOutcome) -> str:
-    if outcome.background_cleanup_requested:
-        message = (
-            "Codex Turn 已中断；已请求清理该 Thread 中已登记的后台终端。"
-            "前台工具进程不受此接口保证，可能仍在运行。"
-        )
-    else:
-        message = (
-            "Codex Turn 已中断；本服务未请求清理已登记的后台终端。"
-            "前台工具进程可能仍在运行。"
-        )
-    detail = (outcome.native_failure_detail if isinstance(outcome, OrdinaryConclusion)
-              else native_failure_detail(outcome.result))
-    if detail is not None:
-        message += f"\n中断原因：{detail}"
-    return message
-
-
-def _goal_reply_activity(snapshot: GoalActivitySnapshot) -> TurnActivitySnapshot:
-    return TurnActivitySnapshot(
-        binding_id=snapshot.binding_id, thread_id=snapshot.thread_id,
-        turn_id=snapshot.logical_turn_id, revision=snapshot.revision,
-        state=(
-            ActiveState.OBSERVATION_UNAVAILABLE if snapshot.state is GoalOperationState.UNKNOWN
-            else ActiveState.STOPPING if snapshot.state is GoalOperationState.PAUSING
-            else ActiveState.RUNNING
-        ),
-        steer_count=0, plan_available=snapshot.plan_available,
-        plan_generated=snapshot.plan_generated, plan_may_be_stale=False,
-        physical_turn_id=snapshot.physical_turn_id,
-        process_items=snapshot.process_items,
-        steps=snapshot.steps, commentary=snapshot.commentary,
-        operations=snapshot.operations, partial_answers=snapshot.partial_answers,
-        progress_card_settings=snapshot.progress_card_settings,
-    )
-
-
-def _task_failure_text(outcome: OrdinaryConclusion | SideTurnOutcome) -> str:
-    if isinstance(outcome, OrdinaryConclusion):
-        detail = outcome.error_detail or outcome.native_failure_detail
-    elif outcome.error is not None:
-        detail = describe_error(outcome.error)
-    else:
-        detail = native_failure_detail(outcome.result)
-    if detail is None:
-        detail = describe_error(RuntimeError(outcome.final_response or f"Codex Turn 状态为 {outcome.status!r}。"))
-    message = f"任务未完成：{detail}"
-    if isinstance(outcome, OrdinaryConclusion) and outcome.status == "failed":
-        message += (
-            "\n本轮已结束，原会话及上下文仍保留；"
-            "可发送“继续”或调整 /config 后重试。"
-        )
-    return message
-
-
-def _outcome_completion_mention_user_id(
-    outcome: OrdinaryConclusion | SideTurnOutcome,
-) -> str | None:
-    """Mention the captured task initiator once, only on a known task ending.
-
-    Completion origins may be bot-authored Side seeds or Goal cards. The native
-    operation's owner is captured at admission and is unchanged by steer.
-    Scheduled initial Turns have an automatic owner, not a human addressee.
-    """
-    if (
-        not outcome.task_feedback.completion_mention_enabled
-        or isinstance(outcome.origin, (ScheduledOrigin, ScheduledBindingOrigin, SessionAgentOrigin))
-        or outcome.background_cleanup_requested
-    ):
-        return None
-    if isinstance(outcome, SideTurnOutcome) and (
-        outcome.error is not None or outcome.stop_requested
-    ):
-        # Side's public handle.run() failure has no persistent-history proof
-        # of a terminal; Runtime retains an unknown Side slot in this case.
-        return None
-    elif outcome.status == "interrupted" or (
-        not _task_has_error(outcome) and outcome.status not in {"completed", "failed"}
-    ):
-        return None
-    return valid_completion_mention_user_id(outcome.owner_id)
 
 
 def _raw_content_type(message: Any) -> str:

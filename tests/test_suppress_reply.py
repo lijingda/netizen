@@ -198,6 +198,23 @@ class SuppressReplyTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIn((self.origin.id, reaction_id), self.channel.reaction_removals)
                 self.assert_cleaned(outcome)
 
+    async def test_side_projection_failure_releases_only_that_turn_suppression(self):
+        class UnreadableResult:
+            @property
+            def status(self):
+                raise ValueError("unreadable status")
+
+        parent = self.outcome()
+        side = self.side_outcome()
+        await self.suppress(parent)
+        await self.suppress(side)
+        with self.assertRaisesRegex(ValueError, "unreadable status"):
+            await self.app.handle_completion(replace(side, result=UnreadableResult()))
+        suppression = self.app._reply_suppression
+        self.assertFalse(suppression.is_suppressed(side.thread_id, side.turn_id, side.turn_id))
+        self.assertTrue(suppression.is_suppressed(parent.thread_id, parent.turn_id, parent.turn_id))
+        self.assertEqual(self.channel.reactions, [])
+
     async def test_tool_is_idempotent_without_ending_native_execution_or_sending_messages(self):
         outcome = self.outcome()
         first = await self.suppress(outcome)

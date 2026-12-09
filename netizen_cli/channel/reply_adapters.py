@@ -29,19 +29,14 @@ from ..ordinary_sessions import (
     OrdinaryConclusion,
     OrdinaryEvent,
 )
-from ..runtime.codex_contracts import GoalOutcome
-from ..runtime.codex_replies import CodexFeatureEvent
 from ..runtime.contracts import (
-    CompactionOutcome,
     GoalSubmission,
     SideSubmission,
     Submission,
     SubmitDisposition,
     SideLifecycleOutcome,
-    SideTurnOutcome,
     ThreadActivityDiscardedOutcome,
     TurnObservationUnavailableOutcome,
-    TurnOutcome,
 )
 from ..schedules.models import ScheduleNotFound
 from . import constants
@@ -58,7 +53,7 @@ from .codex_reply_events import CodexReplyEvents
 from .process_presentation import ProcessLocation
 from .question_inputs import CardAnswerOrigin
 from .presentation import CompletionPresentationChannel
-from .reply_events import DeliveryReceipt, PresentationKey, ReplyTarget, RunState, TurnResult
+from .reply_events import CompletionKind, DeliveryReceipt, FeatureCompletion, PresentationKey, ReplyTarget, RunState, TurnResult
 
 logger = logging.getLogger(CHANNEL_LOGGER_NAME)
 
@@ -75,7 +70,7 @@ class NativeReplyChannel(CompletionPresentationChannel):
         if scheduled is not None:
             self._scheduled_completions[scheduled.run_id] = completion
         try:
-            await self._complete_task(self._codex_result(outcome))
+            await self._complete_task(self._with_delivery_receipt(CodexReplyEvents.result(outcome)))
             if (scheduled is not None and scheduled.auto_archive and outcome.error_detail is None
                     and outcome.status == "completed" and completion.delivery_state == "sent"):
                 # The initial submission carries the immutable claim policy.
@@ -83,7 +78,7 @@ class NativeReplyChannel(CompletionPresentationChannel):
                 # Recovery never replays this completion or its side effects.
                 await self._archive_scheduled_completion(outcome)
         finally:
-            self._finish_ordinary_completion(outcome)
+            self._finish_ordinary_completion(outcome.origin, outcome.thread_id, outcome.turn_id)
 
     def _process_reply_location(self, origin: object, root_id: str | None) -> ProcessLocation | None:
         if getattr(origin, "app_id", self._app_id) != self._app_id:
@@ -103,10 +98,8 @@ class NativeReplyChannel(CompletionPresentationChannel):
             return None
         return location.with_source_root(getattr(origin, "raw", None), explicit_inbound_root=explicit_reply_root)
 
-
-    def _codex_result(self, outcome: OrdinaryConclusion | SideTurnOutcome | GoalOutcome) -> TurnResult:
-        event = CodexReplyEvents.result(outcome)
-        origin = outcome.origin
+    def _with_delivery_receipt(self, event: TurnResult) -> TurnResult:
+        origin = event.origin
         if isinstance(origin, ScheduledOrigin):
             def record_partials(confirmed: bool) -> None:
                 if completion := self._scheduled_completions.get(origin.run_id):
@@ -118,9 +111,9 @@ class NativeReplyChannel(CompletionPresentationChannel):
             ))
         return event
 
-    def _finish_ordinary_completion(self, outcome: OrdinaryConclusion | TurnOutcome) -> None:
-        scheduled = outcome.origin if isinstance(outcome.origin, ScheduledOrigin) else None
-        self._reply_suppression.discard(outcome.thread_id, outcome.turn_id)
+    def _finish_ordinary_completion(self, origin: object, thread_id: str, turn_id: str) -> None:
+        scheduled = origin if isinstance(origin, ScheduledOrigin) else None
+        self._reply_suppression.discard(thread_id, turn_id)
         if scheduled is not None:
             self._scheduled_completions.pop(scheduled.run_id, None)
             # Keep an undelivered terminal Run until the final I/O attempt
@@ -132,19 +125,20 @@ class NativeReplyChannel(CompletionPresentationChannel):
             except ScheduleNotFound:
                 pass  # A completed receipt may have allowed normal pruning.
 
-    async def handle_projection_failure(self, outcome: TurnOutcome | GoalOutcome) -> None:
-        turn_id = (outcome.turn_id if isinstance(outcome, TurnOutcome)
-                   else outcome.logical_turn_id or outcome.final_physical_turn_id or "goal")
-        key = PresentationKey(outcome.binding_id, outcome.thread_id, turn_id)
-        self._progress_cards.end_process_run(key, "error")
+    async def handle_projection_failure(self, target: ReplyTarget, kind: CompletionKind) -> None:
+        key = target.key
         try:
-            try:
-                await self._finish_task_reactions(outcome.origin, turn_id, constants.ERROR_REACTION)
-            finally:
-                await self._progress_cards.abandon(key=key)
+            if not key.side:
+                self._progress_cards.end_process_run(key, "error")
+                try:
+                    await self._finish_task_reactions(target.origin, key.turn_id, constants.ERROR_REACTION)
+                finally:
+                    await self._progress_cards.abandon(key=key)
         finally:
-            if isinstance(outcome, TurnOutcome):
-                self._finish_ordinary_completion(outcome)
+            if kind == "ordinary":
+                self._finish_ordinary_completion(target.origin, key.thread_id, key.turn_id)
+            else:
+                self._reply_suppression.discard(key.thread_id, key.turn_id)
 
     async def _archive_scheduled_completion(self, outcome: OrdinaryConclusion) -> None:
         origin = outcome.origin
@@ -163,18 +157,18 @@ class NativeReplyChannel(CompletionPresentationChannel):
                 "error_type": type(error).__name__,
             })
 
-    async def handle_codex_completion(self, outcome: CodexFeatureEvent) -> None:
-        try:
-            await self._present_feature(outcome)
-        finally:
-            if isinstance(outcome, GoalOutcome):
-                self._reply_suppression.discard(
-                    outcome.thread_id, outcome.logical_turn_id or outcome.final_physical_turn_id or "goal",
-                )
-            elif isinstance(outcome, SideTurnOutcome):
+    async def handle_codex_completion(self, outcome: FeatureCompletion) -> None:
+        if isinstance(outcome, TurnResult):
+            try:
+                event = self._with_delivery_receipt(outcome)
+            except BaseException:
+                await self.handle_projection_failure(outcome.target, "feature")
+                raise
+            try:
+                await self._complete_task(event)
+            finally:
                 self._reply_suppression.discard(outcome.thread_id, outcome.turn_id)
-
-    async def _present_feature(self, outcome: CodexFeatureEvent) -> None:
+            return
         if isinstance(outcome, ThreadActivityDiscardedOutcome):
             try:
                 await self._progress_cards.abandon_thread(
@@ -189,25 +183,19 @@ class NativeReplyChannel(CompletionPresentationChannel):
         if isinstance(outcome, SideLifecycleOutcome):
             await self._complete_side_lifecycle(outcome)
             return
-        if isinstance(outcome, GoalOutcome):
-            await self._complete_goal(outcome)
-            return
-        if isinstance(outcome, CompactionOutcome):
-            if outcome.error is not None:
-                detail = describe_error(outcome.error)
-                await self._reply(
-                    outcome.origin,
-                    f"会话上下文压缩未完成：{detail}",
-                )
-            elif outcome.status == "completed":
-                await self._reply(outcome.origin, "会话上下文压缩已完成。")
-            else:
-                await self._reply(
-                    outcome.origin,
-                    f"会话上下文压缩以未知状态结束：{outcome.status!r}。",
-                )
-            return
-        await self._complete_task(self._codex_result(outcome))
+        if outcome.error is not None:
+            detail = describe_error(outcome.error)
+            await self._reply(
+                outcome.origin,
+                f"会话上下文压缩未完成：{detail}",
+            )
+        elif outcome.status == "completed":
+            await self._reply(outcome.origin, "会话上下文压缩已完成。")
+        else:
+            await self._reply(
+                outcome.origin,
+                f"会话上下文压缩以未知状态结束：{outcome.status!r}。",
+            )
 
     async def _park_observation(self, outcome: TurnObservationUnavailableOutcome) -> None:
         message = (
@@ -245,14 +233,6 @@ class NativeReplyChannel(CompletionPresentationChannel):
             notice=f"Side 清理尚未确认，可再次结束重试：{detail}",
             notice_is_error=True,
         )
-
-    async def _complete_goal(self, outcome: GoalOutcome) -> None:
-        try:
-            event = self._codex_result(outcome)
-        except BaseException:
-            await self.handle_projection_failure(outcome)
-            raise
-        await self._complete_task(event)
 
     async def _present_receipt(self, submission: Submission | SideSubmission, origin: object) -> None:
         side = isinstance(submission, SideSubmission)

@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 from openai_codex.types import TurnError
 
 from netizen_cli.bindings import BindingTaskFeedback
+from netizen_cli.channel.reply_events import PresentationKey, ReplyTarget, TurnResult
 from netizen_cli.file_evidence import DiffPath, OutputPath
 from netizen_cli.partial_answers import PartialAnswer
 from netizen_cli.runtime.codex_contracts import GoalOutcome
@@ -56,6 +57,29 @@ class OrdinaryProjectionTests(unittest.TestCase):
 
 
 class CompletionDispatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_goal_and_side_reach_feature_sink_as_exact_results(self):
+        ordinary, feature, failed = AsyncMock(), AsyncMock(), AsyncMock()
+        dispatch = codex_completion_handler(ordinary, feature, failed)
+        origin = object()
+        goal = GoalOutcome("binding", "thread", "logical", "owner", origin, final_physical_turn_id="final",
+                           final_turn_status="completed", final_response="answer")
+        side = SideTurnOutcome("side", "binding", "thread", "turn", "owner", origin, Path("/cwd"),
+                               result=completed_turn_result(final_response="answer"))
+        for native, key, physical_id in (
+            (goal, PresentationKey("binding", "thread", "logical"), "final"),
+            (side, PresentationKey("side", "thread", "turn", side=True), "turn"),
+        ):
+            with self.subTest(key=key):
+                await dispatch(native)
+                event = feature.await_args.args[0]
+                self.assertIsInstance(event, TurnResult)
+                self.assertEqual(event.target, ReplyTarget(key, origin))
+                self.assertEqual((event.physical_turn_id, event.file_binding_id, event.content),
+                                 (physical_id, "binding", "answer"))
+        self.assertEqual(feature.await_count, 2)
+        ordinary.assert_not_awaited()
+        failed.assert_not_awaited()
+
     async def test_ordinary_sink_receives_only_projected_result_and_exact_notice(self):
         ordinary = AsyncMock()
         feature = AsyncMock()

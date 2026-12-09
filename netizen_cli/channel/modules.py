@@ -28,6 +28,7 @@ from ..runtime.contracts import (
     SideTurnActivitySnapshot,
     Submission,
     ThreadSubscriptionSnapshot,
+    TurnActivitySnapshot,
     TurnProgressSnapshot,
 )
 from ..sdk_gap_adapter import GoalSnapshot
@@ -40,6 +41,9 @@ class GoalPort(Protocol):
     def goal_activity(
         self, binding_id: str, *, thread_id: str, logical_turn_id: str | None = None
     ) -> GoalActivitySnapshot | None: ...
+    def goal_reply_activity(
+        self, binding_id: str, *, thread_id: str, logical_turn_id: str
+    ) -> TurnActivitySnapshot | None: ...
     async def start_goal(
         self, *, binding: ThreadBinding, cwd: Path | None, objective: str, owner_id: str, origin: object
     ) -> GoalSubmission: ...

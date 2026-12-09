@@ -7,6 +7,7 @@ import logging
 
 from ..activity_accumulator import ActivityAccumulator
 from ..partial_answers import PartialAnswer
+from .codex_activity import goal_reply_activity
 from .codex_partials import partial_answers_from_items
 from .codex_contracts import ActiveGoalSnapshot, BindingRuntimeSnapshot
 from .contracts import (
@@ -316,6 +317,12 @@ class TurnActivityRuntime(NativeQueryRuntime):
         if logical_turn_id is not None and handle.id != logical_turn_id:
             return None
         return self._goal_activity_snapshot(active)
+
+    def goal_reply_activity(
+        self, binding_id: str, *, thread_id: str, logical_turn_id: str
+    ) -> TurnActivitySnapshot | None:
+        snapshot = self.goal_activity(binding_id, thread_id=thread_id, logical_turn_id=logical_turn_id)
+        return goal_reply_activity(snapshot) if snapshot is not None else None
 
     def _goal_activity_snapshot(self, active: _ActiveGoal) -> GoalActivitySnapshot:
         handle = active.handle

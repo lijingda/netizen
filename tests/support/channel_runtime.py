@@ -11,6 +11,7 @@ from netizen_cli.bindings import (
     SideTopicState,
 )
 from netizen_cli.ordinary_sessions import PreparedPrompt
+from netizen_cli.runtime.codex_activity import goal_reply_activity
 from netizen_cli.runtime.native_inputs import to_codex_input
 from netizen_cli.runtime.turn_start import StartedTurn
 from netizen_cli.codex_runtime import (
@@ -353,6 +354,12 @@ class StubRuntime:
         if turn_id is not None and snapshot.turn_id != turn_id:
             return None
         return snapshot
+
+    def goal_reply_activity(
+        self, binding_id: str, *, thread_id: str, logical_turn_id: str
+    ) -> TurnActivitySnapshot | None:
+        snapshot = self.goal_activity(binding_id, thread_id=thread_id, logical_turn_id=logical_turn_id)
+        return goal_reply_activity(snapshot) if snapshot is not None else None
 
     def goal_activity(
         self,

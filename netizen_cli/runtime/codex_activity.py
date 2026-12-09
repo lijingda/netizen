@@ -35,6 +35,7 @@ from openai_codex.generated.v2_all import (
 )
 from openai_codex.models import Notification
 
+from ..domain import ActiveState, GoalOperationState
 from ..progress_card_settings import ProgressCardSettings
 from ..turn_activity import (
     TurnActivityEvent, TurnActivityKind, TurnActivityNotificationProjection,
@@ -44,6 +45,7 @@ from ..turn_activity import (
 )
 from ..user_questions import QuestionRequest, UserQuestion
 from .codex_partials import project_partial_answer
+from .contracts import GoalActivitySnapshot, TurnActivitySnapshot
 
 
 _ITEM_STARTED_METHOD = "item/started"
@@ -456,3 +458,22 @@ def _turn_identity(
     if not isinstance(actual_turn_id, str) or not actual_turn_id:
         raise TurnActivityProjectionUnavailable("native Turn ID shape changed")
     return actual_turn_id
+
+
+def goal_reply_activity(snapshot: GoalActivitySnapshot) -> TurnActivitySnapshot:
+    return TurnActivitySnapshot(
+        binding_id=snapshot.binding_id, thread_id=snapshot.thread_id,
+        turn_id=snapshot.logical_turn_id, revision=snapshot.revision,
+        state=(
+            ActiveState.OBSERVATION_UNAVAILABLE if snapshot.state is GoalOperationState.UNKNOWN
+            else ActiveState.STOPPING if snapshot.state is GoalOperationState.PAUSING
+            else ActiveState.RUNNING
+        ),
+        steer_count=0, plan_available=snapshot.plan_available,
+        plan_generated=snapshot.plan_generated, plan_may_be_stale=False,
+        physical_turn_id=snapshot.physical_turn_id,
+        process_items=snapshot.process_items,
+        steps=snapshot.steps, commentary=snapshot.commentary,
+        operations=snapshot.operations, partial_answers=snapshot.partial_answers,
+        progress_card_settings=snapshot.progress_card_settings,
+    )

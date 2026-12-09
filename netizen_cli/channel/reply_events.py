@@ -12,7 +12,9 @@ from ..bindings import BindingTaskFeedback
 from ..file_evidence import FileEvidence
 from ..ordinary_sessions import TerminalStatus as TerminalStatus
 from ..partial_answers import PartialAnswer as NativePartial
-from ..runtime.contracts import SideTurnActivitySnapshot, TurnActivitySnapshot
+from ..runtime.contracts import (
+    CompactionOutcome, SideLifecycleOutcome, SideTurnActivitySnapshot, ThreadActivityDiscardedOutcome, TurnActivitySnapshot,
+)
 
 Activity = TurnActivitySnapshot | SideTurnActivitySnapshot
 
@@ -171,3 +173,7 @@ class TurnResult:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "partial_answers", self.target.exact_answers(self.partials))
+
+
+FeatureCompletion = ThreadActivityDiscardedOutcome | CompactionOutcome | TurnResult | SideLifecycleOutcome
+CompletionKind = Literal["ordinary", "feature"]
