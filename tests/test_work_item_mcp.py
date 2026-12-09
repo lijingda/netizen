@@ -22,6 +22,8 @@ from netizen_cli.backends import BackendPolicy, OPERATIONS, OperationId, Provide
 from netizen_cli.bindings import BindingStore, SideTopicState
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.runtime.contracts import SideSessionSnapshot, SideSessionState
+from netizen_cli.schedules.outcome_mcp import OutcomeMcpRunner
+from tests.support.codex_contract import assert_reference
 from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule, SessionPolicyService
 from netizen_cli.work_items.errors import WorkItemError
 from netizen_cli.work_items.mcp import WorkItemMcpRunner
@@ -111,6 +113,58 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertLessEqual(len(result.content[0].text.encode()), 16000)
         return result.structured_content
+
+    async def test_decoded_native_caller_contract(self):
+        sessions = sessions_mcp.SessionMcpRunner()
+        schedules = schedules_mcp.ScheduleMcpRunner()
+        outcomes = OutcomeMcpRunner()
+        effects = []
+
+        async def capture(*args, **kwargs):
+            effects.append([args, kwargs])
+            return {"accepted": True}
+
+        async def call(runner, tool, arguments, meta):
+            effects.clear()
+            reply = await runner._call_tool(SimpleNamespace(meta=meta), CallToolRequestParams(name=tool, arguments=arguments))
+            record = {"error": reply.is_error, "result": reply.structured_content}
+            if runner is not self.runner:  # The work-item runner uses its real service.
+                record["dispatch"] = effects.copy()
+            return record
+
+        for runner in (sessions, schedules, outcomes):
+            runner.attach(capture)
+            runner._admission = True  # Exercise the tool handlers without binding an HTTP listener.
+        inner = {"thread_id": "caller", "turn_id": "physical"}
+        rows = {}
+        for label, meta in (
+            ("none", {}), ("threadOnly", {"threadId": "caller"}),
+            ("turnMetadataOnly", {"x-codex-turn-metadata": inner}),
+            ("parent", {"threadId": "caller", "x-codex-turn-metadata": inner}),
+            ("encoded", {"threadId": "caller", "x-codex-turn-metadata": json.dumps(inner)}),
+            ("child", {"threadId": "caller", "x-codex-turn-metadata": {**inner, "subagent_kind": "worker"}}),
+            ("conflict", {"threadId": "other", "x-codex-turn-metadata": inner}),
+        ):
+            row = rows[label] = {}
+            for runner, tool, arguments in (
+                (sessions, "list_worktrees", {}), (sessions, "suppress_reply", {}),
+                (schedules, "cron_manage", {"mode": "list"}),
+                (outcomes, "report_run_outcome", {"outcome": "succeeded"}),
+                (self.runner, "list_items", {}),
+            ):
+                row[tool] = await call(runner, tool, arguments, meta)
+        self.side("side")
+        rows["side"] = {name: await self.call(name, meta={"threadId": "side"}) for name in ("list_items", "create_item")}
+        rows["advertised"] = [[tool.name for tool in (await runner._list_tools(None, None)).tools]
+                              for runner in (sessions, schedules, outcomes, self.runner)]
+        assert_reference(self, "mcp_callers", rows)
+        # A second valid invocation differs only in its physical Turn. A comparison
+        # which drops correlation, or a runner which caches the caller, would match.
+        other = await call(sessions, "suppress_reply", {}, {"threadId": "caller",
+                           "x-codex-turn-metadata": {**inner, "turn_id": "next-physical"}})
+        self.assertFalse(other["error"])
+        with self.assertRaises(self.failureException):
+            assert_reference(self, "mcp_callers", rows | {"parent": rows["parent"] | {"suppress_reply": other}})
 
     async def test_caller_and_backend_matrix(self):
         self.assertEqual(set(TOOLS), set(self.args))

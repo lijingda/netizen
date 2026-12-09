@@ -2,9 +2,14 @@
 
 import json
 from collections import Counter
+from dataclasses import asdict
+from datetime import datetime
 from html.parser import HTMLParser
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
+
+from openai_codex import InvalidRequestError
+from openai_codex.generated.v2_all import ThreadItemsListResponse, ThreadTurnsListResponse
 
 from netizen_cli.admin.auth import AdminAuth
 from netizen_cli.admin.transport import Request
@@ -12,7 +17,11 @@ from netizen_cli.admin.users import AdminUsers
 from netizen_cli.admin.web import API_ROUTES, AdminWebApplication
 from netizen_cli.backends import CORE_API_ROUTES, CORE_COMMANDS, OPERATIONS, BackendPolicy, BackendUnsupported, Provider
 from netizen_cli.domain import CardControlName, ControlName, FeishuScope, ScopeKind
-from netizen_cli.experience import COMMAND_SPECS
+from netizen_cli.experience import COMMAND_SPECS, InvalidInteraction, parse_message
+from netizen_cli.codex_runtime import CodexRuntime
+from netizen_cli.delegation_envelope import delegated_prompt
+from netizen_cli.management.blocking_io import BlockingIOExecutorSaturated
+from tests.support.codex_contract import assert_reference
 from netizen_cli.management import CurrentBindingTarget
 from netizen_cli.runtime.contracts import NativeThreadMetadata
 from netizen_cli.schedules.models import ScheduleRule
@@ -135,6 +144,72 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         response = await self.request("/api/v1/sessions?inventoryState=active")
         self.assertEqual(response.status, 200)
         return json.loads(response.body)["items"][0]["actions"]
+
+    async def test_decoded_admin_conversation(self):
+        runtime = CodexRuntime(codex=Mock(), bindings=self.fx.store, terminal_cleanup=Mock())
+        self.addAsyncCleanup(runtime.cancel_tasks)
+        history = AsyncMock()
+        history.list_turns.return_value = ThreadTurnsListResponse.model_validate({"nextCursor": "older", "data": [
+            {"id": "new", "status": "completed", "startedAt": 100, "completedAt": 102, "items": [
+                {"type": "agentMessage", "id": "answer", "phase": "final_answer", "text": "**final** <tag>"}]},
+            {"id": "old", "status": "failed", "error": {"message": "provider failed"}, "items": [
+                {"type": "userMessage", "id": "user", "content": [{"type": "text", "text": "inspect"}]}]},
+        ]})
+        delegation = {"type": "functionCallOutput", "id": "input", "name": "send_message_to_thread",
+                      "namespace": "codex_tui", "output": delegated_prompt("source-thread", "check")}
+        history.first_item.side_effect = lambda _, turn_id: ThreadItemsListResponse.model_validate(
+            {"data": [{"turnId": turn_id, "item": delegation}] if turn_id == "new" else []})
+        self.enterContext(patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history))
+        self.enterContext(patch.object(self.fx.runtime, "thread_conversation_exact", runtime.thread_conversation_exact, create=True))
+        path = f"/api/v1/sessions/conversation?bindingId={self.binding.id}&threadId=native"
+
+        async def get(url):
+            response = await self.request(url)
+            body = json.loads(response.body)
+            if "readAt" in body:
+                self.assertIsNotNone(datetime.fromisoformat(body["readAt"]).tzinfo)
+                body["readAt"] = "<read time>"
+            return [response.status, body]
+
+        preview = await get(path)
+        with patch.object(self.fx.management.file_reads, "submit", side_effect=BlockingIOExecutorSaturated):
+            raw = await get(path)
+        history.list_turns.side_effect = InvalidRequestError(-32600, "invalid cursor")
+        error = await get(path + "&cursor=expired")
+        assert_reference(self, "admin_conversation", {"preview": preview, "raw": raw, "expired": error,
+            "list": [[c.args, c.kwargs] for c in history.list_turns.await_args_list],
+            "firstItem": [c.args for c in history.first_item.await_args_list]})
+
+    async def test_decoded_probe_surfaces(self):
+        result = {}
+        probes = {name: Mock() for name in ("skill_catalog", "account_rate_limits", "thread_delete_control",
+                 "goal_control", "side_boundary_control", "thread_subscription_control", "background_terminal_inspector")}
+
+        def resolved(options):
+            runtime = CodexRuntime(codex=Mock(), bindings=self.fx.store, terminal_cleanup=Mock(), **options)
+            self.addAsyncCleanup(runtime.cancel_tasks)
+            return runtime.available_capabilities
+
+        for name, options in (("absent", {}), ("available", probes)):
+            capabilities = resolved(options)
+            self.fx.runtime.available_capabilities = capabilities
+            parsed = {}
+            for text in ("/delete", "/release", "/goal", "/side", "/usage", "$code-review inspect",
+                         "/sessions archived", "/fork", "/compact", "/config", "inspect"):
+                try:
+                    value = parse_message(scope=self.scope, message_id="origin", sender_id="owner", text=text,
+                                          available_capabilities=capabilities, policy=self.fx.management.policy)
+                except InvalidInteraction as error:
+                    parsed[text] = {"rejected": str(error)}
+                else:
+                    parsed[text] = asdict(value)
+            card = await self.command("/sessions")
+            actions = await self.actions()
+            result[name] = {"capabilities": sorted(c.value for c in capabilities), "inputs": parsed,
+                "buttons": [b["text"]["content"] for b in _elements(card.card, "button")],
+                "grants": {key: action["target"] for key, action in actions.items()}}
+        result["missingOne"] = {name: sorted(c.value for c in resolved(probes | {name: None})) for name in probes}
+        assert_reference(self, "probe_surfaces", result)
 
     def payload(self, grant, **extra):
         return {
