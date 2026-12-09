@@ -7,15 +7,20 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import cast
 
-from acp import Client, RequestError
+from acp import Client, RequestError, schema
 from acp.client import ClientSideConnection
 
 from ...bindings import BindingStore, BindingTaskFeedback
+from ...blocking_requests import BlockingRequests, Decision
+from ...mcp_callers import CallerIdentity, CallerUse
 from ...ordinary_sessions import ExecutionHostGone
 from ...progress_card_settings import ProgressCardSettings
 from ..admission import OrdinaryAdmission
 from ..contracts import InputRejected, InputResultUnknown
 from ..execution_host import HostedExecutions
+from .blocking import approval, form, form_answer, permission_answer
+from .models import model_options
+from .session_resources import AgySessionResources, decode_caller
 from .execution import SegmentDisplay, SessionStream
 from .process import AgyProcess
 
@@ -27,8 +32,27 @@ class _Client:
         self.sessions = sessions
         self.number = number
 
+    def _stream(self, session_id: str) -> SessionStream | None:
+        return self.sessions.attached.get(session_id) if self.number == self.sessions.number else None
+
+    async def request_permission(
+        self, session_id: str, tool_call: schema.ToolCallUpdate, options: list[schema.PermissionOption], **kwargs: object,
+    ) -> schema.RequestPermissionResponse:
+        stream = self._stream(session_id)
+        decision = await stream.ask(approval(tool_call, options)) if stream else Decision("cancelled")
+        return permission_answer(decision)
+
+    async def create_elicitation(
+        self, message: str, mode: schema.ElicitationMode, **kwargs: object,
+    ) -> schema.CreateElicitationResponse:
+        if not isinstance(mode, schema.ElicitationFormSessionMode):
+            return form_answer(Decision("decline"))
+        stream = self._stream(mode.session_id)
+        decision = await stream.ask(form(message, mode)) if stream else Decision("cancelled")
+        return form_answer(decision)
+
     async def session_update(self, session_id: str, update: object, **kwargs: object) -> None:
-        if self.number == self.sessions.number and (session := self.sessions.attached.get(session_id)):
+        if session := self._stream(session_id):
             session.update(update)
 
 
@@ -36,7 +60,11 @@ class AgySessions:
     def __init__(
         self, bindings: BindingStore, admission: OrdinaryAdmission, host: HostedExecutions, display: SegmentDisplay,
         defaults: Callable[[], ProgressCardSettings], prove_cwd: Callable[[ClientSideConnection, str], Awaitable[Path]],
+        resources: AgySessionResources, blocked_by_lifecycle: Callable[[str], bool],
     ) -> None:
+        self.resources = resources
+        self._blocked = blocked_by_lifecycle
+        self.requests: BlockingRequests | None = None
         self._bindings = bindings
         self._admission = admission
         self._host = host
@@ -55,6 +83,15 @@ class AgySessions:
 
     def lock(self, binding_id: str) -> asyncio.Lock:
         return self._locks.setdefault(binding_id, asyncio.Lock())
+
+    def caller(self, meta: object, use: CallerUse) -> CallerIdentity:
+        def current_execution(session_id: str) -> str | None:
+            stream = self.attached.get(session_id)
+            if stream is None or stream.segment is None:
+                return None
+            return stream.segment.execution.target.turn_id
+
+        return decode_caller(meta, use, current_execution)
 
     async def _exited(self, number: int) -> None:
         if self.number != number or self._generation is None:
@@ -92,11 +129,14 @@ class AgySessions:
             raise InputRejected("执行进程已退出，本条消息未发送。")
         if before_attach is not None:
             before_attach()
+        params = self.resources.for_binding(self._bindings, binding_id)
         try:
             if session_id is None:
-                session_id = (await handle.client.new_session(cwd=str(cwd))).session_id
+                created = await handle.client.new_session(cwd=str(cwd), **params)
+                session_id, options = created.session_id, created.config_options
             else:
-                await handle.client.resume_session(session_id=session_id, cwd=str(cwd))
+                resumed = await handle.client.resume_session(session_id=session_id, cwd=str(cwd), **params)
+                options = resumed.config_options
         except RequestError:
             raise InputRejected("agy 未接受创建或恢复会话的请求。") from None
         except (Exception, asyncio.CancelledError) as error:
@@ -115,6 +155,7 @@ class AgySessions:
             return record.task_feedback.capture(self._defaults), record.feedback_revision
 
         session = SessionStream(binding_id, session_id, cwd, handle, self.process, self._host,
-                                self._generation, self._display, feedback)
+                                self._generation, self._display, feedback, self._bindings.get_scope(binding.scope_key).scope,
+                                self.requests, self._blocked, model_options(options))
         self.attached[session_id] = session
         return session

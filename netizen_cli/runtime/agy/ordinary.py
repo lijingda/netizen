@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,11 +21,14 @@ from ..contracts import (
     StopDisposition, SubmissionAdmission, ThreadActivityChanged, ThreadStopping, TurnActivitySnapshot,
     TurnObservationUnavailable,
 )
-from ..execution_host import HostedExecution, HostedExecutions
+from ...session_models import ModelWriteRejected, SessionModelChanged, SessionModelOptions
+from ..execution_host import HostedExecutions
 from ..turn_start import StartedTurn, StartFailure, TurnStartAttempt, acknowledge_stop
 from .delivery import AgyDelivery
 from .execution import SessionStream
 from .process import AgyUnavailable
+from .models import AgyModelWriter
+from .session_resources import AgySessionResources
 from .sessions import AgySessions
 
 if TYPE_CHECKING:
@@ -35,20 +39,19 @@ class AgyOrdinarySessions(AgySessions):
     def __init__(
         self, bindings: BindingStore, *, defaults: Callable[[], ProgressCardSettings],
         prove_cwd: Callable[[ClientSideConnection, str], Awaitable[Path]],
-        blocked_by_lifecycle: Callable[[str], bool], cancel_requests: Callable[[HostedExecution], None],
+        blocked_by_lifecycle: Callable[[str], bool], resources: AgySessionResources,
     ) -> None:
         self._delivery = AgyDelivery()
         admission = OrdinaryAdmission(bindings, self.close_admission, "agy")
         super().__init__(bindings, admission, HostedExecutions(admission, self._delivery.host_gone),
-                         self._delivery, defaults, prove_cwd)
-        self._blocked = blocked_by_lifecycle
-        self._cancel_requests = cancel_requests
+                         self._delivery, defaults, prove_cwd, resources, blocked_by_lifecycle)
         self._accepting = True
         self._starting: dict[str, TurnStartAttempt] = {}
         self._feeds: set[asyncio.Task[None]] = set()
 
     def attach_channel(self, channel: NativeReplyChannel) -> None:
         self._delivery.channel = channel
+        self.requests = channel.blocking_requests
 
     def close_admission(self) -> None:
         self._accepting = False
@@ -59,6 +62,27 @@ class AgyOrdinarySessions(AgySessions):
         if stream is not None and stream.binding_id != binding_id:
             raise InputRejected("此会话已绑定到其他位置。")
         return stream
+
+    def options(self, binding: ThreadBinding) -> SessionModelOptions:
+        stream = self._stream(binding.id)
+        if stream is None or stream.session_id != binding.native_thread_id:
+            return SessionModelOptions()
+        return stream.model_options
+
+    @asynccontextmanager
+    async def edit(self, binding: ThreadBinding) -> AsyncIterator[AgyModelWriter]:
+        async with self.lock(binding.id):
+            stream = self._stream(binding.id)
+            if stream is None or stream.session_id != binding.native_thread_id:
+                raise SessionModelChanged("会话未连接，无法修改模型配置。")
+
+            def require_current() -> None:
+                if (not self._accepting or self._blocked(binding.id) or self._stream(binding.id) is not stream
+                        or stream.segment is not None and stream.segment.state is not ActiveState.RUNNING):
+                    raise ModelWriteRejected()
+                self._bindings.worktrees.require_binding_not_deleting(binding.id)
+
+            yield AgyModelWriter(stream, require_current)
 
     async def resolve_binding_cwd(self, binding_id: str, *, default_cwd: Path) -> Path:
         binding = self._bindings.get(binding_id)
@@ -221,11 +245,11 @@ class AgyOrdinarySessions(AgySessions):
             if stream is None:
                 return StopDisposition.NOT_RUNNING
             if segment is None or segment.execution.origin is None or acknowledge is None:
-                return await stream.stop(self._cancel_requests)
+                return await stream.stop()
             receipt = asyncio.Event()
             segment.stop_receipts.add(receipt)
             try:
-                result = await stream.stop(self._cancel_requests)
+                result = await stream.stop()
                 await acknowledge_stop(acknowledge, logging.getLogger(__name__), turn_id=segment.execution.target.turn_id)
                 return result
             finally:

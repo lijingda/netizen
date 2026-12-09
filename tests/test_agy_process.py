@@ -9,11 +9,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from netizen_cli.runtime.agy.session_resources import AgySessionResources
 from netizen_cli.runtime.agy.process import AgyProcess, AgyUnavailable
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "agy"
-INITIALIZE = {"expect": "initialize", "params": {"protocolVersion": 1}}
+INITIALIZE = {"expect": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {}, "auth": {}, "elicitation": {"form": {}}}}}
 
 
 def handshake():
@@ -36,8 +37,15 @@ class ScriptedAcpTest(unittest.IsolatedAsyncioTestCase):
         self.executable = self.directory / "agy"
         self.executable.write_text(f"#!{sys.executable}\n" + (FIXTURES / "agent.py").read_text())
         self.executable.chmod(0o700)
+        self.resources = AgySessionResources()
         self.clients = {}
         self.exits = asyncio.Queue()
+
+    async def asyncSetUp(self):
+        self.skill_root = self.directory / "skill-root"
+        inner = self.skill_root / ".agents" / "skills"
+        inner.mkdir(parents=True)
+        await self.resources.prepare_root(inner)
 
     def owner(self, *, timeout=5.0, on_exit=None):
         def client(generation):

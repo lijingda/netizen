@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from itertools import count
 from uuid import uuid4
 
-from acp import Client, spawn_agent_process
+from acp import Client, schema, spawn_agent_process
 from acp.client import ClientSideConnection
 from acp.connection import StreamDirection, StreamEvent
 from acp.schema import InitializeResponse, SessionNotification
@@ -122,7 +122,9 @@ class AgyProcess:
     async def _serve(self, current: _Generation, conn: ClientSideConnection,
                      child: asyncio.subprocess.Process) -> None:
         async with asyncio.timeout(self._initialize_timeout):
-            _check_handshake(await conn.initialize(protocol_version=1))
+            form = schema.ElicitationCapabilities(form=schema.ElicitationFormCapabilities())
+            _check_handshake(await conn.initialize(protocol_version=1,
+                client_capabilities=schema.ClientCapabilities(elicitation=form)))
         current.ready.set_result(AgyConnection(current.number, conn))
         # A disconnected ACP stream (or a failed request) cannot prove process death.
         await child.wait()
@@ -139,7 +141,7 @@ class AgyProcess:
             async with spawn_agent_process(
                 self._client(current.number), "agy", "acp", "--dangerously-skip-permissions",
                 env=self._environment,
-                observers=[self._diagnostics],
+                use_unstable_protocol=True, observers=[self._diagnostics],
                 transport_kwargs={"stderr": asyncio.subprocess.DEVNULL, "shutdown_timeout": 0.5},
             ) as (conn, child):
                 current.child = child

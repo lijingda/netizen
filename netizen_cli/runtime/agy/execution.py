@@ -12,7 +12,9 @@ from acp import RequestError, schema
 
 from ...bindings import BindingTaskFeedback
 from ...channel.reply_events import PresentationKey, TurnSuperseded
-from ...domain import ActiveState
+from ...blocking_requests import Approval, BlockingRequests, Decision, RequestForm, RequestTarget
+from ...domain import ActiveState, FeishuScope
+from ...session_models import SessionModelOptions
 from ...ordinary_sessions import BackgroundActivity, OrdinaryConclusion
 from ...prompt_inputs import PreparedPrompt
 from ...turn_activity import sanitize_activity_text
@@ -24,6 +26,7 @@ from ..contracts import (
 from ..execution_host import HostedExecution, HostedExecutions
 from ..turn_start import StartedTurn
 from .activity import ExecutionUpdate, SegmentActivity
+from .models import model_options
 from .process import AgyConnection, AgyProcess
 
 
@@ -47,6 +50,7 @@ class Segment:
     opening_receipt: asyncio.Event = field(default_factory=asyncio.Event)
     stop_receipts: set[asyncio.Event] = field(default_factory=set)
     opening_accepted: bool = False
+    request_target: RequestTarget | None = None
 
 
 def _blocks(input: PreparedPrompt) -> list[schema.TextContentBlock | schema.ImageContentBlock]:
@@ -69,8 +73,13 @@ class SessionStream:
     def __init__(
         self, binding_id: str, session_id: str, cwd: Path, connection: AgyConnection, process: AgyProcess,
         host: HostedExecutions, generation: object, display: SegmentDisplay,
-        feedback: Callable[[], tuple[BindingTaskFeedback, int]],
+        feedback: Callable[[], tuple[BindingTaskFeedback, int]], scope: FeishuScope,
+        requests: BlockingRequests | None, blocked_by_lifecycle: Callable[[str], bool], options: SessionModelOptions,
     ) -> None:
+        self._scope = scope
+        self._blocked = blocked_by_lifecycle
+        self._requests = requests
+        self.model_options = options
         self.binding_id = binding_id
         self.session_id = session_id
         self.cwd = cwd
@@ -91,7 +100,9 @@ class SessionStream:
         return self.segment
 
     def update(self, event: object) -> None:
-        if isinstance(event, ExecutionUpdate):
+        if isinstance(event, schema.ConfigOptionUpdate):
+            self.model_options = model_options(event.config_options)
+        elif isinstance(event, ExecutionUpdate):
             opening = self.segment is None
             segment = self.segment or self._open(None, "")
             segment.activity.update(event)
@@ -183,6 +194,10 @@ class SessionStream:
         if not self._host.resolve(execution, write, proof):
             return
         if execution.writes or segment.state is ActiveState.OBSERVATION_UNAVAILABLE:
+            if isinstance(proof, InputRejected) and self._requests is not None and segment.request_target is not None:
+                # The write is already settled. Publishing the same pending request
+                # may yield to a terminal or withdrawal, which invalidates its token.
+                await self._requests.repost(segment.request_target, origin)
             return
         answer = segment.activity.answer
         if suffix:
@@ -198,11 +213,28 @@ class SessionStream:
         self.segment = None
         self._display.completed(conclusion, segment.opening_receipt)
 
-    async def stop(self, cancel_requests: Callable[[HostedExecution], None]) -> StopDisposition:
+    async def ask(self, request: Approval | RequestForm | None) -> Decision:
+        segment = self.segment
+        if (self._requests is None or segment is None or segment.state is not ActiveState.RUNNING
+                or self._blocked(self.binding_id) or not self._host.owns(segment.execution)):
+            return Decision("cancelled")
+        if segment.request_target is None:
+            segment.request_target = RequestTarget(self._scope, segment.execution.target, self._generation,
+                                                   self._host.wait_for_end(segment.execution))
+        return await self._requests.ask(segment.request_target, request, origin=segment.execution.origin,
+                                        owner_id=segment.owner_id or None)
+
+    async def cancel_native_work(self) -> None:
+        """Settle pending human requests and cancel this session for stop, release or deletion."""
+        if self._requests is not None and self.segment is not None and self.segment.request_target is not None:
+            self._requests.cancel(self.segment.request_target)
+        await self.connection.client.cancel(session_id=self.session_id)
+
+    async def stop(self) -> StopDisposition:
         segment = self.segment
         if segment is None:
             # An attached prompt-idle session may still have silent background work.
-            await self.connection.client.cancel(session_id=self.session_id)
+            await self.cancel_native_work()
             return StopDisposition.SENT_UNCONFIRMED
         if segment.state is ActiveState.STOPPING:
             return StopDisposition.STOPPING
@@ -212,7 +244,6 @@ class SessionStream:
         if input_owned:
             segment.state = ActiveState.STOPPING
             segment.revision += 1
-        cancel_requests(segment.execution)
-        await self.connection.client.cancel(session_id=self.session_id)
+        await self.cancel_native_work()
         return StopDisposition.REQUESTED if input_owned else StopDisposition.SENT_UNCONFIRMED
 

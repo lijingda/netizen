@@ -9,7 +9,11 @@ import time
 
 
 def packet(step, ids):
-    if "update" in step:
+    if "request" in step:
+        frame = {"method": step["request"], "params": step["params"]}
+        if "id" in step:
+            frame["id"] = step["id"]
+    elif "update" in step:
         frame = {"method": "session/update", "params": {"sessionId": step.get("session", "s"), "update": step["update"]}}
     elif "error" in step:
         frame = {"id": ids[step["reply"]], "error": step["error"]}
@@ -33,9 +37,16 @@ def main():
             for key, value in step.get("params", {}).items():
                 assert frame["params"][key] == value
             ids[step.get("as", step["expect"])] = frame.get("id")
+        elif "receive" in step:
+            # An answer to a request and a cancel notification have no mandated order.
+            expected = step["receive"].copy()
+            while expected:
+                frame = json.loads(sys.stdin.readline())
+                assert frame.pop("jsonrpc") == "2.0"
+                expected.remove(frame)
         elif "batch" in step:
             os.write(1, "".join(packet(item, ids) for item in step["batch"]).encode())
-        elif "reply" in step or "update" in step:
+        elif "reply" in step or "update" in step or "request" in step:
             sys.stdout.write(packet(step, ids))
             sys.stdout.flush()
         elif "barrier" in step:

@@ -49,7 +49,8 @@ class ExecutionTests(ScriptedAcpTest):
 
     def runtime_start(self):
         with self.environment():
-            runtime = AgySessions(self.store, self.admission, self.host, self, ProgressCardSettings, self.prove_cwd)
+            runtime = AgySessions(self.store, self.admission, self.host, self, ProgressCardSettings, self.prove_cwd,
+                                  self.resources, blocked_by_lifecycle=lambda _: False)
         self.addAsyncCleanup(runtime.process.close)
         return runtime
 
@@ -133,7 +134,7 @@ class ExecutionTests(ScriptedAcpTest):
         self.assertIsInstance(background, BackgroundActivity)
         self.assertEqual([row.text for row in background.commentary], ["wake"])
         self.assertNotEqual(background.turn_id, proof.turn_id)
-        self.assertEqual(await stream.stop(Mock()), StopDisposition.SENT_UNCONFIRMED)
+        self.assertEqual(await stream.stop(), StopDisposition.SENT_UNCONFIRMED)
         second, task = await self.dispatch(stream, "next")
         next_proof = await second.wait_accepted()
         next_proof.release_receipt_attempt()
@@ -163,9 +164,7 @@ class ExecutionTests(ScriptedAcpTest):
         outcome, _ = await self.next_outcome()
         self.assertEqual((outcome.origin, outcome.status, outcome.final_response),
                          ("other", "completed", "beta\n\n已达到本次请求次数上限。"))
-        cancel = Mock()
-        self.assertEqual(await a.stop(cancel), StopDisposition.REQUESTED)
-        cancel.assert_called_once_with(self.host.current(a.binding_id))
+        self.assertEqual(await a.stop(), StopDisposition.REQUESTED)
         await self.at_barrier()
         self.assertEqual(a.snapshot().state, ActiveState.STOPPING)
         with self.assertRaises(ThreadStopping):
@@ -209,11 +208,11 @@ class ExecutionTests(ScriptedAcpTest):
         stream = await self.attach()
         await stream.connection.client.list_sessions()
         self.assertEqual(self.display_order, [])
-        self.assertEqual(await stream.stop(self.fail), StopDisposition.SENT_UNCONFIRMED)
+        self.assertEqual(await stream.stop(), StopDisposition.SENT_UNCONFIRMED)
         first, first_task = await self.dispatch(stream, "one")
         second, second_task = await self.dispatch(stream, "two")
-        self.assertEqual(await stream.stop(Mock()), StopDisposition.REQUESTED)
-        self.assertEqual(await stream.stop(self.fail), StopDisposition.STOPPING)
+        self.assertEqual(await stream.stop(), StopDisposition.REQUESTED)
+        self.assertEqual(await stream.stop(), StopDisposition.STOPPING)
         (await asyncio.wait_for(first.wait_accepted(), 4)).release_receipt_attempt()
         self.assertEqual(stream.snapshot().state, ActiveState.STOPPING)
         self.assertTrue(self.outcomes.empty())
