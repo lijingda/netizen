@@ -85,6 +85,20 @@ def _helper(module: str, arguments: list[str], *, timeout: float,
     return value
 
 
+AGY_OWNER_NOTICE = ("Antigravity 以服务账号的权限运行。请将飞书应用的可用范围设为仅所有者本人，"
+                    "并且不要在有其他成员的群聊中启用此实例。")
+
+
+def require_agy_available() -> None:
+    import asyncio
+    from .runtime.agy.process import AgyUnavailable, probe_agy
+
+    try:
+        asyncio.run(probe_agy())
+    except AgyUnavailable as error:
+        raise SetupError(str(error)) from error
+
+
 def require_codex_login(*, runner: Callable = subprocess.run) -> None:
     """Check the selected account context without executing shell startup code.
 

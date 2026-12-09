@@ -49,6 +49,7 @@ class Segment:
     steer_count: int = 0
     opening_receipt: asyncio.Event = field(default_factory=asyncio.Event)
     stop_receipts: set[asyncio.Event] = field(default_factory=set)
+    scheduled_opening: bool = False
     opening_accepted: bool = False
     request_target: RequestTarget | None = None
 
@@ -75,10 +76,12 @@ class SessionStream:
         host: HostedExecutions, generation: object, display: SegmentDisplay,
         feedback: Callable[[], tuple[BindingTaskFeedback, int]], scope: FeishuScope,
         requests: BlockingRequests | None, blocked_by_lifecycle: Callable[[str], bool], options: SessionModelOptions,
+        release_opening: Callable[[str, str], None],
     ) -> None:
         self._scope = scope
         self._blocked = blocked_by_lifecycle
         self._requests = requests
+        self._release_opening = release_opening
         self.model_options = options
         self.binding_id = binding_id
         self.session_id = session_id
@@ -153,6 +156,7 @@ class SessionStream:
                 self.segment = None
             raise
         if opening:
+            segment.scheduled_opening = initial_run_id is not None
             self._display.opened(segment)
         dispatched(write)
         # Do not await a separate prompt task. The continuation below and the synchronous
@@ -213,6 +217,8 @@ class SessionStream:
                                                          "任务已中断。" if status == "interrupted" else None))
         self._host.finish(execution)
         self.segment = None
+        if segment.scheduled_opening:
+            self._release_opening(self.binding_id, execution.target.turn_id)
         self._display.completed(conclusion, segment.opening_receipt)
 
     async def ask(self, request: Approval | RequestForm | None) -> Decision:

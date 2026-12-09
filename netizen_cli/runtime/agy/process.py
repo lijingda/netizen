@@ -12,6 +12,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from itertools import count
 from pathlib import Path
+from typing import cast
 from uuid import UUID, uuid4
 
 from acp import Client, schema, spawn_agent_process
@@ -269,3 +270,16 @@ class AgyProcess:
         async with asyncio.timeout_at(deadline):
             # A timed-out closer must leave the owner alive to reap the child.
             await asyncio.shield(owner)
+
+
+async def probe_agy() -> None:
+    """Setup opens only the initialized connection. No session is created."""
+    async def exited(_number: int) -> None:
+        pass
+
+    # The public SDK router supports clients with no session callbacks.
+    process = AgyProcess(lambda _: cast(Client, object()), exited)
+    try:
+        await process.acquire()
+    finally:
+        await process.close()

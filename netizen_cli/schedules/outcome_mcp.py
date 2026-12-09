@@ -32,20 +32,23 @@ def _result(value: dict[str, Any]) -> CallToolResult:
                           structured_content=value, is_error="error" in value)
 
 
-def _error(code: str, message: str) -> CallToolResult:
-    if code in ("unavailable", "outcome_unknown"):
-        message += " You can report again later in this Turn or a later Turn. Repeating the same assessment is idempotent."
-    else:
-        message += " Do not retry in this session."
-    return _result({"error": {"code": code, "message": message}})
-
-
 class OutcomeMcpRunner(EmbeddedMcpRunner):
     def __init__(self, policy: BackendPolicy = BackendPolicy("codex"), *, decode_caller: CallerDecoder = codex_caller) -> None:
         self._decode_caller = decode_caller
+        self._opening_only = policy.declaration.opening_only_assessment
         tools = McpToolNames.from_policy(policy).outcomes
+        self._guidance = (INSTRUCTIONS.replace("this Turn or a follow-up", "the execution opened by that scheduled input")
+                          if self._opening_only else INSTRUCTIONS)
         super().__init__(name="Netizen scheduled task outcome", namespace_prefix="netizen_run_outcome",
-                         env_prefix="NETIZEN_RUN_OUTCOME_TOKEN", instructions=INSTRUCTIONS if tools else "", tool_names=tools)
+                         env_prefix="NETIZEN_RUN_OUTCOME_TOKEN", instructions=self._guidance if tools else "", tool_names=tools)
+
+    def _error(self, code: str, message: str) -> CallToolResult:
+        if code in ("unavailable", "outcome_unknown"):
+            window = "the opening execution" if self._opening_only else "this Turn or a later Turn"
+            message += f" You can report again later in {window}. Repeating the same assessment is idempotent."
+        else:
+            message += " Do not retry in this session."
+        return _result({"error": {"code": code, "message": message}})
 
     def thread_config(self) -> dict[str, object]:
         endpoint = self.endpoint
@@ -57,27 +60,27 @@ class OutcomeMcpRunner(EmbeddedMcpRunner):
     async def _list_tools(self, ctx: ServerRequestContext, params: PaginatedRequestParams | None) -> ListToolsResult:
         if not self._tool_names:
             return ListToolsResult(tools=[])
-        return ListToolsResult(tools=[Tool(name=TOOL, description=INSTRUCTIONS, input_schema={
+        return ListToolsResult(tools=[Tool(name=TOOL, description=self._guidance, input_schema={
             "type": "object", "properties": {"outcome": {"type": "string", "enum": ["succeeded", "failed"]}},
             "required": ["outcome"], "additionalProperties": False,
         })])
 
     async def _call_tool(self, ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
         if not self._tool_names:
-            return _error("backend_unsupported", "This tool is unavailable.")
+            return self._error("backend_unsupported", "This tool is unavailable.")
         if not self._admission or self._callback is None:
-            return _error("unavailable", "Scheduled task assessment is unavailable.")
+            return self._error("unavailable", "Scheduled task assessment is unavailable.")
         args = params.arguments
         if (params.name != TOOL or not isinstance(args, dict) or set(args) != {"outcome"}
                 or args["outcome"] not in ("succeeded", "failed")):
-            return _error("invalid_call_context", "Supply only the outcome, succeeded or failed.")
+            return self._error("invalid_call_context", "Supply only the outcome, succeeded or failed.")
         try:
             caller = self._decode_caller(ctx.meta, "report_run_outcome")
             thread_id, turn_id = caller.session_id, caller.execution_id
             if not thread_id or not turn_id or caller.is_child is not False:
-                return _error("invalid_call_context", "Only the parent agent's current physical Turn may report.")
+                return self._error("invalid_call_context", "Only the parent agent's current physical Turn may report.")
         except (ValueError, TypeError):
-            return _error("invalid_call_context", "The native caller metadata is malformed or conflicting.")
+            return self._error("invalid_call_context", "The native caller metadata is malformed or conflicting.")
         task = asyncio.current_task()
         assert task is not None
         self._calls.add(task)
@@ -89,6 +92,6 @@ class OutcomeMcpRunner(EmbeddedMcpRunner):
             logger.warning("report_run_outcome outcome_unknown", extra={
                 "thread_id": thread_id, "turn_id": turn_id, "error_type": type(error).__name__,
             })
-            return _error("outcome_unknown", "The assessment write could not be confirmed.")
+            return self._error("outcome_unknown", "The assessment write could not be confirmed.")
         finally:
             self._calls.discard(task)

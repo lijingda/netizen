@@ -10,7 +10,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
-from typing import Any, Literal, NoReturn, TypeVar
+from typing import Any, Literal, NoReturn, Protocol, TypeVar
 
 from ..work_items.errors import WorkItemError
 from ..work_items.service import WorkItemService
@@ -458,6 +458,16 @@ class ClosedSide:
     missing_runtime_session: bool = False
 
 
+class BindingControls(Protocol):
+    async def activate_exact(self, binding_id: str, *, context_anchor: MessageContextAnchor | None = None) -> ThreadBinding: ...
+
+    async def configure_context_exact(
+        self, *, binding_id: str, expected_settings_revision: int, expected_context_revision: int,
+        expected_feedback_revision: int, settings: BindingTurnSettings | None, task_feedback: BindingTaskFeedback,
+        message_context_mode: MentionContextMode, context_anchor: MessageContextAnchor | None,
+    ) -> ThreadBinding: ...
+
+
 class ManagementRuntimePort:
     """Concrete capability wrapper exposing only approved management seams.
 
@@ -469,12 +479,23 @@ class ManagementRuntimePort:
     it.
     """
 
-    __slots__ = ("__runtime", "__ordinary", "names")
+    __slots__ = ("__codex", "__controls", "__ordinary", "names")
 
-    def __init__(self, runtime: CodexRuntime, *, ordinary: OrdinarySessionPort) -> None:
+    def __init__(self, runtime: CodexRuntime | None, *, ordinary: OrdinarySessionPort, controls: BindingControls | None = None) -> None:
+        if controls is None:
+            if runtime is None:
+                raise TypeError("Binding controls are required")
+            controls = runtime
+        self.__controls = controls
         self.names = SessionNames.from_runtime(runtime)
-        self.__runtime = runtime
+        self.__codex = runtime
         self.__ordinary = ordinary
+
+    @property
+    def __runtime(self) -> CodexRuntime:
+        if self.__codex is None:
+            raise BackendUnsupported("原生会话操作")
+        return self.__codex
 
     def status_source(self, policy: BackendPolicy) -> StatusSource:
         return codex_status_source(self.__runtime, policy)
@@ -503,7 +524,7 @@ class ManagementRuntimePort:
         message_context_mode: MentionContextMode,
         context_anchor: MessageContextAnchor | None,
     ) -> ThreadBinding:
-        return await self.__runtime.configure_context_exact(
+        return await self.__controls.configure_context_exact(
             binding_id=binding_id,
             expected_settings_revision=expected_settings_revision,
             expected_context_revision=expected_context_revision,
@@ -520,7 +541,7 @@ class ManagementRuntimePort:
         *,
         context_anchor: MessageContextAnchor | None = None,
     ) -> ThreadBinding:
-        return await self.__runtime.activate_exact(
+        return await self.__controls.activate_exact(
             binding_id,
             context_anchor=context_anchor,
         )

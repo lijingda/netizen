@@ -179,6 +179,6 @@ class AgySessions:
 
         session = SessionStream(binding.id, session_id, cwd, handle, self.process, self._host,
                                 self._generation, self._display, feedback, self._bindings.get_scope(binding.scope_key).scope,
-                                self.requests, self._blocked, options)
+                                self.requests, self._blocked, options, self._bindings.release_scheduled_initial_turn)
         self.attached[session_id] = session
         return session

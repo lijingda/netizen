@@ -62,6 +62,12 @@ from .admin.users import AdminIdentity, AdminUsers, AdminUsersError
 from .admin.feishu import FeishuClient
 from .cli_setup import require_admin_binding, SetupError
 from .backends import BackendPolicy, instance_backend
+from .domain import NativeCapability
+from .mcp_callers import CallerDecoder
+from .schedules.port import SchedulingPort
+from .runtime.agy.ordinary import AgyOrdinarySessions
+from .runtime.agy.history import AgyConversationRecords
+from .runtime.agy.session_resources import AgySessionResources
 from .bindings import BindingStore, SideTopicRecord
 from .builtin_skills import prepare_builtin_skills
 from .cli_data import (
@@ -279,14 +285,80 @@ class ServiceCore:
 
     def _backend_factory(self, users: AdminUsers) -> BackendFactory:
         backend = instance_backend({"backend": self._settings.backend})
+        if not users.has_admins:
+            raise SetupError("Admin administrator missing; run netizen setup --root for this instance")
         match backend:
+            case "agy":
+                return self._assemble_agy
             case "codex":
-                if not users.has_admins:
-                    raise SetupError("Admin administrator missing; run netizen setup --root for this instance")
                 return self._assemble_codex
             case _:
                 assert_never(backend)
 
+
+    async def _bind_backend_mcp(self, policy: BackendPolicy, decode_caller: CallerDecoder) -> tuple[
+        ScheduleMcpRunner, SessionMcpRunner, OutcomeMcpRunner | None, WorkItemMcpRunner | None,
+    ]:
+        schedule_mcp = ScheduleMcpRunner(policy, decode_caller=decode_caller)
+        await self._bind_mcp("schedule", schedule_mcp)
+        session_mcp = SessionMcpRunner(policy, decode_caller=decode_caller)
+        await self._bind_mcp("session", session_mcp)
+        outcome_mcp: OutcomeMcpRunner | None = OutcomeMcpRunner(policy, decode_caller=decode_caller)
+        if not await self._bind_mcp("outcome", outcome_mcp, optional=True):
+            outcome_mcp = None
+        item_mcp: WorkItemMcpRunner | None = None
+        if self._settings.work_items.enabled:
+            item_mcp = WorkItemMcpRunner(policy, decode_caller=decode_caller)
+            if not await self._bind_mcp("work-item", item_mcp, optional=True):
+                item_mcp = None
+
+        return schedule_mcp, session_mcp, outcome_mcp, item_mcp
+
+    async def _assemble_agy(
+        self, session_policy: SessionPolicyService, progress_card_config: ProgressCardConfigService,
+    ) -> BackendAssembly:
+        policy = BackendPolicy("agy")
+        # Listeners remain closed until attach and open_admission complete.
+        schedule, session, outcome, items = await self._bind_backend_mcp(policy, lambda meta, use: runtime.caller(meta, use))
+        resources = AgySessionResources(tuple(r.endpoint for r in (schedule, session, items) if r is not None),
+            outcome=(self._settings.app_id, outcome.endpoint) if outcome is not None else None)
+        runtime = AgyOrdinarySessions(self._store, defaults=lambda: progress_card_config.current, resources=resources)
+        self._runtime = runtime
+        await prepare_builtin_skills(resources)
+        await runtime.acquire_generation()
+        lifecycle = runtime.lifecycle
+
+        def attach(application: ChannelApplication, management: InstanceManagementService) -> None:
+            runtime.attach_channel(application)
+            management.conversation_records = AgyConversationRecords(runtime.process, management.file_reads, runtime.active_turn)
+            self._session_service = SessionService(bindings=self._store, app_id=self._settings.app_id,
+                policy=session_policy, backend_policy=policy, directory=runtime.directory,
+                worktrees=management.worktrees, workspace=lifecycle)
+            self._attach_mcp(application, management, self._session_service, schedule, session, outcome, items)
+
+        return BackendAssembly(ordinary=runtime, shutdown=runtime,
+            management=ManagementRuntimePort(None, ordinary=runtime, controls=runtime),
+            policy=policy, modules=ChannelModules(scheduling=SchedulingPort(initial=runtime), activity=runtime,
+                probes=lambda: frozenset({NativeCapability.DELETE, NativeCapability.RELEASE})),
+            session_models=runtime, status_source=StatusSource(lifecycle.snapshot, model=runtime.model_status),
+            handoffs=lifecycle.handoffs, deletions=lifecycle.deletions, directory=runtime.directory, attach=attach)
+
+    @staticmethod
+    def _attach_mcp(application: ChannelApplication, management: InstanceManagementService,
+                    service: SessionService, schedule: ScheduleMcpRunner, session: SessionMcpRunner,
+                    outcome: OutcomeMcpRunner | None, items: WorkItemMcpRunner | None) -> None:
+        schedules = management.schedules
+        assert schedules is not None
+
+        async def manage_schedule(request: dict[str, Any], thread_id: str | None) -> dict[str, Any]:
+            return await schedules.manage(request, native_thread_id=thread_id)
+
+        schedule.attach(manage_schedule)
+        session.attach(service.call)
+        if items is not None:
+            items.attach(management.work_item_service().call)
+        if outcome is not None:
+            outcome.attach(application.report_run_outcome)
 
     async def _assemble_codex(
         self, session_policy: SessionPolicyService, progress_card_config: ProgressCardConfigService,
@@ -295,18 +367,7 @@ class ServiceCore:
         # Bind the native MCP transport before App Server initializes its
         # catalog. Calls remain closed until the shared application is ready.
         policy = BackendPolicy("codex")
-        schedule_mcp = ScheduleMcpRunner(policy, decode_caller=codex_caller)
-        await self._bind_mcp("schedule", schedule_mcp)
-        session_mcp = SessionMcpRunner(policy, decode_caller=codex_caller)
-        await self._bind_mcp("session", session_mcp)
-        outcome_mcp: OutcomeMcpRunner | None = OutcomeMcpRunner(policy, decode_caller=codex_caller)
-        if not await self._bind_mcp("outcome", outcome_mcp, optional=True):
-            outcome_mcp = None
-        item_mcp: WorkItemMcpRunner | None = None
-        if self._settings.work_items.enabled:
-            item_mcp = WorkItemMcpRunner(policy, decode_caller=codex_caller)
-            if not await self._bind_mcp("work-item", item_mcp, optional=True):
-                item_mcp = None
+        schedule_mcp, session_mcp, outcome_mcp, item_mcp = await self._bind_backend_mcp(policy, codex_caller)
 
         def outcome_thread_config(app_id: str) -> dict[str, object] | None:
             if outcome_mcp is not None and app_id == self._settings.app_id:
@@ -402,13 +463,6 @@ class ServiceCore:
 
         def attach(application: ChannelApplication, management: InstanceManagementService) -> None:
             attach_codex_channel(runtime, application)
-            schedules = management.schedules
-            assert schedules is not None
-
-            async def manage_schedule(request: dict[str, Any], thread_id: str | None) -> dict[str, Any]:
-                return await schedules.manage(request, native_thread_id=thread_id)
-
-            schedule_mcp.attach(manage_schedule)
             self._session_service = SessionService(
                 bindings=self._store,
                 sides=runtime,
@@ -420,11 +474,7 @@ class ServiceCore:
                 reads=CodexSessionReads(client, AppServerThreadHistory(client)), directory=directory,
                 worktrees=management.worktrees, workspace=management.handoffs.workspace,
             )
-            session_mcp.attach(self._session_service.call)
-            if item_mcp is not None:
-                item_mcp.attach(management.work_item_service().call)
-            if outcome_mcp is not None:
-                outcome_mcp.attach(application.report_run_outcome)
+            self._attach_mcp(application, management, self._session_service, schedule_mcp, session_mcp, outcome_mcp, item_mcp)
 
         return BackendAssembly(
             ordinary=ordinary, management=management_port, handoffs=codex_session_handoffs(management_port), deletions=runtime.session_deletion, directory=directory, stored_models=runtime,

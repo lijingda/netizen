@@ -11,10 +11,10 @@ if TYPE_CHECKING:
 from .domain import NativeCapability
 from .management_errors import ManagementError
 
-BackendId = Literal["codex"]
+BackendId = Literal["codex", "agy"]
 Surface = Literal["command", "card", "api"]
 DEFAULT_BACKEND: Literal["codex"] = "codex"
-KNOWN_BACKENDS = (DEFAULT_BACKEND,)
+KNOWN_BACKENDS: tuple[BackendId, ...] = (DEFAULT_BACKEND, "agy")
 
 
 class BackendError(ValueError):
@@ -179,6 +179,18 @@ CODEX_DECLARATION = BackendDeclaration("codex", "Codex", frozenset({
     CapabilityItem.PROJECT_DELETE,
 }), deletion=DeleteEffects(descendants=True, history_client="Codex App/CLI", stops_tasks=True,
     unavailable_reason="当前 SDK/App Server 的 Thread Delete 兼容契约未通过"))
+
+
+AGY_DECLARATION = BackendDeclaration("agy", "Antigravity", frozenset({
+    CapabilityItem.STEER, CapabilityItem.IMAGE_INPUT, CapabilityItem.MODEL_STATUS, CapabilityItem.ACTIVE_DIRECTORY,
+    CapabilityItem.CONVERSATION_RECORDS, CapabilityItem.DELETE, CapabilityItem.FORK, CapabilityItem.RELEASE,
+    CapabilityItem.MODEL_APPLY, CapabilityItem.SKILL_ROOT, CapabilityItem.ACTIVITY, CapabilityItem.BLOCKING_REQUESTS,
+    CapabilityItem.SCHEDULE_TOPIC, CapabilityItem.SCHEDULE_BINDING, CapabilityItem.WORK_ITEM_TOOLS,
+    CapabilityItem.WORKTREES, CapabilityItem.PROJECT_DELETE,
+}), deletion=DeleteEffects(stops_tasks=True), close_on_release=SessionCloseOnRelease(), opening_only_assessment=True)
+
+
+_DECLARATIONS = {d.id: d for d in (CODEX_DECLARATION, AGY_DECLARATION)}
 
 
 class OperationId(str, Enum):
@@ -542,15 +554,20 @@ def command_operation(command: str, *, archived: bool = False) -> OperationId | 
     return OperationId.ARCHIVED if op is OperationId.LIST and archived else op
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, init=False)
 class BackendPolicy:
     backend: str
     providers: Callable[[Provider], bool] | None = None
     declaration: BackendDeclaration = CODEX_DECLARATION
 
-    def __post_init__(self) -> None:
-        if self.backend != self.declaration.id:
+    def __init__(self, backend: str, providers: Callable[[Provider], bool] | None = None,
+                 declaration: BackendDeclaration | None = None) -> None:
+        declaration = declaration or _DECLARATIONS.get(backend)
+        if declaration is None or backend != declaration.id:
             raise BackendError("unknown backend policy")
+        object.__setattr__(self, "backend", backend)
+        object.__setattr__(self, "providers", providers)
+        object.__setattr__(self, "declaration", declaration)
 
     def bind(self, providers: Callable[[Provider], bool]) -> "BackendPolicy":
         return replace(self, providers=providers)

@@ -174,12 +174,14 @@ def _instance_command(args: argparse.Namespace, root: Path, *, json_output: bool
     from .deployment.restart_worker import assert_no_pending_restart
 
     if command == "setup":
-        from .cli_setup import (admin_binding_ready, prepare_configuration, require_codex_login,
+        from .cli_setup import (AGY_OWNER_NOTICE, admin_binding_ready, prepare_configuration, require_agy_available, require_codex_login,
                                 resolve_setup_backend)
 
         existing = manager.inspect(root)
         if existing is not None and (admin_binding_ready(root) or not (root / "config.yaml").exists()):
             backend = resolve_setup_backend(root, args.backend, already_registered=True)
+            if backend == "agy":
+                print(AGY_OWNER_NOTICE, file=sys.stderr)
             _emit({"phase": "setup", "status": "already_registered",
                    **({"backend": backend} if json_output and backend is not None else {}),
                    "instance": _status_value(existing, root),
@@ -197,7 +199,10 @@ def _instance_command(args: argparse.Namespace, root: Path, *, json_output: bool
                 "then rerun setup to authorize or supply --admin-open-id"
             )
         backend = resolve_setup_backend(root, args.backend)
-        if existing is None and backend == "codex":
+        if backend == "agy":
+            print(AGY_OWNER_NOTICE, file=sys.stderr)
+            require_agy_available()
+        elif existing is None and backend == "codex":
             require_codex_login()
         ensure_instance_root(root)
         with root_maintenance_lock(root) as maintenance_descriptor:

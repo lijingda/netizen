@@ -1,0 +1,184 @@
+import asyncio
+import contextlib
+import io
+import json
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from netizen_cli import cli
+from netizen_cli.admin.users import AdminUsers
+from netizen_cli.backends import BackendPolicy, BackendUnsupported, CapabilityItem, OperationId, instance_backend
+from netizen_cli.bindings import BindingStore, BindingTaskFeedback
+from netizen_cli.cli_setup import SetupError, require_agy_available, resolve_setup_backend
+from netizen_cli.feishu_app_onboarding import _registration_options
+from netizen_cli.domain import FeishuScope, ScheduledConversation, ScheduledOrigin, ScopeKind
+from netizen_cli.main import ServiceCore
+from netizen_cli.projects import ProjectRegistry
+from netizen_cli.runtime.contracts import ScheduledInitialStartConflict, ScheduledTurnReadError
+from netizen_cli.schedules.models import ScheduleRule
+from netizen_cli.settings import Settings
+from netizen_cli.lark_app import encode_lark_app
+from netizen_cli.worktrees.policy import WorkspacePolicy
+from tests.support.channel_messages import FakeChannel, FakeMessage
+from tests.test_agy_execution import expect_prompt, response, text_update
+from tests.test_agy_process import ScriptedAcpTest, handshake
+from tests.test_agy_session_resources import configs
+
+
+class AgyAssemblyTests(ScriptedAcpTest):
+    async def test_setup_probes_executable_and_handshake_before_root_writes_and_explains_access(self):
+        root = self.directory / "instance"
+        version = handshake()
+        version["agentInfo"]["version"] = "1.5.25"
+        self.script(result=version)
+        output, errors = io.StringIO(), io.StringIO()
+        with self.environment(), patch("netizen_cli.cli_services.ServiceManager") as manager:
+            manager.return_value.inspect.return_value = None
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                code = await asyncio.to_thread(cli.main, ["setup", "--backend", "agy", "--root", str(root), "--json"])
+            self.assertEqual(code, 1)
+            self.assertIn("1.5.26", json.loads(output.getvalue())["reason"])
+            self.assertIn("仅所有者本人", errors.getvalue())
+            self.assertIn("不要在有其他成员的群聊中启用", errors.getvalue())
+            self.assertFalse(root.exists())
+            self.assert_exited(self.starts()[0])
+            self.script()
+            await asyncio.to_thread(require_agy_available)
+            self.assert_exited(self.starts()[1])
+            self.executable.rename(self.directory / "missing")
+            with self.assertRaisesRegex(SetupError, "找不到 agy"):
+                await asyncio.to_thread(require_agy_available)
+            (self.directory / "missing").rename(self.executable)
+            def helper(module, arguments, **kwargs):
+                if module.endswith("feishu_app_onboarding"):
+                    self.assertEqual(arguments, ["--backend", "agy"])
+                    self.assertIn("Antigravity", _registration_options(None, arguments[1])["app_preset"]["desc"])
+                    return {"version": 1, "appId": "cli_test", "appSecret": "fixture"}
+                return {"version": 1, "missingScopes": {"tenant": [], "user": []}}
+
+            output = io.StringIO()
+            with (patch("netizen_cli.cli_setup._helper", side_effect=helper),
+                  contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors)):
+                code = await asyncio.to_thread(cli.main, ["setup", "--backend", "agy", "--root", str(root),
+                    "--admin-open-id", "ou_owner", "--json"])
+            self.assertEqual(code, 0, output.getvalue())
+            self.assertEqual(json.loads(output.getvalue())["backend"], "agy")
+            manager.return_value.register.assert_called_once()
+            self.assert_exited(self.starts()[2])
+        self.assertEqual(resolve_setup_backend(root, None), "agy")
+        with self.assertRaisesRegex(SetupError, "fixed at setup"):
+            resolve_setup_backend(root, "codex")
+        self.assertEqual(instance_backend({}), "codex")
+
+    async def test_registered_capabilities(self):
+        policy = BackendPolicy("agy")
+        self.assertEqual(policy.display_name, "Antigravity")
+        self.assertEqual({item.value for item in policy.declaration.items}, {
+            "steer", "image-input", "model-status", "active-directory", "conversation-records", "delete", "fork",
+            "release", "model-apply", "skill-root", "activity", "blocking-requests", "schedule-topic",
+            "schedule-binding", "work-item-tools", "worktrees", "project-delete"})
+        self.assertTrue(policy.declaration.opening_only_assessment)
+        self.assertTrue(policy.allows(OperationId.DELETE_BINDING))
+        self.assertFalse(policy.supports(CapabilityItem.SUBSCRIPTION_STATUS))
+
+    async def assembled(self, *steps):
+        self.script(*steps)
+        config = self.directory / "config.yaml"
+        project = self.directory / "project"
+        project.mkdir()
+        config.write_text(json.dumps({"instance": {"backend": "agy", "dataDir": str(self.directory / "state"),
+            "projectRoot": str(self.directory)}, "projects": {"test": str(project)}, "adminWeb": {"host": "127.0.0.1"}}))
+        profile = self.directory / "lark-app" / "config.json"
+        profile.parent.mkdir(mode=0o700)
+        profile.write_bytes(encode_lark_app("cli_test", "fixture"))
+        profile.chmod(0o600)
+        AdminUsers(self.directory, "cli_test").add_initial("ou_user")
+        self.settings = Settings.from_file(config, environment={})
+        self.store = BindingStore()
+        self.channel = FakeChannel()
+        self.channel.update_policy = Mock()
+        self.projects = ProjectRegistry(store=self.store, project_root=self.directory, projects=self.settings.projects)
+        self.core = ServiceCore(settings=self.settings, channel=self.channel, store=self.store,
+            projects=self.projects, instance_root=self.directory)
+        with (self.environment(), patch("netizen_cli.main.AsyncCodex", side_effect=AssertionError("unexpected Codex client")),
+              patch("netizen_cli.builtin_skills.builtin_skill_root", return_value=self.skill_root / ".agents" / "skills")):
+            await self.core.start()
+        self.addAsyncCleanup(self.core.close)
+        self.core.open_admission()
+        return self.core.application, self.core._backend.ordinary
+
+    async def test_service_message_opens_and_delivers_and_closed_tools_cannot_write(self):
+        app, runtime = await self.assembled({"expect": "session/new", "params": {"additionalDirectories": [str(self.skill_root)]}},
+            {"reply": "session/new", "result": {"sessionId": "synthetic", "configOptions": configs()}},
+            expect_prompt("user", "synthetic"), {"barrier": "answer"},
+            text_update("synthetic result", session="synthetic"), response("user"),
+            {"expect": "session/cancel", "params": {"sessionId": "synthetic"}})
+        binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user", task_feedback=BindingTaskFeedback(completion_mention_enabled=False))
+        for name in ("archive", "compact", "goal", "skills"):
+            await app.handle_message(FakeMessage("/" + name, message_id=name))
+            self.assertRegex(str(self.channel.replies[-1]), "不支持|未知命令")
+        self.assertIsNone(self.store.get(binding.id).native_thread_id)
+        with self.assertRaises(BackendUnsupported):
+            self.core._management.policy.require(OperationId.GENERATE_NAME)
+        self.assertEqual(set(self.core._mcp), {"session", "schedule", "work-item", "outcome"})
+        self.assertNotIn("create_thread", self.core._mcp["work-item"]._mcp.instructions)
+        self.assertNotIn("follow-up", self.core._mcp["outcome"]._mcp.instructions)
+        self.assertNotIn("Codex", self.core._mcp["schedule"]._mcp.instructions)
+        session = self.core._mcp["session"]
+        self.assertCountEqual(session.endpoint.tool_names, ["list_worktrees", "create_worktree"])
+        forbidden = await session._call_tool(SimpleNamespace(meta={}),
+            SimpleNamespace(name="create_thread", arguments={}))
+        self.assertEqual(forbidden.structured_content["error"]["code"], "backend_unsupported")
+        task = asyncio.create_task(app.handle_message(FakeMessage("task", message_id="message")))
+        await self.at_barrier()
+        self.assertEqual(runtime.active_turn(binding.id).thread_id, "synthetic")
+        self.assertEqual(runtime.turn_progress(binding.id).thread_id, "synthetic")
+        materialized = self.store.get(binding.id)
+        model = await self.core._management.status_source.model(materialized)
+        self.assertEqual((model.model.value, model.speed), ("a", None))
+        self.assertEqual(runtime.options(materialized).effort.current, "small")
+        (self.directory / "answer").touch()
+        await asyncio.wait_for(task, 5)
+        await runtime._delivery.drain()
+        self.assertEqual(self.channel.replies[-1], ("message", "synthetic result"))
+        self.assertEqual(self.store.get(binding.id).native_thread_id, "synthetic")
+        self.assertIsNone(runtime.active_turn(binding.id))
+        self.assertIsNotNone(app.blocking_requests)
+        await self.core.close()
+        self.assert_exited(self.starts()[0])
+
+    async def test_scheduled_initial_owns_exact_segment_and_has_no_historical_reader(self):
+        app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "native"}},
+            expect_prompt("scheduled", "native"), {"barrier": "complete"}, response("scheduled"),
+            {"expect": "session/cancel", "params": {"sessionId": "native"}})
+        plan = self.store.schedules.create(workspace=WorkspacePolicy(), name="test", instructions="fixture", project_alias="test",
+            app_id="cli_test", chat_id="chat", schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
+            request_id="manual-fixture", now=100)
+        claim = self.store.schedules.claim_due(plan.plan_id, app_id="cli_test", now=160)
+        run_id = claim.run.id
+        self.store.schedules.set_run(run_id, phase="publishing_topic", root_message_id="root", topic_id="topic", origin_message_id="seed")
+        binding = self.store.create_scheduled_binding(run_id=run_id, scope=FeishuScope("cli_test", "chat", ScopeKind.TOPIC, "topic"))
+        with self.assertRaises(ScheduledInitialStartConflict):
+            await runtime.capture_submission_admission(binding.id)
+        port = self.core._backend.modules.scheduling
+        write = await port.initial.submit_initial(run_id=run_id, binding=binding, cwd=self.directory, input="scheduled input",
+            owner_id="scheduled_plan:" + plan.plan_id, origin=ScheduledOrigin("cli_test", "chat", "seed",
+                ScheduledConversation("topic"), plan.plan_id, run_id))
+        await self.at_barrier()
+        run = self.store.schedules.get_run(run_id)
+        self.assertEqual((run.phase, run.barrier, run.initial_turn_id), ("starting_turn", "held", None))
+        opened = runtime.active_turn(binding.id)
+        outcome = self.core._mcp["outcome"]
+        params = SimpleNamespace(name="report_run_outcome", arguments={"outcome": "succeeded"})
+        self.assertTrue((await outcome._call_tool(SimpleNamespace(meta={"threadId": "native"}), params)).is_error)
+        self.assertTrue((await outcome._call_tool(SimpleNamespace(meta={
+            "antigravity.google/conversation_id": "native"}), params)).structured_content["recorded"])
+        (self.directory / "complete").touch()
+        accepted = await write.wait_accepted()
+        accepted.release_receipt_attempt()
+        await runtime._delivery.drain()
+        run = self.store.schedules.get_run(run_id)
+        self.assertEqual((run.initial_turn_id, run.barrier, run.self_reported_outcome), (opened.turn_id, "released", "succeeded"))
+        with self.assertRaises(ScheduledTurnReadError):
+            await port.read_scheduled_turn(binding.id, opened.turn_id)

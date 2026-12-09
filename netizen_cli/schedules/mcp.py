@@ -245,6 +245,7 @@ def _tool_schema(policy: BackendPolicy = BackendPolicy("codex")) -> dict[str, An
     settings = schema["$defs"]["_SessionSettingsArguments"]["properties"]
     if not policy.supports(CapabilityItem.MODEL_INTENT):
         settings.pop("turn_settings")
+        schema["$defs"].pop("_TurnSettingsArguments", None)
         if "session_settings" in fields:
             fields["session_settings"].pop("description", None)
     if not policy.supports(CapabilityItem.CATCH_UP):
@@ -301,7 +302,7 @@ _FIELD_HINTS = {
 }
 
 
-def _invalid_arguments(arguments: Any, error: ValidationError) -> CallToolResult:
+def _invalid_arguments(arguments: Any, error: ValidationError, policy: BackendPolicy) -> CallToolResult:
     # Never serialize Pydantic's input, message or context: unknown field names
     # and literal/type errors can themselves contain credentials or task text.
     fields: dict[str, str] = {}
@@ -310,7 +311,12 @@ def _invalid_arguments(arguments: Any, error: ValidationError) -> CallToolResult
         path = ".".join(str(part) for part in location[:3]) if location[:1] == ("session_settings",) else ".".join(str(part) for part in location[:2]) if location[:1] == ("schedule",) else str(location[0]) if location else "arguments"
         if path not in _FIELD_HINTS:
             path = location[0] if location[:1] in (("schedule",), ("session_settings",)) else "arguments"
-        fields[path] = _FIELD_HINTS[path]
+        if path.startswith("session_settings.turn_settings") and not policy.supports(CapabilityItem.MODEL_INTENT):
+            fields[path] = "Omit turn_settings. This backend uses its native model configuration."
+        elif path == "session_settings" and not policy.supports(CapabilityItem.MODEL_INTENT):
+            fields[path] = "Use only the session settings listed in the tool schema."
+        else:
+            fields[path] = _FIELD_HINTS[path]
     if isinstance(arguments, dict):
         mode = arguments.get("mode")
         for field in _REQUIRED_FIELDS.get(mode, ()) if isinstance(mode, str) else ():
@@ -393,7 +399,7 @@ class ScheduleMcpRunner(ProcessMcpRunner):
             if "schedule" in request:
                 request["schedule"] = {key: value for key, value in request["schedule"].items() if value is not None}
         except ValidationError as error:
-            return _invalid_arguments(params.arguments, error)
+            return _invalid_arguments(params.arguments, error, self._policy)
         try:
             native_thread_id = self._decode_caller(ctx.meta, "schedule").session_id
         except (ValueError, TypeError):
