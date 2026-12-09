@@ -1,0 +1,280 @@
+import asyncio
+from unittest.mock import AsyncMock, Mock
+
+from netizen_cli.bindings import BindingConflict, BindingStore
+from netizen_cli.domain import ActiveState, FeishuScope, ScopeKind
+from netizen_cli.ordinary_sessions import BackgroundActivity
+from netizen_cli.progress_card_settings import ProgressCardSettings
+from netizen_cli.projects import ProjectRegistry
+from netizen_cli.prompt_inputs import PreparedPrompt, PromptImage
+from netizen_cli.runtime.admission import OrdinaryAdmission
+from netizen_cli.runtime.agy.sessions import AgySessions
+from netizen_cli.runtime.contracts import (
+    InputRejected, InputResultUnknown, StopDisposition, SubmitDisposition, ThreadStopping, TurnObservationUnavailable,
+)
+from netizen_cli.runtime.execution_host import HostedExecutions
+from tests.test_agy_process import ScriptedAcpTest
+
+
+def expect_prompt(name, session="s"):
+    return {"expect": "session/prompt", "as": name, "params": {"sessionId": session}}
+
+
+def text_update(text, session="s", kind="agent_message_chunk"):
+    return {"session": session, "update": {"sessionUpdate": kind, "content": {"type": "text", "text": text}}}
+
+
+def response(name, reason="end_turn"):
+    return {"reply": name, "result": {"stopReason": reason}}
+
+
+ERROR = {"code": -32603, "message": "synthetic rejection"}
+
+
+class ExecutionTests(ScriptedAcpTest):
+    def setUp(self):
+        super().setUp()
+        self.store = BindingStore()
+        self.addCleanup(self.store.close)
+        ProjectRegistry(store=self.store, project_root=self.directory, projects={"project": self.directory})
+        self.binding = self.binding_for("chat")
+        self.outcomes = asyncio.Queue()
+        self.display_order = []
+        self.unknown = asyncio.Queue()
+        self.closed = Mock()
+        self.admission = OrdinaryAdmission(self.store, self.closed, "agy")
+        self.host = HostedExecutions(self.admission, self.gone)
+        self.prove_cwd = AsyncMock(return_value=self.directory)
+        self.runtime = self.runtime_start()
+
+    def runtime_start(self):
+        with self.environment():
+            runtime = AgySessions(self.store, self.admission, self.host, self, ProgressCardSettings, self.prove_cwd)
+        self.addAsyncCleanup(runtime.process.close)
+        return runtime
+
+    def binding_for(self, chat):
+        return self.store.create_channel_binding(scope=FeishuScope("app", chat, ScopeKind.DIRECT),
+                                                project_alias="project", creator_id="owner")
+
+    def opened(self, target, origin, feedback):
+        self.display_order.append(("open", target.turn_id, origin))
+
+    def superseded(self, event):
+        self.display_order.append(("supersede", event.key.turn_id))
+
+    def completed(self, conclusion, receipt_attempt):
+        self.display_order.append(("end", conclusion.turn_id))
+        self.outcomes.put_nowait((conclusion, receipt_attempt))
+
+    async def next_outcome(self):
+        return await asyncio.wait_for(self.outcomes.get(), 4)
+
+    async def gone(self, target, origin):
+        self.unknown.put_nowait((target, origin))
+
+    async def attach(self, binding=None):
+        bid = (binding or self.binding).id
+        async with self.runtime.lock(bid):
+            return await self.runtime.attach_locked(bid, self.directory)
+
+    async def dispatch(self, stream, origin):
+        posted = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(stream.prompt(PreparedPrompt("fixture"), "owner-" + origin, origin, posted.set_result))
+        return await asyncio.wait_for(posted, 4), task
+
+    def new_session(self, session="s"):
+        return ({"expect": "session/new", "params": {"cwd": str(self.directory)}},
+                {"reply": "session/new", "result": {"sessionId": session}})
+
+    async def test_last_response_and_coalesced_wake(self):
+        await self.check_wake_order(split=False)
+
+    async def test_last_response_and_split_wake(self):
+        await self.check_wake_order(split=True)
+
+    async def check_wake_order(self, *, split):
+        before = [text_update("first"), text_update(" phase"),
+                  text_update("thought-sentinel", kind="agent_thought_chunk"),
+                  {"update": {"sessionUpdate": "tool_call", "toolCallId": "tool", "title": "title-sentinel",
+                              "kind": "execute", "rawInput": {"value": "input-sentinel"}}},
+                  {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "tool", "status": "completed",
+                              "rawOutput": "output-sentinel"}},
+                  {"update": {"sessionUpdate": "plan", "entries": [
+                      {"content": "plan", "priority": "medium", "status": "completed"}]}},
+                  text_update("fi"), {"update": {"sessionUpdate": "usage_update", "used": 2, "size": 5}},
+                  text_update("nal"), response("one")]
+        wake = [text_update("wa"), text_update("ke")]
+        batches = ([{"batch": before}, {"expect": "session/list"}, {"batch": wake},
+                    {"reply": "session/list", "result": {"sessions": []}}] if split
+                   else [{"batch": before + wake}])
+        self.script(*self.new_session(), expect_prompt("one"), *batches,
+                    {"expect": "session/cancel", "params": {"sessionId": "s"}},
+                    expect_prompt("next"), response("next"))
+        stream = await self.attach()
+        self.assertEqual(self.store.get(self.binding.id).native_thread_id, "s")
+        first, task = await self.dispatch(stream, "opener")
+        proof = await asyncio.wait_for(first.wait_accepted(), 4)
+        self.assertEqual(proof.disposition, SubmitDisposition.STARTED)
+        outcome, receipt = await self.next_outcome()
+        self.assertFalse(receipt.is_set())
+        proof.release_receipt_attempt()
+        self.assertTrue(receipt.is_set())
+        self.assertEqual((outcome.turn_id, outcome.origin, outcome.final_response),
+                         (proof.turn_id, "opener", "final"))
+        self.assertEqual([row.text for row in outcome.activity.commentary], ["first phase"])
+        self.assertEqual([s.step for s in outcome.activity.steps], ["plan"])
+        self.assertEqual([(r.kind.value, r.status.value) for r in outcome.activity.operations], [("command", "completed")])
+        self.assertNotIn("sentinel", repr(outcome))
+        if split:
+            await stream.connection.client.list_sessions()
+        await task
+        background = stream.snapshot()
+        self.assertIsInstance(background, BackgroundActivity)
+        self.assertEqual([row.text for row in background.commentary], ["wake"])
+        self.assertNotEqual(background.turn_id, proof.turn_id)
+        self.assertEqual(await stream.stop(Mock()), StopDisposition.SENT_UNCONFIRMED)
+        second, task = await self.dispatch(stream, "next")
+        next_proof = await second.wait_accepted()
+        next_proof.release_receipt_attempt()
+        await task
+        self.assertEqual(self.display_order[-3:], [("supersede", background.turn_id),
+                         ("open", next_proof.turn_id, "next"), ("end", next_proof.turn_id)])
+        await self.next_outcome()
+
+    async def test_mixed_sessions_out_of_order_replies_rejection_and_stop(self):
+        other = self.binding_for("other")
+        self.script(*self.new_session(), *self.new_session("b"), expect_prompt("first"), expect_prompt("join"),
+                    expect_prompt("rejected"), expect_prompt("other", "b"),
+                    {"batch": [text_update("alpha"), text_update("beta", "b"), response("join"),
+                               {"reply": "rejected", "error": ERROR}, response("other", "max_turn_requests")]},
+                    {"expect": "session/cancel", "params": {"sessionId": "s"}}, {"barrier": "release"},
+                    response("first", "cancelled"))
+        a, b = await self.attach(), await self.attach(other)
+        first, first_task = await self.dispatch(a, "first")
+        joined, join_task = await self.dispatch(a, "join")
+        rejected, reject_task = await self.dispatch(a, "rejected")
+        other_write, other_task = await self.dispatch(b, "other")
+        with self.assertRaisesRegex(InputRejected, "synthetic rejection"):
+            await asyncio.wait_for(rejected.wait_accepted(), 4)
+        steer = await joined.wait_accepted()
+        self.assertEqual(steer.disposition, SubmitDisposition.STEERED)
+        (await other_write.wait_accepted()).release_receipt_attempt()
+        outcome, _ = await self.next_outcome()
+        self.assertEqual((outcome.origin, outcome.status, outcome.final_response),
+                         ("other", "completed", "beta\n\n已达到本次请求次数上限。"))
+        cancel = Mock()
+        self.assertEqual(await a.stop(cancel), StopDisposition.REQUESTED)
+        cancel.assert_called_once_with(self.host.current(a.binding_id))
+        await self.at_barrier()
+        self.assertEqual(a.snapshot().state, ActiveState.STOPPING)
+        with self.assertRaises(ThreadStopping):
+            await a.prompt(PreparedPrompt("fixture"), "late", "late", self.fail)
+        (self.directory / "release").touch()
+        receipt = await first.wait_accepted()
+        self.assertEqual(receipt.turn_id, steer.turn_id)
+        receipt.release_receipt_attempt()
+        await asyncio.gather(first_task, join_task, reject_task, other_task)
+        outcome, _ = await self.next_outcome()
+        self.assertEqual((outcome.origin, outcome.status, outcome.final_response), ("first", "interrupted", "alpha"))
+        self.assertIsNone(a.segment)
+
+    async def test_last_reason_including_rejection_and_empty_body(self):
+        cases = [("max_tokens", "completed", "已达到输出长度上限。"), ("refusal", "completed", "agy 拒绝继续执行。"),
+                 ("end_turn", "completed", None), (None, "failed", None)]
+        steps = [step for reason, _, _ in cases for step in (
+            expect_prompt("one"), response("one", reason) if reason else {"reply": "one", "error": ERROR})]
+        self.script(*self.new_session(), *steps)
+        stream = await self.attach()
+        for reason, status, text in cases:
+            write, task = await self.dispatch(stream, "owner")
+            await asyncio.wait_for(task, 4)
+            if reason:
+                (await write.wait_accepted()).release_receipt_attempt()
+            else:
+                with self.assertRaises(InputRejected):
+                    await write.wait_accepted()
+            result, receipt = await self.next_outcome()
+            self.assertEqual((result.status, result.final_response, receipt.is_set()), (status, text, True))
+
+    async def test_prompt_idle_stop_and_last_outstanding_prompt_fence(self):
+        cancel = {"expect": "session/cancel", "params": {"sessionId": "s"}}
+        metadata = [{"update": {"sessionUpdate": "available_commands_update", "availableCommands": []}},
+                    {"update": {"sessionUpdate": "usage_update", "used": 1, "size": 2}},
+                    {"update": {"sessionUpdate": "session_info_update", "title": "fixture"}}]
+        self.script(*self.new_session(), {"expect": "session/list"}, {"batch": [
+            *metadata, {"reply": "session/list", "result": {"sessions": []}}]}, cancel,
+            expect_prompt("one"), expect_prompt("two"), cancel, response("one"), {"barrier": "settle"},
+            {"reply": "two", "error": ERROR})
+        stream = await self.attach()
+        await stream.connection.client.list_sessions()
+        self.assertEqual(self.display_order, [])
+        self.assertEqual(await stream.stop(self.fail), StopDisposition.SENT_UNCONFIRMED)
+        first, first_task = await self.dispatch(stream, "one")
+        second, second_task = await self.dispatch(stream, "two")
+        self.assertEqual(await stream.stop(Mock()), StopDisposition.REQUESTED)
+        self.assertEqual(await stream.stop(self.fail), StopDisposition.STOPPING)
+        (await asyncio.wait_for(first.wait_accepted(), 4)).release_receipt_attempt()
+        self.assertEqual(stream.snapshot().state, ActiveState.STOPPING)
+        self.assertTrue(self.outcomes.empty())
+        with self.assertRaises(ThreadStopping):
+            await stream.prompt(PreparedPrompt("late"), "owner", "late", self.fail)
+        (self.directory / "settle").touch()
+        with self.assertRaises(InputRejected):
+            await second.wait_accepted()
+        await asyncio.gather(first_task, second_task)
+        outcome, _ = await self.next_outcome()
+        self.assertEqual((outcome.origin, outcome.status, outcome.error_detail),
+                         ("one", "failed", "synthetic rejection"))
+
+    async def test_live_eof_keeps_exact_occupancy_until_exit_then_resume_with_restart_safe_id(self):
+        self.script(*self.new_session(), expect_prompt("one"), "disconnect", {"barrier": "release"}, "exit")
+        stream = await self.attach()
+        write, task = await self.dispatch(stream, "first")
+        with self.assertRaises(InputResultUnknown):
+            await asyncio.wait_for(write.wait_accepted(), 4)
+        await task
+        old = self.host.current(self.binding.id)
+        waiter = self.host.wait_for_end(old)
+        self.assertEqual(stream.snapshot().state, ActiveState.OBSERVATION_UNAVAILABLE)
+        with self.assertRaises(TurnObservationUnavailable):
+            await stream.prompt(PreparedPrompt("second"), "owner", "second", self.fail)
+        self.assertTrue(self.unknown.empty())
+        (self.directory / "release").touch()
+        self.assertEqual(await asyncio.wait_for(self.unknown.get(), 4), (old.target, "first"))
+        self.assertTrue(waiter.cancelled())
+        self.assertIsNone(self.host.current(self.binding.id))
+        await self.runtime.process.close()
+        self.runtime = self.runtime_start()  # Same persisted Binding, process generation and first segment.
+        cwd = self.directory / "verified"
+        self.prove_cwd.return_value = cwd
+        self.script({"expect": "session/resume", "params": {"cwd": str(cwd), "sessionId": "s"}},
+                    {"reply": "session/resume", "result": {}}, expect_prompt("two"), response("two"))
+        resumed = await self.attach()
+        self.prove_cwd.assert_awaited_once_with(resumed.connection.client, "s")
+        write, task = await self.dispatch(resumed, "second")
+        proof = await write.wait_accepted()
+        proof.release_receipt_attempt()
+        self.assertEqual(resumed.connection.generation, stream.connection.generation)
+        self.assertNotEqual(proof.turn_id, old.target.turn_id)
+        await task
+
+    async def test_conflicting_new_id_never_gets_an_input(self):
+        self.store.assign_native_thread_id(self.binding_for("conflict").id, "s")
+        self.script(*self.new_session())
+        with self.assertRaises(BindingConflict):
+            await self.attach()
+        self.assertIsNone(self.store.get(self.binding.id).native_thread_id)
+        self.assertEqual(self.runtime.attached, {})
+        self.closed.assert_called_once()
+
+    async def test_shared_prepared_image_uses_typed_acp_blocks(self):
+        self.script(*self.new_session(), {"expect": "session/prompt", "params": {"sessionId": "s", "prompt": [
+            {"type": "text", "text": "image"}, {"type": "image", "mimeType": "image/png", "data": "AA=="},
+            {"type": "text", "text": "fixture"}]}}, response("session/prompt"))
+        stream = await self.attach()
+        writes = []
+        await stream.prompt(PreparedPrompt("fixture", (PromptImage("image", "data:image/png;base64,AA=="),)),
+                            "owner", "one", writes.append)
+        (await writes[0].wait_accepted()).release_receipt_attempt()
+

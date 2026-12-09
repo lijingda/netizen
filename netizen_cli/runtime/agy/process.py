@@ -9,6 +9,8 @@ import re
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
+from itertools import count
+from uuid import uuid4
 
 from acp import Client, spawn_agent_process
 from acp.client import ClientSideConnection
@@ -88,7 +90,12 @@ class AgyProcess:
         self._diagnostics = _UpdateDiagnostics()
         self._current: _Generation | None = None
         self._number = 0
+        self._boot_id = uuid4().hex
+        self._segments = count(1)
         self._closed = False
+
+    def execution_id(self, binding_id: str, generation: int) -> str:
+        return f"{self._boot_id}-{generation}-{next(self._segments)}-{binding_id}"
 
     async def acquire(self) -> AgyConnection:
         """Start on demand. Concurrent callers share startup, never a request lock."""

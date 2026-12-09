@@ -28,7 +28,7 @@ class Client:
         self.updates.put_nowait((session_id, update.session_update))
 
 
-class AgyProcessTests(unittest.IsolatedAsyncioTestCase):
+class ScriptedAcpTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -45,11 +45,14 @@ class AgyProcessTests(unittest.IsolatedAsyncioTestCase):
             return self.clients[generation]
 
         # Use only the fixture PATH. The SDK defaults drop the two login-shell values.
-        with patch.dict(os.environ, {"PATH": str(self.directory), "SCRIPTED_ACP_DIR": str(self.directory),
-                                     "SCRIPTED_LOGIN_VALUE": "from-launcher"}):
+        with self.environment():
             owner = AgyProcess(client, on_exit or self.exits.put, initialize_timeout=timeout)
         self.addAsyncCleanup(owner.close)
         return owner
+
+    def environment(self):
+        return patch.dict(os.environ, {"PATH": str(self.directory), "SCRIPTED_ACP_DIR": str(self.directory),
+                                       "SCRIPTED_LOGIN_VALUE": "from-launcher"})
 
     def script(self, *steps, result=None):
         self.steps(INITIALIZE, {"reply": "initialize", "result": result or handshake()}, *steps)
@@ -74,6 +77,8 @@ class AgyProcessTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
 
+
+class AgyProcessTests(ScriptedAcpTest):
     async def test_concurrent_start_and_cancel_share_one_initialized_process(self):
         self.steps(INITIALIZE, {"barrier": "release"}, {"reply": "initialize", "result": handshake()})
         owner = self.owner()

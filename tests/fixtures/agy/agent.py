@@ -8,8 +8,14 @@ import sys
 import time
 
 
-def send(frame):
-    print(json.dumps({"jsonrpc": "2.0", **frame}), flush=True)
+def packet(step, ids):
+    if "update" in step:
+        frame = {"method": "session/update", "params": {"sessionId": step.get("session", "s"), "update": step["update"]}}
+    elif "error" in step:
+        frame = {"id": ids[step["reply"]], "error": step["error"]}
+    else:
+        frame = {"id": ids[step["reply"]], "result": step["result"]}
+    return json.dumps({"jsonrpc": "2.0", **frame}) + "\n"
 
 
 def main():
@@ -26,11 +32,12 @@ def main():
             assert frame["method"] == step["expect"]
             for key, value in step.get("params", {}).items():
                 assert frame["params"][key] == value
-            ids[step["expect"]] = frame.get("id")
-        elif "reply" in step:
-            send({"id": ids[step["reply"]], "result": step["result"]})
-        elif "update" in step:
-            send({"method": "session/update", "params": {"sessionId": "s", "update": step["update"]}})
+            ids[step.get("as", step["expect"])] = frame.get("id")
+        elif "batch" in step:
+            os.write(1, "".join(packet(item, ids) for item in step["batch"]).encode())
+        elif "reply" in step or "update" in step:
+            sys.stdout.write(packet(step, ids))
+            sys.stdout.flush()
         elif "barrier" in step:
             (directory / "waiting").touch()
             while not (directory / step["barrier"]).exists():

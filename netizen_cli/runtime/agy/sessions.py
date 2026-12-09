@@ -1,0 +1,107 @@
+"""Attach the exact persisted session to the sole execution stream in its process."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import cast
+
+from acp import Client, RequestError
+from acp.client import ClientSideConnection
+
+from ...bindings import BindingStore, BindingTaskFeedback
+from ...ordinary_sessions import ExecutionHostGone
+from ...progress_card_settings import ProgressCardSettings
+from ..admission import OrdinaryAdmission
+from ..contracts import InputRejected, InputResultUnknown
+from ..execution_host import HostedExecutions
+from .execution import SegmentDisplay, SessionStream
+from .process import AgyProcess
+
+
+class _Client:
+    """Implement just the callbacks supported by this adapter's ACP declaration."""
+
+    def __init__(self, sessions: AgySessions, number: int) -> None:
+        self.sessions = sessions
+        self.number = number
+
+    async def session_update(self, session_id: str, update: object, **kwargs: object) -> None:
+        if self.number == self.sessions.number and (session := self.sessions.attached.get(session_id)):
+            session.update(update)
+
+
+class AgySessions:
+    def __init__(
+        self, bindings: BindingStore, admission: OrdinaryAdmission, host: HostedExecutions, display: SegmentDisplay,
+        defaults: Callable[[], ProgressCardSettings], prove_cwd: Callable[[ClientSideConnection, str], Awaitable[Path]],
+    ) -> None:
+        self._bindings = bindings
+        self._admission = admission
+        self._host = host
+        self._display = display
+        self._defaults = defaults
+        self._prove_cwd = prove_cwd
+        self.number: int | None = None
+        self._generation: object | None = None
+        self.attached: dict[str, SessionStream] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        # An unknown new session may persist. An unknown attachment ends with its process.
+        self._uncertain: dict[str, int | None] = {}
+        # Client is the SDK's full protocol. Its public router supports partial clients,
+        # returning method-not-found for omitted callbacks.
+        self.process = AgyProcess(lambda n: cast(Client, _Client(self, n)), self._exited)
+
+    def lock(self, binding_id: str) -> asyncio.Lock:
+        return self._locks.setdefault(binding_id, asyncio.Lock())
+
+    async def _exited(self, number: int) -> None:
+        if self.number != number or self._generation is None:
+            return
+        generation, self._generation = self._generation, None
+        self.number = None
+        self.attached.clear()
+        await self._host.host_gone(ExecutionHostGone(generation))
+
+    async def attach_locked(self, binding_id: str, chosen_cwd: Path) -> SessionStream:
+        """Called under the Binding lock. A cold native ID must bring its own proven cwd."""
+        binding = self._bindings.get(binding_id)
+        handle = await self.process.acquire()
+        if binding_id in self._uncertain and self._uncertain[binding_id] in (None, handle.generation):
+            raise InputResultUnknown("无法确认上一次创建或恢复会话的结果，请检查会话后重启服务。")
+        if self._generation is None:
+            self._generation = self._host.start_generation()
+            self.number = handle.generation
+        session_id = binding.native_thread_id
+        if session_id is not None and (attached := self.attached.get(session_id)):
+            if attached.binding_id != binding_id:
+                raise InputRejected("此会话已绑定到其他位置。")
+            return attached
+        cwd = chosen_cwd if session_id is None else await self._prove_cwd(handle.client, session_id)
+        try:
+            if session_id is None:
+                session_id = (await handle.client.new_session(cwd=str(cwd))).session_id
+            else:
+                await handle.client.resume_session(session_id=session_id, cwd=str(cwd))
+        except RequestError:
+            raise InputRejected("agy 未接受创建或恢复会话的请求。") from None
+        except (Exception, asyncio.CancelledError) as error:
+            self._uncertain[binding_id] = handle.generation if binding.native_thread_id else None
+            if isinstance(error, asyncio.CancelledError):
+                raise
+            raise InputResultUnknown("无法确认创建或恢复会话的结果，本条消息未发送。") from None
+        if binding.native_thread_id is None:
+            self._admission.register_target(binding_id, session_id)
+        self._uncertain.pop(binding_id, None)
+        if self.number != handle.generation or self._generation is None:
+            raise InputRejected("执行进程已退出，本条消息未发送。")
+
+        def feedback() -> tuple[BindingTaskFeedback, int]:
+            record = self._bindings.get(binding_id)
+            return record.task_feedback.capture(self._defaults), record.feedback_revision
+
+        session = SessionStream(binding_id, session_id, cwd, handle, self.process, self._host,
+                                self._generation, self._display, feedback)
+        self.attached[session_id] = session
+        return session
