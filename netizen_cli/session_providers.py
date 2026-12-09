@@ -5,14 +5,15 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
-from .bindings import BindingCursor, BindingStore, ThreadBinding
+from .bindings import BindingCursor, BindingInventoryRecord, BindingStore, ThreadBinding
 from .runtime.codex_contracts import BindingRuntimeSnapshot
-from .session_views import SessionInventoryPage, SessionQuery
-from .session_inventory import NativeSessionCursor
-from .runtime.contracts import NativeThreadCatalogState, NativeThreadMetadata
+from .session_views import ContextUsageField, ModelStatusFields, SessionInventoryPage, SessionQuery
+from .session_inventory import NATIVE_SESSION_PAGE_SIZE, NativeSessionCursor, NativeSessionPage, query_native_sessions
+from .runtime.contracts import NativeConversationPage, NativeThreadCatalogPage, NativeThreadCatalogState, NativeThreadMetadata, ThreadSubscriptionSnapshot
 
 if TYPE_CHECKING:
     from .codex_runtime import CodexRuntime
@@ -24,6 +25,7 @@ class PersistentFork:
     source: ThreadBinding
     adopt: Callable[[ThreadBinding], Awaitable[bool]]
     release_unbound: Callable[[], Awaitable[bool]]
+    native_title: str | None = None
 
 
 class PersistentForkProvider(Protocol):
@@ -112,13 +114,12 @@ class SessionNames:
         return cls(writer, runtime.name_generator if isinstance(runtime, _CandidateSource) else None)
 
 
-class StatusSource(Protocol):
-    def capture(self, binding: ThreadBinding, snapshot: BindingRuntimeSnapshot | None = None) -> BindingRuntimeSnapshot: ...
-
-
 @dataclass(frozen=True, slots=True)
-class CodexStatusSource:
+class StatusSource:
     snapshot: Callable[[str], BindingRuntimeSnapshot]
+    model: Callable[[ThreadBinding], Awaitable[ModelStatusFields]] | None = None
+    context: Callable[[ThreadBinding, bool], ContextUsageField] | None = None
+    subscription: Callable[[str], ThreadSubscriptionSnapshot | None] | None = None
 
     def capture(self, binding: ThreadBinding, snapshot: BindingRuntimeSnapshot | None = None) -> BindingRuntimeSnapshot:
         return snapshot or self.snapshot(binding.id)
@@ -128,3 +129,68 @@ class CodexStatusSource:
 class SessionListReads:
     page: Callable[[SessionQuery, BindingCursor | NativeSessionCursor | None, int, float], Awaitable[SessionInventoryPage]]
     metadata: Callable[[str, float], Awaitable[NativeThreadMetadata | None]]
+
+
+class CatalogRead(Protocol):
+    async def __call__(self, query: SessionQuery, *, cursor: str | None, deadline: float) -> NativeThreadCatalogPage: ...
+
+
+@dataclass(frozen=True, slots=True)
+class DirectoryPage:
+    """A native catalogue read, joined to local Bindings by the shared pager."""
+    read: CatalogRead
+    native_page_size: bool = True
+
+    async def query(
+        self, bindings: BindingStore, query: SessionQuery, cursor: NativeSessionCursor | None, limit: int, deadline: float, *,
+        match: Callable[[BindingInventoryRecord, NativeThreadMetadata], bool] | None = None,
+    ) -> NativeSessionPage:
+        return await query_native_sessions(
+            bindings=bindings, read_page=partial(self.read, query), query=query.local, native_page_size=self.native_page_size,
+            cursor=cursor, limit=limit, deadline=deadline, sort_key=query.sort_by, sort_direction=query.sort_direction,
+            created_from=query.created_from, created_before=query.created_before,
+            updated_from=query.updated_from, updated_before=query.updated_before, match=match,
+        )
+
+
+class SummaryRead(Protocol):
+    async def __call__(self, thread_id: str, /) -> NativeThreadMetadata: ...
+
+
+@dataclass(frozen=True, slots=True)
+class SessionDirectory:
+    """Independently supplied active, archived and exact-summary reads."""
+    active_page: DirectoryPage | None = None
+    archived_page: DirectoryPage | None = None
+    summary_exact: SummaryRead | None = None
+
+    @classmethod
+    def ordered_catalog(cls, read: Callable[..., Awaitable[NativeThreadCatalogPage]], summary: SummaryRead | None) -> SessionDirectory:
+        """The native catalog accepts a requested size, search and ordering."""
+        async def fetch(archived: bool, query: SessionQuery, *, cursor: str | None, deadline: float) -> NativeThreadCatalogPage:
+            return await read(
+                archived=archived, cursor=cursor, limit=NATIVE_SESSION_PAGE_SIZE, deadline=deadline,
+                sort_key=query.sort_by, sort_direction=query.sort_direction,
+                **({"search_term": query.search_term} if query.search_term is not None else {}),
+            )
+        return cls(DirectoryPage(partial(fetch, False), native_page_size=False),
+                   DirectoryPage(partial(fetch, True), native_page_size=False), summary)
+
+
+class ConversationRecords(Protocol):
+    async def read_page(
+        self, binding: ThreadBinding, *, thread_id: str, cursor: str | None, limit: int,
+        previous_page: NativeConversationPage | None, deadline: float,
+    ) -> NativeConversationPage: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ExactThreadRecords:
+    """Adapt a reader whose native identity is the captured Thread ID."""
+    read: Callable[..., Awaitable[NativeConversationPage]]
+
+    async def read_page(
+        self, binding: ThreadBinding, *, thread_id: str, cursor: str | None, limit: int,
+        previous_page: NativeConversationPage | None, deadline: float,
+    ) -> NativeConversationPage:
+        return await self.read(thread_id, cursor=cursor, limit=limit, previous_page=previous_page, deadline=deadline)

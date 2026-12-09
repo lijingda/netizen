@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from collections.abc import Mapping, Sequence
 
 from lark_channel import (
@@ -12,7 +11,6 @@ from lark_channel import (
 )
 
 from .modules import required
-from ..session_views import Availability, ModelStatusFields, SessionField
 from ..bindings import (
     BindingTaskFeedback,
     BindingTurnSettings,
@@ -41,8 +39,9 @@ from ..domain import (
     NativeCapability,
 )
 from ..worktrees.errors import WorktreeError
-from ..model_settings import ModelCatalogError, TurnModelSettings
+from ..model_settings import TurnModelSettings
 from ..management import (
+    BindingStatusProjection,
     RuntimePrecondition,
     SessionInventoryState,
 )
@@ -156,14 +155,14 @@ class SessionCardChannel(QuestionChannel):
             items = (*items, current)
         else:
             current = None
-        projections = await self._management.binding_statuses_exact(
-            binding_ids=tuple(item.record.binding.id for item in items),
-            catalog_states={
-                item.record.binding.id: item.native.state if item.native else None
-                for item in items
-            },
-            deadline=deadline,
-        )
+        projections: list[BindingStatusProjection] = []
+        for start in range(0, len(items), 50):
+            batch = items[start:start + 50]
+            projections.extend(await self._management.binding_statuses_exact(
+                binding_ids=tuple(item.record.binding.id for item in batch),
+                catalog_states={item.record.binding.id: item.native.state if item.native else None for item in batch},
+                deadline=deadline,
+            ))
         sessions: list[SessionCardItem] = []
         for item, projection in zip(items, projections, strict=True):
             binding = item.record.binding
@@ -237,43 +236,6 @@ class SessionCardChannel(QuestionChannel):
             ),
             notice=notice, notice_is_error=notice_is_error,
         )
-
-    async def _binding_model_status(
-        self,
-        binding: ThreadBinding,
-    ) -> ModelStatusFields:
-        configured = binding.turn_settings
-
-        def fields(model: str | None, effort: str | None, speed: str | None, configuration: str, source: str) -> ModelStatusFields:
-            read_at = time.time()
-
-            def observed(value: str | None, origin: str) -> SessionField:
-                availability = Availability.UNOBSERVED if value is None else Availability.OBSERVED
-                return SessionField(availability, origin, value, read_at)
-
-            return ModelStatusFields(observed(model, source), observed(effort, source), observed(speed, source),
-                                     observed(configuration, "Binding settings"))
-
-        if configured is None:
-            return fields(None, None, None, "inherited", "Binding settings")
-
-        try:
-            catalog = await required(self._modules.models).model_catalog()
-        except Exception as error:
-            logger.warning("native model catalog unavailable for /status Binding settings",
-                           extra={"error_type": type(error).__name__})
-            return fields(configured.model_id, configured.effort_id, configured.service_tier_id,
-                          "catalog-unavailable", "Binding settings")
-
-        try:
-            settings = catalog.resolve(
-                model_id=configured.model_id, effort_id=configured.effort_id, service_tier_id=configured.service_tier_id,
-            )
-        except ModelCatalogError:
-            return fields(configured.model_id, configured.effort_id, configured.service_tier_id,
-                          "selection-invalid", "Binding settings")
-        return fields(settings.model, settings.effort_id, settings.service_tier_name,
-                      "configured", "Codex model catalog")
 
     async def _create_binding(
         self,

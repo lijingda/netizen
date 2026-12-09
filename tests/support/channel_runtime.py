@@ -423,16 +423,19 @@ class StubRuntime:
     def lifecycle_state(self, binding_id: str):
         return self.lifecycle_states.get(binding_id)
 
-    def binding_runtime_snapshot(self, binding_id: str) -> BindingRuntimeSnapshot:
+    def binding_runtime_snapshot(
+        self, binding_id: str, *, include_goal: bool = True, include_compaction: bool = True,
+        include_subscription: bool = True, include_context: bool = True,
+    ) -> BindingRuntimeSnapshot:
         return BindingRuntimeSnapshot(
             binding_id=binding_id,
             activity_revision=self.activity_revisions.get(binding_id, 0),
             turn=self.active.get(binding_id),
-            goal=self.active_goals.get(binding_id),
-            compacting=binding_id in self.compacting,
+            goal=self.active_goals.get(binding_id) if include_goal else None,
+            compacting=include_compaction and binding_id in self.compacting,
             lifecycle=self.lifecycle_states.get(binding_id),
-            subscription=self.subscription_snapshots.get(binding_id),
-            context_window_usage=self.context_window_usage_values.get(binding_id),
+            subscription=self.subscription_snapshots.get(binding_id) if include_subscription else None,
+            context_window_usage=self.context_window_usage_values.get(binding_id) if include_context else None,
         )
 
     def _require_activity(

@@ -181,8 +181,9 @@ class SessionToolChannel(ForkChannel):
         if isinstance(source, ThreadBinding):
             source_title = source.short_id
             try:
-                if self._policy.supports(CapabilityItem.SESSION_SUMMARY):
-                    metadata = await required(self._modules.summaries).thread_summary(source.native_thread_id)
+                read = self._management.directory.summary_exact
+                if self._policy.supports(CapabilityItem.SESSION_SUMMARY) and read is not None and source.native_thread_id:
+                    metadata = await read(source.native_thread_id)
                     source_title = _normalized_thread_text(metadata.name, max_chars=120) or source_title
             except Exception:
                 pass

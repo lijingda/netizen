@@ -17,6 +17,7 @@ from netizen_cli.admin.web import AdminWebApplication
 from netizen_cli.bindings import BindingNotFound, BindingQueryBusy, BindingQueryTimeout
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.runtime.contracts import NativeThreadMetadata
+from netizen_cli.session_providers import SessionDirectory, StatusSource
 from netizen_cli.sessions.policy import SessionAccessRule, SessionPolicyService
 from netizen_cli.work_items.errors import WorkItemError
 from netizen_cli.work_items.models import RelationType, Status
@@ -378,7 +379,9 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
         self.env.runtime.compacting.add(failed)
         port.runtime_snapshot_exact = self.env.runtime.binding_runtime_snapshot
         loop = asyncio.get_running_loop()
-        with patch.object(self.management, "_runtime", port):
+        with (patch.object(self.management, "_runtime", port),
+              patch.object(self.management, "directory", SessionDirectory(summary_exact=port.thread_summary_exact)),
+              patch.object(self.management, "status_source", StatusSource(port.runtime_snapshot_exact))):
             end = loop.time() + 0.8
             async with asyncio.timeout_at(end + 1):
                 result = await self.management.work_item_detail(item, relation_cursor=None, session_cursor=None, deadline=end)

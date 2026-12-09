@@ -14,7 +14,11 @@ from typing import Any, Literal, NoReturn, TypeVar
 from ..work_items.errors import WorkItemError
 from ..work_items.service import WorkItemService
 from ..backends import CapabilityItem, BackendPolicy, BackendUnsupported as BackendUnsupported, OperationId, Provider
-from ..session_providers import CodexPersistentForks, CodexStatusSource, ManualTitleWriter, PersistentForkProvider, SessionListReads, SessionNames, StatusSource
+from ..session_providers import (
+    CodexPersistentForks, ConversationRecords, ExactThreadRecords, ManualTitleWriter, PersistentForkProvider,
+    SessionDirectory, SessionListReads, SessionNames, StatusSource,
+)
+from ..runtime.codex_status import codex_status_source
 from ..session_views import (
     NativeThreadView as NativeThreadView, ScopeSessionPage as ScopeSessionPage,
     SessionInventoryItem as SessionInventoryItem, SessionInventoryPage as SessionInventoryPage,
@@ -104,7 +108,7 @@ from ..sdk_gap_adapter import GoalControlError, GoalSnapshot
 from ..schedules.service import ScheduleService
 from ..defaults.service import SessionDefaultsService
 from ..model_settings import ModelCatalog
-from ..session_inventory import NativeSessionCursor as SessionNativeCursor, query_native_sessions
+from ..session_inventory import NativeSessionCursor as SessionNativeCursor
 from ..worktrees.errors import WorktreeError
 from ..worktrees.models import WorktreeConflict, WorktreeNotFound
 from ..worktrees.service import WorktreeService
@@ -469,6 +473,9 @@ class ManagementRuntimePort:
         self.__runtime = runtime
         self.__ordinary = ordinary
 
+    def status_source(self, policy: BackendPolicy) -> StatusSource:
+        return codex_status_source(self.__runtime, policy)
+
     def fork_provider(self, bindings: BindingStore) -> PersistentForkProvider:
         return CodexPersistentForks(self.__runtime, bindings)
 
@@ -730,6 +737,9 @@ class InstanceManagementService:
         attachment_store: AttachmentStore | None = None,
         question_notification_config: QuestionNotificationConfigService | None = None,
         policy: BackendPolicy = BackendPolicy("codex"),
+        directory: SessionDirectory | None = None,
+        conversation_records: ConversationRecords | None = None,
+        status_source: StatusSource | None = None,
     ) -> None:
         self._bindings = bindings
         self._projects = projects
@@ -738,7 +748,16 @@ class InstanceManagementService:
         self.names = runtime.names if isinstance(runtime, ManagementRuntimePort) else SessionNames.from_runtime(runtime)
         self.policy = policy.bind(self.has_provider)
         self.status_source: StatusSource
-        self.status_source = CodexStatusSource(lambda binding_id: runtime.runtime_snapshot_exact(binding_id))
+        self.status_source = status_source or (
+            runtime.status_source(policy) if isinstance(runtime, ManagementRuntimePort)
+            else StatusSource(lambda binding_id: runtime.runtime_snapshot_exact(binding_id))
+        )
+        self.directory = directory or SessionDirectory.ordered_catalog(
+            lambda **kw: runtime.thread_catalog_page_exact(**kw), lambda thread: runtime.thread_summary_exact(thread),
+        )
+        self.conversation_records = conversation_records
+        if self.conversation_records is None and self.policy.supports(CapabilityItem.CONVERSATION_RECORDS):
+            self.conversation_records = ExactThreadRecords(lambda thread, **kw: runtime.thread_conversation_exact(thread, **kw))
         self.session_reads = SessionListReads(self._native_session_page, self._native_binding_metadata)
         self._scope_coordinator = scope_coordinator
         self._updates = updates or UpdateService(root=root)
@@ -876,7 +895,6 @@ class InstanceManagementService:
         """One bounded exact read; a timed-out SDK worker still occupies its slot."""
         if not self.policy.supports(CapabilityItem.SESSION_SUMMARY):
             return None
-        self.policy.require_provider(Provider.CODEX_RUNTIME, "会话命名")
         try:
             metadata = await self._read_thread_summary(
                 thread_id, deadline=asyncio.get_running_loop().time() + 1,
@@ -925,6 +943,10 @@ class InstanceManagementService:
                 return True
             case Provider.SCHEDULER:
                 return self.schedules is not None
+            case Provider.ARCHIVED_DIRECTORY:
+                return self.directory.archived_page is not None
+            case Provider.CONVERSATION_RECORDS:
+                return self.conversation_records is not None
             case Provider.TITLE_WRITER:
                 return self.names.writer is not None
             case Provider.PERSISTENT_FORK:
@@ -1430,15 +1452,13 @@ class InstanceManagementService:
 
         if cursor is not None and not isinstance(cursor, SessionNativeCursor):
             raise ValueError("Session cursor does not match its inventory state")
-        page = await query_native_sessions(
-            bindings=self._bindings, read_page=self._runtime.thread_catalog_page_exact, query=local,
-            archived=query.inventory_state is SessionInventoryState.ARCHIVED,
-            cursor=cursor, limit=limit, deadline=deadline,
-            sort_key=query.sort_by, sort_direction=query.sort_direction,
-            created_from=query.created_from, created_before=query.created_before,
-            updated_from=query.updated_from, updated_before=query.updated_before,
-            search_term=query.search_term,
-        )
+        read = (self.directory.archived_page if query.inventory_state is SessionInventoryState.ARCHIVED
+                else self.directory.active_page)
+        if read is None:
+            raise BackendUnsupported("原生会话目录")
+        if read.native_page_size and cursor is not None and cursor.offset:
+            raise ValueError("Native-sized directory pages require an exact page cursor")
+        page = await read.query(self._bindings, replace(query, local=local), cursor, limit, deadline)
         native_state = NativeThreadCatalogState(query.inventory_state.value)
         return self._session_page(
             tuple(item.record for item in page.items),
@@ -1501,6 +1521,8 @@ class InstanceManagementService:
         previous_page: NativeConversationPage | None = None,
     ) -> NativeConversationPage:
         self.policy.require(OperationId.HISTORY)
+        records = self.conversation_records
+        assert records is not None
         binding = self._bindings.get(binding_id)
         if binding.native_thread_id is None or binding.native_thread_id != thread_id:
             raise NativeThreadMissing("Exact native Thread identity is no longer available")
@@ -1511,8 +1533,8 @@ class InstanceManagementService:
             if self._summary_reads_closed or asyncio.get_running_loop().time() >= deadline:
                 self._summary_read_limiter.release()
                 raise RuntimeClosed("Native history reads are closed or expired")
-            task = asyncio.create_task(self._runtime.thread_conversation_exact(
-                thread_id, cursor=cursor, limit=limit, previous_page=previous_page, deadline=deadline,
+            task = asyncio.create_task(records.read_page(
+                binding, thread_id=thread_id, cursor=cursor, limit=limit, previous_page=previous_page, deadline=deadline,
             ))
             self._summary_reads.add(task)
             task.add_done_callback(self._summary_read_finished)
@@ -1631,7 +1653,7 @@ class InstanceManagementService:
         except asyncio.CancelledError:
             raise
         except (GoalControlError, ThreadLifecycleError):
-            after = self._runtime.runtime_snapshot_exact(binding.id)
+            after = self.status_source.capture(binding)
             local_after = _project_binding_status(
                 binding=binding,
                 snapshot=after,
@@ -1643,7 +1665,7 @@ class InstanceManagementService:
             ):
                 return local_after
             raise
-        after = self._runtime.runtime_snapshot_exact(binding.id)
+        after = self.status_source.capture(binding)
         return _project_binding_status(
             binding=binding,
             snapshot=after,
@@ -1687,7 +1709,7 @@ class InstanceManagementService:
                 binding = self._bindings.get(binding_id)
                 return _project_binding_status(
                     binding=binding,
-                    snapshot=self._runtime.runtime_snapshot_exact(binding_id),
+                    snapshot=self.status_source.capture(binding),
                     primary_status_unavailable=True,
                     catalog_state=catalog_state,
                 )
@@ -2443,12 +2465,15 @@ class InstanceManagementService:
     async def _read_thread_summary(
         self, thread_id: str, *, deadline: float,
     ) -> NativeThreadMetadata | None:
+        read = self.directory.summary_exact
+        if read is None:
+            return None
         async with asyncio.timeout_at(deadline):
             await self._summary_read_limiter.acquire()
             if self._summary_reads_closed or asyncio.get_running_loop().time() >= deadline:
                 self._summary_read_limiter.release()
                 return None
-            task = asyncio.create_task(self._runtime.thread_summary_exact(thread_id))
+            task = asyncio.create_task(read(thread_id))
             self._summary_reads.add(task)
             task.add_done_callback(self._summary_read_finished)
             return await asyncio.shield(task)

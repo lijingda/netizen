@@ -10,8 +10,8 @@ from .codex_replies import codex_completion_handler
 def codex_channel_modules(runtime: CodexRuntime) -> ChannelModules:
     return ChannelModules(
         probes=lambda: runtime.available_capabilities,
-        goals=runtime, sides=runtime, models=runtime, compaction=runtime, context=runtime,
-        collaboration=runtime, scheduled_topic=runtime, quota=runtime, summaries=runtime,
+        goals=runtime, sides=runtime, models=runtime, compaction=runtime,
+        collaboration=runtime, scheduled_topic=runtime, quota=runtime,
         subscriptions=runtime, activity=runtime,
     )
 

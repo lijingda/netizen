@@ -298,7 +298,7 @@ class NativeQueryRuntime(ForkRuntime):
         except JsonRpcError as error:
             if isinstance(error, InvalidRequestError) and "cursor" in error.message.lower():
                 raise ConversationReadError("invalid_cursor") from error
-            raise ConversationReadError("rpc_unavailable") from error
+            raise ConversationReadError("rpc_unavailable", message="会话历史暂时不可读取，可能已删除或不可用。") from error
         except (CodexError, ThreadHistoryUnavailable) as error:
             raise ConversationReadError("unavailable") from error
 

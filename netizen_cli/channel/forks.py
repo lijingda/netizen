@@ -13,8 +13,7 @@ from lark_channel import (
     SendOpts,
 )
 
-from .modules import required
-from .base import CHANNEL_LOGGER_NAME
+from .base import CHANNEL_LOGGER_NAME, _normalized_thread_text
 from ..bindings import (
     BindingNotFound,
     ProjectConflict,
@@ -62,11 +61,12 @@ class ForkChannel(SideChannel):
     """Persistent fork cards and creation."""
 
     async def _fork_source_title(self, binding: ThreadBinding) -> str:
-        if not self._policy.supports(CapabilityItem.SESSION_SUMMARY):
+        read = self._management.directory.summary_exact
+        if not self._policy.supports(CapabilityItem.SESSION_SUMMARY) or read is None or binding.native_thread_id is None:
             return binding.short_id
         try:
             async with asyncio.timeout(3):
-                metadata = await required(self._modules.summaries).thread_summary(binding.native_thread_id)
+                metadata = await read(binding.native_thread_id)
                 return metadata.name or binding.short_id
         except Exception:
             return binding.short_id
@@ -262,7 +262,7 @@ class ForkChannel(SideChannel):
             raise ProjectConflict("Project 已停用，不能创建分支。")
         if project.revision != intent.source.project_revision:
             raise CardActionError("来源 Project 已变化，请重新发送 /fork。")
-        common = {"name": intent.name or "会话分支", "source_title": source_title, "project_alias": project.alias,
+        common = {"name": intent.name, "source_title": source_title, "project_alias": project.alias,
                   "landing": intent.landing, "source_action": intent.source_action}
         fork = root = binding = None
         child_id = None
@@ -324,8 +324,10 @@ class ForkChannel(SideChannel):
                             await self._modules.subscriptions.binding_pointer_changed(previous_id, binding.id)
                 status = "success"
                 if intent.name is None:
-                    common["name"] = await self._fork_source_title(binding)
-                if not named:
+                    common["name"] = _normalized_thread_text(fork.native_title, max_chars=120)
+                    if not common["name"] and self._policy.supports(CapabilityItem.SESSION_SUMMARY):
+                        common["name"] = await self._fork_source_title(binding)
+                if intent.name is not None and not named:
                     detail = "会话已创建；Codex 名称更新未确认，可稍后使用 /rename 修改。"
             except asyncio.CancelledError:
                 raise

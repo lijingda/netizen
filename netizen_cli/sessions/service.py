@@ -17,7 +17,9 @@ from ..runtime.codex_session_reads import CodexSessionReads
 from ..bindings import BindingCursor, BindingNotFound, BindingQuery, BindingStore, ProjectNotFound, ScopeNotFound
 from .location import session_location
 from ..thread_history import ThreadHistory
-from ..session_inventory import NativeSessionCursor, query_native_sessions
+from ..session_inventory import NATIVE_SESSION_PAGE_SIZE, NativeSessionCursor
+from ..session_providers import SessionDirectory
+from ..session_views import SessionInventoryState, SessionQuery
 from ..worktrees.errors import WorktreeError
 from ..backends import BackendPolicy
 from .errors import SessionToolError
@@ -54,6 +56,7 @@ class SessionService:
                  policy: SessionPolicyService, create_thread: Callable[..., Awaitable[dict[str, Any]]],
                  send_message: Callable[..., Awaitable[dict[str, Any]]],
                  reads: CodexSessionReads | None = None, history: ThreadHistory | None = None, worktrees: Any = None,
+                 directory: SessionDirectory | None = None,
                  backend_policy: BackendPolicy = BackendPolicy("codex"),
                  suppress_reply: Callable[..., Awaitable[dict[str, Any]]] | None = None) -> None:
         if (reads is None) == (codex is None):
@@ -61,6 +64,9 @@ class SessionService:
         if reads is not None and history is not None:
             raise TypeError("history cannot be supplied with reads")
         self._bindings, self._runtime = bindings, runtime
+        self._directory = directory or SessionDirectory.ordered_catalog(
+            lambda **kw: runtime.thread_catalog_page(**kw), None,
+        )
         self._backend_policy = backend_policy
         self._app_id, self._policy = app_id, policy
         self._create, self._send = create_thread, send_message
@@ -202,7 +208,9 @@ class SessionService:
     async def _list(self, data: dict[str, Any], policy: SessionAccessPolicy, revision: str, *, archived: bool) -> dict[str, Any]:
         search = data.get("searchTerm", "").strip().casefold()
         identity = [self._app_id, archived, search, revision]
-        position = _decode_cursor(data.get("cursor"), identity)
+        read = self._directory.archived_page if archived else self._directory.active_page
+        offset_limit = None if read is not None and read.native_page_size else NATIVE_SESSION_PAGE_SIZE
+        position = _decode_cursor(data.get("cursor"), identity, offset_limit=offset_limit)
         if policy.discovery.mode == "disabled" or (policy.discovery.mode == "only" and not policy.discovery.chat_ids):
             return self._list_result([], None, archived)
         if archived and position["phase"] != "native":
@@ -241,14 +249,15 @@ class SessionService:
             return True
 
         if position["phase"] == "native":
-            page = await query_native_sessions(
-                bindings=self._bindings, read_page=self._runtime.thread_catalog_page,
-                query=BindingQuery(app_id=self._app_id), archived=archived,
-                cursor=NativeSessionCursor(position["cursor"], position["offset"]),
-                limit=data["limit"], deadline=deadline, match=matches,
+            if read is None:
+                raise SessionToolError("unavailable", "Session directory is unavailable.")
+            page = await read.query(
+                self._bindings, SessionQuery(local=BindingQuery(app_id=self._app_id),
+                             inventory_state=SessionInventoryState.ARCHIVED if archived else SessionInventoryState.ACTIVE),
+                NativeSessionCursor(position["cursor"], position["offset"], offset_limit), data["limit"], deadline, match=matches,
             )
             for item in page.items:
-                if not append(project(item.record, item.metadata)):
+                if len(selected) == data["limit"] or not append(project(item.record, item.metadata)):
                     break
                 position = _native_position(item.next_cursor, archived)
             else:
@@ -454,7 +463,7 @@ def _encode_cursor(position: dict[str, Any], identity: object) -> str:
     return base64.urlsafe_b64encode(json.dumps([position, _fingerprint(identity)]).encode()).decode().rstrip("=")
 
 
-def _decode_cursor(value: str | None, identity: object) -> dict[str, Any]:
+def _decode_cursor(value: str | None, identity: object, *, offset_limit: int | None = NATIVE_SESSION_PAGE_SIZE) -> dict[str, Any]:
     if value is None:
         return {"phase": "native", "cursor": None, "offset": 0}
     try:
@@ -463,7 +472,7 @@ def _decode_cursor(value: str | None, identity: object) -> dict[str, Any]:
         if fingerprint != _fingerprint(identity) or not isinstance(position, dict):
             raise ValueError
         if position.get("phase") == "native" and set(position) == {"phase", "cursor", "offset"}:
-            NativeSessionCursor(position["cursor"], position["offset"])
+            NativeSessionCursor(position["cursor"], position["offset"], offset_limit)
         elif position.get("phase") == "lazy" and set(position) == {"phase", "cursor"}:
             raw = position["cursor"]
             if raw is not None:

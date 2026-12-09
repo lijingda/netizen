@@ -159,7 +159,7 @@ def session_status_card(
                     subscription_line=subscription_line)
     view = SessionStatusView(
         project_alias=project_alias, state=state, state_label=state, metadata_lines=metadata_lines,
-        workspace_lines=git_branch_lines, model_rows=((model_lines[0],), (model_lines[1], model_lines[2]), (model_lines[3],)) if any(model_lines) else (),
+        workspace_lines=git_branch_lines, model_rows=tuple(tuple(line for line in row if line) for row in (model_lines[:1], model_lines[1:3], model_lines[3:]) if any(row)),
         context_lines=tuple(line for line in (context_window_line, *context_mode_lines) if line), progress_lines=progress_lines,
         identity_lines=session_identity_lines(short_id=short_id, native_thread_id=native_thread_id),
         subscription_lines=(subscription_line,) if subscription_line else (),
@@ -167,7 +167,7 @@ def session_status_card(
     return render_session_status(view, (_command_buttons(scope, "binding", binding_id, snapshot),))
 
 
-def codex_context_line(field: ContextUsageField) -> str:
+def context_usage_line(field: ContextUsageField) -> str:
     if field.usage is None:
         if field.availability is Availability.NOT_APPLICABLE:
             return "上下文窗口：暂无（首条消息后生成）"
@@ -180,20 +180,20 @@ def codex_context_line(field: ContextUsageField) -> str:
     return f"{label}：{usage.used_tokens:,} / {usage.context_window_tokens:,} tokens（{percent:.1f}% 已用）"
 
 
-def codex_model_lines(model: ModelStatusFields) -> tuple[str, str, str, str]:
+def model_status_lines(model: ModelStatusFields, backend_name: str) -> tuple[str, str, str, str]:
     def value(field: SessionField) -> str:
         return str(field.value) if field.availability is Availability.OBSERVED else field.availability.value
 
-    configuration = value(model.configuration)
+    configuration = value(model.configuration) if model.configuration is not None else ""
 
     def selection(field: SessionField) -> str:
-        return "继承 Codex" if configuration == "inherited" else value(field)
+        return f"继承 {backend_name}" if configuration == "inherited" else value(field)
 
-    config_label = {"inherited": "Codex", "catalog-unavailable": "Netizen 会话配置（模型目录暂不可用）",
+    config_label = {"inherited": backend_name, "catalog-unavailable": "Netizen 会话配置（模型目录暂不可用）",
                     "selection-invalid": "Netizen 会话配置（已失效，请使用 /config 更新）",
                     "configured": "Netizen 会话配置"}.get(configuration, configuration)
-    return (f"Model：{selection(model.model)}", f"Effort：{selection(model.effort)}",
-            f"Speed：{selection(model.speed)}", f"配置来源：{config_label}")
+    return (f"Model：{selection(model.model)}", f"Effort：{selection(model.effort)}" if model.effort else "",
+            f"Speed：{selection(model.speed)}" if model.speed else "", f"配置来源：{config_label}" if configuration else "")
 
 
 def render_session_status(view: SessionStatusView, controls: tuple[dict[str, Any], ...]) -> OutboundCard:

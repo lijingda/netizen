@@ -174,4 +174,11 @@
     assert.equal(body.querySelector(".side-session-state").querySelector(".badge").textContent, stateLabel);
     assert.equal(body.querySelector(".runtime-state").textContent, label);
   }
+  await selectSessionTab("ordinary");
+  document.body.dataset.missingItems = "directory-sort";
+  document.body.dataset.nativePageSize = "active";
+  await refresh("sessions");
+  const nativeQuery = requests.findLast((request) => request.path === "/api/v1/sessions").query;
+  for (const field of ["sortBy", "sortDirection", "pageSize"]) assert.equal(nativeQuery.has(field), false);
+  assert.equal(document.querySelector("#session-page-size").parentElement.hidden, true);
 })().catch((error) => { console.error(error); process.exitCode = 1; });

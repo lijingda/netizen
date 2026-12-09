@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
 from typing import Literal
 
 from .bindings import BindingInventoryRecord, BindingQuery, BindingStore
@@ -19,10 +19,12 @@ class NativeSessionCursor:
     cursor: str | None
     offset: int = 0
 
-    def __post_init__(self) -> None:
+    page_size: InitVar[int | None] = NATIVE_SESSION_PAGE_SIZE
+
+    def __post_init__(self, page_size: int | None) -> None:
         if (
             self.cursor is not None and (not isinstance(self.cursor, str) or not self.cursor)
-            or type(self.offset) is not int or not 0 <= self.offset < NATIVE_SESSION_PAGE_SIZE
+            or type(self.offset) is not int or self.offset < 0 or (page_size is not None and self.offset >= page_size)
         ):
             raise ValueError("Session native cursor is invalid")
 
@@ -48,12 +50,30 @@ def _time_matches(value: int | None, lower: float | None, upper: float | None) -
     return value is not None and (lower is None or value >= lower) and (upper is None or value < upper)
 
 
+async def _registered_session_rows(
+    bindings: BindingStore, thread_ids: tuple[str, ...], query: BindingQuery, deadline: float,
+) -> dict[str, BindingInventoryRecord]:
+    """Join one native page, including provider-sized pages, within the existing SQLite read bound."""
+    rows = {}
+    for start in range(0, len(thread_ids), NATIVE_SESSION_PAGE_SIZE):
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            raise TimeoutError("Session query deadline expired")
+        records = await bindings.query_bindings_by_native_thread_ids(
+            thread_ids=thread_ids[start:start + NATIVE_SESSION_PAGE_SIZE], query=query, deadline_seconds=min(remaining, 0.5),
+        )
+        for record in records:
+            if record.binding.native_thread_id is not None:
+                rows[record.binding.native_thread_id] = record
+    return rows
+
+
 async def query_native_sessions(
     *,
     bindings: BindingStore,
     read_page: Callable[..., Awaitable[NativeThreadCatalogPage]],
     query: BindingQuery,
-    archived: bool,
+    native_page_size: bool,
     cursor: NativeSessionCursor | None,
     limit: int,
     deadline: float,
@@ -64,9 +84,10 @@ async def query_native_sessions(
     updated_from: float | None = None,
     updated_before: float | None = None,
     match: Callable[[BindingInventoryRecord, NativeThreadMetadata], bool] | None = None,
-    search_term: str | None = None,
 ) -> NativeSessionPage:
-    """Fill one page in native order without reading all local candidates.
+    """Join registered sessions in native order. A native-sized read ends at its
+    native cursor, even on an empty filtered page. An ordered catalog can fill
+    the requested size and use an offset to resume within its last raw page.
 
     The continuation describes unexamined native candidates, not a promise of
     another matching result. Catalog changes between requests retain native
@@ -87,12 +108,8 @@ async def query_native_sessions(
         remaining = deadline - asyncio.get_running_loop().time()
         if remaining <= 0:
             raise TimeoutError("Session query deadline expired")
-        page = await read_page(
-            archived=archived, cursor=scan_cursor, limit=NATIVE_SESSION_PAGE_SIZE,
-            sort_key=sort_key, sort_direction=sort_direction, deadline=deadline,
-            **({"search_term": search_term} if search_term is not None else {}),
-        )
-        if len(page.threads) > NATIVE_SESSION_PAGE_SIZE or (
+        page = await read_page(cursor=scan_cursor, deadline=deadline)
+        if (not native_page_size and len(page.threads) > NATIVE_SESSION_PAGE_SIZE) or (
             page.next_cursor is not None and page.next_cursor in seen_cursors
         ):
             raise ThreadCatalogError("native Thread catalog returned an invalid page")
@@ -100,7 +117,7 @@ async def query_native_sessions(
         range_exhausted = False
         for index, metadata in enumerate(page.threads[offset:], start=offset):
             ordered_time = getattr(metadata, sort_key)
-            if ordered_time is not None and (
+            if not native_page_size and ordered_time is not None and (
                 sort_direction == "desc" and lower is not None and ordered_time < lower
                 or sort_direction == "asc" and upper is not None and ordered_time >= upper
             ):
@@ -112,14 +129,9 @@ async def query_native_sessions(
                 and metadata.thread_id not in selected_ids
             ):
                 eligible.append((index, metadata))
-        remaining = deadline - asyncio.get_running_loop().time()
-        if remaining <= 0:
+        if asyncio.get_running_loop().time() >= deadline:
             raise TimeoutError("Session query deadline expired")
-        records = await bindings.query_bindings_by_native_thread_ids(
-            thread_ids=tuple(metadata.thread_id for _, metadata in eligible),
-            query=query, deadline_seconds=min(remaining, 0.5),
-        ) if eligible else ()
-        by_id = {record.binding.native_thread_id: record for record in records}
+        by_id = await _registered_session_rows(bindings, tuple(row.thread_id for _, row in eligible), query, deadline)
         for index, metadata in eligible:
             record = by_id.get(metadata.thread_id)
             if record is None or metadata.thread_id in selected_ids or (
@@ -127,18 +139,20 @@ async def query_native_sessions(
             ):
                 continue
             after = (
-                NativeSessionCursor(scan_cursor, index + 1)
+                NativeSessionCursor(scan_cursor, index + 1, len(page.threads))
                 if index + 1 < len(page.threads)
                 else NativeSessionCursor(page.next_cursor) if page.next_cursor is not None
                 else None
             )
             selected.append(NativeSessionItem(record, metadata, after))
             selected_ids.add(metadata.thread_id)
-            if len(selected) == limit:
+            if not native_page_size and len(selected) == limit:
                 return NativeSessionPage(tuple(selected), after)
         if range_exhausted or page.next_cursor is None:
             return NativeSessionPage(tuple(selected), None)
         scan_cursor = page.next_cursor
+        if native_page_size:
+            return NativeSessionPage(tuple(selected), NativeSessionCursor(scan_cursor))
         seen_cursors.add(scan_cursor)
         offset = 0
     raise AssertionError("native session page loop did not finish")

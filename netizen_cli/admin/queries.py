@@ -326,6 +326,7 @@ def _decode_session_cursor(
     fingerprint: str,
     *,
     inventory_state: SessionInventoryState,
+    native_page_size: bool = False,
 ) -> BindingCursor | SessionNativeCursor | None:
     if inventory_state is SessionInventoryState.LAZY:
         return _decode_binding_cursor(encoded, fingerprint)
@@ -336,6 +337,7 @@ def _decode_session_cursor(
     if (
         marker not in {"start", "next"}
         or marker == "start" and raw_cursor != "start"
+        or native_page_size and raw_offset != "0"
         or re.fullmatch(r"0|[1-9][0-9]?", raw_offset) is None
     ):
         raise AdminWebError(400, "invalid_cursor", "分页游标无效。")

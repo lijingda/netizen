@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 import asyncio
 import logging
-import time
 from dataclasses import replace
 from typing import Any
 
@@ -16,7 +15,7 @@ from lark_channel import (
 from .modules import required
 from ..backends import CapabilityItem, OperationId
 from ..bindings import (
-    SideTopicState, ThreadBinding,
+    SideTopicState,
 )
 from ..cards import (
     CardActionError,
@@ -30,7 +29,7 @@ from ..cards import (
 )
 from .messages import public_chat_kind as _public_chat_kind
 from ..cards.status import (
-    codex_context_line, codex_model_lines, decode_status_command, session_status_card,
+    context_usage_line, model_status_lines, decode_status_command, session_status_card,
 )
 from ..runtime import limits
 from ..runtime.contracts import (
@@ -78,7 +77,6 @@ from .base import (
     _turn_progress_status_lines,
 )
 from .card_controls import CardControlChannel
-from ..session_views import Availability, ContextUsageField
 
 
 logger = logging.getLogger(CHANNEL_LOGGER_NAME)
@@ -623,17 +621,18 @@ class CommandChannel(CardControlChannel):
         else:
             git_branch_lines = (f"工作目录：{cwd}", *await _git_branch_status_lines(cwd))
             if not cwd.is_dir():
-                git_branch_lines += ("工作目录当前不可用；保留原目录，执行结果以 Codex 返回为准。",)
-        context_line = (codex_context_line(self._context_usage_field(binding, active_turn=state in ACTIVE_STATE_VALUES))
+                git_branch_lines += (f"工作目录当前不可用；保留原目录，执行结果以 {self._policy.display_name} 返回为准。",)
+        source = self._management.status_source
+        context_line = (context_usage_line(required(source.context)(binding, state in ACTIVE_STATE_VALUES))
                         if self._policy.supports(CapabilityItem.CONTEXT_USAGE) else "")
         progress_lines = _turn_progress_status_lines(
             required(self._modules.activity).turn_progress(binding.id)
         ) if self._policy.supports(CapabilityItem.ACTIVITY) else ()
-        model_lines = (codex_model_lines(await self._binding_model_status(binding))
+        model_lines = (model_status_lines(await required(source.model)(binding), self._policy.display_name)
                        if self._policy.supports(CapabilityItem.MODEL_STATUS) else ("", "", "", ""))
         subscription_line = _thread_subscription_status_line(
             binding,
-            required(self._modules.subscriptions).thread_subscription_snapshot(binding.id),
+            required(source.subscription)(binding.id),
         ) if self._policy.supports(CapabilityItem.SUBSCRIPTION_STATUS) else ""
         context_mode_lines = (
             ()
@@ -655,18 +654,6 @@ class CommandChannel(CardControlChannel):
                 progress_lines=progress_lines, subscription_line=subscription_line,
             ),
         )
-
-    def _context_usage_field(self, binding: ThreadBinding, *, active_turn: bool) -> ContextUsageField:
-        source = "Codex token usage"
-        if binding.native_thread_id is None:
-            return ContextUsageField(Availability.NOT_APPLICABLE, source, time.time())
-        usage = required(self._modules.context).context_window_usage(binding.id)
-        if usage is None:
-            failed_at = required(self._modules.context).context_window_read_failed_at(binding.id, binding.native_thread_id)
-            if failed_at is not None:
-                return ContextUsageField(Availability.UNAVAILABLE, source, failed_at)
-            return ContextUsageField(Availability.UNOBSERVED, source, time.time())
-        return ContextUsageField(Availability.OBSERVED, source, usage.observed_at, usage, active_turn)
 
     async def _command_stop(self, message: Any, intent: ControlIntent) -> None:
         binding = self._bindings.active_binding(intent.scope.key)

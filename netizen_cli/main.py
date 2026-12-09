@@ -107,6 +107,7 @@ from .sessions.policy import SessionPolicyService
 from .sessions.service import SessionService
 from .ordinary_sessions import OrdinarySessionPort, SessionShutdownPort
 from .runtime.codex_ordinary import CodexOrdinarySessions
+from .session_providers import ConversationRecords, ExactThreadRecords, SessionDirectory, StatusSource
 from .runtime.codex_session_reads import CodexSessionReads
 from .thread_history import AppServerThreadHistory
 from .terminal_cleanup import PinnedExperimentalTerminalCleanup
@@ -193,6 +194,9 @@ class BackendAssembly:
     management: ManagementRuntimePort
     policy: BackendPolicy
     modules: ChannelModules
+    directory: SessionDirectory | None = None
+    conversation_records: ConversationRecords | None = None
+    status_source: StatusSource | None = None
     attach: Callable[[ChannelApplication, InstanceManagementService], None] | None = None
     schedule_reader: ScheduledTurnReader | None = None
     expired_sides: tuple[SideTopicRecord, ...] = ()
@@ -360,6 +364,10 @@ class ServiceCore:
         runtime, client = self._runtime, self._codex
         schedule_mcp, session_mcp = self._schedule_mcp, self._session_mcp
         ordinary = CodexOrdinarySessions(runtime)
+        management_port = ManagementRuntimePort(runtime, ordinary=ordinary)
+        directory = SessionDirectory.ordered_catalog(
+            lambda **kw: runtime.thread_catalog_page(**kw), lambda thread: runtime.thread_summary(thread),
+        )
 
         def attach(application: ChannelApplication, management: InstanceManagementService) -> None:
             attach_codex_channel(runtime, application)
@@ -378,7 +386,7 @@ class ServiceCore:
                 create_thread=application.create_session_thread,
                 send_message=application.send_session_message,
                 suppress_reply=application.suppress_reply,
-                reads=CodexSessionReads(client, AppServerThreadHistory(client)),
+                reads=CodexSessionReads(client, AppServerThreadHistory(client)), directory=directory,
                 worktrees=management.worktrees,
             )
             session_mcp.attach(self._session_service.call)
@@ -388,7 +396,9 @@ class ServiceCore:
                 self._outcome_mcp.attach(application.report_run_outcome)
 
         return BackendAssembly(
-            ordinary=ordinary, management=ManagementRuntimePort(runtime, ordinary=ordinary),
+            ordinary=ordinary, management=management_port, directory=directory,
+            conversation_records=ExactThreadRecords(lambda thread, **kw: runtime.thread_conversation_exact(thread, **kw)),
+            status_source=management_port.status_source(policy),
             modules=codex_channel_modules(runtime), policy=policy, shutdown=runtime, schedule_reader=runtime,
             attach=attach, expired_sides=expired_sides, recovery_started_at=recovery_started_at,
         )
@@ -441,7 +451,8 @@ class ServiceCore:
             self._management = InstanceManagementService(
                 bindings=self._store,
                 projects=self._projects,
-                runtime=backend.management, policy=backend.policy,
+                runtime=backend.management, policy=backend.policy, directory=backend.directory,
+                status_source=backend.status_source, conversation_records=backend.conversation_records,
                 scope_coordinator=scope_coordinator,
                 chat_labels=self._channel,
                 chat_directory=FeishuChatDirectory(self._feishu_read_client),

@@ -402,7 +402,7 @@ def fork_form_card(scope: FeishuScope, source: ForkSource, *, source_title: str,
     return card
 
 
-def fork_status_card(*, name: str, source_title: str, project_alias: str,
+def fork_status_card(*, name: str | None, source_title: str, project_alias: str,
                      status: Literal["creating", "success", "failed"],
                      topic_url: str | None = None, detail: str | None = None,
                      native_thread_id: str | None = None,
@@ -411,7 +411,7 @@ def fork_status_card(*, name: str, source_title: str, project_alias: str,
                      archive_result: str | None = None) -> OutboundCard:
     """Status pages cannot resubmit; only the source receipt gets a topic URL."""
     titles = {"creating": "会话分支创建中", "success": "会话分支已创建", "failed": "会话分支创建未完成"}
-    title, subtitle = (name, titles[status]) if status == "success" else (titles[status], name)
+    title, subtitle = (name, titles[status]) if status == "success" and name else (titles[status], name or "")
     builder = _builder(title, subtitle, template="red" if status == "failed" else "blue")
     builder.raw(_plain(f"来源：{source_title}\nProject：{project_alias}"))
     if status == "creating":

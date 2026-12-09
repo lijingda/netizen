@@ -17,17 +17,14 @@ from ..runtime.codex_contracts import ActiveGoalSnapshot
 from ..runtime.admission import InputWrite
 from ..runtime.contracts import (
     CompactSubmission,
-    ContextWindowUsage,
     GoalActivitySnapshot,
     GoalSubmission,
-    NativeThreadMetadata,
     SideLifecycleOutcome,
     SideSessionSnapshot,
     SideSubmission,
     SideSubmissionAdmission,
     SideTurnActivitySnapshot,
     Submission,
-    ThreadSubscriptionSnapshot,
     TurnActivitySnapshot,
     TurnProgressSnapshot,
 )
@@ -94,11 +91,6 @@ class CompactionPort(Protocol):
     async def compact(self, *, binding: ThreadBinding, owner_id: str, origin: object) -> CompactSubmission: ...
 
 
-class ContextUsagePort(Protocol):
-    def context_window_usage(self, binding_id: str) -> ContextWindowUsage | None: ...
-    def context_window_read_failed_at(self, binding_id: str, thread_id: str) -> float | None: ...
-
-
 class CollaborationPort(Protocol):
     def track_topic_creation(self, project_alias: str) -> AbstractAsyncContextManager[None]: ...
     def require_topic_creation_open(self, project_alias: str) -> None: ...
@@ -133,12 +125,7 @@ class QuotaPort(Protocol):
     async def account_rate_limits(self) -> AccountRateLimitsSnapshot: ...
 
 
-class SummaryPort(Protocol):
-    async def thread_summary(self, thread_id: str) -> NativeThreadMetadata: ...
-
-
 class SubscriptionPort(Protocol):
-    def thread_subscription_snapshot(self, binding_id: str) -> ThreadSubscriptionSnapshot | None: ...
     async def binding_pointer_changed(
         self, previous_binding_id: str | None, current_binding_id: str | None
     ) -> None: ...
@@ -155,11 +142,9 @@ class ChannelModules:
     sides: SidePort | None = None
     models: ModelPort | None = None
     compaction: CompactionPort | None = None
-    context: ContextUsagePort | None = None
     collaboration: CollaborationPort | None = None
     scheduled_topic: ScheduledTopicPort | None = None
     quota: QuotaPort | None = None
-    summaries: SummaryPort | None = None
     subscriptions: SubscriptionPort | None = None
     activity: ActivityPort | None = None
 

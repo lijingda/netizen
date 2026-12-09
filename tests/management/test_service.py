@@ -1561,7 +1561,9 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         self.store.assign_native_thread_id(outside.id, "outside")
         self.runtime.active_metadata["outside"] = NativeThreadMetadata("outside", None, "", updated_at=20)
         self.store.activate(scope_key=self.scope.key, binding_id=bindings[0].id)
-        self.runtime.summary_metadata["native-0"] = self.runtime.active_metadata["native-0"]
+        self.runtime.summary_metadata["native-0"] = NativeThreadMetadata(
+            "native-0", None, "exact preview", updated_at=7, created_at=3,
+        )
         self.runtime.calls.clear()
         first = await self.service.query_scope_sessions(
             scope=self.scope, limit=2, deadline=asyncio.get_running_loop().time() + 1,
@@ -1579,6 +1581,11 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             ["cross-project", "native-3", "native-2", "native-1", "native-0"],
         )
         self.assertTrue(all(page.current.record.binding.id == bindings[0].id for page in (first, second, third)))
+        for page in (first, second):
+            self.assertIsNone(page.current.native.state)
+            self.assertEqual(page.current.native.metadata, self.runtime.summary_metadata["native-0"])
+        self.assertIs(third.current, third.items[-1])
+        self.assertEqual(third.current.native.metadata, self.runtime.active_metadata["native-0"])
         self.assertIsNone(third.next_cursor)
         self.assertTrue(all(item.inventory_state is SessionInventoryState.ACTIVE for page in (first, second, third) for item in page.items))
         self.assertFalse(any(call[0] in {"catalog", "metadata"} for call in self.runtime.calls))

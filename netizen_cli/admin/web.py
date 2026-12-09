@@ -89,6 +89,7 @@ from .queries import (
 )
 from .transport import AdminHttpState, AdminHttpTransport, Request, Response
 from .port_config import ConfigConflict, ConfigUnavailable, AdminPortConfigurationError, ConfigFileSnapshot, persist_admin_port
+from ..session_providers import SessionDirectory
 from ..backends import CapabilityItem, OperationId, OPERATIONS
 from ..backends import BackendUnsupported
 from ..instance import instance_digest
@@ -649,6 +650,9 @@ class AdminWebApplication:
         if context.method == "GET" and context.path in _ADMIN_PAGE_PATHS:
             page = self._assets["index.html"]
             attributes = [f'data-backend-name="{html.escape(self._backend_policy.display_name)}"']
+            native_sizes = self._native_page_states()
+            if native_sizes:
+                attributes.append('data-native-page-size="' + " ".join(native_sizes) + '"')
             missing_items = [item.value for item in CapabilityItem if not self._backend_policy.supports(item)]
             if missing_items:
                 attributes.append('data-missing-items="' + " ".join(missing_items) + '"')
@@ -1702,14 +1706,19 @@ class AdminWebApplication:
         except ConversationReadError as error:
             if error.kind == "invalid_cursor":
                 raise AdminWebError(400, "invalid_cursor", "分页游标已失效，请从最新重新读取。") from error
-            if error.kind == "rpc_unavailable":
-                raise AdminWebError(503, "conversation_unavailable", "会话历史暂时不可读取，可能已删除或不可用。") from error
-            raise AdminWebError(503, "conversation_unavailable", "会话历史暂时不可读取，请稍后刷新。") from error
+            raise AdminWebError(503, "conversation_unavailable", error.message or "会话历史暂时不可读取，请稍后刷新。") from error
         except (TimeoutError, BlockingIOResultUnknown) as error:
             raise AdminWebError(504, "conversation_timeout", "对话记录读取超时，请手动重试。") from error
         except (OSError, BlockingIOExecutorClosed, BlockingIOExecutorSaturated) as error:
             raise AdminWebError(503, "conversation_unavailable", "会话历史暂时不可读取，请稍后刷新。") from error
         raise AssertionError("conversation page did not produce a response")
+
+    def _native_page_states(self) -> tuple[str, ...]:
+        directory = getattr(self._management, "directory", None)
+        if not isinstance(directory, SessionDirectory):
+            return ()
+        return tuple(state for state, reader in (("active", directory.active_page), ("archived", directory.archived_page))
+                     if reader is not None and reader.native_page_size)
 
     async def _sessions(self, context: _RequestContext) -> Response:
         grants = _ActionGrantPlan(self._auth, context.session_token)
@@ -1763,9 +1772,10 @@ class AdminWebApplication:
             "updatedBefore": updated_before,
         }
         fingerprint = _fingerprint("sessions", filter_values)
+        native_page_size = inventory_state.value in self._native_page_states()
         cursor = _decode_session_cursor(
             _optional_one(context.query, "cursor"), fingerprint,
-            inventory_state=inventory_state,
+            inventory_state=inventory_state, native_page_size=native_page_size,
         )
         deadline = (
             asyncio.get_running_loop().time() + _SESSION_QUERY_DEADLINE_SECONDS
@@ -1814,7 +1824,7 @@ class AdminWebApplication:
                 "requestId": context.request.request_id,
                 "items": items,
                 "nextCursor": _encode_session_cursor(page.next_cursor, fingerprint),
-                "pageSize": page_size,
+                "pageSize": len(items) if native_page_size else page_size,
             },
         )
 
@@ -1938,7 +1948,7 @@ class AdminWebApplication:
             "pointerState": status.pointer_state,
             "catalogState": item.inventory_state.value,
             "projectAlias": binding.project_alias,
-            "canReadLatestAnswer": binding.native_thread_id is not None and native_state in {
+            "canReadLatestAnswer": self._backend_policy.allows(OperationId.HISTORY, "api") and binding.native_thread_id is not None and native_state in {
                 NativeThreadCatalogState.ACTIVE, NativeThreadCatalogState.ARCHIVED,
             },
             "nativeThreadId": binding.native_thread_id,
@@ -1950,7 +1960,7 @@ class AdminWebApplication:
             "registeredAt": binding.created_at,
             "activatedAt": binding.activated_at,
             "sessionSettings": SessionSettings.from_binding(binding).to_dict(),
-            "runtime": _runtime_binding_json(status),
+            "runtime": _runtime_binding_json(status, self._backend_policy),
             "actions": actions,
         }
 
@@ -1988,7 +1998,7 @@ class AdminWebApplication:
             {
                 "requestId": context.request.request_id,
                 "bindings": [
-                    _runtime_binding_json(snapshot) for snapshot in bindings
+                    _runtime_binding_json(snapshot, self._backend_policy) for snapshot in bindings
                 ],
                 "sides": [
                     _runtime_side_json(snapshot) for snapshot in side_snapshots.sides

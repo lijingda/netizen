@@ -5,12 +5,14 @@ import hashlib
 import json
 import unittest
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call, patch
 
 from lark_channel import OutboundCard
 
 from netizen_cli.channel.reply_events import PresentationKey
+from netizen_cli.backends import CapabilityItem
 from netizen_cli.bindings import BindingNotFound
 from netizen_cli.cards import CardActionError
 from netizen_cli.cards.fork import ForkSource, decode_fork_action, fork_form_card
@@ -151,6 +153,30 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
         if promoted:
             self.channel.send_results.append(sent_result("om_seed", chat_id=chat_id,
                 thread_id="omt_fork", root_id="om_root", parent_id="om_root"))
+
+    async def test_native_automatic_fork_title_without_summary_or_title_write(self):
+        policy = self.app._policy
+        policy = replace(policy, declaration=replace(policy.declaration,
+                         items=policy.declaration.items - {CapabilityItem.RENAME, CapabilityItem.SESSION_SUMMARY}))
+        provider = self.management.forks
+
+        async def copy(source, **kwargs):
+            self.assertIsNone(kwargs["title"])
+            return replace(await provider.copy_fork(source, **kwargs), native_title="Automatic title")
+
+        event = self.confirm_event()
+        del event.action.form_value["fork_name_v6"]
+        self.queue_topic()
+        with (patch.object(self.app, "_policy", policy), patch.object(self.management, "forks",
+              SimpleNamespace(copy_fork=copy, track_fork_creation=provider.track_fork_creation,
+                              require_fork_creation_open=provider.require_fork_creation_open)),
+              patch.object(self.runtime, "adopt_fork", AsyncMock(return_value=True)) as adopt):
+            await self.app.handle_card_action(event)
+        self.assertIsNone(adopt.await_args.kwargs["name"])
+        root = next(card for key, card in self.channel.updates if key == "om_root")
+        self.assertEqual(root["header"]["title"]["content"], "Automatic title")
+        self.assertEqual(self.runtime.thread_summary_calls, [])
+        self.runtime.rename_exact.assert_not_awaited()
 
     def updates_text(self):
         return json.dumps(self.channel.updates, ensure_ascii=False)

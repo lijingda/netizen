@@ -43,6 +43,8 @@ class Provider(Enum):
     ORDINARY = "ordinary"
     CODEX_RUNTIME = "codex-runtime"
     SCHEDULER = "scheduler"
+    ARCHIVED_DIRECTORY = "archived-directory"
+    CONVERSATION_RECORDS = "conversation-records"
     TITLE_WRITER = "title-writer"
     PERSISTENT_FORK = "persistent-fork"
     NAME_GENERATOR = "name-generator"
@@ -359,12 +361,12 @@ OPERATIONS = {
         requires=(CapabilityItem.GENERATE_NAME,),
     ),
     OperationId.ARCHIVED: Operation(
-        "已归档会话", Provider.CODEX_RUNTIME, cards=("sessions.archived.refresh",),
+        "已归档会话", Provider.ARCHIVED_DIRECTORY, cards=("sessions.archived.refresh",),
         requires=(CapabilityItem.ARCHIVED_DIRECTORY,),
     ),
     OperationId.HISTORY: Operation(
         "原生会话目录或历史",
-        Provider.CODEX_RUNTIME,
+        Provider.CONVERSATION_RECORDS,
         routes=(("GET", "/sessions/conversation"),),
         requires=(CapabilityItem.CONVERSATION_RECORDS,),
     ),

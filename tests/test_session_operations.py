@@ -214,6 +214,20 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         result["missingOne"] = {name: sorted(c.value for c in resolved(probes | {name: None})) for name in probes}
         assert_reference(self, "probe_surfaces", result)
 
+    async def test_records_port_supplies_safe_diagnostic_to_admin(self):
+        from netizen_cli.management_errors import ConversationReadError
+
+        records = AsyncMock()
+        path = f"/api/v1/sessions/conversation?bindingId={self.binding.id}&threadId=native"
+        with patch.object(self.fx.management, "conversation_records", records):
+            for message in ("没有找到记录文件", "记录格式无法识别"):
+                records.read_page.side_effect = ConversationReadError("unavailable", message=message)
+                response = await self.request(path)
+                body = json.loads(response.body)
+                self.assertEqual((response.status, body["code"], body["message"]),
+                                 (503, "conversation_unavailable", message))
+        self.assertEqual(self.fx.runtime.thread_summary_calls, [])
+
     async def test_sparse_declaration_closes_each_entry_before_execution(self):
         from netizen_cli.sessions.mcp import SessionMcpRunner
         from netizen_cli.schedules.mcp import ScheduleMcpRunner
