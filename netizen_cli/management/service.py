@@ -2153,7 +2153,12 @@ class InstanceManagementService:
         start = await attempt.confirmed_target() if attempt is not None else None
         async with self._scope_coordinator.hold(target.scope_key):
             binding = self._require_current(target)
-            disposition = await self._runtime.stop_exact(binding.id, acknowledge=acknowledge, start=start)
+            if preview is not None and preview.precondition is not None:
+                revision, turn = preview.precondition
+                disposition = await self._runtime.stop_exact(binding.id, acknowledge=acknowledge,
+                    expected_activity_revision=revision, expected_turn_id=turn)
+            else:
+                disposition = await self._runtime.stop_exact(binding.id, acknowledge=acknowledge, start=start)
             return StoppedBinding(binding=binding, disposition=disposition)
 
     async def activate_exact_binding(

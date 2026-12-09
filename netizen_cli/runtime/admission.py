@@ -73,6 +73,11 @@ class PendingInput:
         if isinstance(self._result, Submission) and self._result.release_receipt_attempt is not None:
             self._result.release_receipt_attempt()
 
+    def abandon(self) -> None:
+        """The submitter left before it could present the opening receipt."""
+        self._abandoned = True
+        self._release_receipt()
+
     def _record_proof(self) -> None:
         record, self._record = self._record, None
         if record is not None and isinstance(self._result, (Submission, InputRejected, InputResultUnknown)):
@@ -97,8 +102,7 @@ class PendingInput:
             await self._ready.wait()
         except asyncio.CancelledError:
             # The producer still owns the write and will record a later proof.
-            self._abandoned = True
-            self._release_receipt()
+            self.abandon()
             raise
         if isinstance(self._result, Submission):
             return self._result

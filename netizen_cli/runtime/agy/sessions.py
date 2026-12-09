@@ -61,10 +61,17 @@ class AgySessions:
             return
         generation, self._generation = self._generation, None
         self.number = None
+        for session in self.attached.values():
+            if session.segment is None:
+                self._admission.advance(session.binding_id)
+            elif not session.segment.opening_accepted:
+                session.segment.opening_receipt.set()
         self.attached.clear()
         await self._host.host_gone(ExecutionHostGone(generation))
 
-    async def attach_locked(self, binding_id: str, chosen_cwd: Path) -> SessionStream:
+    async def attach_locked(
+        self, binding_id: str, chosen_cwd: Path | None, *, before_attach: Callable[[], None] | None = None,
+    ) -> SessionStream:
         """Called under the Binding lock. A cold native ID must bring its own proven cwd."""
         binding = self._bindings.get(binding_id)
         handle = await self.process.acquire()
@@ -79,6 +86,12 @@ class AgySessions:
                 raise InputRejected("此会话已绑定到其他位置。")
             return attached
         cwd = chosen_cwd if session_id is None else await self._prove_cwd(handle.client, session_id)
+        if cwd is None or not cwd.is_absolute():
+            raise InputRejected("无法确认会话工作目录，本条消息未发送。")
+        if self.number != handle.generation:
+            raise InputRejected("执行进程已退出，本条消息未发送。")
+        if before_attach is not None:
+            before_attach()
         try:
             if session_id is None:
                 session_id = (await handle.client.new_session(cwd=str(cwd))).session_id

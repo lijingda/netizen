@@ -39,6 +39,7 @@ class OrdinaryConclusion:
     cwd: Path | None = None
     file_evidence: Callable[[], FileEvidence] = FileEvidence
     execution_unknown: bool = False
+    terminal_notice: str | None = None
 
     def __post_init__(self) -> None:
         if self.feedback_revision < 1:
@@ -78,6 +79,7 @@ class StopPreview:
 
     acknowledgement: str
     start: TurnStartAttempt | None = None
+    precondition: tuple[int, str | None] | None = None
 
 
 class OrdinarySessionPort(Protocol):

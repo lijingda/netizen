@@ -18,7 +18,7 @@ from ...prompt_inputs import PreparedPrompt
 from ...turn_activity import sanitize_activity_text
 from ..admission import PendingInput
 from ..contracts import (
-    ContextCursorCommit, InputRejected, InputResultUnknown, ScheduledInitialStartConflict, StopDisposition, Submission,
+    ContextCursorCommit, InputRejected, InputRejectedWithResult, InputResultUnknown, ScheduledInitialStartConflict, StopDisposition, Submission,
     SubmitDisposition, ThreadStopping, TurnActivitySnapshot, TurnObservationUnavailable,
 )
 from ..execution_host import HostedExecution, HostedExecutions
@@ -30,7 +30,7 @@ from .process import AgyConnection, AgyProcess
 class SegmentDisplay(Protocol):
     """Schedule delivery outside ACP dispatch. Only the opening input owns its destination."""
 
-    def opened(self, target: StartedTurn, origin: object | None, feedback: BindingTaskFeedback) -> None: ...
+    def opened(self, segment: Segment) -> None: ...
     def superseded(self, event: TurnSuperseded) -> None: ...
     def completed(self, conclusion: OrdinaryConclusion, receipt_attempt: asyncio.Event) -> None: ...
 
@@ -45,6 +45,8 @@ class Segment:
     revision: int = 1
     steer_count: int = 0
     opening_receipt: asyncio.Event = field(default_factory=asyncio.Event)
+    stop_receipts: set[asyncio.Event] = field(default_factory=set)
+    opening_accepted: bool = False
 
 
 def _blocks(input: PreparedPrompt) -> list[schema.TextContentBlock | schema.ImageContentBlock]:
@@ -95,7 +97,7 @@ class SessionStream:
             segment.activity.update(event)
             segment.revision += 1
             if opening:
-                self._display.opened(segment.execution.target, None, segment.activity.feedback)
+                self._display.opened(segment)
 
     def snapshot(self) -> TurnActivitySnapshot | None:
         segment = self.segment
@@ -140,7 +142,7 @@ class SessionStream:
                 self.segment = None
             raise
         if opening:
-            self._display.opened(execution.target, origin, segment.activity.feedback)
+            self._display.opened(segment)
         dispatched(write)
         # Do not await a separate prompt task. The continuation below and the synchronous
         # update callback reduce their own typed frames before yielding to the next frame.
@@ -148,7 +150,9 @@ class SessionStream:
             reply = await self.connection.client.prompt(session_id=self.session_id, prompt=[*blocks])
         except RequestError as error:
             detail: str | None = sanitize_activity_text(str(error)) or "agy 未接受这条消息。"
-            proof: Submission | InputRejected | InputResultUnknown = InputRejected(detail)
+            rejection = (InputRejectedWithResult if opening and execution.writes == {write}
+                         and segment.state is not ActiveState.OBSERVATION_UNAVAILABLE else InputRejected)
+            proof: Submission | InputRejected | InputResultUnknown = rejection(detail)
             status, suffix = "failed", None
             if opening:
                 segment.opening_receipt.set()
@@ -170,7 +174,9 @@ class SessionStream:
             proof = Submission(SubmitDisposition.STARTED if opening else SubmitDisposition.STEERED,
                                self.binding_id, self.session_id, turn.turn_id,
                                segment.opening_receipt.set if opening else None,
-                               segment.activity.feedback, segment.feedback_revision)
+                               segment.activity.feedback, segment.feedback_revision, activity_on_dispatch=opening)
+            if opening:
+                segment.opening_accepted = True
             if not opening:
                 segment.steer_count += 1
                 segment.revision += 1
@@ -185,7 +191,9 @@ class SessionStream:
         conclusion = OrdinaryConclusion(self.binding_id, self.session_id, execution.target.turn_id,
                                         segment.owner_id, execution.origin, status, answer, error_detail=detail,
                                         task_feedback=segment.activity.feedback, feedback_revision=segment.feedback_revision,
-                                        activity=self.snapshot(), cwd=self.cwd)
+                                        activity=self.snapshot(), cwd=self.cwd,
+                                        terminal_notice=(f"任务未完成：{detail}" if detail else
+                                                         "任务已中断。" if status == "interrupted" else None))
         self._host.finish(execution)
         self.segment = None
         self._display.completed(conclusion, segment.opening_receipt)

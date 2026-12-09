@@ -32,7 +32,7 @@ from .messages import _send_result_error_code
 from ..file_inputs import FileInputError
 from ..defaults import DefaultConfigurationError
 from ..runtime.contracts import (
-    InputRejected, InputResultUnknown,
+    InputRejected, InputRejectedWithResult, InputResultUnknown,
     ContextBoundaryCommitFailed,
     GoalNotFound,
     GoalNotMaterialized,
@@ -126,6 +126,8 @@ class ChannelReplies(ChannelState):
         self, message: Any, error: Exception, *, may_have_executed: bool = False,
     ) -> None:
         """One user-visible failure policy for message, card and scheduled inputs."""
+        if isinstance(error, InputRejectedWithResult):
+            return
         scheduled_rejection = isinstance(message, ScheduledBindingOrigin) and not may_have_executed
         if isinstance(error, UnknownProject):
             text = f"未知 Project：{error.args[0]}。"

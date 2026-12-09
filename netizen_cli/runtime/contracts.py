@@ -96,6 +96,10 @@ class InputRejected(RuntimeError):
     """A host check or native response proves this input was never delivered."""
 
 
+class InputRejectedWithResult(InputRejected):
+    """The execution's terminal already owns the failure notice at this input's destination."""
+
+
 class InputResultUnknown(RuntimeError):
     """This write may have taken effect."""
 
@@ -351,6 +355,7 @@ class Submission:
     release_receipt_attempt: Callable[[], None] | None = None
     task_feedback: BindingTaskFeedback = BindingTaskFeedback()
     feedback_revision: int = 1
+    activity_on_dispatch: bool = False
 
     def __post_init__(self) -> None:
         if self.feedback_revision < 1:

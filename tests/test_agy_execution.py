@@ -57,8 +57,8 @@ class ExecutionTests(ScriptedAcpTest):
         return self.store.create_channel_binding(scope=FeishuScope("app", chat, ScopeKind.DIRECT),
                                                 project_alias="project", creator_id="owner")
 
-    def opened(self, target, origin, feedback):
-        self.display_order.append(("open", target.turn_id, origin))
+    def opened(self, segment):
+        self.display_order.append(("open", segment.execution.target.turn_id, segment.execution.origin))
 
     def superseded(self, event):
         self.display_order.append(("supersede", event.key.turn_id))

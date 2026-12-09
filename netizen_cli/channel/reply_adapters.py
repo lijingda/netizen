@@ -10,6 +10,7 @@ from functools import partial
 
 from ..backends import CapabilityItem, OperationId
 from ..bindings import (
+    BindingTaskFeedback,
     SideTopicNotFound,
     SideTopicState,
     ThreadBinding,
@@ -275,7 +276,10 @@ class NativeReplyChannel(HostedTurnChannel):
         try:
             reaction = self._reactions.start(key.turn_id, _message_id(origin),
                                              pulse_enabled=submission.task_feedback.reaction_pulse_enabled)
-            await asyncio.gather(reaction, self._open_running_card(key, submission, origin))
+            if isinstance(submission, Submission) and submission.activity_on_dispatch:
+                await reaction
+            else:
+                await asyncio.gather(reaction, self._open_running_card(key, submission, origin))
         except Exception as error:
             logger.warning("accepted %s prompt presentation failed", kind,
                            extra={**key.log_context, "error_type": type(error).__name__})
@@ -285,18 +289,26 @@ class NativeReplyChannel(HostedTurnChannel):
     async def _open_running_card(
         self, key: PresentationKey, submission: Submission | SideSubmission | GoalSubmission, origin: object,
     ) -> bool:
-        ordinary = isinstance(submission, Submission)
+        return await self.open_turn_activity(key, origin, submission.task_feedback,
+            goal=isinstance(submission, GoalSubmission),
+            root_message_id=submission.root_message_id if isinstance(submission, SideSubmission) else None)
+
+    async def open_turn_activity(
+        self, key: PresentationKey, origin: object, feedback: BindingTaskFeedback, *,
+        goal: bool = False, root_message_id: str | None = None,
+    ) -> bool:
+        ordinary = not key.side and not goal
         routed = (isinstance(origin, (ScheduledOrigin, ScheduledBindingOrigin, SessionAgentOrigin, CardAnswerOrigin))
-                  if ordinary else isinstance(submission, SideSubmission) and isinstance(origin, CardAnswerOrigin))
+                  if ordinary else key.side and isinstance(origin, CardAnswerOrigin))
         reply = self._reply_to_origin if routed else self._channel.reply
         event = CodexReplyEvents(self._modules, self._ordinary).opened(
-            key, origin, submission.task_feedback, goal=isinstance(submission, GoalSubmission),
+            key, origin, feedback, goal=goal,
             allow_partials=self._policy.supports(CapabilityItem.PARTIAL_ANSWER),
-            root_message_id=submission.root_message_id if isinstance(submission, SideSubmission) else None,
+            root_message_id=root_message_id,
             reply=partial(reply, origin) if not ordinary or self._policy.allows(OperationId.REPLY_CARD) else None,
             reply_partial=lambda post: self._reply_to_origin(origin, post),
             validate_reply=(lambda result: self._scheduled_reply_confirmed(origin, result))
-                           if isinstance(submission, Submission) and isinstance(origin, ScheduledOrigin) else None,
+                           if ordinary and isinstance(origin, ScheduledOrigin) else None,
         )
         return await self._progress_cards.open(event, can_publish_process=self._policy.allows(OperationId.PROGRESS))
 

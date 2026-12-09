@@ -206,10 +206,11 @@ def codex_result(native: OrdinaryConclusion | SideTurnOutcome | GoalOutcome) -> 
         outcome = native
     target = _reply_target(native)
     key = target.key
+    notice = outcome.terminal_notice if isinstance(outcome, OrdinaryConclusion) else None
     status, content = terminal_view(
         outcome.status, _task_has_error(outcome),
-        failure=lambda: _task_failure_text(outcome),
-        interruption=lambda: _task_interruption_text(outcome),
+        failure=lambda: notice or _task_failure_text(outcome),
+        interruption=lambda: notice or _task_interruption_text(outcome),
         answer=outcome.final_response, empty="任务已结束，未产生文本回复。",
     )
     if isinstance(native, OrdinaryConclusion):

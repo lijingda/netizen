@@ -1,0 +1,94 @@
+"""Hand segment observations to the one Channel presenter outside ACP dispatch."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Coroutine
+from typing import TYPE_CHECKING
+
+from ...channel.reply_events import PresentationKey, TurnSuperseded
+from ...ordinary_sessions import OrdinaryConclusion
+from ..turn_start import StartedTurn
+from .execution import Segment
+
+if TYPE_CHECKING:
+    from ...channel.reply_adapters import NativeReplyChannel
+
+
+class AgyDelivery:
+    def __init__(self) -> None:
+        self.channel: NativeReplyChannel
+        self._opening: dict[PresentationKey, tuple[Segment, asyncio.Task[None]]] = {}
+        self._superseding: dict[str, asyncio.Task[None]] = {}
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    def _schedule(self, operation: Coroutine[object, object, None]) -> asyncio.Task[None]:
+        def settled(task: asyncio.Task[None]) -> None:
+            self._tasks.discard(task)
+            if not task.cancelled() and (error := task.exception()) is not None:
+                logging.getLogger(__name__).error("could not present agy execution", exc_info=error)
+
+        task = asyncio.create_task(operation)
+        self._tasks.add(task)
+        task.add_done_callback(settled)
+        return task
+
+    def opened(self, segment: Segment) -> None:
+        target, origin = segment.execution.target, segment.execution.origin
+        key = PresentationKey(target.binding_id, target.thread_id, target.turn_id)
+        superseding = self._superseding.pop(target.binding_id, None)
+
+        async def open_activity() -> None:
+            if superseding is not None:
+                await asyncio.gather(superseding, return_exceptions=True)
+            feedback = segment.activity.feedback
+            if origin is None:
+                await self.channel.open_background_turn(target, feedback)
+            else:
+                await self.channel.open_turn_activity(key, origin, feedback)
+
+        self._opening[key] = segment, self._schedule(open_activity())
+
+    def superseded(self, event: TurnSuperseded) -> None:
+        _, opening = self._opening.pop(event.key)
+
+        async def retire() -> None:
+            await self.channel.handle_turn_superseded(event)
+            # The binding destination read can still be ahead of presenter registration.
+            opening.cancel()
+            await asyncio.gather(opening, return_exceptions=True)
+
+        self._superseding[event.key.owner_id] = self._schedule(retire())
+
+    def completed(self, conclusion: OrdinaryConclusion, receipt_attempt: asyncio.Event) -> None:
+        key = PresentationKey(conclusion.binding_id, conclusion.thread_id, conclusion.turn_id)
+        segment, opening = self._opening.pop(key)
+
+        async def end() -> None:
+            await asyncio.gather(opening, return_exceptions=True)
+            await receipt_attempt.wait()
+            for receipt in tuple(segment.stop_receipts):
+                await receipt.wait()
+            await self.channel.handle_ordinary_completion(conclusion)
+
+        self._schedule(end())
+
+    async def host_gone(self, target: StartedTurn, origin: object | None) -> None:
+        key = PresentationKey(target.binding_id, target.thread_id, target.turn_id)
+        segment, opening = self._opening.pop(key)
+
+        async def end_unknown() -> None:
+            if origin is not None:
+                await asyncio.gather(opening, return_exceptions=True)
+                await segment.opening_receipt.wait()
+            await self.channel.host_execution_unknown(target, origin)
+            if origin is None:
+                opening.cancel()
+                await asyncio.gather(opening, return_exceptions=True)
+
+        self._schedule(end_unknown())
+
+    async def drain(self) -> None:
+        if self._tasks:
+            await asyncio.gather(*tuple(self._tasks), return_exceptions=True)

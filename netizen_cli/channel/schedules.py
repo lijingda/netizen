@@ -45,7 +45,7 @@ from ..cards.scheduled import (
     schedule_trigger_instructions,
 )
 from ..runtime.contracts import (
-    InputRejected,
+    InputRejected, InputRejectedWithResult,
     GoalNotFound,
     GoalNotMaterialized,
     RuntimeClosed,
@@ -255,7 +255,7 @@ class ScheduleChannel(SessionToolChannel):
             logger.warning("scheduled occurrence dispatch did not finish", extra={"run_id": run.id, "error_type": type(error).__name__})
             if isinstance(error, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
                 raise
-            if origin is not None:
+            if origin is not None and not isinstance(error, InputRejectedWithResult):
                 notice_stage = "receipt_read"
                 try:
                     async with asyncio.timeout(5):
