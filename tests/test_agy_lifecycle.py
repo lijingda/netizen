@@ -174,7 +174,7 @@ class AgyLifecycleTests(AgyChannelFixture, ScriptedAcpTest):
             self.store.get(target.id)
         for call in calls.read_text().splitlines():
             argv, pid = json.loads(call)
-            self.assertEqual(argv, [str(self.executable), "conversations", "clean", SOURCE, "--yes"])
+            self.assertEqual(argv, [str(self.executable), "conversations", "clean", "--yes", SOURCE])
             self.assert_exited(pid)
         self.assertEqual(len(calls.read_text().splitlines()), 2)
 
@@ -193,7 +193,7 @@ class AgyLifecycleTests(AgyChannelFixture, ScriptedAcpTest):
             with self.assertRaises(ThreadLifecycleStateUnknown):
                 await self.delete(session, binding)
         calls = [json.loads(line) for line in (self.directory / "clean-calls").read_text().splitlines()]
-        self.assertEqual([args[-2] for args, _ in calls], [SOURCE, CHILD])
+        self.assertEqual([args[-1] for args, _ in calls], [SOURCE, CHILD])
         for _, pid in calls:
             self.assert_exited(pid)
 

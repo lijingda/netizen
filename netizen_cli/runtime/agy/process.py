@@ -139,7 +139,8 @@ class AgyProcess:
             async with asyncio.timeout(CLEAN_TIMEOUT_SECONDS):
                 try:
                     child = await asyncio.create_subprocess_exec(
-                        self._program(), "conversations", "clean", session_id, "--yes",
+                        # agy parses flags Go-style: flags must precede the positional ID.
+                        self._program(), "conversations", "clean", "--yes", session_id,
                         env=self._environment, stdin=null, stdout=null, stderr=null,
                     )
                 except OSError:

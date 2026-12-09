@@ -147,7 +147,7 @@ Codex 的阻塞请求继续按 ADR 0071 交给 SDK 处理，日后可以实现�
 AGENTS.md 禁止解析 CLI 输出。本例外只看退出码，不读输出：
 
 1. 用 `session/close` 关闭会话，停止它的后台任务；
-2. 执行 `agy conversations clean <id> --yes`；
+2. 执行 `agy conversations clean --yes <id>`（`agy` 按 Go 的规则解析参数，选项必须写在 ID 之前）；
 3. 退出码 0 为已删除，非 0 为明确失败，保留 Binding；超时或被终止为效果未知，按 [ADR 0078](0078-fork-persistent-sessions-and-trust-native-lifecycle-results.md) 处理，并补一次性实时覆盖。
 
 ID 不存在时的退出码，以及别的客户端正打开该会话时的行为，在实时验收中确认。**移除条件**：ACP 提供会话删除能力。
