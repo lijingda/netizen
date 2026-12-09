@@ -44,6 +44,7 @@ from .contracts import (
     ThreadLifecycleSnapshot,
 )
 
+from ..session_handoffs import WorkspaceUsage
 from . import limits
 from .native_values import (
     _enum_value,
@@ -190,7 +191,7 @@ class NativeQueryRuntime(ForkRuntime):
             binding_id=binding_id, thread_id=thread.id, native_cwd=cwd,
         )
 
-    async def worktree_usage(self, binding_id: str) -> dict[str, str | None]:
+    async def worktree_usage(self, binding_id: str) -> WorkspaceUsage:
         """Read deletion evidence after waiting for exact in-flight admission.
 
         The caller reserves the resource's delete intent before this read. Its

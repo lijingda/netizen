@@ -581,7 +581,10 @@ class CommandChannel(CardControlChannel):
                 "当前会话已切换，本次订阅释放未执行。"
             ) from error
         disposition = released.disposition
-        if disposition is ReleaseDisposition.NOT_MATERIALIZED:
+        close = self._policy.declaration.close_on_release
+        if close is not None:
+            notice = close.result(disposition)
+        elif disposition is ReleaseDisposition.NOT_MATERIALIZED:
             notice = "当前会话尚未开始，没有 Codex 会话订阅可释放。"
         elif disposition is ReleaseDisposition.NOT_SUBSCRIBED:
             notice = (

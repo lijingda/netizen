@@ -19,6 +19,7 @@ from .location import session_location
 from ..thread_history import ThreadHistory
 from ..session_inventory import NATIVE_SESSION_PAGE_SIZE, NativeSessionCursor
 from ..session_providers import SessionDirectory
+from ..session_handoffs import SessionWorkspace
 from ..session_views import SessionInventoryState, SessionQuery
 from ..worktrees.errors import WorktreeError
 from ..backends import BackendPolicy
@@ -56,7 +57,7 @@ class SessionService:
                  policy: SessionPolicyService, create_thread: Callable[..., Awaitable[dict[str, Any]]],
                  send_message: Callable[..., Awaitable[dict[str, Any]]],
                  reads: CodexSessionReads | None = None, history: ThreadHistory | None = None, worktrees: Any = None,
-                 directory: SessionDirectory | None = None,
+                 directory: SessionDirectory | None = None, workspace: SessionWorkspace | None = None,
                  backend_policy: BackendPolicy = BackendPolicy("codex"),
                  suppress_reply: Callable[..., Awaitable[dict[str, Any]]] | None = None) -> None:
         if (reads is None) == (codex is None):
@@ -64,6 +65,7 @@ class SessionService:
         if reads is not None and history is not None:
             raise TypeError("history cannot be supplied with reads")
         self._bindings, self._runtime = bindings, runtime
+        self._workspace: SessionWorkspace = runtime if workspace is None else workspace
         self._directory = directory or SessionDirectory.ordered_catalog(
             lambda **kw: runtime.thread_catalog_page(**kw), None,
         )
@@ -145,7 +147,7 @@ class SessionService:
                         value = await self._worktrees.query(project_alias=project.alias, cursor=data.get("cursor"), limit=data["limit"])
                 else:
                     async with asyncio.timeout(_READ_SECONDS):
-                        cwd = await self._runtime.resolve_binding_cwd(source.id, default_cwd=Path(project.cwd))
+                        cwd = await self._workspace.resolve_binding_cwd(source.id, default_cwd=Path(project.cwd))
                     invoked = True
                     # Leave the application's 120-second budget time to
                     # return a known registration receipt before the MCP

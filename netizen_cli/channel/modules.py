@@ -119,12 +119,6 @@ class QuotaPort(Protocol):
     async def account_rate_limits(self) -> AccountRateLimitsSnapshot: ...
 
 
-class SubscriptionPort(Protocol):
-    async def binding_pointer_changed(
-        self, previous_binding_id: str | None, current_binding_id: str | None
-    ) -> None: ...
-
-
 class ActivityPort(Protocol):
     def turn_progress(self, binding_id: str) -> TurnProgressSnapshot | None: ...
 
@@ -138,7 +132,6 @@ class ChannelModules:
     collaboration: CollaborationPort | None = None
     scheduled_topic: ScheduledTopicPort | None = None
     quota: QuotaPort | None = None
-    subscriptions: SubscriptionPort | None = None
     activity: ActivityPort | None = None
 
 

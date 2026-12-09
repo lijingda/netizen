@@ -19,7 +19,7 @@ from netizen_cli.admin.users import AdminUsers
 from netizen_cli.admin.web import API_ROUTES, AdminWebApplication
 from netizen_cli.backends import (
     CORE_API_ROUTES, CORE_COMMANDS, OPERATIONS, BackendDeclaration, BackendPolicy, BackendUnsupported,
-    CapabilityItem, OperationId, Provider,
+    CapabilityItem, OperationId, Provider, SessionCloseOnRelease,
 )
 from netizen_cli.domain import ActiveState, CardControlName, ControlName, FeishuScope, NativeCapability, ScopeKind
 from netizen_cli.experience import COMMAND_SPECS, InvalidInteraction, parse_message
@@ -31,7 +31,9 @@ from netizen_cli.management import CurrentBindingTarget, ExactBindingTarget
 from netizen_cli.runtime.contracts import ActiveTurnSnapshot, NativeThreadMetadata
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.session_deletion import DeleteReservation, SessionDeletion
-from netizen_cli.runtime.contracts import ThreadDeleteUnavailable, ThreadLifecycleError
+from netizen_cli.session_handoffs import SessionHandoffs, SessionRelease, ExactRelease
+from netizen_cli.runtime.contracts import (ReleaseDisposition, ThreadDeleteUnavailable, ThreadLifecycleError,
+    ThreadRunningConfiguration, ThreadStopping, TurnObservationUnavailable)
 from netizen_cli.session_providers import SessionNames
 from netizen_cli.session_settings import SessionFormView, SessionSettings, SessionSettingsError
 from netizen_cli.session_models import ModelField, ModelWriteRejected, SessionModelOptions
@@ -398,6 +400,68 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reserved, [self.binding.id])
         self.assertIsNone(self.fx.store.active_binding(self.scope.key))
         self.assertEqual(self.fx.runtime.delete_binding_calls, [])
+
+    async def test_explicit_close_survives_pointer_switch_and_uses_its_own_release_grant(self):
+        attached = set()
+        state = None
+        lock = asyncio.Lock()
+        closed = []
+        started = asyncio.Event()
+
+        async def close_idle(binding):
+            self.assertTrue(lock.locked())
+            if binding.id not in attached:
+                return ReleaseDisposition.NOT_SUBSCRIBED
+            attached.remove(binding.id)
+            closed.append(binding.native_thread_id)
+            return ReleaseDisposition.RELEASED
+
+        async def release(binding_id):
+            started.set()
+            return await writer.release_exact(binding_id)
+
+        handoffs = SessionHandoffs(workspace=Mock(), release=SessionRelease(release, lambda snapshot: snapshot.binding_id in attached))
+        declaration = BackendDeclaration("sample", "Sample", frozenset({CapabilityItem.RELEASE, CapabilityItem.ACTIVE_DIRECTORY}),
+                                         close_on_release=SessionCloseOnRelease())
+        self.fx = await self.enterAsyncContext(channel_fixture(handoffs=handoffs, policy=BackendPolicy("sample", declaration=declaration)))
+        writer = ExactRelease(self.fx.store, lambda _: lock, lambda: None, lambda: None, lambda _: None, lambda _: state, close_idle)
+        self.fx.runtime.available_capabilities = frozenset({NativeCapability.RELEASE})
+        first = (await self.fx.management.create_current_binding(scope=self.scope, creator_id="owner", project_alias="test")).binding
+        self.fx.runtime.materialize(first.id, "first", cwd=self.fx.project)
+        self.fx.runtime.thread_metadata_values["first"] = NativeThreadMetadata("first", None, "")
+        attached.add(first.id)
+        second = (await self.fx.management.create_current_binding(scope=self.scope, creator_id="owner", project_alias="test")).binding
+        self.assertEqual(attached, {first.id})
+        self.assertEqual(self.fx.runtime.active_binding_change_calls, [])
+        self.open_admin(self.fx.project_root, self.fx.management, "ou_admin")
+        self.assertIn("停止其后台工作", str(await self.command("/help")))
+        self.assertIn("关闭当前会话连接会停止", (await self.request("/")).body.decode())
+        self.assertEqual(await self.command("/release"), declaration.close_on_release.result(ReleaseDisposition.NOT_MATERIALIZED))
+        self.assertEqual(closed, [])
+        self.assertIsNone((await self.fx.management.binding_status_exact(first.id)).subscription_state)
+        grant = (await self.actions())["release"]
+        for state, error in ((ActiveState.RUNNING, ThreadRunningConfiguration), (ActiveState.STOPPING, ThreadStopping),
+                             (ActiveState.OBSERVATION_UNAVAILABLE, TurnObservationUnavailable)):
+            with self.assertRaises(error):
+                await self.fx.management.release_exact_binding(target=ExactBindingTarget(self.scope.key, first.id, second.id))
+        self.assertEqual(attached, {first.id})
+        state = None
+        started.clear()
+        async with lock:
+            task = asyncio.create_task(self.request("/api/v1/sessions/release", self.payload(grant)))
+            async with asyncio.timeout(2):
+                await started.wait()
+            self.assertFalse(task.done())
+            self.assertEqual(closed, [])
+        response = await task
+        self.assertEqual(response.status, 200, response.body)
+        self.assertIn("后台工作已停止", json.loads(response.body)["message"])
+        self.assertNotIn("release", await self.actions())
+        self.fx.runtime.materialize(second.id, "second", cwd=self.fx.project)
+        attached.add(second.id)
+        self.assertIn("后台工作已停止", await self.command("/release"))
+        self.assertEqual(closed, ["first", "second"])
+        self.assertEqual(self.fx.store.get(first.id).native_thread_id, "first")
 
     def payload(self, grant, **extra):
         return {

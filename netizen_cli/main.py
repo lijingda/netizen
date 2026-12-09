@@ -109,6 +109,8 @@ from .ordinary_sessions import OrdinarySessionPort, SessionShutdownPort
 from .runtime.codex_ordinary import CodexOrdinarySessions
 from .model_settings import StoredModelSettings
 from .session_deletion import SessionDeletion
+from .session_handoffs import SessionHandoffs
+from .management.service import codex_session_handoffs
 from .session_models import MaterializedModelSettings
 from .session_providers import ConversationRecords, ExactThreadRecords, SessionDirectory, StatusSource
 from .runtime.codex_session_reads import CodexSessionReads
@@ -200,6 +202,7 @@ class BackendAssembly:
     stored_models: StoredModelSettings | None = None
     session_models: MaterializedModelSettings | None = None
     deletions: SessionDeletion | None = None
+    handoffs: SessionHandoffs | None = None
     directory: SessionDirectory | None = None
     conversation_records: ConversationRecords | None = None
     status_source: StatusSource | None = None
@@ -393,7 +396,7 @@ class ServiceCore:
                 send_message=application.send_session_message,
                 suppress_reply=application.suppress_reply,
                 reads=CodexSessionReads(client, AppServerThreadHistory(client)), directory=directory,
-                worktrees=management.worktrees,
+                worktrees=management.worktrees, workspace=management.handoffs.workspace,
             )
             session_mcp.attach(self._session_service.call)
             if self._item_mcp is not None:
@@ -402,7 +405,7 @@ class ServiceCore:
                 self._outcome_mcp.attach(application.report_run_outcome)
 
         return BackendAssembly(
-            ordinary=ordinary, management=management_port, deletions=runtime.session_deletion, directory=directory, stored_models=runtime,
+            ordinary=ordinary, management=management_port, handoffs=codex_session_handoffs(management_port), deletions=runtime.session_deletion, directory=directory, stored_models=runtime,
             conversation_records=ExactThreadRecords(lambda thread, **kw: runtime.thread_conversation_exact(thread, **kw)),
             status_source=management_port.status_source(policy),
             modules=codex_channel_modules(runtime), policy=policy, shutdown=runtime, schedule_reader=runtime,
@@ -459,7 +462,7 @@ class ServiceCore:
                 projects=self._projects,
                 runtime=backend.management, policy=backend.policy, directory=backend.directory,
                 status_source=backend.status_source, conversation_records=backend.conversation_records,
-                stored_models=backend.stored_models, session_models=backend.session_models, deletions=backend.deletions,
+                stored_models=backend.stored_models, session_models=backend.session_models, deletions=backend.deletions, handoffs=backend.handoffs,
                 scope_coordinator=scope_coordinator,
                 chat_labels=self._channel,
                 chat_directory=FeishuChatDirectory(self._feishu_read_client),

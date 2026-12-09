@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import logging
 import re
+from pathlib import Path
 from typing import Any
 
 from lark_channel import (
@@ -278,9 +279,15 @@ class ForkChannel(SideChannel):
                 await self._safe_update_card(message_id, fork_status_card(status="creating", **common))
                 async with self._scope_coordinator.hold(scope.key):
                     source = self._require_fork_source(scope, intent.source)
+                    source = await self._management.fork_workspace(source)
+                    self._require_fork_source(scope, intent.source)
                     fork = await provider.copy_fork(source, expected_project_revision=project.revision,
                                                     title=intent.name)
+                    if not fork.child_id or fork.child_id == source.native_thread_id or self._bindings.find_by_native_thread_id(fork.child_id) is not None:
+                        raise ThreadLifecycleError("原生分支标识无法确认为新的会话，未绑定分支。")
                     child_id = fork.child_id
+                    if source.working_cwd is None or fork.cwd != Path(source.working_cwd):
+                        raise ThreadLifecycleError("无法确认原生分支继承了来源工作目录，未绑定分支。")
                 provider.require_fork_creation_open(project.alias)
                 root = await send_topic_message(self._channel, target_chat_id,
                     fork_status_card(status="creating", **common),
@@ -309,7 +316,7 @@ class ForkChannel(SideChannel):
                 async with self._scope_coordinator.hold(destination.key):
                     provider.require_fork_creation_open(project.alias)
                     created = self._bindings.create_fork_binding(
-                        scope=destination, source=fork.source, native_thread_id=child_id,
+                        scope=destination, source=source, native_thread_id=child_id,
                         root_message_id=root.message_id, creator_id=sender_id,
                         expected_project_revision=project.revision, context_anchor=anchor,
                         target_chat_kind=target.chat_kind,
@@ -318,10 +325,10 @@ class ForkChannel(SideChannel):
                     try:
                         named = await fork.adopt(binding)
                     finally:
-                        if intent.landing == "main" and self._modules.subscriptions is not None:
+                        if intent.landing == "main":
                             # The persisted pointer already changed, as with /new;
                             # reconcile subscriptions even if adoption failed.
-                            await self._modules.subscriptions.binding_pointer_changed(previous_id, binding.id)
+                            await self._management.binding_pointer_changed(previous_id, binding.id)
                 status = "success"
                 if intent.name is None:
                     common["name"] = _normalized_thread_text(fork.native_title, max_chars=120)
@@ -337,7 +344,7 @@ class ForkChannel(SideChannel):
                 if binding is not None:
                     detail = "本地会话已保存，但订阅交接未确认；请先核查会话，不要重新创建。" + detail
             finally:
-                if fork is not None and binding is None:
+                if fork is not None and child_id is not None and binding is None and self._bindings.find_by_native_thread_id(child_id) is None:
                     await fork.release_unbound()
             if previous_id is not None:
                 replaced_session = previous_id[:8]

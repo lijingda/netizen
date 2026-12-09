@@ -6,16 +6,19 @@ import json
 import unittest
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call, patch
 
 from lark_channel import OutboundCard
 
 from netizen_cli.channel.reply_events import PresentationKey
-from netizen_cli.backends import CapabilityItem
+from netizen_cli.backends import BackendDeclaration, BackendPolicy, CapabilityItem
 from netizen_cli.bindings import BindingNotFound
 from netizen_cli.cards import CardActionError
-from netizen_cli.cards.fork import ForkSource, decode_fork_action, fork_form_card
+from netizen_cli.cards.fork import ForkSource, decode_fork_action, fork_form_card, fork_confirmation_card
+from netizen_cli.session_handoffs import SessionHandoffs
+from netizen_cli.session_providers import PersistentFork
 from netizen_cli.chat_targets import ChatTargetError, ValidatedChatTarget
 from netizen_cli.codex_runtime import ActiveState, ActiveTurnSnapshot, NativeThreadMetadata, RuntimeClosed, Submission, SubmitDisposition, ThreadLifecycleError, ThreadLifecycleStateUnknown
 from netizen_cli.domain import FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind
@@ -177,6 +180,71 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(root["header"]["title"]["content"], "Automatic title")
         self.assertEqual(self.runtime.thread_summary_calls, [])
         self.runtime.rename_exact.assert_not_awaited()
+
+    async def test_copy_only_port_rejects_forged_actions_and_verifies_child_before_publishing(self):
+        publishing = set()
+
+        @asynccontextmanager
+        async def track(alias):
+            publishing.add(alias)
+            try:
+                self.assertTrue(fx.management.handoffs.has_publication(alias))
+                yield
+            finally:
+                publishing.remove(alias)
+
+        workspace = SimpleNamespace(resolve_binding_cwd=AsyncMock())
+        provider = SimpleNamespace(track_fork_creation=track, project_has_fork_creation=publishing.__contains__,
+                                   require_fork_creation_open=lambda _: None, copy_fork=AsyncMock())
+        declaration = BackendDeclaration("sample", "Sample", frozenset({CapabilityItem.FORK}))
+        fx = await self.enterAsyncContext(channel_fixture(handoffs=SessionHandoffs(workspace, forks=provider),
+                                                          policy=BackendPolicy("sample", declaration=declaration)))
+        self.app, self.store, self.channel = fx.app, fx.store, fx.channel
+        self.source = self.store.create_channel_binding(scope=self.scope, project_alias="test", creator_id="owner")
+        self.store.assign_native_thread_id(self.source.id, "parent")
+        self.source = self.store.get(self.source.id)
+        workspace.resolve_binding_cwd.return_value = fx.project
+        self.channel.chat_types[self.scope.chat_id] = "group"
+        fx.management.validate_chat_target = AsyncMock(return_value=ValidatedChatTarget(self.scope.chat_id, "group"))
+        form = await self.open_form()
+        values = form_values(form)
+        self.assertNotIn("fork_name_v6", values)
+        self.assertNotIn("fork_source_action_v6", values)
+        create = callback(form, "创建分支")
+        request = decode_fork_action(self.scope, create, values, allow_name=False, allow_archive=False)
+        confirmation = fork_confirmation_card(self.scope, request, target_title="chat", current_title="old",
+                                               current_short_id="old", current_status="idle")
+        confirm = callback(confirmation, "确认创建")
+        for field, value in (("fork_name_v6", "forged"), ("fork_source_action_v6", "archive")):
+            await self.app.handle_card_action(self.event(value=create, form={**values, field: value}))
+            await self.app.handle_card_action(self.event(value={**confirm, "draft": {**confirm["draft"], field: value}}))
+        fx.management.validate_chat_target.assert_not_awaited()
+        workspace.resolve_binding_cwd.assert_not_awaited()
+        provider.copy_fork.assert_not_awaited()
+
+        workspace.resolve_binding_cwd.return_value = Path("unverified")
+        await self.app.handle_card_action(self.event(value=create, form=values))
+        provider.copy_fork.assert_not_awaited()
+        workspace.resolve_binding_cwd.return_value = fx.project
+        other = self.store.create_channel_binding(scope=FeishuScope("cli_test", "other", ScopeKind.DIRECT), project_alias="test", creator_id="owner")
+        self.store.assign_native_thread_id(other.id, "owned")
+        adopt, release = AsyncMock(return_value=True), AsyncMock(return_value=True)
+        for child, cwd in (("parent", fx.project), ("owned", fx.project), ("unbound", fx.project.parent)):
+            provider.copy_fork.return_value = PersistentFork(child, cwd, adopt, release)
+            await self.app.handle_card_action(self.event(value=create, form=values))
+            self.assertIsNone(self.store.active_binding(self.target_scope.key))
+        adopt.assert_not_awaited()
+        release.assert_awaited_once_with()  # Only the distinct, unowned child with a mismatched cwd.
+        provider.copy_fork.return_value = PersistentFork("child", fx.project, adopt, release, "Native title")
+        self.queue_topic()
+        await self.app.handle_card_action(self.event(value=create, form=values))
+        child = self.store.active_binding(self.target_scope.key)
+        self.assertEqual((child.native_thread_id, child.working_cwd), ("child", str(fx.project)))
+        self.assertIsNone(provider.copy_fork.await_args.kwargs["title"])
+        adopt.assert_awaited_once_with(child)
+        self.assertFalse(fx.management.handoffs.has_publication("test"))
+        self.assertIn("Native title", self.updates_text())
+        self.assertEqual(self.store.active_binding(self.scope.key).id, self.source.id)
 
     def updates_text(self):
         return json.dumps(self.channel.updates, ensure_ascii=False)

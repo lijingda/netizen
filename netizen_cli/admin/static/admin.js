@@ -1830,7 +1830,7 @@ function wireSessionActions(actions, session) {
   if (a.unarchiveCurrent) actions.append(actionButton("恢复并设为当前", () => mutate("/api/v1/sessions/unarchive", a.unarchiveCurrent, { actionKind: a.unarchiveCurrent.actionKind })));
   if (a.deleteLazy) secondary.append(actionButton("删除未开始的会话", async () => await window.NetizenConfirm.ask({ body: "永久删除这个尚未开始的会话？", danger: true }) && mutate("/api/v1/sessions/delete-lazy", a.deleteLazy), true));
   if (a.deleteMaterialized) secondary.append(actionButton("删除", async () => await confirmMaterializedDelete(session) && mutate("/api/v1/sessions/delete-materialized", a.deleteMaterialized), true));
-  if (a.release) secondary.append(actionButton("释放订阅", async () => await window.NetizenConfirm.ask({ body: "释放本进程订阅？历史不会删除。", danger: false }) && mutate("/api/v1/sessions/release", a.release)));
+  if (a.release) secondary.append(actionButton(document.body.dataset.releaseLabel || "释放订阅", async () => await window.NetizenConfirm.ask({ body: document.body.dataset.releaseConfirm || "释放本进程订阅？历史不会删除。", danger: false }) && mutate("/api/v1/sessions/release", a.release)));
   const primary = [...actions.children];
   for (const button of primary.slice(3)) secondary.append(button);
   if (secondary.children.length) actions.append(window.NetizenMenu.create([...secondary.children], `更多操作 · ${session.shortId}`));

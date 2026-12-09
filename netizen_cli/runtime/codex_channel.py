@@ -12,7 +12,7 @@ def codex_channel_modules(runtime: CodexRuntime) -> ChannelModules:
         probes=lambda: runtime.available_capabilities,
         goals=runtime, sides=runtime, compaction=runtime,
         collaboration=runtime, scheduled_topic=runtime, quota=runtime,
-        subscriptions=runtime, activity=runtime,
+        activity=runtime,
     )
 
 

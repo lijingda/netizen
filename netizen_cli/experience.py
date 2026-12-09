@@ -413,8 +413,10 @@ def parse_message(
         )
     if not spec.has_capability(policy, capabilities):
         assert spec.unavailable_reason is not None
+        close = policy.declaration.close_on_release if spec.intent is ControlName.RELEASE else None
+        reason = close.unavailable_reason if close is not None else spec.unavailable_reason
         raise InvalidInteraction(
-            f"/{spec.name} 尚未开放：{spec.unavailable_reason}，本条消息未执行。"
+            f"/{spec.name} 尚未开放：{reason}，本条消息未执行。"
         )
     name = spec.intent
     assert name is not None
@@ -538,7 +540,11 @@ def command_help(
         entries = tuple(spec for spec in available if spec.group is group)
         if entries:
             lines.extend(("", "---", "", f"### {group.value}", ""))
-            lines.extend(f"- `{spec.usage}` — {spec.summary.replace('{backend}', policy.display_name)}" for spec in entries)
+            for spec in entries:
+                summary = spec.summary.replace("{backend}", policy.display_name)
+                if spec.intent is ControlName.RELEASE and policy.declaration.close_on_release is not None:
+                    summary = policy.declaration.close_on_release.summary
+                lines.append(f"- `{spec.usage}` — {summary}")
     lines.extend(
         (
             "",

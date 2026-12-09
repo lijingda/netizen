@@ -26,6 +26,7 @@ from netizen_cli.management import (
 from netizen_cli.model_settings import StoredModelSettings
 from netizen_cli.session_models import MaterializedModelSettings
 from netizen_cli.session_deletion import SessionDeletion
+from netizen_cli.session_handoffs import SessionHandoffs
 from netizen_cli.ordinary_sessions import OrdinarySessionPort
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.runtime.contracts import Submission, SubmitDisposition
@@ -170,6 +171,7 @@ async def _assembled_channel(
     project_alias: str, fixture_type: type[ChannelFixture],
     history: FakeMessageHistory | None, ordinary: OrdinarySessionPort | None = None,
     policy: BackendPolicy = BackendPolicy("codex"), stored_models: StoredModelSettings | None = None,
+    handoffs: SessionHandoffs | None = None,
     session_models: MaterializedModelSettings | None = None, deletion_factory: Callable[[BindingStore], SessionDeletion] | None = None,
 ):
     channel = FakeChannel()
@@ -181,7 +183,7 @@ async def _assembled_channel(
     management = InstanceManagementService(
         bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
         scope_coordinator=ScopeCoordinator(), policy=policy, stored_models=stored_models, session_models=session_models,
-        deletions=deletion_factory(store) if deletion_factory else None, chat_directory=FakeChatTargetDirectory(channel),
+        handoffs=handoffs, deletions=deletion_factory(store) if deletion_factory else None, chat_directory=FakeChatTargetDirectory(channel),
     )
     async with AsyncExitStack() as resources:
         resources.push_async_callback(management.close)
@@ -197,7 +199,7 @@ async def _assembled_channel(
 @asynccontextmanager
 async def channel_fixture(*, ordinary: OrdinarySessionPort | None = None, policy: BackendPolicy = BackendPolicy("codex"),
                           stored_models: StoredModelSettings | None = None, session_models: MaterializedModelSettings | None = None,
-                          deletion_factory: Callable[[BindingStore], SessionDeletion] | None = None):
+                          handoffs: SessionHandoffs | None = None, deletion_factory: Callable[[BindingStore], SessionDeletion] | None = None):
     """The standard direct/group Channel fixture, including message history."""
     ids = iter((
         "11111111-0000-0000-0000-000000000001",
@@ -211,7 +213,7 @@ async def channel_fixture(*, ordinary: OrdinarySessionPort | None = None, policy
         project.mkdir()
         async with _assembled_channel(
             root, project, store, app_id="cli_test", project_alias="test",
-            fixture_type=ChannelFixture, history=FakeMessageHistory(), deletion_factory=deletion_factory, ordinary=ordinary, policy=policy, stored_models=stored_models, session_models=session_models,
+            fixture_type=ChannelFixture, history=FakeMessageHistory(), handoffs=handoffs, deletion_factory=deletion_factory, ordinary=ordinary, policy=policy, stored_models=stored_models, session_models=session_models,
         ) as fixture:
             yield fixture
 

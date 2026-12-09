@@ -3,7 +3,10 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from .runtime.contracts import ReleaseDisposition
 
 from .domain import NativeCapability
 from .management_errors import ManagementError
@@ -43,6 +46,7 @@ class Provider(Enum):
     ORDINARY = "ordinary"
     CODEX_RUNTIME = "codex-runtime"
     SESSION_DELETE = "session-delete"
+    SESSION_RELEASE = "session-release"
     SCHEDULER = "scheduler"
     MODEL_SETTINGS = "model-settings"
     STORED_MODELS = "stored-models"
@@ -111,11 +115,31 @@ class DeleteEffects:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionCloseOnRelease:
+    """User-visible effects when explicit release closes native background work."""
+
+    label: str = "关闭会话连接"
+    confirmation: str = "关闭当前会话连接会停止该会话的后台工作。会话和历史保留。"
+    summary: str = "关闭空闲会话的连接并停止其后台工作；会话和历史保留，之后仍可继续"
+    unavailable_reason: str = "当前原生会话关闭能力不可用"
+
+    def result(self, disposition: "ReleaseDisposition") -> str:
+        from .runtime.contracts import ReleaseDisposition
+
+        return {
+            ReleaseDisposition.NOT_MATERIALIZED: "会话尚未开始，没有可关闭的连接。",
+            ReleaseDisposition.NOT_SUBSCRIBED: "本进程没有该会话的连接，历史已保留。",
+            ReleaseDisposition.RELEASED: "当前会话连接已关闭，后台工作已停止；会话和历史保留，下次输入可继续同一会话。",
+        }[disposition]
+
+
+@dataclass(frozen=True, slots=True)
 class BackendDeclaration:
     id: str
     display_name: str
     items: frozenset[CapabilityItem]
     deletion: DeleteEffects = DeleteEffects()
+    close_on_release: SessionCloseOnRelease | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "items", frozenset(self.items))
@@ -337,7 +361,7 @@ OPERATIONS = {
     ),
     OperationId.RELEASE: Operation(
         "释放会话",
-        Provider.CODEX_RUNTIME,
+        Provider.SESSION_RELEASE,
         ("release",),
         routes=(("POST", "/sessions/release"),),
         command_probe=NativeCapability.RELEASE,

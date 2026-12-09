@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
@@ -22,13 +22,14 @@ if TYPE_CHECKING:
 @dataclass(frozen=True, slots=True)
 class PersistentFork:
     child_id: str
-    source: ThreadBinding
+    cwd: Path
     adopt: Callable[[ThreadBinding], Awaitable[bool]]
     release_unbound: Callable[[], Awaitable[bool]]
     native_title: str | None = None
 
 
 class PersistentForkProvider(Protocol):
+    def project_has_fork_creation(self, project_alias: str) -> bool: ...
     def track_fork_creation(self, project_alias: str) -> AbstractAsyncContextManager[None]: ...
     def require_fork_creation_open(self, project_alias: str) -> None: ...
     async def copy_fork(self, source: ThreadBinding, *, expected_project_revision: int,
@@ -38,7 +39,9 @@ class PersistentForkProvider(Protocol):
 @dataclass(frozen=True, slots=True)
 class CodexPersistentForks:
     runtime: CodexRuntime
-    bindings: BindingStore
+
+    def project_has_fork_creation(self, project_alias: str) -> bool:
+        return self.runtime.project_has_fork_creation(project_alias)
 
     def track_fork_creation(self, project_alias: str) -> AbstractAsyncContextManager[None]:
         return self.runtime.track_fork_creation(project_alias)
@@ -48,15 +51,9 @@ class CodexPersistentForks:
 
     async def copy_fork(self, source: ThreadBinding, *, expected_project_revision: int,
                         title: str | None) -> PersistentFork:
-        current = self.bindings.get(source.id)
-        cwd = await self.runtime.resolve_binding_cwd(
-            current.id, default_cwd=Path(self.bindings.get_project(current.project_alias).cwd))
-        project = self.bindings.get_project(source.project_alias)
-        worktree = self.bindings.worktrees.find_by_cwd(str(cwd), project_alias=project.alias,
-                                                       project_generation=project.generation)
-        source = replace(source, working_cwd=str(cwd), worktree_id=worktree.id if worktree else None)
+        assert source.working_cwd is not None
         thread = await self.runtime.fork_exact(source, expected_project_revision=expected_project_revision)
-        return PersistentFork(thread.id, source, adopt=lambda binding: self.runtime.adopt_fork(binding, thread, name=title),
+        return PersistentFork(thread.id, Path(source.working_cwd), adopt=lambda binding: self.runtime.adopt_fork(binding, thread, name=title),
                               release_unbound=lambda: self.runtime.release_unbound_fork(thread))
 
 

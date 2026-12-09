@@ -661,6 +661,10 @@ class AdminWebApplication:
         if context.method == "GET" and context.path in _ADMIN_PAGE_PATHS:
             page = self._assets["index.html"]
             attributes = [f'data-backend-name="{html.escape(self._backend_policy.display_name)}"']
+            close = self._backend_policy.declaration.close_on_release
+            if close is not None:
+                attributes.extend((f'data-release-label="{html.escape(close.label)}"',
+                                   f'data-release-confirm="{html.escape(close.confirmation)}"'))
             native_sizes = self._native_page_states()
             if native_sizes:
                 attributes.append('data-native-page-size="' + " ".join(native_sizes) + '"')
@@ -2597,7 +2601,9 @@ class AdminWebApplication:
                 "requestId": context.request.request_id,
                 "bindingId": released.binding.id,
                 "disposition": released.disposition.value,
-                "message": _release_disposition_message(released.disposition),
+                "message": (close.result(released.disposition)
+                            if (close := self._backend_policy.declaration.close_on_release) is not None
+                            else _release_disposition_message(released.disposition)),
             },
         )
 
