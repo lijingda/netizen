@@ -40,6 +40,7 @@ from .cards import (
 from .process_messages import ProcessMessages
 from .channel.input_preparation import MessageInputPreparer
 from .attachments import AttachmentStore
+from .blocking_requests import BlockingRequests
 from .channel.ports import ReplyChannel
 from .channel.reactions import _ReactionController
 from .channel.reply_presenter import (
@@ -81,7 +82,7 @@ from .channel.app_values import (
     _goal_reply_activity,
     _outcome_completion_mention_user_id,
 )
-from .backends import OperationId
+from .backends import CapabilityItem, OperationId
 from .channel.entry import ChannelEntry
 
 
@@ -136,6 +137,8 @@ class ChannelApplication(ChannelEntry):
         self._policy = management.policy
         self._session_form = management.session_form
         self._modules = modules
+        self.blocking_requests = (BlockingRequests(self._post_blocking_request)
+                                 if self._policy.supports(CapabilityItem.BLOCKING_REQUESTS) else None)
         self._ordinary = ordinary
         self._bindings = bindings
         self._projects = projects

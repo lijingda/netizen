@@ -26,6 +26,7 @@ from ..bindings import (
     ThreadBinding,
 )
 from ..chat_avatars import ChatAvatarImages
+from ..blocking_requests import BlockingRequests
 from ..cards import (
     CardActionError,
     SideTopicCardContext,
@@ -311,6 +312,7 @@ def _turn_progress_status_lines(
 class ChannelState:
     """Shared Channel state and reply, card and scope utilities."""
 
+    blocking_requests: BlockingRequests | None
     _app_id: str
     _group_access: GroupAccessService
     _is_instance_admin: Callable[[str, str], bool] | None
@@ -337,6 +339,8 @@ class ChannelState:
 
     async def close(self) -> None:
         """Close Channel presentation resources; ServiceCore owns management."""
+        if self.blocking_requests is not None:
+            self.blocking_requests.close()
         try:
             generations = tuple(self._rename_name_generations.values())
             for generation in generations:

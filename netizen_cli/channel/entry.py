@@ -22,7 +22,8 @@ from ..cards.scheduled import (
 from ..cards.questions import (
     is_question_card_action,
 )
-from ..backends import BackendUnsupported, OperationId
+from ..backends import BackendUnsupported, CapabilityItem, OperationId
+from ..cards.blocking_requests import KIND as BLOCKING_REQUEST_KIND
 from ..session_settings import SessionSettingsError
 from ..cards.defaults import is_defaults_card_action
 from ..cards.status import (
@@ -188,6 +189,9 @@ class ChannelEntry(CommandChannel):
                 return
         handler = None
         operation = None
+        if isinstance(value, dict) and value.get("kind") == BLOCKING_REQUEST_KIND:
+            await self._handle_blocking_request(event)
+            return
         if is_status_command(value):
             handler, operation = self._handle_status_command, OperationId.STATUS
         elif is_fork_card_action(value, form):
@@ -201,6 +205,8 @@ class ChannelEntry(CommandChannel):
         elif is_turn_file_action(value):
             handler, operation = self._handle_turn_file_card_action, OperationId.FILES
         try:
+            if operation is OperationId.QUESTIONS:
+                self._policy.require_item(CapabilityItem.QUESTIONS, "原生提问通知")
             if operation is not None:
                 self._policy.require(operation, "card")
         except (BackendUnsupported, CardActionError, InvalidInteraction) as error:

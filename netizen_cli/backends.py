@@ -92,6 +92,7 @@ class CapabilityItem(str, Enum):
     PARTIAL_ANSWER = "partial-answer"
     TURN_FILES = "turn-files"
     QUESTIONS = "questions"
+    BLOCKING_REQUESTS = "blocking-requests"
     SILENCE = "silence"
     SCHEDULE_BINDING = "schedule-binding"
     SCHEDULE_TOPIC = "schedule-topic"
@@ -453,7 +454,7 @@ OPERATIONS = {
             ("GET", "/question-notifications/settings"),
             ("POST", "/question-notifications/settings"),
         ),
-        requires=(CapabilityItem.QUESTIONS,),
+        requires_any=(CapabilityItem.QUESTIONS, CapabilityItem.BLOCKING_REQUESTS),
     ),
     OperationId.SKILLS: Operation(
         "显式 Skill 调用", Provider.CODEX_RUNTIME,
@@ -589,7 +590,11 @@ class BackendPolicy:
 
     def provider_for(self, operation: OperationId, surface: Surface) -> Provider | None:
         definition = OPERATIONS[operation]
-        return None if surface in definition.excluded_surfaces or not self.declares(operation) else definition.provider
+        if surface in definition.excluded_surfaces or not self.declares(operation):
+            return None
+        if operation is OperationId.QUESTIONS and self.supports(CapabilityItem.BLOCKING_REQUESTS):
+            return Provider.HOST  # The blocking-request cards also use the instance notification setting.
+        return definition.provider
 
     def require_provider(self, provider: Provider, label: str) -> None:
         if not self.has_provider(provider):

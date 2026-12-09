@@ -51,13 +51,13 @@ from .base import (
     _session_title,
     _session_card_cursor,
 )
-from .questions import QuestionChannel
+from .blocking_requests import BlockingRequestChannel
 
 
 logger = logging.getLogger(CHANNEL_LOGGER_NAME)
 
 
-class SessionCardChannel(QuestionChannel):
+class SessionCardChannel(BlockingRequestChannel):
     """Session, project and new-binding cards."""
 
     async def _resolve_card_model_settings(

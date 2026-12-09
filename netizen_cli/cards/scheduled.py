@@ -36,6 +36,7 @@ from .controls import (
     _decode_context_mode_reference, _decode_new_model_reference, _decode_task_feedback_fields,
     decode_session_settings_form, permitted_form_fields, session_settings_form_elements, session_settings_summary,
 )
+from .callbacks import card_element_count as _element_count
 from .reply import TURN_FILE_CARD_JSON_LIMIT_BYTES
 from .workspace import (
     decode_workspace_form, read_workspace_reference, workspace_field_names,
@@ -143,14 +144,6 @@ def _card(builder: Any) -> OutboundCard:
             or len(json.dumps(card, ensure_ascii=False).encode("utf-8")) > SCHEDULE_CARD_JSON_LIMIT_BYTES):
         raise CardActionError("卡片内容较长，请通过 Admin 或自然语言管理这项计划；内容未被截断保存。")
     return OutboundCard(card=card)
-
-
-def _element_count(value: Any) -> int:
-    if isinstance(value, Mapping):
-        return int("tag" in value) + sum(_element_count(item) for item in value.values())
-    if isinstance(value, list):
-        return sum(_element_count(item) for item in value)
-    return 0
 
 
 @dataclass(frozen=True, slots=True)

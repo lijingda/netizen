@@ -544,6 +544,14 @@ def _notice(message: str, *, error: bool = False) -> dict[str, Any]:
     }
 
 
+def card_element_count(value: Any) -> int:
+    if isinstance(value, Mapping):
+        return int("tag" in value) + sum(card_element_count(item) for item in value.values())
+    if isinstance(value, list):
+        return sum(card_element_count(item) for item in value)
+    return 0
+
+
 def _plain(content: str) -> dict[str, Any]:
     return {"tag": "div", "text": _plain_text(content)}
 

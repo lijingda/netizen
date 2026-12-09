@@ -26,9 +26,9 @@ from ..cards import (
     error_card,
     scope_from_fetched_card,
 )
-from .messages import _nonempty_field, _object_field, public_chat_kind as _public_chat_kind
+from .messages import public_chat_kind as _public_chat_kind
 from ..domain import ChatConversation
-from .question_inputs import CardAnswerOrigin, card_answer_sender
+from .question_inputs import CardAnswerOrigin, card_answer_sender, fetch_exact_card
 from .topics import TopicPublishError, send_topic_message
 from ..cards.questions import (
     QuestionAnswer,
@@ -63,7 +63,7 @@ from ..prompt_projection import (
 )
 from ..skill_references import parse_skill_references
 
-from ..backends import OperationId
+from ..backends import CapabilityItem, OperationId
 from . import constants
 from .app_values import (
     _CardReplyConversation,
@@ -102,7 +102,7 @@ class QuestionChannel(ScheduleChannel):
         owner_id: str = "",
     ) -> None:
         """Project questions for either target without changing the producing Turn."""
-        if not self._policy.allows(OperationId.QUESTIONS):
+        if not self._policy.supports(CapabilityItem.QUESTIONS) or not self._policy.allows(OperationId.QUESTIONS):
             raise RuntimeError(self._policy.refusal("原生提问"))
         scope, _ = self._question_recipient(target)
         if scope.app_id != self._app_id:
@@ -151,13 +151,8 @@ class QuestionChannel(ScheduleChannel):
                     "请在原会话直接发送回答，或联系管理员检查卡片回调配置。"
                 )
             async with asyncio.timeout(30):
-                fetched = await self._channel.fetch_message(message_id)
-                data = _object_field(fetched, "data")
-                items = _object_field(data, "items")
-                if (
-                    _object_field(fetched, "code") != 0 or not isinstance(items, list)
-                    or len(items) != 1 or _nonempty_field(items[0], "message_id") != message_id
-                ):
+                fetched = await fetch_exact_card(self._channel, message_id)
+                if fetched is None:
                     raise CardActionError(
                         "无法核验原问题卡片，本次回答尚未交给 Codex。无需修改答案；"
                         "请稍后重试，若仍失败，请在原会话直接发送回答并联系管理员检查消息读取权限。"

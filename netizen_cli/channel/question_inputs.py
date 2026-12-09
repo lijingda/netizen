@@ -9,6 +9,16 @@ from ..domain import ChatConversation
 from ..prompt_projection import PromptProjectionError, project_identity
 from ..user_questions import QuestionTarget
 from .ports import ReplyChannel
+from .messages import _nonempty_field, _object_field
+
+
+async def fetch_exact_card(channel: ReplyChannel, message_id: str) -> dict[str, Any] | None:
+    fetched = await channel.fetch_message(message_id)
+    items = _object_field(_object_field(fetched, "data"), "items")
+    if (_object_field(fetched, "code") != 0 or not isinstance(items, list)
+            or len(items) != 1 or _nonempty_field(items[0], "message_id") != message_id):
+        return None
+    return fetched
 
 
 @dataclass(frozen=True, slots=True)
