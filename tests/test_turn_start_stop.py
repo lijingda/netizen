@@ -10,7 +10,7 @@ from unittest.mock import patch
 from openai_codex import ExternalMessage, InvalidRequestError
 
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback
-from netizen_cli.channel_app import ChannelApplication
+from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.codex_runtime import CodexRuntime, RuntimeClosed, StopDisposition, SubmitDisposition, TurnStartFailed
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.management import CurrentBindingTarget, InstanceManagementService, ManagementRuntimePort, ScopeCoordinator
@@ -91,7 +91,7 @@ class StopCase:
             scope_coordinator=ScopeCoordinator(),
         )
         self.channel = FakeChannel()
-        self.app = ChannelApplication(
+        self.app = CodexTestChannel(
             app_id="app", channel=self.channel, bindings=store, projects=projects, runtime=self.runtime,
             ordinary=ordinary, management=self.management,
         )

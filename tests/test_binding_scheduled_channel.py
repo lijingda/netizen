@@ -14,7 +14,7 @@ from uuid import UUID
 from lark_channel import Identity, Mention, OutboundPost, TextContent
 
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback, BindingTurnSettings
-from netizen_cli.channel_app import ChannelApplication
+from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.codex_runtime import CodexRuntime
 from netizen_cli.domain import (
     FeishuScope,
@@ -81,7 +81,7 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
             bindings=self.store, projects=self.projects,
             runtime=ManagementRuntimePort(self.runtime, ordinary=ordinary), scope_coordinator=ScopeCoordinator(),
         )
-        self.app = ChannelApplication(
+        self.app = CodexTestChannel(
             app_id="app", channel=self.channel, runtime=self.runtime, ordinary=ordinary,
             bindings=self.store, projects=self.projects, management=self.management,
             message_history=self.history,

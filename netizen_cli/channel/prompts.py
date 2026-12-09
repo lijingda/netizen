@@ -11,6 +11,7 @@ from lark_channel import (
     OutboundCard,
 )
 
+from .modules import required
 from .base import CHANNEL_LOGGER_NAME
 from ..backends import CapabilityItem, OperationId
 from ..attachments import PreparedAttachments
@@ -185,7 +186,7 @@ class PromptChannel(NativeReplyChannel):
         try:
             async with asyncio.timeout(5):
                 if self._session_form.model_editable:
-                    catalog = await self._runtime.model_catalog()
+                    catalog = await required(self._modules.models).model_catalog()
         except Exception:
             # Existing defaults must remain inspectable/deletable even when
             # the native model catalog is unavailable.

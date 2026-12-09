@@ -13,7 +13,7 @@ from lark_channel import OutboundCard, SendResult
 
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.bindings import BindingStore
-from netizen_cli.channel_app import ChannelApplication
+from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.domain import FeishuScope, ScheduledOrigin, ScopeKind
 from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
 from netizen_cli.management import InstanceManagementService, ScopeCoordinator
@@ -90,7 +90,7 @@ class ScheduleScopeMatrixTest(unittest.IsolatedAsyncioTestCase):
             management = InstanceManagementService(bindings=store, projects=projects,
                 runtime=ManagementRuntimePort(runtime, ordinary=ordinary), scope_coordinator=ScopeCoordinator(),
                 chat_directory=FakeChatTargetDirectory(channel))
-            app = ChannelApplication(app_id="app", channel=channel, runtime=runtime, ordinary=ordinary,
+            app = CodexTestChannel(app_id="app", channel=channel, runtime=runtime, ordinary=ordinary,
                 bindings=store, projects=projects, management=management)
             scheduler = Scheduler(store, runtime, "app", app.dispatch_scheduled_run)
             management.schedules.set_refresh_handler(scheduler.refresh)

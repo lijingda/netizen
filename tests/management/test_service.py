@@ -21,7 +21,7 @@ from netizen_cli.bindings import (
     SideTopicQuery,
     SideTopicInventoryRecord,
 )
-from netizen_cli.channel_app import ChannelApplication
+from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.codex_runtime import (
     ActiveGoalSnapshot,
     ActiveTurnSnapshot,
@@ -2678,7 +2678,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
 
         runtime = RuntimeWithCompletion(self.store)
 
-        application = ChannelApplication(
+        application = CodexTestChannel(
             app_id="cli_test",
             channel=object(),  # type: ignore[arg-type]
             runtime=runtime,  # type: ignore[arg-type]

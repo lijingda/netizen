@@ -26,6 +26,7 @@ from netizen_cli.admin.port_config import ConfigFileSnapshot
 from netizen_cli.admin.users import AdminUsers
 from netizen_cli.bindings import BindingStore, SideTopicState
 from netizen_cli.work_items.settings import WorkItemSettings
+from netizen_cli.channel_app import ChannelApplication
 from netizen_cli.chat_avatars import CHAT_AVATAR_HOSTS
 from netizen_cli.cli_data import (
     StartupRejected,
@@ -922,6 +923,48 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
             ),
         )
 
+    async def test_ordinary_only_factory_constructs_channel_and_drains_its_own_port(self):
+        from netizen_cli.backends import BackendDeclaration, BackendPolicy
+        from netizen_cli.channel.modules import ChannelModules
+        from netizen_cli.main import BackendAssembly
+        from netizen_cli.ordinary_sessions import OrdinarySessionPort, SessionShutdownPort
+        from tests.support.channel_messages import FakeMessage
+
+        ordinary = Mock(spec_set=OrdinarySessionPort)
+        ordinary.preview_stop.return_value = None
+        shutdown = Mock(spec_set=SessionShutdownPort)
+        shutdown.wait_idle.return_value = True
+        policy = BackendPolicy("sample", declaration=BackendDeclaration("sample", "Sample", frozenset()))
+        assembly = BackendAssembly(ordinary=ordinary, shutdown=shutdown, management=SimpleNamespace(),
+                                   modules=ChannelModules(), policy=policy)
+        with tempfile.TemporaryDirectory() as raw:
+            core = self._make_core(Path(raw))
+            core._channel.reply = AsyncMock(return_value=SendResult(success=True))
+            with (patch.object(core, "_backend_factory", return_value=AsyncMock(return_value=assembly)),
+                  patch("netizen_cli.main.CodexRuntime") as runtime, patch("netizen_cli.main.AsyncCodex") as sdk):
+                try:
+                    await core.start()
+                    core.open_admission()
+                    message = FakeMessage("/stop", message_id="om_stop")
+                    scope = FeishuScope("cli_test", message.chat_id, ScopeKind.DIRECT)
+                    core._store.create_channel_binding(scope=scope, project_alias="test", creator_id="owner")
+                    await core.application.handle_message(message)
+                    ordinary.preview_stop.assert_awaited_once()
+                    await core.application.handle_message(FakeMessage("/help", message_id="om_help"))
+                    help_text = core._channel.reply.await_args.args[1]
+                    self.assertIn("/stop", help_text)
+                    self.assertNotIn("/goal", help_text)
+                    self.assertIsNone(core._management.schedules)
+                    self.assertIsNotNone(core._management.work_items)
+                finally:
+                    await core.close()
+                await core.close()
+                runtime.assert_not_called()
+                sdk.assert_not_called()
+            self.assertEqual([call[0] for call in shutdown.mock_calls],
+                             ["close_admission", "interrupt_all", "wait_idle", "cancel_tasks"])
+            self.assertFalse(self.mcp_runners or self.session_mcp_runners or self.schedulers)
+
     async def test_restart_recovery_proof_requires_admission_and_managed_ready_publication(self) -> None:
         for outcome in ("ready", "unmanaged", "admission_failed", "marker_failed"):
             with self.subTest(outcome=outcome):
@@ -1063,10 +1106,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
             unsubscribe=AsyncMock(return_value="unsubscribed"),
         )
 
-        class FakeApplication:
-            def __init__(self, **_kwargs: object) -> None:
-                events.append("application:init")
-
+        class FakeApplication(ChannelApplication):
             async def dispatch_scheduled_run(self, claim: object) -> None:
                 raise AssertionError("recovery cannot dispatch a new occurrence")
 

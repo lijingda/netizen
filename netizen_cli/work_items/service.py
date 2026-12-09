@@ -2,28 +2,23 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import Any, Protocol
+from typing import Any
 
 from ..backends import BackendPolicy, OperationId
 from ..bindings import BindingStore, ThreadBinding
 from ..mcp_transport import native_subagent_kind, native_thread_id
-from ..runtime.contracts import SideSessionSnapshot
 from ..sessions.errors import SessionToolError
 from ..sessions.policy import SessionPolicyService
-from ..sessions.sources import resolve_session_source
+from ..sessions.sources import SideLookup, resolve_session_source
 from .errors import WorkItemError
 from .models import DependencyFilter, Status
 from .schema import CreateItem, LinkSession, ListItems, ListLabels, RelateItems, UpdateItem, ViewItem, parse
 from .settings import WorkItemConfigService
 
 
-class SideLookup(Protocol):
-    def side_snapshot_for_thread(self, thread_id: str) -> SideSessionSnapshot | None: ...
-
-
 class WorkItemService:
     def __init__(self, bindings: BindingStore, app_id: str, config: WorkItemConfigService,
-                 access: SessionPolicyService, backend: BackendPolicy, sides: SideLookup):
+                 access: SessionPolicyService, backend: BackendPolicy, sides: SideLookup | None):
         self._bindings, self._app_id = bindings, app_id
         self._items, self.config = bindings.work_items, config
         self._access, self._backend, self._sides = access, backend, sides

@@ -41,7 +41,7 @@ class ChannelFixtureLifetimeTest(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(channel_fixtures, "InstanceManagementService", return_value=management),
-            patch.object(channel_fixtures, "ChannelApplication", side_effect=fail_application),
+            patch.object(channel_fixtures, "CodexTestChannel", side_effect=fail_application),
             self.assertRaisesRegex(RuntimeError, "application initialization failed"),
         ):
             async with channel_fixtures.channel_fixture():
@@ -53,7 +53,7 @@ class ChannelFixtureLifetimeTest(unittest.IsolatedAsyncioTestCase):
             captured["store"].list_projects()
 
     async def test_application_close_failure_still_releases_management_database_and_directory(self):
-        close_app = channel_fixtures.ChannelApplication.close
+        close_app = channel_fixtures.CodexTestChannel.close
         close_management = channel_fixtures.InstanceManagementService.close
         closed_management = []
 
@@ -66,7 +66,7 @@ class ChannelFixtureLifetimeTest(unittest.IsolatedAsyncioTestCase):
             closed_management.append(management)
 
         with (
-            patch.object(channel_fixtures.ChannelApplication, "close", close_then_fail),
+            patch.object(channel_fixtures.CodexTestChannel, "close", close_then_fail),
             patch.object(channel_fixtures.InstanceManagementService, "close", observe_management_close),
             self.assertRaisesRegex(RuntimeError, "application close failed"),
         ):

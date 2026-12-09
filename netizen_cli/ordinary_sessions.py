@@ -66,6 +66,10 @@ class StopPreview:
 class OrdinarySessionPort(Protocol):
     """Admission, submission and exact activity for an ordinary Binding."""
 
+    async def resolve_binding_cwd(self, binding_id: str, *, default_cwd: Path) -> Path: ...
+
+    def active_turn(self, binding_id: str) -> ActiveTurnSnapshot | None: ...
+
     async def capture_submission_admission(self, binding_id: str) -> SubmissionAdmission: ...
 
     async def submit(

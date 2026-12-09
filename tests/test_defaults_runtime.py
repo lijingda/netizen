@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from tests.support.binding_inventory import scope_bindings
 from netizen_cli.bindings import BindingStore
-from netizen_cli.channel_app import ChannelApplication
+from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.codex_runtime import CodexRuntime
 from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
 from netizen_cli.management import (
@@ -50,7 +50,7 @@ class DefaultsRuntimeTest(unittest.IsolatedAsyncioTestCase):
             runtime=ManagementRuntimePort(self.runtime, ordinary=ordinary),
             scope_coordinator=ScopeCoordinator(),
         )
-        self.app = ChannelApplication(
+        self.app = CodexTestChannel(
             app_id="cli_test", channel=self.channel, runtime=self.runtime, ordinary=ordinary,
             bindings=self.store, projects=self.projects, management=self.management,
         )

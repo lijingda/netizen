@@ -11,6 +11,7 @@ from lark_channel import (
     OutboundCard,
 )
 
+from .modules import required
 from ..session_views import Availability, ModelStatusFields, SessionField
 from ..bindings import (
     BindingTaskFeedback,
@@ -72,7 +73,7 @@ class SessionCardChannel(QuestionChannel):
         assert intent.model_id is not None
         assert intent.effort_id is not None
         assert intent.service_tier_id is not None
-        return await self._runtime.resolve_model_settings(
+        return await required(self._modules.models).resolve_model_settings(
             model_id=intent.model_id,
             effort_id=intent.effort_id,
             service_tier_id=intent.service_tier_id,
@@ -227,7 +228,7 @@ class SessionCardChannel(QuestionChannel):
         return archived_sessions_card(
             scope=scope, sessions=sessions,
             allow_restore=self._policy.allows(OperationId.UNARCHIVE),
-            native_delete_available=self._policy.allows(OperationId.DELETE) and NativeCapability.DELETE in self._runtime.available_capabilities,
+            native_delete_available=self._policy.allows(OperationId.DELETE) and NativeCapability.DELETE in self._modules.probes(),
             page=navigation.page, session_cursor=_session_card_cursor(navigation, scope),
             previous_cursor=_session_card_cursor(previous, scope) if previous is not None else None,
             next_cursor=(
@@ -257,7 +258,7 @@ class SessionCardChannel(QuestionChannel):
             return fields(None, None, None, "inherited", "Binding settings")
 
         try:
-            catalog = await self._runtime.model_catalog()
+            catalog = await required(self._modules.models).model_catalog()
         except Exception as error:
             logger.warning("native model catalog unavailable for /status Binding settings",
                            extra={"error_type": type(error).__name__})
@@ -317,7 +318,7 @@ class SessionCardChannel(QuestionChannel):
         catalog_error = None
         try:
             if self._session_form.model_editable:
-                catalog = await self._runtime.model_catalog()
+                catalog = await required(self._modules.models).model_catalog()
         except Exception as error:
             logger.warning("native model catalog unavailable for /new settings",
                            extra={"error_type": type(error).__name__})

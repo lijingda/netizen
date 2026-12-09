@@ -14,7 +14,7 @@ from ..ordinary_sessions import OrdinaryConclusion, OrdinarySessionPort
 from ..runtime.codex_contracts import GoalOutcome
 from ..runtime.codex_replies import outcome_file_evidence
 from ..runtime.contracts import GoalFinalizationStatus, GoalStateUnknown, SideTurnOutcome, TerminalStateUnknown
-from ..codex_runtime import CodexRuntime
+from .modules import ChannelModules, required
 from .app_values import (
     _goal_reply_activity,
     _outcome_completion_mention_user_id,
@@ -35,8 +35,8 @@ from .reply_events import (
 
 
 class CodexReplyEvents:
-    def __init__(self, runtime: CodexRuntime, ordinary: OrdinarySessionPort) -> None:
-        self.runtime = runtime
+    def __init__(self, modules: ChannelModules, ordinary: OrdinarySessionPort) -> None:
+        self.modules = modules
         self.ordinary = ordinary
 
     def opened(
@@ -57,11 +57,11 @@ class CodexReplyEvents:
 
         def read() -> Activity | None:
             if key.side:
-                return self.runtime.side_turn_activity(
+                return required(self.modules.sides).side_turn_activity(
                     owner, thread_id=thread, turn_id=turn, refresh_plan=False
                 )
             if goal:
-                snapshot = self.runtime.goal_activity(owner, thread_id=thread, logical_turn_id=turn)
+                snapshot = required(self.modules.goals).goal_activity(owner, thread_id=thread, logical_turn_id=turn)
                 return _goal_reply_activity(snapshot) if snapshot is not None else None
             return self.ordinary.turn_activity(owner, thread_id=thread, turn_id=turn)
 
@@ -74,11 +74,7 @@ class CodexReplyEvents:
         def blocked_by_lifecycle() -> bool:
             if key.side:
                 return False
-            return (
-                self.runtime.lifecycle_state(owner) is not None
-                if goal
-                else self.ordinary.reply_blocked_by_lifecycle(owner)
-            )
+            return self.ordinary.reply_blocked_by_lifecycle(owner)
 
         return TurnOpened(
             target, feedback, observe, blocked_by_lifecycle,

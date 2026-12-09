@@ -12,6 +12,7 @@ from lark_channel import (
     SendOpts,
 )
 
+from .modules import required
 from .base import CHANNEL_LOGGER_NAME
 from ..bindings import (
     BindingNotFound,
@@ -186,7 +187,7 @@ class QuestionChannel(ScheduleChannel):
                         )
                     admission = await self._ordinary.capture_submission_admission(recipient.id)
                 else:
-                    admission = await self._runtime.capture_side_submission_admission(recipient.id)
+                    admission = await required(self._modules.sides).capture_side_submission_admission(recipient.id)
                 sender = await card_answer_sender(self._channel, chat_id, operator)
                 if chat_kind not in {"p2p", "group"}:
                     raise CardActionError(

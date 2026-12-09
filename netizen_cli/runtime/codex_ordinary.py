@@ -21,6 +21,12 @@ class CodexOrdinarySessions:
     def __init__(self, runtime: CodexRuntime) -> None:
         self._runtime = runtime
 
+    async def resolve_binding_cwd(self, binding_id: str, *, default_cwd: Path) -> Path:
+        return await self._runtime.resolve_binding_cwd(binding_id, default_cwd=default_cwd)
+
+    def active_turn(self, binding_id: str) -> ActiveTurnSnapshot | None:
+        return self._runtime.active_turn(binding_id)
+
     async def capture_submission_admission(self, binding_id: str) -> SubmissionAdmission:
         return await self._runtime.capture_submission_admission(binding_id)
 

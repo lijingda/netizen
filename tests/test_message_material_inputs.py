@@ -23,7 +23,7 @@ from lark_channel import (
 
 from netizen_cli.channel import input_preparation
 from netizen_cli.bindings import BindingStore, SideTopicState
-from netizen_cli.channel_app import ChannelApplication
+from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.codex_runtime import Submission, SubmitDisposition
 from netizen_cli.domain import (
     FeishuScope,
@@ -131,7 +131,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
             runtime=ManagementRuntimePort(self.runtime, ordinary=ordinary),
             scope_coordinator=ScopeCoordinator(),
         )
-        self.app = ChannelApplication(
+        self.app = CodexTestChannel(
             app_id="cli_test",
             channel=self.channel,
             runtime=self.runtime, ordinary=ordinary,

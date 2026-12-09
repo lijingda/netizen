@@ -1,4 +1,4 @@
-"""Feishu product controls over the native Codex runtime.
+"""Feishu product controls over the selected backend.
 
 ``ChannelApplication`` is assembled from a linear chain of layers in
 ``netizen_cli.channel``. Each layer may call only itself and the layers below it,
@@ -46,10 +46,8 @@ from .channel.reply_presenter import (
     _ReplyCardPresenter,
 )
 from .channel.reply_suppression import ReplySuppression
-from .codex_runtime import CodexRuntime
+from .channel.modules import ChannelModules
 from .ordinary_sessions import OrdinarySessionPort
-from .runtime.codex_ordinary import CodexOrdinarySessions
-from .runtime.codex_replies import codex_completion_handler
 from .domain import (
     TurnFileActionIntent,
     TurnFileActionName,
@@ -83,7 +81,7 @@ from .channel.app_values import (
     _goal_reply_activity,
     _outcome_completion_mention_user_id,
 )
-from .backends import OperationId, Provider
+from .backends import OperationId
 from .channel.entry import ChannelEntry
 
 
@@ -116,8 +114,8 @@ class ChannelApplication(ChannelEntry):
         *,
         app_id: str,
         channel: ReplyChannel,
-        runtime: CodexRuntime,
-        ordinary: OrdinarySessionPort | None = None,
+        ordinary: OrdinarySessionPort,
+        modules: ChannelModules,
         bindings: BindingStore,
         projects: ProjectRegistry,
         management: InstanceManagementService,
@@ -137,8 +135,8 @@ class ChannelApplication(ChannelEntry):
         self._chat_avatars = ChatAvatarImages(channel)
         self._policy = management.policy
         self._session_form = management.session_form
-        self._runtime = runtime
-        self._ordinary = ordinary if ordinary is not None else CodexOrdinarySessions(runtime)
+        self._modules = modules
+        self._ordinary = ordinary
         self._bindings = bindings
         self._projects = projects
         self._message_history = message_history
@@ -147,7 +145,7 @@ class ChannelApplication(ChannelEntry):
         self._instance_root = instance_root
         self._input_preparer = MessageInputPreparer(channel=channel, attachment_store=attachment_store)
         self._management = management
-        if self._policy.declares(OperationId.SCHEDULE) and management.has_provider(Provider.CODEX_RUNTIME):
+        if self._policy.declares(OperationId.SCHEDULE):
             self._management.enable_schedules(app_id=app_id, chat_info=channel)
         self._management.enable_defaults(app_id=app_id, chat_info=channel)
         self._scope_coordinator = management.scope_coordinator
@@ -159,9 +157,3 @@ class ChannelApplication(ChannelEntry):
         self._reply_suppression = ReplySuppression()
         self._progress_cards = _ReplyCardPresenter(channel, process_messages=process_messages,
                                                   process_location=self._process_reply_location)
-        self.handle_completion = codex_completion_handler(
-            self.handle_ordinary_completion, self.handle_codex_completion, self._projection_failed,
-        )
-        runtime.set_completion_handler(self.handle_completion)
-        runtime.set_question_handler(self.handle_questions)
-        runtime.set_input_received_handler(self._reply_suppression.discard_physical_turn)

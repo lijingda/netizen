@@ -103,6 +103,8 @@ from netizen_cli.domain import (
     ScopeKind,
 )
 from netizen_cli.model_settings import ModelCatalogError
+from netizen_cli.runtime.codex_channel import codex_channel_modules
+from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
 from netizen_cli.channel_app import ChannelApplication
 from netizen_cli.channel.reply_suppression import ReplySuppression
 from netizen_cli.sdk_gap_adapter import (
@@ -160,7 +162,8 @@ def reply_suppression_app(runtime, store, app_id):
     suppression = ReplySuppression()
     runtime.set_input_received_handler(suppression.discard_physical_turn)
     return SimpleNamespace(
-        _runtime=runtime, _bindings=store, _app_id=app_id,
+        _modules=codex_channel_modules(runtime), _ordinary=CodexOrdinarySessions(runtime),
+        _bindings=store, _app_id=app_id,
         _reply_suppression=suppression, _policy=BackendPolicy("codex"),
     )
 
@@ -3063,7 +3066,6 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def check_retained_side_drain(self, *, fails):
         from netizen_cli.channel.codex_reply_events import CodexReplyEvents
         from netizen_cli.channel.reply_events import PresentationKey
-        from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
         from tests.support.channel_fixtures import channel_fixture
         from tests.support.channel_messages import FakeMessage
         from tests.support.process_transport import ProcessTransport
@@ -3095,7 +3097,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 "message_id": mid, "chat_id": self.scope.chat_id, "thread_id": record.topic_id,
                 "root_id": record.root_message_id, "parent_id": "in", "deleted": False,
             }]}}
-            opened = CodexReplyEvents(self.runtime, CodexOrdinarySessions(self.runtime)).opened(
+            opened = CodexReplyEvents(codex_channel_modules(self.runtime), CodexOrdinarySessions(self.runtime)).opened(
                 key, origin, BindingTaskFeedback(), root_message_id=record.root_message_id,
                 reply=AsyncMock(), reply_partial=AsyncMock())
             with patch.object(handle, "run", side_effect=held):
@@ -5553,14 +5555,13 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_goal_retains_the_observed_command_after_tap_loss_and_rejected_delete(self):
         from netizen_cli.channel.codex_reply_events import CodexReplyEvents
         from netizen_cli.channel.reply_events import PresentationKey
-        from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
         from tests.support.channel_fixtures import channel_fixture
         from tests.support.channel_messages import FakeMessage
         from tests.support.process_transport import ProcessTransport
 
         binding, handle, submission = await self.start_fake_goal()
         key = PresentationKey(binding.id, submission.thread_id, submission.logical_turn_id)
-        events = CodexReplyEvents(self.runtime, CodexOrdinarySessions(self.runtime))
+        events = CodexReplyEvents(codex_channel_modules(self.runtime), CodexOrdinarySessions(self.runtime))
         opened = events.opened(key, FakeMessage("go", message_id="in"), BindingTaskFeedback(), goal=True,
                                reply=AsyncMock(), reply_partial=AsyncMock())
         async with channel_fixture() as fx, asyncio.timeout(EXPECTED_PROGRESS_TIMEOUT):
@@ -5599,7 +5600,6 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_goal_rollover_reuses_one_wire_step_after_an_empty_poll(self):
         from netizen_cli.channel.codex_reply_events import CodexReplyEvents
         from netizen_cli.channel.reply_events import PresentationKey
-        from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
         from tests.support.channel_fixtures import channel_fixture
         from tests.support.channel_messages import FakeMessage
         from tests.support.process_transport import ProcessTransport
@@ -5607,7 +5607,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
         binding, handle, submission = await self.start_fake_goal()
         key = PresentationKey(binding.id, submission.thread_id, submission.logical_turn_id)
-        opened = CodexReplyEvents(self.runtime, CodexOrdinarySessions(self.runtime)).opened(
+        opened = CodexReplyEvents(codex_channel_modules(self.runtime), CodexOrdinarySessions(self.runtime)).opened(
             key, FakeMessage("go", message_id="in"), BindingTaskFeedback(), goal=True, reply=AsyncMock(), reply_partial=AsyncMock())
         plan = (TurnPlanStepSnapshot("Inspect", TurnPlanStepState.IN_PROGRESS),)
         clock = [1_800_000_000]
@@ -5654,7 +5654,6 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_held_goal_delete_can_first_show_only_previously_observed_rows(self):
         from netizen_cli.channel.codex_reply_events import CodexReplyEvents
         from netizen_cli.channel.reply_events import PresentationKey
-        from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
         from tests.support.channel_fixtures import channel_fixture
         from tests.support.channel_messages import FakeMessage
         from tests.support.process_transport import ProcessTransport
@@ -5662,7 +5661,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         binding, handle, submission = await self.start_fake_goal()
         key = PresentationKey(binding.id, submission.thread_id, submission.logical_turn_id)
         origin = FakeMessage("go", message_id="in")
-        opened = CodexReplyEvents(self.runtime, CodexOrdinarySessions(self.runtime)).opened(
+        opened = CodexReplyEvents(codex_channel_modules(self.runtime), CodexOrdinarySessions(self.runtime)).opened(
             key, origin, BindingTaskFeedback(), goal=True, reply=AsyncMock(), reply_partial=AsyncMock())
         entered, release, poll = asyncio.Event(), asyncio.Event(), asyncio.Event()
         async def reject(_):
@@ -5749,7 +5748,6 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_goal_terminal_uses_finished_checklist_rows_since_the_last_poll(self):
         from netizen_cli.channel.codex_reply_events import CodexReplyEvents
         from netizen_cli.channel.reply_events import PresentationKey
-        from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
         from tests.support.channel_fixtures import channel_fixture
         from tests.support.channel_messages import FakeMessage
         from tests.support.process_transport import ProcessTransport, check_pairs
@@ -5757,7 +5755,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         binding, handle, submission = await self.start_fake_goal()
         key = PresentationKey(binding.id, submission.thread_id, submission.logical_turn_id)
         origin = FakeMessage("go", message_id="in")
-        opened = CodexReplyEvents(self.runtime, CodexOrdinarySessions(self.runtime)).opened(
+        opened = CodexReplyEvents(codex_channel_modules(self.runtime), CodexOrdinarySessions(self.runtime)).opened(
             key, origin, BindingTaskFeedback(), goal=True, reply=AsyncMock(), reply_partial=AsyncMock())
         start = 1_800_000_000
         clock = [start]
@@ -12883,7 +12881,6 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_parked_command_stays_running_until_the_typed_unknown_notice(self):
         from netizen_cli.channel.codex_reply_events import CodexReplyEvents
         from netizen_cli.channel.reply_events import PresentationKey
-        from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
         from tests.support.channel_fixtures import channel_fixture
         from tests.support.channel_messages import FakeMessage
         from tests.support.process_transport import ProcessTransport
@@ -12901,7 +12898,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(0)
             key = PresentationKey(binding.id, submission.thread_id, submission.turn_id)
             origin = FakeMessage("work", message_id="in")
-            events = CodexReplyEvents(self.runtime, CodexOrdinarySessions(self.runtime))
+            events = CodexReplyEvents(codex_channel_modules(self.runtime), CodexOrdinarySessions(self.runtime))
             opened = events.opened(key, origin, BindingTaskFeedback(), reply=AsyncMock(), reply_partial=AsyncMock())
             snapshot = opened.observe().snapshot
             self.assertEqual(snapshot.state, ActiveState.OBSERVATION_UNAVAILABLE)

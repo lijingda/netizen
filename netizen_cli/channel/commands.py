@@ -13,6 +13,7 @@ from lark_channel import (
     OutboundCard,
 )
 
+from .modules import required
 from ..backends import CapabilityItem, OperationId
 from ..bindings import (
     SideTopicState, ThreadBinding,
@@ -233,18 +234,19 @@ class CommandChannel(CardControlChannel):
             await self._reply(message, await self._goal_management_card(binding, intent.scope))
             return
         if action in {"pause", "resume", "clear"}:
-            before = await self._runtime.goal_snapshot(binding)
+            goals = required(self._modules.goals)
+            before = await goals.goal_snapshot(binding)
             if before is None:
                 await self._reply(message, await self._goal_management_card(binding, intent.scope))
                 return
             if action == "pause":
-                await self._runtime.pause_goal(binding, expected_created_at=before.created_at)
+                await goals.pause_goal(binding, expected_created_at=before.created_at)
                 notice = "Goal 已暂停；不会中断正在执行的任务，后续不再自动续跑。"
             elif action == "clear":
-                await self._runtime.clear_goal(binding, expected_created_at=before.created_at)
+                await goals.clear_goal(binding, expected_created_at=before.created_at)
                 notice = "Goal 已结束；不会中断正在执行的任务。"
             else:
-                submission = await self._runtime.resume_goal(
+                submission = await goals.resume_goal(
                     binding=binding, owner_id=_message_turn_owner_id(message, intent.sender_id),
                     origin=message,
                     expected_created_at=before.created_at,
@@ -259,7 +261,7 @@ class CommandChannel(CardControlChannel):
             await self._goal_management_receipt(binding, intent.scope, message, notice=notice)
             return
         cwd = self._binding_creation_cwd(binding)
-        submission = await self._runtime.start_goal(
+        submission = await required(self._modules.goals).start_goal(
             binding=binding, cwd=cwd,
             objective=self._model_task_text(message, argument, command="goal"),
             owner_id=_message_turn_owner_id(message, intent.sender_id), origin=message,
@@ -282,8 +284,8 @@ class CommandChannel(CardControlChannel):
             await self._reply_no_current_binding(message, intent.scope)
             return
         has_goal = self._policy.allows(OperationId.GOAL)
-        goal = await self._runtime.goal_snapshot(binding) if has_goal else None
-        active_goal = self._runtime.active_goal(binding.id) if has_goal else None
+        goal = await required(self._modules.goals).goal_snapshot(binding) if has_goal else None
+        active_goal = required(self._modules.goals).active_goal(binding.id) if has_goal else None
         if active_goal is not None or (
             goal is not None and goal.status is GoalStatus.ACTIVE
         ):
@@ -293,8 +295,8 @@ class CommandChannel(CardControlChannel):
                 "请先使用 /stop 停止当前任务，或等待执行结束。",
             )
             return
-        active = self._runtime.active_turn(binding.id)
-        if self._policy.allows(OperationId.COMPACT) and self._runtime.is_compacting(binding.id):
+        active = self._ordinary.active_turn(binding.id)
+        if self._policy.allows(OperationId.COMPACT) and required(self._modules.compaction).is_compacting(binding.id):
             await self._reply(
                 message,
                 "当前会话正在压缩上下文，完成前不能修改会话配置。",
@@ -320,7 +322,7 @@ class CommandChannel(CardControlChannel):
         catalog_error = None
         try:
             if self._session_form.model_editable:
-                catalog = await self._runtime.model_catalog()
+                catalog = await required(self._modules.models).model_catalog()
         except Exception as error:
             logger.warning(
                 "native model catalog unavailable for /config settings",
@@ -354,7 +356,7 @@ class CommandChannel(CardControlChannel):
         if binding is None:
             await self._reply_no_current_binding(message, intent.scope)
             return
-        submission = await self._runtime.compact(
+        submission = await required(self._modules.compaction).compact(
             binding=binding,
             owner_id=_message_turn_owner_id(message, intent.sender_id),
             origin=message,
@@ -535,7 +537,7 @@ class CommandChannel(CardControlChannel):
         if (
             binding.native_thread_id is not None
             and NativeCapability.DELETE
-            not in self._runtime.available_capabilities
+            not in self._modules.probes()
         ):
             raise ThreadDeleteUnavailable(
                 "当前 SDK/App Server 的 Thread Delete 兼容契约未通过；"
@@ -625,13 +627,13 @@ class CommandChannel(CardControlChannel):
         context_line = (codex_context_line(self._context_usage_field(binding, active_turn=state in ACTIVE_STATE_VALUES))
                         if self._policy.supports(CapabilityItem.CONTEXT_USAGE) else "")
         progress_lines = _turn_progress_status_lines(
-            self._runtime.turn_progress(binding.id)
+            required(self._modules.activity).turn_progress(binding.id)
         ) if self._policy.supports(CapabilityItem.ACTIVITY) else ()
         model_lines = (codex_model_lines(await self._binding_model_status(binding))
                        if self._policy.supports(CapabilityItem.MODEL_STATUS) else ("", "", "", ""))
         subscription_line = _thread_subscription_status_line(
             binding,
-            self._runtime.thread_subscription_snapshot(binding.id),
+            required(self._modules.subscriptions).thread_subscription_snapshot(binding.id),
         ) if self._policy.supports(CapabilityItem.SUBSCRIPTION_STATUS) else ""
         context_mode_lines = (
             ()
@@ -658,9 +660,9 @@ class CommandChannel(CardControlChannel):
         source = "Codex token usage"
         if binding.native_thread_id is None:
             return ContextUsageField(Availability.NOT_APPLICABLE, source, time.time())
-        usage = self._runtime.context_window_usage(binding.id)
+        usage = required(self._modules.context).context_window_usage(binding.id)
         if usage is None:
-            failed_at = self._runtime.context_window_read_failed_at(binding.id, binding.native_thread_id)
+            failed_at = required(self._modules.context).context_window_read_failed_at(binding.id, binding.native_thread_id)
             if failed_at is not None:
                 return ContextUsageField(Availability.UNAVAILABLE, source, failed_at)
             return ContextUsageField(Availability.UNOBSERVED, source, time.time())

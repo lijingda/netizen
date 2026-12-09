@@ -11,6 +11,7 @@ from lark_channel import (
     SendOpts,
 )
 
+from .modules import required
 from ..admin.port_config import AdminPortConfigurationError
 from ..group_access import GroupAccessLimitExceeded
 from ..backends import CapabilityItem, OperationId
@@ -171,7 +172,7 @@ class SideChannel(PromptChannel):
         if record.topic_id is None or record.root_message_id is None:
             raise SideTopicConflict("open Side 缺少话题或根消息标识")
         try:
-            self._runtime.side_snapshot(record.id)
+            required(self._modules.sides).side_snapshot(record.id)
         except SideSessionNotFound:
             await self._report_missing_side_session(message, record)
             return False
@@ -190,7 +191,7 @@ class SideChannel(PromptChannel):
     ) -> None:
         if current_images:
             self._policy.require_item(CapabilityItem.IMAGE_INPUT, "图片输入")
-        admission = await self._runtime.capture_side_submission_admission(side_id)
+        admission = await required(self._modules.sides).capture_side_submission_admission(side_id)
         current = project_current_message(
             source_message,
             expected_message_id=prompt.source_id,
@@ -241,7 +242,7 @@ class SideChannel(PromptChannel):
         try:
             if prepared.prompt.images:
                 self._policy.require_item(CapabilityItem.IMAGE_INPUT, "图片输入")
-            submission = await self._runtime.submit_side(**submit_kwargs)
+            submission = await required(self._modules.sides).submit_side(**submit_kwargs)
             accepted = True
             if on_accepted is not None:
                 on_accepted()
@@ -314,12 +315,12 @@ class SideChannel(PromptChannel):
                 message,
                 side_command_help(
                     requires_mention=record.requires_mention, policy=self._policy,
-                    available_capabilities=self._runtime.available_capabilities,
+                    available_capabilities=self._modules.probes(),
                 ),
             )
             return
         if intent.name is ControlName.STATUS:
-            snapshot = self._runtime.side_snapshot(record.id)
+            snapshot = required(self._modules.sides).side_snapshot(record.id)
             turn_state = (
                 snapshot.turn_state.value
                 if snapshot.turn_state is not None
@@ -341,7 +342,7 @@ class SideChannel(PromptChannel):
             )
             return
         if intent.name is ControlName.STOP:
-            snapshot = self._runtime.side_snapshot(record.id)
+            snapshot = required(self._modules.sides).side_snapshot(record.id)
             if snapshot.turn_id is None:
                 await self._reply(message, "当前 Side 没有正在执行的 Turn。")
                 return
@@ -519,7 +520,7 @@ class SideChannel(PromptChannel):
             if (
                 initial_skill_names
                 and NativeCapability.SKILLS
-                not in self._runtime.available_capabilities
+                not in self._modules.probes()
             ):
                 raise InvalidInteraction(
                     "当前 Codex Skills 发现功能不可用，$skill 引用未执行。"
@@ -564,7 +565,7 @@ class SideChannel(PromptChannel):
         origin: _CardReplyTarget | None = None
         try:
             cwd = await self._binding_cwd(binding)
-            await self._runtime.create_side(
+            await required(self._modules.sides).create_side(
                 side_id=record.id,
                 binding=binding,
                 cwd=cwd,
@@ -647,7 +648,7 @@ class SideChannel(PromptChannel):
                     "飞书把 Side 留在了原话题中，未创建同级话题。"
                 )
             record = self._bindings.set_side_topic_topic(record.id, topic_id)
-            await self._runtime.attach_side_topic(
+            await required(self._modules.sides).attach_side_topic(
                 side_id=record.id,
                 topic_id=topic_id,
                 root_message_id=root.message_id,
@@ -754,7 +755,7 @@ class SideChannel(PromptChannel):
         cause: BaseException,
     ) -> None:
         try:
-            snapshot = self._runtime.side_snapshot(record.id)
+            snapshot = required(self._modules.sides).side_snapshot(record.id)
         except SideSessionNotFound:
             try:
                 self._bindings.transition_side_topic(
@@ -771,7 +772,7 @@ class SideChannel(PromptChannel):
                 )
             else:
                 try:
-                    await self._runtime.close_side(
+                    await required(self._modules.sides).close_side(
                         record.id,
                         state=SideTopicState.FAILED,
                     )

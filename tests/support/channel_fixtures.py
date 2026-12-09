@@ -14,7 +14,7 @@ from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback
 from netizen_cli.cards import goal_card
-from netizen_cli.channel_app import ChannelApplication
+from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.domain import FeishuScope, NativeCapability, ScopeKind
 from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
 from netizen_cli.management import (
@@ -43,7 +43,7 @@ class ChannelFixture:
     runtime: StubRuntime
     projects: ProjectRegistry
     management: InstanceManagementService
-    app: ChannelApplication
+    app: CodexTestChannel
     message_history: FakeMessageHistory | None
 
     async def new(self, *, message_id: str = "om_new") -> FakeMessage:
@@ -180,7 +180,7 @@ async def _assembled_channel(
     )
     async with AsyncExitStack() as resources:
         resources.push_async_callback(management.close)
-        app = ChannelApplication(
+        app = CodexTestChannel(
             app_id=app_id, channel=channel, runtime=runtime, ordinary=ordinary, bindings=store,
             projects=projects, management=management, message_history=history,
         )

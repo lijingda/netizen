@@ -13,6 +13,7 @@ from lark_channel import (
     SendOpts,
 )
 
+from .modules import required
 from .base import CHANNEL_LOGGER_NAME
 from ..bindings import (
     BindingNotFound,
@@ -65,7 +66,7 @@ class ForkChannel(SideChannel):
             return binding.short_id
         try:
             async with asyncio.timeout(3):
-                metadata = await self._runtime.thread_summary(binding.native_thread_id)
+                metadata = await required(self._modules.summaries).thread_summary(binding.native_thread_id)
                 return metadata.name or binding.short_id
         except Exception:
             return binding.short_id
@@ -317,10 +318,10 @@ class ForkChannel(SideChannel):
                     try:
                         named = await fork.adopt(binding)
                     finally:
-                        if intent.landing == "main":
+                        if intent.landing == "main" and self._modules.subscriptions is not None:
                             # The persisted pointer already changed, as with /new;
                             # reconcile subscriptions even if adoption failed.
-                            await self._runtime.binding_pointer_changed(previous_id, binding.id)
+                            await self._modules.subscriptions.binding_pointer_changed(previous_id, binding.id)
                 status = "success"
                 if intent.name is None:
                     common["name"] = await self._fork_source_title(binding)

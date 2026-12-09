@@ -15,6 +15,7 @@ from lark_channel import (
     SendOpts,
 )
 
+from .modules import required
 from ..backends import CapabilityItem, OperationId
 from .base import CHANNEL_LOGGER_NAME
 from ..bindings import (
@@ -218,7 +219,7 @@ class ScheduleChannel(SessionToolChannel):
             }
             input_value = plan.instructions + "\n\n<scheduled_plan>\n" + json.dumps(projection, ensure_ascii=False) + "\n</scheduled_plan>"
             native_submission = True
-            write = await self._runtime.submit_initial(
+            write = await required(self._modules.scheduled_topic).submit_initial(
                 binding=binding, cwd=Path(workspace.cwd) if workspace is not None else project.cwd, input=input_value,
                 owner_id="scheduled_plan:" + plan.id, origin=origin,
                 run_id=run.id, skill_names=skill_names,

@@ -28,7 +28,7 @@ from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.bindings import BindingTaskFeedback, BindingTurnSettings
 from netizen_cli.cards import decode_turn_file_action
 from netizen_cli.channel import reply_presenter
-from netizen_cli.channel_app import ChannelApplication
+from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.domain import (
     FeishuScope,
     ScopeKind,
@@ -1478,7 +1478,7 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         saved_settings = decode_schedule_action(scope=scope, value=None, form=values).payload["session_settings"]
         self.assertEqual((await self.store.schedules.list(app_id="app")), ())
         await self.app.close()
-        self.app = ChannelApplication(app_id="app", channel=self.channel, runtime=self.runtime,
+        self.app = CodexTestChannel(app_id="app", channel=self.channel, runtime=self.runtime,
             bindings=self.store, projects=self.projects, management=self.management, message_history=self.history)
         self.addAsyncCleanup(self.app.close)
         result = await self.card_action(form=values)

@@ -47,6 +47,7 @@ sys.path.insert(0, str(SOURCE_ROOT))
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.worktrees.settings import WorktreeSettingsService
 from netizen_cli.bindings import BindingNotFound, BindingStore
+from netizen_cli.runtime.codex_channel import attach_codex_channel, codex_channel_modules
 from netizen_cli.channel_app import ChannelApplication
 from netizen_cli.chat_targets import ValidatedChatTarget
 from netizen_cli.codex_runtime import CodexRuntime, StopDisposition, _native_cwd
@@ -372,9 +373,9 @@ async def _wait_for_exact_active(thread: AsyncThread, turn_id: str, *, timeout: 
         raise ProbeFailure("stop_fixture_active_observation_timeout") from error
 
 
-async def _record_completion(application: Any, outcomes: asyncio.Queue, outcome: object) -> None:
+async def _record_completion(completion: Any, outcomes: asyncio.Queue, outcome: object) -> None:
     try:
-        await application.handle_completion(outcome)
+        await completion(outcome)
     except Exception as error:
         failure = ProbeCompletionFailure("completion_callback_failed", {"callback_error_type": type(error).__name__})
         failure.__cause__ = error
@@ -660,13 +661,14 @@ async def _dispatch_phase(codex: AsyncCodex, cwd: Path, store: BindingStore, own
         scope_coordinator=ScopeCoordinator(), chat_directory=channel,
     )
     application = ChannelApplication(
-        app_id="probe", channel=channel, runtime=runtime, ordinary=ordinary,
+        app_id="probe", channel=channel, modules=codex_channel_modules(runtime), ordinary=ordinary,
         bindings=store, projects=projects, management=management,
     )
+    completion = attach_codex_channel(runtime, application)
     outcomes: asyncio.Queue[TurnOutcome | ProbeCompletionFailure] = asyncio.Queue()
 
     async def completed(outcome: object) -> None:
-        await _record_completion(application, outcomes, outcome)
+        await _record_completion(completion, outcomes, outcome)
 
     runtime.set_completion_handler(completed)
     clock = [time.time()]
@@ -769,13 +771,14 @@ async def _manual_phase(
         scope_coordinator=ScopeCoordinator(), chat_directory=channel,
     )
     application = ChannelApplication(
-        app_id="probe", channel=channel, runtime=runtime, ordinary=ordinary,
+        app_id="probe", channel=channel, modules=codex_channel_modules(runtime), ordinary=ordinary,
         bindings=store, projects=projects, management=management,
     )
+    completion = attach_codex_channel(runtime, application)
     outcomes: asyncio.Queue[TurnOutcome | ProbeCompletionFailure] = asyncio.Queue()
 
     async def completed(outcome: object) -> None:
-        await _record_completion(application, outcomes, outcome)
+        await _record_completion(completion, outcomes, outcome)
 
     runtime.set_completion_handler(completed)
     clock = [time.time()]
@@ -880,13 +883,14 @@ async def _binding_phase(
         scope_coordinator=ScopeCoordinator(), chat_directory=channel,
     )
     application = ChannelApplication(
-        app_id="probe", channel=channel, runtime=runtime, ordinary=ordinary, bindings=store,
+        app_id="probe", channel=channel, modules=codex_channel_modules(runtime), ordinary=ordinary, bindings=store,
         projects=projects, management=management,
     )
+    completion = attach_codex_channel(runtime, application)
     outcomes: asyncio.Queue[TurnOutcome | ProbeCompletionFailure] = asyncio.Queue()
 
     async def completed(outcome: object) -> None:
-        await _record_completion(application, outcomes, outcome)
+        await _record_completion(completion, outcomes, outcome)
 
     runtime.set_completion_handler(completed)
     clock = [time.time()]
@@ -1060,17 +1064,18 @@ async def _worktree_phase(root: Path) -> dict[str, object]:
                     default_root=root / "managed-worktrees",
                 ))
                 application = ChannelApplication(
-                    app_id="probe", channel=channel, runtime=runtime, ordinary=ordinary, bindings=store,
+                    app_id="probe", channel=channel, modules=codex_channel_modules(runtime), ordinary=ordinary, bindings=store,
                     projects=projects, management=management,
                     instance_root=root / "instance",
                 )
+                completion = attach_codex_channel(runtime, application)
                 outcomes: asyncio.Queue[TurnOutcome | TurnObservationUnavailableOutcome | BaseException] = asyncio.Queue()
 
                 async def completed(outcome: object) -> None:
                     if isinstance(outcome, TurnObservationUnavailableOutcome):
                         outcomes.put_nowait(outcome)
                     try:
-                        await application.handle_completion(outcome)
+                        await completion(outcome)
                     except BaseException as error:
                         outcomes.put_nowait(error)
                         raise

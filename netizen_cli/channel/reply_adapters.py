@@ -132,7 +132,7 @@ class NativeReplyChannel(CompletionPresentationChannel):
             except ScheduleNotFound:
                 pass  # A completed receipt may have allowed normal pruning.
 
-    async def _projection_failed(self, outcome: TurnOutcome | GoalOutcome) -> None:
+    async def handle_projection_failure(self, outcome: TurnOutcome | GoalOutcome) -> None:
         turn_id = (outcome.turn_id if isinstance(outcome, TurnOutcome)
                    else outcome.logical_turn_id or outcome.final_physical_turn_id or "goal")
         key = PresentationKey(outcome.binding_id, outcome.thread_id, turn_id)
@@ -250,7 +250,7 @@ class NativeReplyChannel(CompletionPresentationChannel):
         try:
             event = self._codex_result(outcome)
         except BaseException:
-            await self._projection_failed(outcome)
+            await self.handle_projection_failure(outcome)
             raise
         await self._complete_task(event)
 
@@ -287,7 +287,7 @@ class NativeReplyChannel(CompletionPresentationChannel):
         routed = (isinstance(origin, (ScheduledOrigin, ScheduledBindingOrigin, SessionAgentOrigin, CardAnswerOrigin))
                   if ordinary else isinstance(submission, SideSubmission) and isinstance(origin, CardAnswerOrigin))
         reply = self._reply_to_origin if routed else self._channel.reply
-        event = CodexReplyEvents(self._runtime, self._ordinary).opened(
+        event = CodexReplyEvents(self._modules, self._ordinary).opened(
             key, origin, submission.task_feedback, goal=isinstance(submission, GoalSubmission),
             allow_partials=self._policy.supports(CapabilityItem.PARTIAL_ANSWER),
             root_message_id=submission.root_message_id if isinstance(submission, SideSubmission) else None,

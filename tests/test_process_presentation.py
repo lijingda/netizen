@@ -14,6 +14,7 @@ from lark_channel import OutboundPost
 from netizen_cli.activity_accumulator import ActivityAccumulator
 from netizen_cli.backends import Provider
 from netizen_cli.bindings import BindingTaskFeedback
+from netizen_cli.runtime.codex_channel import codex_channel_modules
 from netizen_cli.channel.codex_reply_events import CodexReplyEvents
 from netizen_cli.channel.process_presentation import ProcessLocation, ProcessPresentation
 from netizen_cli.channel.question_inputs import CardAnswerOrigin
@@ -186,7 +187,7 @@ class ProcessDisplayDeliveryTest(unittest.IsolatedAsyncioTestCase):
                 wire = ProcessTransport(events)
                 presenter._process_port = wire.port
                 reply = lambda content: fx.channel.reply(origin, content)
-                event = CodexReplyEvents(fx.runtime, fx.app._ordinary).opened(
+                event = CodexReplyEvents(codex_channel_modules(fx.runtime), fx.app._ordinary).opened(
                     key, origin, feedback, goal=goal, reply=reply, reply_partial=reply,
                     root_message_id="om_root" if side else None)
                 self.assertTrue(await presenter.open(event))
@@ -523,7 +524,7 @@ class GoalSideProcessTest(unittest.IsolatedAsyncioTestCase):
                 "message_id":"process-mid","chat_id":"chat","thread_id":"topic","root_id":"wrong","parent_id":"input","deleted":False
             }]}})) as read:
                 key = PresentationKey("side", activity.thread_id, activity.turn_id, True)
-                event = CodexReplyEvents(fx.runtime, fx.app._ordinary).opened(
+                event = CodexReplyEvents(codex_channel_modules(fx.runtime), fx.app._ordinary).opened(
                     key, origin, BindingTaskFeedback(), reply=AsyncMock(), reply_partial=AsyncMock(),
                     root_message_id="root")
                 fx.runtime.side_turn_activity_values["side"] = activity

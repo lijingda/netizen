@@ -330,10 +330,10 @@ class FakeMcpProbeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_completion_callback_exception_fails_fast_without_exposing_error_text(self):
         secret = "DO-NOT-EXPOSE-CALLBACK-DETAILS"
-        application = SimpleNamespace(handle_completion=AsyncMock(side_effect=ValueError(secret)))
+        completion = AsyncMock(side_effect=ValueError(secret))
         outcomes = asyncio.Queue()
         with self.assertRaises(ValueError):
-            await _record_completion(application, outcomes, object())
+            await _record_completion(completion, outcomes, object())
         with self.assertRaises(ProbeCompletionFailure) as caught:
             await _wait_for_completion(outcomes, codex=None, runtime=None, store=None,
                 binding_id="binding", run_id="run", turn_id="turn", stage="initial")

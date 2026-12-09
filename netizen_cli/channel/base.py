@@ -50,7 +50,7 @@ from .reply_presenter import (
     _ReplyCardPresenter,
 )
 from .reply_suppression import ReplySuppression
-from ..codex_runtime import CodexRuntime
+from .modules import ChannelModules, required
 from ..ordinary_sessions import OrdinarySessionPort
 from ..session_settings import SessionFormView
 from ..runtime.contracts import (
@@ -317,7 +317,7 @@ class ChannelState:
     _channel: ReplyChannel
     _chat_avatars: ChatAvatarImages
     _policy: BackendPolicy
-    _runtime: CodexRuntime
+    _modules: ChannelModules
     _session_form: SessionFormView
     _ordinary: OrdinarySessionPort
     _bindings: BindingStore
@@ -366,7 +366,7 @@ class ChannelState:
             default_cwd = self._projects.resolve_for_binding(binding.project_alias).cwd
         else:
             default_cwd = Path(self._bindings.get_project(binding.project_alias).cwd)
-        return await self._runtime.resolve_binding_cwd(binding.id, default_cwd=default_cwd)
+        return await self._ordinary.resolve_binding_cwd(binding.id, default_cwd=default_cwd)
 
     def _binding_creation_cwd(self, binding: ThreadBinding) -> Path | None:
         """Supply only lazy creation intent; Runtime owns materialized cwd."""
@@ -543,7 +543,7 @@ class ChannelState:
             message_id=_message_id(message),
             sender_id=_sender_id(message),
             text=_body_text(message, bot_open_id=_channel_bot_open_id(self._channel)),
-            available_capabilities=self._runtime.available_capabilities,
+            available_capabilities=self._modules.probes(),
             policy=self._policy,
         )
 
@@ -663,7 +663,7 @@ class ChannelState:
             except Exception:
                 logger.warning("Side Parent title unavailable", exc_info=True)
         try:
-            snapshot = self._runtime.side_snapshot(record.id)
+            snapshot = required(self._modules.sides).side_snapshot(record.id)
             if snapshot.parent_binding_id != record.parent_binding_id:
                 raise SideSessionConflict("Side display Parent identity mismatch")
             project_alias = snapshot.project_alias
@@ -943,5 +943,5 @@ class ChannelState:
         return "\n\n".join(lines)
 
     def _help(self) -> str:
-        capabilities = self._runtime.available_capabilities
+        capabilities = self._modules.probes()
         return command_help(capabilities, policy=self._policy)

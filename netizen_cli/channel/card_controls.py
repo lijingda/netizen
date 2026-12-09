@@ -9,6 +9,7 @@ from dataclasses import replace
 from typing import Any
 
 
+from .modules import required
 from ..bindings import (
     BindingContextRevisionConflict,
     BindingFeedbackRevisionConflict,
@@ -176,7 +177,7 @@ class CardControlChannel(TurnFileChannel):
                 current = self._bindings.active_binding(intent.scope.key)
                 if (current is None or current.id != binding.id
                         or current.native_thread_id != binding.native_thread_id
-                        or self._runtime.lifecycle_state(binding.id) is not None):
+                        or self._ordinary.reply_blocked_by_lifecycle(binding.id)):
                     raise CardActionError("会话已切换或正在归档/删除，生成结果已失效；请重新发送 /rename。")
                 name = generated.name
             except (NoCurrentBinding, CurrentBindingChanged, BindingNotFound):
@@ -757,7 +758,7 @@ class CardControlChannel(TurnFileChannel):
         if (
             binding.native_thread_id is not None
             and NativeCapability.DELETE
-            not in self._runtime.available_capabilities
+            not in self._modules.probes()
         ):
             raise ThreadDeleteUnavailable(
                 "当前 SDK/App Server 的 Thread Delete 兼容契约未通过；"
@@ -939,7 +940,7 @@ class CardControlChannel(TurnFileChannel):
             raise CardActionError(
                 "归档会话的 Codex 历史已变化，请刷新后再删除。"
             )
-        if NativeCapability.DELETE not in self._runtime.available_capabilities:
+        if NativeCapability.DELETE not in self._modules.probes():
             raise ThreadDeleteUnavailable(
                 "当前 SDK/App Server 的 Thread Delete 兼容契约未通过；"
                 "本次未调用 Codex。"
@@ -1032,7 +1033,8 @@ class CardControlChannel(TurnFileChannel):
             if intent.name is CardControlName.GOAL_REFRESH:
                 await self._safe_update_card(intent.source_id, await self._goal_management_card(binding, intent.scope))
                 return
-            before = await self._runtime.goal_snapshot(binding)
+            goals = required(self._modules.goals)
+            before = await goals.goal_snapshot(binding)
             if (
                 before is None
                 or before.thread_id != binding.native_thread_id
@@ -1041,10 +1043,10 @@ class CardControlChannel(TurnFileChannel):
             ):
                 raise CardActionError("Goal 已变化，本卡片操作未执行；请刷新或重新发送 /goal。")
             if intent.name is CardControlName.GOAL_PAUSE:
-                await self._runtime.pause_goal(binding, expected_created_at=before.created_at)
+                await goals.pause_goal(binding, expected_created_at=before.created_at)
                 notice = "Goal 已暂停；不会中断正在执行的任务，后续不再自动续跑。"
             elif intent.name is CardControlName.GOAL_CLEAR:
-                await self._runtime.clear_goal(binding, expected_created_at=before.created_at)
+                await goals.clear_goal(binding, expected_created_at=before.created_at)
                 notice = "Goal 已结束；不会中断正在执行的任务。"
             else:
                 origin = _CardReplyTarget(
@@ -1055,7 +1057,7 @@ class CardControlChannel(TurnFileChannel):
                         chat_type="p2p" if intent.scope.kind is ScopeKind.DIRECT else "group",
                     ),
                 )
-                submission = await self._runtime.resume_goal(
+                submission = await goals.resume_goal(
                     binding=binding, owner_id=intent.sender_id, origin=origin,
                     expected_created_at=before.created_at,
                 )

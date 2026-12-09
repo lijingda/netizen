@@ -1,6 +1,7 @@
 """Construct exact Codex presentation events for synthetic Channel tests."""
 
 from netizen_cli.bindings import BindingTaskFeedback
+from netizen_cli.runtime.codex_channel import codex_channel_modules
 from netizen_cli.channel.codex_reply_events import CodexReplyEvents
 from netizen_cli.channel.reply_events import PresentationKey, RunEnded, TurnResult
 from netizen_cli.file_evidence import FileEvidence
@@ -41,7 +42,7 @@ async def open_card(
     logical_turn=False,
 ):
     key = PresentationKey(side_id or binding_id, thread_id, turn_id, side=side_id is not None)
-    event = CodexReplyEvents(runtime, CodexOrdinarySessions(runtime)).opened(
+    event = CodexReplyEvents(codex_channel_modules(runtime), CodexOrdinarySessions(runtime)).opened(
         key,
         origin,
         BindingTaskFeedback(progress_card_enabled=progress_enabled),

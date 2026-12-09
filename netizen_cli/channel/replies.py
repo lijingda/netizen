@@ -13,6 +13,7 @@ from lark_channel import (
     OutboundPost,
 )
 
+from .modules import required
 from ..bindings import (
     AmbiguousBinding,
     BindingNotFound,
@@ -267,8 +268,8 @@ class ChannelReplies(ChannelState):
         self, binding: ThreadBinding, scope: FeishuScope, *,
         notice: str | None = None, notice_is_error: bool = False,
     ) -> OutboundCard:
-        snapshot = await self._runtime.goal_snapshot(binding)
-        active = self._runtime.active_goal(binding.id)
+        snapshot = await required(self._modules.goals).goal_snapshot(binding)
+        active = required(self._modules.goals).active_goal(binding.id)
         unresolved = active is not None and active.state is GoalOperationState.UNKNOWN
         if snapshot is None and unresolved:
             snapshot = active.persisted
@@ -399,7 +400,7 @@ class ChannelReplies(ChannelState):
 
     async def _usage(self, message: Any) -> None:
         try:
-            snapshot = await self._runtime.account_rate_limits()
+            snapshot = await required(self._modules.quota).account_rate_limits()
         except Exception as error:
             # Account responses can contain identity and billing details. Keep
             # this control's failure projection independent of backend text.
