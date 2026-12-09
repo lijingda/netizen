@@ -5,7 +5,7 @@ import copy
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from lark_channel import (
     CardActionPayload, ChatQueueConfig, OutboundCard, PolicyConfig,
@@ -19,6 +19,7 @@ from netizen_cli.cards.status import decode_status_command
 from netizen_cli.channel.constants import STATUS_PLAN_MAX_STEPS
 from netizen_cli.codex_runtime import ActiveTurnSnapshot, StopDisposition, TurnProgressSnapshot
 from netizen_cli.domain import ActiveState
+from netizen_cli.runtime.contracts import Submission, SubmitDisposition
 from netizen_cli.turn_plan_observer import TurnPlanStepSnapshot, TurnPlanStepState
 from tests.support.channel_cards import _card_button_value, _elements, direct_button_event
 from tests.support.channel_fixtures import side_channel_fixture
@@ -225,6 +226,32 @@ class StatusCommandsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(stop.await_args.kwargs["start"])
                 self.assertIn("正在中断当前 Codex Turn", self.channel.replies[-1][1])
         self.assertEqual(self.runtime.stop_calls, [binding.id, binding.id])
+
+    async def test_unconfirmed_stop_reaches_slash_and_both_cards_and_keeps_input_open(self):
+        scope, status_card = await self.panel()
+        binding = self.store.active_binding(scope.key)
+        self.runtime.materialize(binding.id, "native-one", cwd=self.fixture.project)
+        self.runtime.active[binding.id] = ActiveTurnSnapshot(
+            binding.id, "native-one", "background", "agent", ActiveState.RUNNING)
+        self.runtime.stop_result = StopDisposition.SENT_UNCONFIRMED
+        notice = self.runtime.stop_result.unconfirmed_notice
+        self.assertIn("无法确认", notice)
+        self.assertIn("后台工作", notice)
+        await self.app.handle_message(FakeMessage("/stop", message_id="om_slash"))
+        self.assertEqual(self.channel.replies[-1][1], notice)
+        await self.app.handle_card_action(self.event(status_card, "停止"))
+        self.assertEqual(self.channel.replies[-1][1], notice)
+        await self.app.handle_message(FakeMessage("/sessions", message_id="om_sessions"))
+        sessions_card = self.channel.replies[-1][1]
+        await self.app.handle_card_action(direct_button_event(
+            _card_button_value(sessions_card, "停止"), message_id="om_sessions_card"))
+        self.assertIn(notice, str(self.channel.updates[-1][1]))
+        self.assertEqual(self.runtime.stop_calls, [binding.id] * 3)
+        release = Mock()
+        self.runtime.submission = Submission(SubmitDisposition.STARTED, binding.id, "native-one", "next", release)
+        await self.app.handle_message(FakeMessage("next input", message_id="om_next"))
+        self.assertEqual([call["binding"].id for call in self.runtime.submit_calls], [binding.id])
+        release.assert_called_once_with()
 
     async def test_execution_state_rejections_and_goal_stop_match_slash(self):
         scope, card = await self.panel()

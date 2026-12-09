@@ -699,7 +699,9 @@ class CommandChannel(CardControlChannel):
                 "active 会话已切换，本次停止未执行；请重新发送 /stop。"
             ) from error
         result = stopped.disposition
-        if result is StopDisposition.NOT_RUNNING and (start is not None or not acknowledged):
+        if notice := result.unconfirmed_notice:
+            await self._reply(message, notice)
+        elif result is StopDisposition.NOT_RUNNING and (start is not None or not acknowledged):
             await self._reply(message, "当前任务恰好已经结束。")
         elif result is StopDisposition.COMPACTING:
             await self._reply(

@@ -314,6 +314,13 @@ class StopDisposition(str, Enum):
     GOAL_REQUESTED = "goal-requested"
     GOAL_STOPPING = "goal-stopping"
     EXTERNAL_GOAL = "externally-active-goal"
+    SENT_UNCONFIRMED = "sent-unconfirmed"
+
+    @property
+    def unconfirmed_notice(self) -> str | None:
+        if self is StopDisposition.SENT_UNCONFIRMED:
+            return "已发送停止请求，子任务和后台工作也会一并停止，但无法确认是否已经停下。可以继续发送消息。"
+        return None
 
 
 class SideSessionState(str, Enum):

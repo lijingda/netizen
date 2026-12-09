@@ -13,10 +13,11 @@ from lark_channel import OutboundCard, OutboundPost, SendResult
 
 from ..process_messages import PROCESS_OPERATION_TIMEOUT_SECONDS, ProcessMessages
 from ..cards import turn_progress_card
-from ..cards.reply import feishu_answer_text
+from ..cards.reply import background_activity_card, feishu_answer_text
+from ..ordinary_sessions import BackgroundActivity
 from ..partial_answers import PartialAnswer
 from .process_presentation import ProcessLocation, ProcessPresentation, Reason
-from .reply_events import Activity, ActivityChanged, PresentationKey, ReplyTarget, TurnOpened, TurnResult
+from .reply_events import Activity, ActivityChanged, PresentationKey, ReplyTarget, TurnOpened, TurnResult, TurnSuperseded
 from .messages import _send_result_error_code, _receipt_message_id
 from .ports import ReplyChannel
 
@@ -28,6 +29,12 @@ _PROGRESS_CARD_OPERATION_TIMEOUT_SECONDS = 5.0
 _PROGRESS_CARD_MAX_CONSECUTIVE_FAILURES = 3
 _TERMINAL_CARD_UPDATE_ATTEMPTS = 3
 _TERMINAL_CARD_RETRY_SECONDS = 0.5
+
+
+def _running_card(snapshot: Activity) -> OutboundCard:
+    if isinstance(snapshot, BackgroundActivity):
+        return background_activity_card(snapshot)
+    return turn_progress_card(snapshot=snapshot)
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +88,7 @@ class _TurnProgressCardSession:
     attempted_partials: set[tuple[str, str, str]] = field(default_factory=set)
     confirmed_partials: set[tuple[str, str, str]] = field(default_factory=set)
     failed: bool = False
+    opening: asyncio.Task[str | None] | None = None
     task: asyncio.Task[None] | None = None
 
 
@@ -190,7 +198,22 @@ class _ReplyCardPresenter:
         try:
             if previous is not None:
                 await self._stop_session(previous)
-            message_id = await self._send_initial_card(event, snapshot)
+                if self._sessions.get(key) is not session:
+                    return False
+            if not isinstance(snapshot, BackgroundActivity):
+                message_id = await self._send_initial_card(event, snapshot)
+            else:
+                # A supersession can cancel publication without cancelling its producer.
+                session.opening = asyncio.create_task(self._send_initial_card(event, snapshot))
+                try:
+                    message_id = await session.opening
+                except asyncio.CancelledError:
+                    caller = asyncio.current_task()
+                    if session.stopped.is_set() and caller and not caller.cancelling():
+                        return False
+                    raise
+                finally:
+                    session.opening = None
             if self._closed or self._sessions.get(key) is not session or session.stopped.is_set():
                 return False
             if event.blocked_by_lifecycle():
@@ -216,7 +239,7 @@ class _ReplyCardPresenter:
             return None
         key = event.target.key
         try:
-            card = turn_progress_card(snapshot=snapshot)
+            card = _running_card(snapshot)
             async with asyncio.timeout(self._operation_timeout_seconds):
                 result = await event.reply(card)
                 if event.validate_reply is None or await event.validate_reply(result):
@@ -334,6 +357,12 @@ class _ReplyCardPresenter:
         session = self._sessions.pop(key, None)
         if session is None:
             return None
+        opening = session.opening
+        if opening is not None:
+            # A host exit may overtake a card POST. Only finish a confirmed exact card.
+            done, _ = await asyncio.wait((opening,), timeout=self.operation_timeout)
+            if done and not opening.cancelled():
+                session.message_id = opening.result()
         await self._stop_session(session)
         if session.message_id is None:
             return None
@@ -369,6 +398,25 @@ class _ReplyCardPresenter:
         session = self._sessions.pop(key, None)
         if session is not None:
             await self._stop_session(session)
+
+    async def supersede(self, event: TurnSuperseded) -> None:
+        key = event.key
+        session = self._sessions.pop(key, None)
+        process = self._process.pop(key, None)
+        self._process_tombstones.discard(key)
+        tasks = []
+        if session is not None:
+            session.stopped.set()
+            for task in (session.opening, session.task):
+                if task is not None and not task.done():
+                    task.cancel()
+                    tasks.append(task)
+        if process is not None:
+            process.revoke()
+            if process.task is not None:
+                tasks.append(process.task)
+        if tasks:
+            await asyncio.wait(tasks, timeout=self.operation_timeout)
 
     async def abandon_thread(
         self,
@@ -493,7 +541,7 @@ class _ReplyCardPresenter:
             if snapshot.revision == session.snapshot.revision:
                 continue
             try:
-                card = turn_progress_card(snapshot=snapshot)
+                card = _running_card(snapshot)
             except Exception:
                 logger.exception("failed to render running progress card", extra=log_context)
                 session.failed = True
@@ -615,6 +663,9 @@ class _ReplyCardPresenter:
         session: _TurnProgressCardSession,
     ) -> None:
         session.stopped.set()
+        if session.opening is not None:
+            session.opening.cancel()
+            await asyncio.wait((session.opening,), timeout=self.operation_timeout)
         task = session.task
         if task is None or task is asyncio.current_task():
             return

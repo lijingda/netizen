@@ -886,7 +886,7 @@ class CardControlChannel(TurnFileChannel):
                 "这是外部 active Goal，当前无法安全重挂并暂停。"
             ),
         }
-        notice = notices[disposition]
+        notice = disposition.unconfirmed_notice or notices[disposition]
         try:
             card = await self._sessions_card(scope=intent.scope, page=intent.page,
                                              session_cursor=intent.session_cursor, notice=notice)

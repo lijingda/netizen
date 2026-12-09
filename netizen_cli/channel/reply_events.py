@@ -102,10 +102,15 @@ class TurnOpened:
     observe: Callable[[], ActivityChanged | None]
     blocked_by_lifecycle: Callable[[], bool]
     reply: Callable[[OutboundCard], Awaitable[SendResult]] | None
-    reply_partial: Callable[[OutboundPost], Awaitable[SendResult]]
+    reply_partial: Callable[[OutboundPost], Awaitable[SendResult]] | None
     validate_reply: Callable[[SendResult], Awaitable[bool]] | None = None
     reuse_existing: bool = False
     process_root_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TurnSuperseded:
+    key: PresentationKey
 
 
 @dataclass(frozen=True, slots=True)

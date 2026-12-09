@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import json
 import unittest
-from dataclasses import replace
+from dataclasses import fields, replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from netizen_cli.mcp_callers import CallerIdentity
 from netizen_cli.domain import FeishuScope, ScopeKind
+from netizen_cli.ordinary_sessions import BackgroundActivity, ExecutionHostGone
+from netizen_cli.runtime.admission import OrdinaryAdmission
+from netizen_cli.runtime.execution_host import HostedExecutions
+from netizen_cli.runtime.turn_start import StartedTurn
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.schedules.outcome_mcp import OutcomeMcpRunner, TOOL
 from tests.support.channel_fixtures import scheduled_channel_fixture
@@ -118,6 +122,29 @@ class OutcomeChannelTest(unittest.IsolatedAsyncioTestCase):
         current = "replacement"
         self.assertFalse((await runner._call_tool(SimpleNamespace(meta={}), params)).is_error)
         self.assertEqual(self.f.store.schedules.get_run(self.run_id).self_reported_outcome, "failed")
+
+    async def test_host_exit_keeps_the_exact_opening_barrier_and_prior_assessment(self):
+        self.f.store.schedules.record_self_reported_outcome(self.run_id, self.binding.id, "failed")
+        original = self.f.store.schedules.get_run(self.run_id)
+        host = HostedExecutions(OrdinaryAdmission(self.f.store, self.fail, "sample"), AsyncMock())
+        for session, turn, expected in ((self.thread_id, "later", "held"), ("other", original.initial_turn_id, "held"),
+                                         (self.thread_id, original.initial_turn_id, "unknown")):
+            generation = host.start_generation()
+            host.open(generation, StartedTurn(self.binding.id, session, turn), origin="scheduled")
+            await host.host_gone(ExecutionHostGone(generation))
+            run = self.f.store.schedules.get_run(self.run_id)
+            self.assertEqual(run.barrier, expected)
+            self.assertEqual((run.phase, run.initial_turn_id, run.self_reported_outcome, run.delivery_state),
+                             (original.phase, original.initial_turn_id, "failed", original.delivery_state))
+        self.assertEqual(run.error_code, "read_unavailable")
+
+    async def test_agent_initiated_activity_cannot_report_for_its_topic(self):
+        original = self.f.store.schedules.get_run(self.run_id)
+        snapshot = turn_activity_snapshot(binding_id=self.binding.id, thread_id=self.thread_id, turn_id="agent")
+        self.f.runtime.turn_activity_values[self.binding.id] = BackgroundActivity(**{
+            field.name: getattr(snapshot, field.name) for field in fields(snapshot)})
+        self.assertEqual((await self.report("agent"))["error"]["code"], "invalid_call_context")
+        self.assertEqual(self.f.store.schedules.get_run(self.run_id), original)
 
     async def test_opening_only_assessment_refuses_later_current_execution(self):
         app = self.f.app

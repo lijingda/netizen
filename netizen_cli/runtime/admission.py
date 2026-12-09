@@ -213,6 +213,15 @@ class OrdinaryAdmission:
         if self._bindings.scheduled_initial_reservation(binding_id, joining_execution=joining_execution) is not None:
             raise ScheduledInitialStartConflict("定时任务正在启动，请稍后重发。")
 
+    def mark_execution_unknown(self, target: StartedTurn) -> None:
+        """A dead host cannot supply the terminal for an accepted scheduled opening."""
+        run = self._bindings.schedules.new_topic_run_for_binding(target.binding_id)
+        if run is None or run.barrier != "held" or run.initial_turn_id != target.turn_id:
+            return
+        binding = self._bindings.find_by_native_thread_id(target.thread_id)
+        if binding is not None and binding.id == target.binding_id:
+            self._bindings.schedules.set_run(run.id, barrier="unknown", error_code="read_unavailable")
+
     def record_initial_failure(self, run_id: str, binding_id: str, proof: InputRejected | InputResultUnknown) -> None:
         record_run_proof(self._bindings, run_id, binding_id, proof, initial=True)
 

@@ -51,8 +51,25 @@ class OrdinaryConclusion:
             raise ValueError("Turn outcome activity belongs to another Turn")
 
 
+class BackgroundActivity(TurnActivitySnapshot):
+    """Activity opened by the agent without a Run or a result destination."""
+
+    __slots__ = ()
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.partial_answers:
+            raise ValueError("background text belongs to Activity")
+
+
 OrdinaryEvent = OrdinaryConclusion | TurnObservationUnavailableOutcome
 OrdinaryCompletionHandler = Callable[[OrdinaryEvent], Awaitable[None]]
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionHostGone:
+    """Positive proof the owned runtime generation can no longer execute."""
+    generation: object
 
 
 @dataclass(frozen=True, slots=True)

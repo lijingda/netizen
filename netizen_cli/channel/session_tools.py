@@ -22,7 +22,7 @@ from ..bindings import (
     ProjectNotFound,
     ThreadBinding,
 )
-from ..ordinary_sessions import OrdinarySessionPort
+from ..ordinary_sessions import BackgroundActivity, OrdinarySessionPort
 from .modules import GoalPort, required
 from .topics import TopicMessage, TopicPublishError, complete_fresh_topic, send_topic_message
 from ..feishu_links import topic_open_url
@@ -80,6 +80,8 @@ def _current_reply_turn(
     if ordinary.reply_blocked_by_lifecycle(binding_id):
         return None
     activity = ordinary.turn_activity(binding_id, thread_id=thread_id, turn_id=turn_id)
+    if isinstance(activity, BackgroundActivity):
+        return None
     if activity is not None and activity.state is ActiveState.RUNNING:
         return activity.turn_id
     goal = goals.goal_activity(binding_id, thread_id=thread_id) if goals is not None else None

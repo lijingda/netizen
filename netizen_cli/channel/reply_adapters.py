@@ -53,13 +53,13 @@ from .base import (
 from .codex_reply_events import CodexReplyEvents
 from .process_presentation import ProcessLocation
 from .question_inputs import CardAnswerOrigin
-from .presentation import CompletionPresentationChannel
+from .background_turns import BindingDestination, HostedTurnChannel
 from .reply_events import CompletionKind, DeliveryReceipt, FeatureCompletion, PresentationKey, ReplyTarget, RunState, TurnResult
 
 logger = logging.getLogger(CHANNEL_LOGGER_NAME)
 
 
-class NativeReplyChannel(CompletionPresentationChannel):
+class NativeReplyChannel(HostedTurnChannel):
     """Translate already-observed native receipts outside the native consumer."""
 
     def _completion_origin(self, origin: object, binding_id: str, thread_id: str, turn_id: str) -> object:
@@ -96,6 +96,8 @@ class NativeReplyChannel(CompletionPresentationChannel):
             self._finish_ordinary_completion(outcome.origin, outcome.thread_id, outcome.turn_id)
 
     def _process_reply_location(self, origin: object, root_id: str | None) -> ProcessLocation | None:
+        if isinstance(origin, BindingDestination):
+            return ProcessLocation(origin.scope, origin.anchor, None)
         if getattr(origin, "app_id", self._app_id) != self._app_id:
             return None
         scope, parent = self._scope(origin), _message_id(origin)

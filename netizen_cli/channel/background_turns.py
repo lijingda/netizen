@@ -1,0 +1,90 @@
+"""Binding-scoped Activity and exact display cleanup for an exited execution host."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import partial
+import logging
+
+from lark_channel import OutboundCard, SendOpts, SendResult
+
+from ..backends import OperationId
+from ..bindings import BindingTaskFeedback
+from ..cards.reply import background_activity_card
+from ..domain import FeishuScope
+from ..ordinary_sessions import BackgroundActivity
+from ..runtime.turn_start import StartedTurn
+from .presentation import CompletionPresentationChannel
+from .reply_events import ActivityChanged, PresentationKey, ReplyTarget, TurnOpened, TurnSuperseded
+from .topics import validate_topic_message
+
+
+@dataclass(frozen=True, slots=True)
+class BindingDestination:
+    scope: FeishuScope
+    anchor: str | None
+
+
+class HostedTurnChannel(CompletionPresentationChannel):
+    async def _binding_destination(self, turn: StartedTurn) -> BindingDestination | None:
+        binding = self._bindings.get(turn.binding_id)
+        scope = self._bindings.get_scope(binding.scope_key).scope
+        if binding.native_thread_id != turn.thread_id or scope.app_id != self._app_id:
+            return None
+        anchor = None
+        if scope.topic_id:
+            if self._message_history is None:
+                return None
+            anchor = (await self._message_history.resolve_topic_reply_anchor(scope)).message_id
+        return BindingDestination(scope, anchor)
+
+    async def _send_to_binding(self, dest: BindingDestination, content: OutboundCard | str) -> SendResult:
+        result = await self._channel.send(dest.scope.chat_id, content, SendOpts(
+            receive_id_type="chat_id", reply_to=dest.anchor, reply_in_thread=dest.scope.topic_id is not None,
+            reply_target_gone="fail",
+        ))
+        sent = validate_topic_message(result, dest.scope.chat_id)
+        if (sent.thread_id != dest.scope.topic_id or sent.parent_id != dest.anchor
+                or (dest.scope.topic_id is None and not sent.is_main_line)):
+            raise ValueError("activity destination was not confirmed")
+        return result
+
+    async def open_background_turn(self, turn: StartedTurn, feedback: BindingTaskFeedback) -> bool:
+        operation = OperationId.REPLY_CARD if feedback.progress_card_enabled else OperationId.PROGRESS
+        if not feedback.process_enabled or not self._policy.allows(operation):
+            return False
+        try:
+            dest = await self._binding_destination(turn)
+        except Exception:
+            logging.getLogger(__name__).exception("could not resolve background Activity destination")
+            return False
+        if dest is None:
+            return False
+        key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)
+        target = ReplyTarget(key, dest)
+
+        def observe() -> ActivityChanged | None:
+            snapshot = self._ordinary.turn_activity(turn.binding_id, thread_id=turn.thread_id, turn_id=turn.turn_id)
+            return ActivityChanged(target, snapshot, ()) if isinstance(snapshot, BackgroundActivity) else None
+
+        def blocked() -> bool:
+            return self._ordinary.reply_blocked_by_lifecycle(turn.binding_id)
+
+        if blocked():
+            return False
+        event = TurnOpened(target, feedback, observe, blocked, partial(self._send_to_binding, dest), None)
+        return await self._progress_cards.open(event)
+
+    async def handle_turn_superseded(self, event: TurnSuperseded) -> None:
+        await self._progress_cards.supersede(event)
+
+    async def host_execution_unknown(self, turn: StartedTurn, origin: object | None) -> None:
+        key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)
+        self._progress_cards.process_result(key, "timeout", None)
+        self._reply_suppression.discard(turn.thread_id, turn.turn_id)
+        if origin is not None:
+            await self._reactions.stop(turn.turn_id)
+        receipt = await self._progress_cards.finish(
+            key=key, activity=None, render=partial(background_activity_card, host_gone=True))
+        if origin is not None and (receipt is None or not receipt.updated):
+            await self._reply_to_origin(origin, "执行进程已退出，本次执行的结果未知。")

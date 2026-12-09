@@ -140,7 +140,7 @@ def _runtime_binding_json(status: BindingStatusProjection, policy: BackendPolicy
 
 
 def _stop_disposition_message(disposition: StopDisposition) -> str:
-    return {
+    return disposition.unconfirmed_notice or {
         StopDisposition.NOT_RUNNING: "该会话当前没有运行任务。",
         StopDisposition.REQUESTED: (
             "已请求中断这一轮 Codex 任务；确认终态前仍会显示为停止中。"
