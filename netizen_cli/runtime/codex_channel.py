@@ -10,6 +10,7 @@ from ..bindings import ThreadBinding
 from ..delegation_envelope import SIDE_SOURCE_NOTICE, delegated_prompt
 from ..error_messages import describe_error
 from ..model_settings import ModelCatalog
+from ..schedules.port import SchedulingPort
 from ..sessions.errors import SessionToolError
 from ..sessions.sources import SessionSource
 from ..channel.modules import ChannelModules
@@ -67,7 +68,7 @@ def codex_channel_modules(runtime: CodexRuntime) -> ChannelModules:
     return ChannelModules(
         probes=lambda: runtime.available_capabilities,
         goals=runtime, sides=runtime, compaction=runtime,
-        collaboration=CodexCollaboration(runtime), scheduled_topic=runtime, quota=runtime,
+        collaboration=CodexCollaboration(runtime), scheduling=SchedulingPort(initial=runtime, reader=runtime), quota=runtime,
         activity=runtime,
     )
 

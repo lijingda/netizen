@@ -140,6 +140,7 @@ class BackendDeclaration:
     items: frozenset[CapabilityItem]
     deletion: DeleteEffects = DeleteEffects()
     close_on_release: SessionCloseOnRelease | None = None
+    opening_only_assessment: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "items", frozenset(self.items))

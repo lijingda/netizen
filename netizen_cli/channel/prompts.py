@@ -20,7 +20,7 @@ from ..bindings import (
 )
 from ..cards.defaults import defaults_card
 from ..defaults import DefaultConfigurationError
-from ..runtime.admission import revisions
+from ..runtime.admission import record_run_proof, revisions
 from ..runtime.contracts import (
     InputProof, InputRejected, Submission,
     ContextCursorCommit,
@@ -291,14 +291,8 @@ class PromptChannel(NativeReplyChannel):
                 accepted = True
                 if on_accepted is not None:
                     on_accepted()
-                if scheduled_run_id is not None:
-                    self._bindings.schedules.finish_binding_submission(
-                        scheduled_run_id, proof.turn_id, proof.disposition.value,
-                    )
-            elif scheduled_run_id is not None:
-                self._bindings.schedules.release(
-                    scheduled_run_id, error_code="input_rejected" if isinstance(proof, InputRejected) else "input_unknown",
-                )
+            if scheduled_run_id is not None:
+                record_run_proof(self._bindings, scheduled_run_id, binding.id, proof, initial=False)
 
         try:
             if prepared.prompt.images:

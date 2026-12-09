@@ -12689,7 +12689,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
                     finally:
                         release_recovery.set()
                     self.assertEqual(sum(call.args == (2,) for call in sleep_mock.await_args_list), 1)
-                    release_initial.assert_called_once_with(binding.id, submission.turn_id)
+                    release_initial.assert_called_once_with(binding.id, submission.turn_id, opening_run_id=None)
                 self.assertEqual(len(self.outcomes), outcomes_before + 1)
                 self.assertEqual(self.outcomes[-1].turn_id, submission.turn_id)
                 self.assertEqual(self.outcomes[-1].status, "completed" if recovered_status == "inProgress" else recovered_status)

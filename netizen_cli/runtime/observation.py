@@ -693,7 +693,7 @@ class TurnObservationRuntime(ThreadNamingRuntime):
         """Deliver a proven terminal Turn without re-entering recovery."""
 
         active.terminal_observed = True
-        self._bindings.release_scheduled_initial_turn(active.binding_id, active.handle.id)
+        self._bindings.release_scheduled_initial_turn(active.binding_id, active.handle.id, opening_run_id=active.opening_run_id)
         status = _enum_value(getattr(turn, "status", None))
         current = turn
         retries = limits.TERMINAL_RESPONSE_MATERIALIZATION_RETRIES

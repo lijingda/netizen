@@ -43,6 +43,7 @@ from netizen_cli.runtime.contracts import (
     ActiveTurnSnapshot,
     InputRejected,
     InputResultUnknown,
+    ScheduledInitialStartConflict,
     Submission,
     SubmitDisposition,
     SteerRace,
@@ -127,7 +128,7 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_new_topic_dispatch_waits_for_first_write_proof(self):
         admission = OrdinaryAdmission(self.store, lambda: self.fail("unexpected admission closure"), "native")
-        for i, failure in enumerate((None, InputRejected("declined"), InputResultUnknown("disconnected"))):
+        for i, failure in enumerate((None, InputRejected("declined"), InputResultUnknown("disconnected"), None)):
             with self.subTest(failure=failure):
                 plan_id = self.fixture.manager_plan(f"plan-{i}")
                 claim = self.store.schedules.claim_due(plan_id, app_id="app", now=3700)
@@ -153,17 +154,52 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
                         run = self.store.schedules.get_run(claim.run.id)
                         self.assertEqual((run.phase, run.barrier, run.initial_turn_id), ("starting_turn", "held", None))
                         self.assertFalse(task.done() or released.is_set())
+                        # A human may join this opening execution while its own input proof is pending.
+                        with self.assertRaises(ScheduledInitialStartConflict):
+                            admission.require_scheduled_access(run.binding_id)
+                        with self.assertRaises(ScheduledInitialStartConflict):
+                            admission.require_scheduled_access(run.binding_id, joining_execution="later")
+                        admission.require_scheduled_access(run.binding_id, joining_execution=receipt.turn_id)
+                        joined = PendingInput(admission, StartedTurn(run.binding_id, receipt.thread_id, receipt.turn_id))
+                        joined.resolve(replace(receipt, disposition=SubmitDisposition.STEERED))
+                        self.assertEqual((await joined.wait_accepted()).turn_id, receipt.turn_id)
+                        self.store.release_scheduled_initial_turn(run.binding_id, "later", opening_run_id=run.id)
+                        self.store.release_scheduled_initial_turn(run.binding_id, "execution", opening_run_id=run.id)
+                        self.assertEqual(self.store.schedules.get_run(run.id), run)
+                        self.app._policy = replace(self.app._policy, declaration=replace(
+                            self.app._policy.declaration, opening_only_assessment=True))
+                        for execution in ("later", receipt.turn_id):
+                            self.runtime.turn_activity_values[run.binding_id] = turn_activity_snapshot(
+                                binding_id=run.binding_id, thread_id=receipt.thread_id, turn_id=execution)
+                            result = await self.app.report_run_outcome(
+                                source_thread_id=receipt.thread_id, source_turn_id=execution, outcome="failed")
+                            self.assertEqual(result.get("recorded", False), execution == receipt.turn_id)
+                        with self.assertRaises(ValueError):
+                            write.resolve(replace(receipt, disposition=SubmitDisposition.STEERED))
+                        if i == 3:
+                            task.cancel()
+                            with self.assertRaises(asyncio.CancelledError):
+                                await task
+                            self.store.schedules.set_run(run.id, barrier="unknown", error_code="dispatch_timeout")
+                            admission.require_scheduled_access(run.binding_id, joining_execution=receipt.turn_id)
                         write.resolve(failure or receipt)
                         run = self.store.schedules.get_run(claim.run.id)
-                        await task
+                        if not task.cancelled():
+                            await task
                 if failure is None:
                     self.assertEqual((run.phase, run.barrier, run.initial_turn_id), ("handed_off", "held", "execution"))
+                    self.assertIsNone(run.error_code)
                     self.assertTrue(released.is_set())
+                    self.store.release_scheduled_initial_turn(run.binding_id, "execution")
+                    self.assertEqual(self.store.schedules.get_run(run.id).barrier, "released")
                 else:
                     expected = ("released", "input_rejected") if isinstance(failure, InputRejected) else (
                         "unknown", "initial_start_unknown")
                     self.assertEqual((run.barrier, run.error_code), expected)
                     self.assertIsNone(run.initial_turn_id)
+                    if isinstance(failure, InputResultUnknown):
+                        with self.assertRaises(ScheduledInitialStartConflict):
+                            admission.require_scheduled_access(run.binding_id, joining_execution=receipt.turn_id)
                     self.assertFalse(released.is_set())
 
     async def test_group_access_rejects_new_topic_run_without_modifying_plan(self):
@@ -1030,6 +1066,19 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("投递未确认", self.channel.replies[-1][1])
         self.assertNotIn("stable answer", self.channel.replies[-1][1])
         self.assertEqual(self.store.schedules.get_run(claim.run.id).delivery_state, "unknown")
+
+    async def test_later_execution_with_same_reply_anchor_cannot_write_delivery_or_archive(self):
+        claim, request = await self.completion_fixture()
+        outcome = TurnOutcome(
+            binding_id=request["binding"].id, thread_id="native-" + claim.run.id, turn_id="later",
+            owner_id=request["owner_id"], origin=replace(request["origin"], auto_archive=True),
+            result=completed_turn_result(final_response="follow up"),
+        )
+        with patch.object(self.app._management, "archive_exact_binding", new_callable=AsyncMock) as archive:
+            await self.app.handle_completion(outcome)
+            archive.assert_not_awaited()
+        self.assertIsNone(self.store.schedules.get_run(claim.run.id).delivery_state)
+        self.assertIn("follow up", self.channel.replies[-1][1])
 
     async def test_projection_failure_clears_suppression_and_marks_run_delivery_unknown(self):
         claim, request = await self.completion_fixture()

@@ -8,9 +8,10 @@ from collections.abc import Callable
 from typing import Protocol
 
 from ..bindings import BindingStore, ThreadBinding
+from ..schedules.models import ScheduleConflict
 from .contracts import (
     ContextBoundaryCommitFailed, ContextCursorCommit, InputProof, InputProofHandler, InputRejected, InputResultUnknown,
-    SteerRace, Submission, SubmissionAdmission, ThreadActivityChanged, TurnStartFailed,
+    ScheduledInitialStartConflict, SteerRace, Submission, SubmissionAdmission, SubmitDisposition, ThreadActivityChanged, TurnStartFailed,
 )
 from .turn_start import StartedTurn
 
@@ -32,6 +33,8 @@ class PendingInput:
         self._target = target
         self._cursor = cursor
         self._initial_run_id = initial_run_id
+        if initial_run_id is not None:
+            admission.register_opening(initial_run_id, target)
         self._ready = asyncio.Event()
         self._result: Submission | BaseException | None = None
         self._record: InputProofHandler | None = None
@@ -45,18 +48,22 @@ class PendingInput:
             proof.binding_id, proof.thread_id, proof.turn_id,
         ):
             raise ValueError("input receipt belongs to another execution")
+        if (self._initial_run_id is not None and isinstance(proof, Submission)
+                and proof.disposition is not SubmitDisposition.STARTED):
+            raise ValueError("scheduled input must open its execution")
         try:
             if isinstance(proof, Submission):
                 self._admission.accept(proof, cursor=self._cursor, initial_run_id=self._initial_run_id)
             elif self._initial_run_id is not None:
-                self._admission.fail_initial(self._initial_run_id, self._target.binding_id, begun=True,
-                                             rejected=isinstance(proof, InputRejected))
+                self._admission.record_initial_failure(self._initial_run_id, self._target.binding_id, proof)
             self._result = proof
         except BaseException as error:
             self._result = error
             self._record = None
             raise
         finally:
+            if self._initial_run_id is not None:
+                self._admission.forget_opening(self._initial_run_id, self._target.binding_id)
             self._ready.set()
         self._record_proof()
         if self._abandoned:
@@ -116,6 +123,40 @@ def require_unchanged_revisions(expected: tuple[int, int, int], actual: tuple[in
             raise SteerRace(message)
 
 
+def _fail_initial(bindings: BindingStore, run_id: str, binding_id: str, *, begun: bool, rejected: bool) -> None:
+    store = bindings.schedules
+    run = store.get_run(run_id)
+    if run.binding_id != binding_id or run.barrier == "released":
+        return
+    if run.phase == "binding_ready":
+        store.release(run_id, error_code="initial_start_rejected")
+    elif begun and run.phase == "starting_turn":
+        if rejected:
+            store.release(run_id, error_code="input_rejected")
+        else:
+            store.set_run(run_id, barrier="unknown", error_code="initial_start_unknown")
+
+
+def record_run_proof(bindings: BindingStore, run_id: str, binding_id: str, proof: InputProof, *, initial: bool) -> None:
+    """Apply the proof of this write to its captured Run. A join never owns the opening receipt."""
+    run = bindings.schedules.get_run(run_id)
+    if run.binding_id != binding_id or run.target_kind != ("new_topic" if initial else "binding"):
+        raise ScheduleConflict("定时输入与执行目标不匹配。")
+    if isinstance(proof, Submission):
+        if proof.binding_id != binding_id:
+            raise ScheduleConflict("定时输入回执与会话不匹配。")
+        if initial:
+            if proof.disposition is not SubmitDisposition.STARTED:
+                raise ValueError("scheduled input must open its execution")
+            bindings.mark_scheduled_turn_started(run_id, binding_id, proof.turn_id)
+        else:
+            bindings.schedules.finish_binding_submission(run_id, proof.turn_id, proof.disposition.value)
+    elif initial:
+        _fail_initial(bindings, run_id, binding_id, begun=True, rejected=isinstance(proof, InputRejected))
+    else:
+        bindings.schedules.release(run_id, error_code="input_rejected" if isinstance(proof, InputRejected) else "input_unknown")
+
+
 class OrdinaryAdmission:
     """Synchronous host checks/effects under the caller's existing Binding lock."""
 
@@ -168,18 +209,21 @@ class OrdinaryAdmission:
             raise ThreadActivityChanged("会话当前的任务已经变化，本次操作未执行；请刷新 /sessions。")
         return True
 
+    def require_scheduled_access(self, binding_id: str, *, joining_execution: str | None = None) -> None:
+        if self._bindings.scheduled_initial_reservation(binding_id, joining_execution=joining_execution) is not None:
+            raise ScheduledInitialStartConflict("定时任务正在启动，请稍后重发。")
+
+    def record_initial_failure(self, run_id: str, binding_id: str, proof: InputRejected | InputResultUnknown) -> None:
+        record_run_proof(self._bindings, run_id, binding_id, proof, initial=True)
+
+    def register_opening(self, run_id: str, target: StartedTurn) -> None:
+        self._bindings.register_scheduled_opening(run_id, target.binding_id, target.thread_id, target.turn_id)
+
+    def forget_opening(self, run_id: str, binding_id: str) -> None:
+        self._bindings.forget_scheduled_opening(run_id, binding_id)
+
     def fail_initial(self, run_id: str, binding_id: str, *, begun: bool, rejected: bool) -> None:
-        store = self._bindings.schedules
-        run = store.get_run(run_id)
-        if run.binding_id != binding_id or run.barrier == "released":
-            return
-        if run.phase == "binding_ready":
-            store.release(run_id, error_code="initial_start_rejected")
-        elif begun and run.phase == "starting_turn":
-            if rejected:
-                store.release(run_id, error_code="input_rejected")
-            else:
-                store.set_run(run_id, barrier="unknown", error_code="initial_start_unknown")
+        _fail_initial(self._bindings, run_id, binding_id, begun=begun, rejected=rejected)
 
     def accept(
         self, receipt: Submission, *, cursor: ContextCursorCommit | None = None, initial_run_id: str | None = None,
@@ -188,7 +232,7 @@ class OrdinaryAdmission:
         try:
             if initial_run_id is not None:
                 try:
-                    self._bindings.mark_scheduled_turn_started(initial_run_id, receipt.binding_id, receipt.turn_id)
+                    record_run_proof(self._bindings, initial_run_id, receipt.binding_id, receipt, initial=True)
                 except BaseException as error:
                     raise TurnStartFailed(
                         f"{self._backend_label} 已接受本次定时任务，但首次 Turn 引用未能持久化；"

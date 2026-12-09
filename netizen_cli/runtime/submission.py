@@ -584,6 +584,7 @@ class SubmissionRuntime(CompactionRuntime):
                 owner_id=owner_id,
                 origin=origin,
                 receipt_attempted=receipt_attempted,
+                opening_run_id=initial_run_id,
                 cwd=execution_cwd,
                 task_feedback=task_feedback,
                 feedback_revision=binding.feedback_revision,

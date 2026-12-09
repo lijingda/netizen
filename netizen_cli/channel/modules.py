@@ -12,7 +12,7 @@ from ..domain import NativeCapability
 from ..model_settings import ModelCatalog
 from ..prompt_inputs import PreparedPrompt
 from ..runtime.codex_contracts import ActiveGoalSnapshot
-from ..runtime.admission import InputWrite
+from ..schedules.port import SchedulingPort
 from ..runtime.contracts import (
     CompactSubmission,
     GoalActivitySnapshot,
@@ -101,20 +101,6 @@ class CollaborationPort(Protocol):
     ) -> Submission: ...
 
 
-class ScheduledTopicPort(Protocol):
-    async def submit_initial(
-        self,
-        *,
-        run_id: str,
-        binding: ThreadBinding,
-        cwd: Path,
-        input: str,
-        owner_id: str,
-        origin: object,
-        skill_names: tuple[str, ...] = (),
-    ) -> InputWrite: ...
-
-
 class QuotaPort(Protocol):
     async def account_rate_limits(self) -> AccountRateLimitsSnapshot: ...
 
@@ -130,7 +116,7 @@ class ChannelModules:
     sides: SidePort | None = None
     compaction: CompactionPort | None = None
     collaboration: CollaborationPort | None = None
-    scheduled_topic: ScheduledTopicPort | None = None
+    scheduling: SchedulingPort | None = None
     quota: QuotaPort | None = None
     activity: ActivityPort | None = None
 

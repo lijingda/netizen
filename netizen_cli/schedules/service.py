@@ -28,6 +28,7 @@ from ..session_settings import SessionSettings, SessionSettingsError
 from ..worktrees.errors import WorktreeError
 from ..worktrees.models import WorktreeNotFound
 from ..worktrees.policy import WorkspacePolicy, WorkspacePolicyError
+from .port import ScheduledTurnReader, SchedulingPort
 from .models import MutationResult, Plan, Run, ScheduleError, ScheduleNotFound, ScheduleRule, plan_lifecycle
 
 if TYPE_CHECKING:
@@ -109,7 +110,7 @@ def require_plan(policy: BackendPolicy, plan: Plan) -> None:
 
 class ScheduleService:
     def __init__(
-        self, *, bindings: BindingStore, runtime: Any, app_id: str,
+        self, *, bindings: BindingStore, app_id: str, runtime: Any = None, reader: ScheduledTurnReader | None = None,
         chat_info: Any = None, wall_clock: Callable[[], float] = time.time,
         default_timezone: str | None = None,
         chat_target_validator: ChatTargetValidator | None = None,
@@ -120,7 +121,7 @@ class ScheduleService:
         self.app_id = app_id
         self._bindings = bindings
         self._store = bindings.schedules
-        self._runtime = runtime
+        self._runtime: ScheduledTurnReader = reader if reader is not None else runtime or SchedulingPort()
         self._stored_models: StoredModelSettings | None = stored_models or (runtime if policy.allows(OperationId.STORED_MODEL) else None)
         self._chat_info = chat_info
         self._chat_target_validator = chat_target_validator

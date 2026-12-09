@@ -48,7 +48,6 @@ from .contracts import (
     SteerRace,
     ThreadLifecycleError,
     TurnObservationUnavailable,
-    ScheduledInitialStartConflict,
     ThreadLifecycleStateUnknown,
     ThreadArchived,
     ThreadResumeNotFound,
@@ -132,6 +131,7 @@ class _ActiveTurn:
     interrupt_succeeded: bool = False
     cleanup_required: bool = False
     cleanup_succeeded: bool = False
+    opening_run_id: str | None = None
     terminal_observed: bool = False
     cleanup_ready: asyncio.Event = field(default_factory=asyncio.Event)
     start_stop_receipts: set[asyncio.Event] = field(default_factory=set)
@@ -469,8 +469,7 @@ class RuntimeState:
             self._thread_namer.invalidate(binding_id)
 
     def _guard_no_scheduled_initial(self, binding_id: str) -> None:
-        if self._bindings.scheduled_initial_reservation(binding_id) is not None:
-            raise ScheduledInitialStartConflict("定时任务正在启动，请稍后重发。")
+        self._admission.require_scheduled_access(binding_id)
 
     def _scheduled_load_kwargs(self, binding_id: str) -> dict[str, object]:
         if self._outcome_thread_config is None:

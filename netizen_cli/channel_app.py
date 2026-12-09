@@ -145,8 +145,8 @@ class ChannelApplication(ChannelEntry):
         self._instance_root = instance_root
         self._input_preparer = MessageInputPreparer(channel=channel, attachment_store=attachment_store)
         self._management = management
-        if self._policy.declares(OperationId.SCHEDULE):
-            self._management.enable_schedules(app_id=app_id, chat_info=channel)
+        if modules.scheduling is not None and self._policy.declares(OperationId.SCHEDULE):
+            self._management.enable_schedules(app_id=app_id, scheduling=modules.scheduling, chat_info=channel)
         self._management.enable_defaults(app_id=app_id, chat_info=channel)
         self._scope_coordinator = management.scope_coordinator
         # Only the final send writes the aggregate Scheduled Run receipt. Keep

@@ -11,10 +11,10 @@ import contextlib
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from typing import Protocol
 
 from ..bindings import BindingStore, ProjectDeleting
 from ..backends import BackendUnsupported
+from .port import ScheduledTurnReader
 from .models import Claim, MutationResult, Plan, Run, ScheduleError, ScheduleNotFound
 from ..worktrees.models import WorktreeNotFound
 
@@ -33,12 +33,6 @@ _PRE_NATIVE = {"claimed", "publishing_topic", "binding_ready"}
 
 class SchedulerUnavailable(ScheduleError):
     code = "unavailable"
-
-
-class ScheduledTurnReader(Protocol):
-    async def read_scheduled_turn(
-        self, binding_id: str, turn_id: str, *, deadline: float | None = None,
-    ) -> str: ...
 
 
 class Scheduler:

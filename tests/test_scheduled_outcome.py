@@ -119,6 +119,19 @@ class OutcomeChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await runner._call_tool(SimpleNamespace(meta={}), params)).is_error)
         self.assertEqual(self.f.store.schedules.get_run(self.run_id).self_reported_outcome, "failed")
 
+    async def test_opening_only_assessment_refuses_later_current_execution(self):
+        app = self.f.app
+        app._policy = replace(app._policy, declaration=replace(app._policy.declaration, opening_only_assessment=True))
+        for execution, outcome in (("turn-initial", "succeeded"), ("followup", "failed")):
+            self.f.runtime.turn_activity_values[self.binding.id] = turn_activity_snapshot(
+                binding_id=self.binding.id, thread_id=self.thread_id, turn_id=execution)
+            result = await self.report(execution, outcome)
+            if execution == "turn-initial":
+                self.assertTrue(result["recorded"])
+            else:
+                self.assertEqual(result["error"]["code"], "invalid_call_context")
+        self.assertEqual(self.f.store.schedules.get_run(self.run_id).self_reported_outcome, "succeeded")
+
     async def test_initial_followup_goal_and_deleted_plan_receipts(self):
         for turn_id, outcome in (("turn-initial", "failed"), ("followup", "succeeded")):
             self.f.runtime.turn_activity_values[self.binding.id] = turn_activity_snapshot(

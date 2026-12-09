@@ -105,6 +105,10 @@ class SessionToolChannel(ForkChannel):
             return {"error": {"code": "run_unavailable", "message": "The scheduled task session was deleted. Do not retry in this session."}}
         if _current_reply_turn(self._ordinary, self._modules.goals, binding.id, source_thread_id, source_turn_id) is None:
             return {"error": {"code": "invalid_call_context", "message": "Only the current physical Turn may report. Do not retry in this session."}}
+        if self._policy.declaration.opening_only_assessment and not self._bindings.owns_scheduled_opening(
+            run, binding.id, source_turn_id,
+        ):
+            return {"error": {"code": "invalid_call_context", "message": "Only the execution opened by this scheduled input may report."}}
         plan = schedules.get(run.plan_id, include_deleted=True)
         timezone = plan.schedule.timezone if plan.schedule else "UTC"
         if not schedules.record_self_reported_outcome(run.id, binding.id, outcome):

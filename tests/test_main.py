@@ -965,6 +965,43 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                              ["close_admission", "interrupt_all", "wait_idle", "cancel_tasks"])
             self.assertFalse(self.mcp_runners or self.session_mcp_runners or self.schedulers)
 
+    async def test_binding_schedule_factory_uses_one_registered_listener_and_no_history_reader(self):
+        from netizen_cli.backends import BackendDeclaration, BackendPolicy, CapabilityItem
+        from netizen_cli.channel.modules import ChannelModules
+        from netizen_cli.main import BackendAssembly
+        from netizen_cli.ordinary_sessions import OrdinarySessionPort, SessionShutdownPort
+        from netizen_cli.schedules.port import SchedulingPort
+
+        scheduling = SchedulingPort()
+        policy = BackendPolicy("sample", declaration=BackendDeclaration(
+            "sample", "Sample", frozenset({CapabilityItem.SCHEDULE_BINDING})))
+        transport = SimpleNamespace(close=AsyncMock())
+        events = []
+        listener = FakeScheduleMcpRunner(events)
+        with tempfile.TemporaryDirectory() as raw:
+            core = self._make_core(Path(raw))
+
+            async def assemble(*args):
+                await core._bind_mcp("schedule", listener)
+                with self.assertRaisesRegex(RuntimeError, "already registered"):
+                    await core._bind_mcp("schedule", listener)
+                return BackendAssembly(
+                    ordinary=Mock(spec_set=OrdinarySessionPort), shutdown=Mock(spec_set=SessionShutdownPort),
+                    transport=transport, management=SimpleNamespace(), modules=ChannelModules(scheduling=scheduling),
+                    policy=policy, attach=lambda app, management: listener.attach(management.schedules.manage),
+                )
+
+            with patch.object(core, "_backend_factory", return_value=assemble):
+                await core.start()
+                self.assertIsNotNone(core._management.schedules)
+                self.assertIs(self.schedulers[0].options["runtime"], scheduling)
+                core.open_admission()
+                await core.close()
+                await core.close()
+        self.assertEqual([event for event in events if event.startswith("mcp:")],
+                         ["mcp:init", "mcp:bind", "mcp:attach", "mcp:open", "mcp:admission", "mcp:drain", "mcp:close"])
+        transport.close.assert_awaited_once()
+
     async def test_restart_recovery_proof_requires_admission_and_managed_ready_publication(self) -> None:
         for outcome in ("ready", "unmanaged", "admission_failed", "marker_failed"):
             with self.subTest(outcome=outcome):
@@ -1034,7 +1071,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                     core.open_admission()
                     view = core._management.work_items.config.view()
                     self.assertEqual((view["enabled"], view["toolsLoaded"]), (enabled, False))
-                    self.assertIsNone(core._item_mcp)
+                    self.assertIsNone(core._mcp.get("work-item"))
                     config = constructor.call_args.args[0]
                     self.assertTrue(set(FakeItemMcpRunner.app_server_env).isdisjoint(config.env))
                     self.assertTrue(set(FakeItemMcpRunner.config_overrides).isdisjoint(config.config_overrides))
@@ -1055,7 +1092,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                   self.assertLogs("netizen_cli.main", "WARNING") as logs):
                 await core.start()
                 core.open_admission()
-                self.assertIsNone(core._outcome_mcp)
+                self.assertIsNone(core._mcp.get("outcome"))
                 self.assertIsNone(core._runtime._outcome_thread_config)
                 self.assertNotIn("NETIZEN_RUN_OUTCOME_TOKEN_TEST", constructor.call_args.args[0].env)
                 await core.close()
@@ -1269,8 +1306,8 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                 self.assertLess(events.index("codex:enter"), events.index("skills:set"))
                 self.assertLess(events.index("skills:set"), events.index("admin:attach"))
                 self.assertLess(events.index("skills:set"), events.index("catalog:init"))
-                self.assertEqual(self.skill_root_calls, [(core._codex, (self.builtin_root,))])
-                account_limits.assert_called_once_with(core._codex)
+                self.assertEqual(self.skill_root_calls, [(core._transport, (self.builtin_root,))])
+                account_limits.assert_called_once_with(core._transport)
                 self.assertIs(core._runtime._account_rate_limits, account_limits.return_value)
                 self.assertIsInstance(admin_options.pop("users"), AdminUsers)
                 self.assertEqual(admin_options["feishu_client"].app_id, "cli_test")
@@ -1295,11 +1332,11 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(core._session_service._send, core.application.send_session_message)
                 channel.get_chat_info.assert_not_called()
                 self.assertEqual(
-                    core._session_mcp.callback, core._session_service.call,
+                    core._mcp["session"].callback, core._session_service.call,
                 )
                 self.assertEqual(core._session_service._suppress_reply, core.application.suppress_reply)
-                self.assertEqual(core._outcome_mcp.callback, core.application.report_run_outcome)
-                self.assertEqual(core._runtime._outcome_thread_config(configured.app_id), core._outcome_mcp.thread_config())
+                self.assertEqual(core._mcp.get("outcome").callback, core.application.report_run_outcome)
+                self.assertEqual(core._runtime._outcome_thread_config(configured.app_id), core._mcp.get("outcome").thread_config())
                 self.assertIsNone(core._runtime._outcome_thread_config("cli_other"))
                 self.assertNotIn("mcp:open", self.session_events)
                 self.assertEqual(core._management._updates.product_root, instance_root)
@@ -1308,7 +1345,8 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("scheduler:start", events)
                 self.assertIn("scheduler:recover", events)
                 self.assertIs(self.schedulers[0].options["bindings"], store)
-                self.assertIs(self.schedulers[0].options["runtime"], core._runtime)
+                self.assertIs(self.schedulers[0].options["runtime"], core._backend.modules.scheduling)
+                self.assertIs(core._backend.modules.scheduling.reader, core._runtime)
                 self.assertEqual(self.schedulers[0].options["app_id"], configured.app_id)
                 self.assertEqual(
                     self.schedulers[0].options["dispatch"],
@@ -1527,12 +1565,12 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
             instance_root=Path("/unused/instance"),
         )
         core._admin = FakeAdmin()  # type: ignore[assignment]
-        core._schedule_mcp = FakeScheduleMcpRunner(events)  # type: ignore[assignment]
+        core._mcp["schedule"] = FakeScheduleMcpRunner(events)  # type: ignore[assignment]
         core._scheduler = FakeScheduler(events)  # type: ignore[assignment]
         core._runtime = FakeRuntime()  # type: ignore[assignment]
         core._management = FakeManagement()  # type: ignore[assignment]
         core.application = FakeApplication()  # type: ignore[assignment]
-        core._codex = FakeCodex()  # type: ignore[assignment]
+        core._transport = FakeCodex()  # type: ignore[assignment]
         events.clear()
 
         await core.close()
@@ -1571,7 +1609,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
             self.assertLess(events.index(first), events.index(second))
         for event in ("mcp:close", "scheduler:close", "scheduler:drain"):
             self.assertEqual(events.count(event), 1)
-        self.assertEqual(core._schedule_mcp.deadline, core._scheduler.deadline)
+        self.assertEqual(core._mcp["schedule"].deadline, core._scheduler.deadline)
         self.assertEqual(core._scheduler.deadline, core._management.deadline)
 
 
@@ -1600,7 +1638,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                     instance_root=Path("/unused/instance"),
                 )
                 core._runtime = runtime  # type: ignore[assignment]
-                core._codex = codex  # type: ignore[assignment]
+                core._transport = codex  # type: ignore[assignment]
 
                 with self.assertLogs("netizen_cli.main", level="WARNING"):
                     await asyncio.wait_for(core.close(), timeout=1)
@@ -1648,7 +1686,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                 )
                 core._management = SimpleNamespace(close=close_management, set_service_ready=lambda _ready: None)  # type: ignore[assignment]
                 core.application = SimpleNamespace(close=AsyncMock())  # type: ignore[assignment]
-                core._codex = SimpleNamespace(close=AsyncMock())  # type: ignore[assignment]
+                core._transport = SimpleNamespace(close=AsyncMock())  # type: ignore[assignment]
                 core._runtime = SimpleNamespace(  # type: ignore[assignment]
                     close_admission=lambda: None,
                     interrupt_all=AsyncMock(),
@@ -1674,7 +1712,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNotNone(deadlines[0])
                 self.assertEqual(deadlines[0], deadlines[1])
                 core.application.close.assert_awaited_once()
-                core._codex.close.assert_awaited_once()
+                core._transport.close.assert_awaited_once()
                 core._runtime.cancel_tasks.assert_awaited_once()
                 store.aclose.assert_awaited_once()
 
@@ -1837,7 +1875,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIs(core._start_loop, asyncio.get_running_loop())
                     self.assertEqual(os.environ, captured_environment)
                     assert core._runtime is not None
-                    self.history_factory.assert_called_once_with(core._codex)
+                    self.history_factory.assert_called_once_with(core._transport)
                     self.assertIs(core._session_service._reads._history, self.history_factory.return_value)
                     self.assertIs(
                         core._runtime._thread_delete_control.codex,

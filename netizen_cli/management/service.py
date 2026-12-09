@@ -108,6 +108,7 @@ from ..projects import (
     UnknownProject,
 )
 from ..sdk_gap_adapter import GoalControlError, GoalSnapshot
+from ..schedules.port import SchedulingPort
 from ..schedules.service import ScheduleService
 from ..defaults.service import SessionDefaultsService
 from ..model_settings import StoredModelSettings
@@ -1021,13 +1022,12 @@ class InstanceManagementService:
         assert generate is not None
         return generate
 
-    def enable_schedules(self, *, app_id: str, chat_info: Any = None) -> ScheduleService:
+    def enable_schedules(self, *, app_id: str, scheduling: SchedulingPort, chat_info: Any = None) -> ScheduleService:
         if not self.policy.declares(OperationId.SCHEDULE):
             raise BackendUnsupported("定时任务")
-        self.policy.require_provider(Provider.CODEX_RUNTIME, "定时任务")
         if self.schedules is None:
             self.schedules = ScheduleService(
-                bindings=self._bindings, runtime=self._runtime,
+                bindings=self._bindings, reader=scheduling,
                 app_id=app_id, chat_info=chat_info,
                 chat_target_validator=self.validate_chat_target,
                 worktrees=lambda: self.worktrees, policy=self.policy, stored_models=self.stored_models,

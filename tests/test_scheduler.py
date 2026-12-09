@@ -403,6 +403,20 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.get_run(other_app.id).barrier, "held")
         self.assertEqual(self.reader.calls, [])
 
+    async def test_backend_without_historical_reader_preserves_unknown_barrier(self):
+        from netizen_cli.schedules.port import SchedulingPort
+
+        run = self.native(self.occurrence().id)
+        self.scheduler = Scheduler(self.bindings, SchedulingPort(), "app", self.dispatch, lambda: self.now)
+        self.now = 200
+        await self.start()
+        recovered = self.store.get_run(run.id)
+        self.assertEqual((recovered.barrier, recovered.initial_turn_id, recovered.error_code),
+                         ("unknown", run.initial_turn_id, "read_unavailable"))
+        self.now = 280
+        self.assertEqual(await self.scheduler.tick(), 0)
+        self.assertEqual(self.dispatched, [])
+
     async def test_recovered_initial_turn_is_rechecked_only_at_due_or_refresh(self):
         run = self.native(self.occurrence().id)
         self.now = 200

@@ -41,6 +41,7 @@ from ..runtime.contracts import (
 from ..schedules.models import ScheduleNotFound
 from . import constants
 from .app_values import (
+    _CardReplyConversation,
     _CardReplyTarget,
     _inbound_root_message_id,
     _message_id,
@@ -61,11 +62,25 @@ logger = logging.getLogger(CHANNEL_LOGGER_NAME)
 class NativeReplyChannel(CompletionPresentationChannel):
     """Translate already-observed native receipts outside the native consumer."""
 
+    def _completion_origin(self, origin: object, binding_id: str, thread_id: str, turn_id: str) -> object:
+        if isinstance(origin, ScheduledOrigin):
+            run = self._bindings.schedules.new_topic_run_for_binding(binding_id)
+            binding = self._bindings.find_by_native_thread_id(thread_id)
+            if (run is None or run.id != origin.run_id or run.initial_turn_id != turn_id
+                    or binding is None or binding.id != binding_id):
+                # Keep the reply destination, but only the opening execution owns Run effects.
+                return _CardReplyTarget(origin.id, origin.message_id, origin.chat_id,
+                                        _CardReplyConversation(origin.conversation.thread_id), origin.root_id)
+        return origin
+
     async def handle_ordinary_completion(self, outcome: OrdinaryEvent) -> None:
         if isinstance(outcome, TurnObservationUnavailableOutcome):
             await self._park_observation(outcome)
             return
-        scheduled = outcome.origin if isinstance(outcome.origin, ScheduledOrigin) else None
+        origin = self._completion_origin(outcome.origin, outcome.binding_id, outcome.thread_id, outcome.turn_id)
+        if origin is not outcome.origin:
+            outcome = replace(outcome, origin=origin)
+        scheduled = origin if isinstance(origin, ScheduledOrigin) else None
         completion = _ScheduledCompletion()
         if scheduled is not None:
             self._scheduled_completions[scheduled.run_id] = completion
@@ -136,7 +151,8 @@ class NativeReplyChannel(CompletionPresentationChannel):
                     await self._progress_cards.abandon(key=key)
         finally:
             if kind == "ordinary":
-                self._finish_ordinary_completion(target.origin, key.thread_id, key.turn_id)
+                origin = self._completion_origin(target.origin, key.owner_id, key.thread_id, key.turn_id)
+                self._finish_ordinary_completion(origin, key.thread_id, key.turn_id)
             else:
                 self._reply_suppression.discard(key.thread_id, key.turn_id)
 
@@ -160,6 +176,10 @@ class NativeReplyChannel(CompletionPresentationChannel):
     async def handle_codex_completion(self, outcome: FeatureCompletion) -> None:
         if isinstance(outcome, TurnResult):
             try:
+                origin = self._completion_origin(outcome.origin, outcome.target.key.owner_id,
+                                                 outcome.thread_id, outcome.physical_turn_id)
+                if origin is not outcome.origin:
+                    outcome = replace(outcome, target=replace(outcome.target, origin=origin))
                 event = self._with_delivery_receipt(outcome)
             except BaseException:
                 await self.handle_projection_failure(outcome.target, "feature")
