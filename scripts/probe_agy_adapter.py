@@ -279,16 +279,15 @@ class Probe:
         finally:
             loop.remove_reader(sys.stdin.fileno())
         try:
+            # Restart so the native process certainly reads the rule. On agy 1.5.26 the
+            # skip-permissions flag auto-approves ask-rule matches (ADR 0116 section 4); this
+            # phase records which behavior the installed agy shows instead of asserting one.
+            await self.runtime.close()
+            await self.start_process()
             await self.prompt(text)
-            hot = "approval" in self.cards
-            if not hot:
-                check(marker.is_file(), "rule-reload-unobserved")
-                marker.unlink()
-                await self.runtime.close()
-                await self.start_process()
-                await self.prompt(text)
-            check("approval" in self.cards and not marker.exists(), "rule-rejected-command")
-            return {"approval_rendered": True, "reject_once": True, "rule_seen_without_restart": hot}
+            rendered = "approval" in self.cards
+            check(rendered != marker.is_file(), "ask-rule-outcome-ambiguous")
+            return {"approval_rendered": rendered, "ask_rule_auto_approved": not rendered}
         finally:
             print("Remove only the temporary ask entry now.", file=sys.stderr, flush=True)
 
