@@ -41,11 +41,15 @@ from netizen_cli.domain import (
 from netizen_cli.runtime.contracts import (
     ActiveState,
     ActiveTurnSnapshot,
+    InputRejected,
+    InputResultUnknown,
     Submission,
     SubmitDisposition,
     SteerRace,
     TurnOutcome,
 )
+from netizen_cli.runtime.admission import OrdinaryAdmission, PendingInput
+from netizen_cli.runtime.turn_start import StartedTurn
 from netizen_cli.group_access import GroupAccessRule, GroupAccessService
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.session_settings import SessionSettings
@@ -120,6 +124,47 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.replies, [
             ("om_root", "定时任务本次未执行：准备本条消息期间会话配置已变化。可通过 /cron 查看记录或立即运行。"),
         ])
+
+    async def test_new_topic_dispatch_waits_for_first_write_proof(self):
+        admission = OrdinaryAdmission(self.store, lambda: self.fail("unexpected admission closure"), "native")
+        for i, failure in enumerate((None, InputRejected("declined"), InputResultUnknown("disconnected"))):
+            with self.subTest(failure=failure):
+                plan_id = self.fixture.manager_plan(f"plan-{i}")
+                claim = self.store.schedules.claim_due(plan_id, app_id="app", now=3700)
+                root, topic = f"om_{i}", f"omt_{i}"
+                self.channel.send_results.append(sent_result(root, chat_id="oc_group", thread_id=topic, root_id=root))
+                dispatched = asyncio.get_running_loop().create_future()
+                released = asyncio.Event()
+
+                async def start(*, binding, run_id, **kwargs):
+                    self.store.begin_scheduled_initial(run_id, binding.id)
+                    target = StartedTurn(binding.id, f"session-{i}", "execution")
+                    admission.register_target(binding.id, target.thread_id)
+                    write = PendingInput(admission, target, initial_run_id=run_id)
+                    receipt = Submission(SubmitDisposition.STARTED, binding.id, target.thread_id,
+                                         target.turn_id, released.set)
+                    dispatched.set_result((write, receipt))
+                    return write
+
+                with patch.object(self.runtime, "submit_initial", start):
+                    async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+                        task = group.create_task(self.app.dispatch_scheduled_run(claim))
+                        write, receipt = await dispatched
+                        run = self.store.schedules.get_run(claim.run.id)
+                        self.assertEqual((run.phase, run.barrier, run.initial_turn_id), ("starting_turn", "held", None))
+                        self.assertFalse(task.done() or released.is_set())
+                        write.resolve(failure or receipt)
+                        run = self.store.schedules.get_run(claim.run.id)
+                        await task
+                if failure is None:
+                    self.assertEqual((run.phase, run.barrier, run.initial_turn_id), ("handed_off", "held", "execution"))
+                    self.assertTrue(released.is_set())
+                else:
+                    expected = ("released", "input_rejected") if isinstance(failure, InputRejected) else (
+                        "unknown", "initial_start_unknown")
+                    self.assertEqual((run.barrier, run.error_code), expected)
+                    self.assertIsNone(run.initial_turn_id)
+                    self.assertFalse(released.is_set())
 
     async def test_group_access_rejects_new_topic_run_without_modifying_plan(self):
         claim = self.claim()

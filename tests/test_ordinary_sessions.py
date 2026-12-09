@@ -17,10 +17,12 @@ from netizen_cli.ordinary_sessions import (
 )
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.admission import PendingInput
 from netizen_cli.runtime.codex_replies import codex_completion_handler
 from netizen_cli.runtime.turn_start import StartedTurn
 from netizen_cli.runtime.contracts import (
     ActiveTurnSnapshot, ContextBoundaryCommitFailed, ContextCursorCommit, RuntimeClosed, SteerRace, StopAcknowledger,
+    InputRejected, InputResultUnknown,
     StopDisposition, Submission, SubmitDisposition, ThreadActivityChanged,
     ThreadStopping, TurnActivitySnapshot,
 )
@@ -187,6 +189,44 @@ class OrdinaryPortContract:
             await self.submit(binding, admission=admission)
         self.assert_native_starts(1)
 
+    async def test_pending_steer_commits_only_its_confirmed_cursor(self):
+        old = MessageContextAnchor("old", 100)
+        binding = self.new_binding("group", kind=ScopeKind.GROUP,
+                                   message_context_mode=MentionContextMode.CATCH_UP, context_anchor=old)
+        first = await self.submit(binding, context_commit=ContextCursorCommit(binding.context_revision, old))
+        first.release_receipt_attempt()
+        captured = await self.ordinary.capture_submission_admission(binding.id)
+        cursor = ContextCursorCommit(captured.context_revision, MessageContextAnchor("next", 200))
+        entered, release = asyncio.Event(), asyncio.Event()
+        handle = self.codex.handles[0]
+        native_steer = handle.steer
+
+        async def hold(*args, **kwargs):
+            entered.set()
+            await release.wait()
+            return await native_steer(*args, **kwargs)
+
+        async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+            with patch.object(handle, "steer", hold):
+                steer = tasks.create_task(self.submit(binding, admission=captured, context_commit=cursor))
+                await entered.wait()
+                try:
+                    other = await self.submit(self.binding)
+                    other.release_receipt_attempt()
+                    self.complete(other.turn_id)
+                    self.assertEqual((await self.conclusion()).binding_id, self.binding.id)
+                    self.assertEqual(self.store.get(binding.id).context_anchor, old)
+                finally:
+                    release.set()
+                receipt = await steer
+        self.assertEqual(receipt.turn_id, first.turn_id)
+        self.assertEqual(self.store.get(binding.id).context_anchor, cursor.anchor)
+        self.complete(first.turn_id)
+        self.assertEqual((await self.conclusion()).turn_id, first.turn_id)
+        with self.assertRaises(SteerRace):
+            await self.submit(binding, admission=captured, context_commit=cursor)
+        self.assert_native_starts(2)
+
     async def test_failed_catch_up_commit_keeps_exact_result_and_closes_instance_admission(self):
         old = MessageContextAnchor("previous", 100)
         binding = self.new_binding("group", kind=ScopeKind.GROUP,
@@ -326,6 +366,28 @@ class OrdinaryPortContract:
 
 class CodexOrdinaryPortContractTests(OrdinaryPortContract, unittest.IsolatedAsyncioTestCase):
     backend = "codex"
+
+    async def test_pending_write_advances_cursor_only_on_its_first_positive_proof(self):
+        old, new = MessageContextAnchor("old", 100), MessageContextAnchor("new", 200)
+        binding = self.new_binding("group", kind=ScopeKind.GROUP,
+                                   message_context_mode=MentionContextMode.CATCH_UP, context_anchor=old)
+        target = StartedTurn(binding.id, "session", "execution")
+        self.runtime._admission.register_target(binding.id, target.thread_id)
+        cursor = ContextCursorCommit(binding.context_revision, new)
+        receipt = Submission(SubmitDisposition.STEERED, binding.id, target.thread_id, target.turn_id)
+        for proof in (InputRejected("declined"), InputResultUnknown("lost receipt"), receipt):
+            write = PendingInput(self.runtime._admission, target, cursor=cursor)
+            self.assertEqual(self.store.get(binding.id).context_anchor, old)
+            write.resolve(proof)
+            if isinstance(proof, Submission):
+                self.assertEqual(self.store.get(binding.id).context_anchor, new)
+                self.assertIs(await write.wait_accepted(), receipt)
+            else:
+                self.assertEqual(self.store.get(binding.id).context_anchor, old)
+                with self.assertRaises(type(proof)):
+                    await write.wait_accepted()
+            with self.assertRaises(asyncio.InvalidStateError):
+                write.resolve(receipt)
 
     async def test_stop_exact_rejects_invalid_targets_before_interrupt(self):
         receipt = await self.submit(self.binding)

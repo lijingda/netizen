@@ -92,7 +92,15 @@ class ThreadNotMaterialized(RuntimeError):
     pass
 
 
-class SteerRace(RuntimeError):
+class InputRejected(RuntimeError):
+    """A host check or native response proves this input was never delivered."""
+
+
+class InputResultUnknown(RuntimeError):
+    """This write may have taken effect."""
+
+
+class SteerRace(InputRejected):
     pass
 
 
@@ -190,7 +198,7 @@ class ThreadResumeNotFound(ThreadLifecycleError):
     """Native resume explicitly found no restorable record for the exact ID."""
 
 
-class ModelProviderRejected(ThreadLifecycleError):
+class ModelProviderRejected(ThreadLifecycleError, InputRejected):
     """App Server rejected one resume or input before submitting it (ADR 0093).
 
     Its structured ``ModelProviderError`` proves that the request was not sent.
@@ -336,6 +344,21 @@ class Submission:
     def __post_init__(self) -> None:
         if self.feedback_revision < 1:
             raise ValueError("feedback revision must be positive")
+
+    async def wait_accepted(self, record: InputProofHandler | None = None) -> Submission:
+        """An already-confirmed native write satisfies the handoff immediately."""
+        if record is not None:
+            try:
+                record(self)
+            except BaseException:
+                if self.release_receipt_attempt is not None:
+                    self.release_receipt_attempt()
+                raise
+        return self
+
+
+InputProof = Submission | InputRejected | InputResultUnknown
+InputProofHandler = Callable[[InputProof], None]
 
 
 @dataclass(frozen=True, slots=True)

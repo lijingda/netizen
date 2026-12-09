@@ -28,6 +28,7 @@ from ..domain import (
     MentionContextMode,
 )
 from ..model_settings import ModelCatalogError, TurnModelSettings
+from .admission import require_unchanged_revisions, revisions as binding_revisions
 from .contracts import (
     ModelProviderRejected,
     NativeThread,
@@ -65,13 +66,6 @@ from .compaction import CompactionRuntime
 from .turn_start import StartedTurn, StartFailure, TurnStartAttempt
 
 
-_REVISION_RACES = (
-    "准备本条消息期间会话配置已变化，本条消息未执行，请重新发送。",
-    "准备本条消息期间上下文边界已变化，本条消息未执行，请重新发送。",
-    "准备本条消息期间任务反馈配置已变化，本条消息未执行，请重新发送。",
-)
-
-
 @dataclass(slots=True)
 class _ScheduledInitialSubmission:
     run_id: str
@@ -89,19 +83,6 @@ class _PreparedSubmission:
     execution_cwd: Path | None
     prepared_skill_thread: tuple[NativeThread, _ThreadSubscription, int] | None
     prepared_skill_thread_id: str | None
-
-
-def _revisions(record: ThreadBinding | SubmissionAdmission) -> tuple[int, int, int]:
-    return (record.settings_revision, record.context_revision, record.feedback_revision)
-
-
-def _require_unchanged_revisions(
-    expected: tuple[int, int, int], actual: tuple[int, int, int],
-) -> None:
-    """Abort prepared input when settings, context or feedback changed, in that order."""
-    for before, after, message in zip(expected, actual, _REVISION_RACES):
-        if before != after:
-            raise SteerRace(message)
 
 
 class SubmissionRuntime(CompactionRuntime):
@@ -304,24 +285,8 @@ class SubmissionRuntime(CompactionRuntime):
                 origin=origin, skill_names=skill_names, initial=initial,
             )
         except BaseException as error:
-            run = self._bindings.schedules.get_run(run_id)
-            if run.binding_id == binding.id and run.barrier != "released":
-                if run.phase == "binding_ready":
-                    # No native mutation has been attempted by this claim.
-                    self._bindings.schedules.release(
-                        run_id, error_code="initial_start_rejected",
-                    )
-                elif initial.begun and run.phase == "starting_turn":
-                    if isinstance(error, ModelProviderRejected):
-                        self._bindings.schedules.release(
-                            run_id, error_code="input_rejected",
-                        )
-                        raise
-                    # A lost start response must never be retried. The ordinary
-                    # mutation path independently closes global admission.
-                    self._bindings.schedules.set_run(
-                        run_id, barrier="unknown", error_code="initial_start_unknown",
-                    )
+            self._admission.fail_initial(run_id, binding.id, begun=initial.begun,
+                                         rejected=isinstance(error, ModelProviderRejected))
             raise
 
     async def submit_external(
@@ -435,7 +400,7 @@ class SubmissionRuntime(CompactionRuntime):
                 self._bindings.require_project_not_deleting(binding.project_alias)
                 if not self._bindings.get_project(binding.project_alias).enabled:
                     raise ProjectDisabled(binding.project_alias)
-            _require_unchanged_revisions(prepared.revisions, _revisions(binding))
+            require_unchanged_revisions(prepared.revisions, binding_revisions(binding))
             if initial is not None or external:
                 await self._guard_no_goal_locked(binding)
                 goal = None
@@ -533,11 +498,7 @@ class SubmissionRuntime(CompactionRuntime):
                 # Reserve the App Server-issued ID before sending the first
                 # prompt.  This is still lazy (/new never reaches here), but
                 # prevents a conflicting Binding from receiving any Turn.
-                try:
-                    self._bindings.assign_native_thread_id(binding.id, thread.id)
-                except Exception:
-                    self.close_admission()
-                    raise
+                self._admission.register_target(binding.id, thread.id)
 
             subscription = self._mark_thread_subscribed_locked(
                 self._bindings.get(binding.id),
@@ -633,37 +594,7 @@ class SubmissionRuntime(CompactionRuntime):
                 # Shutdown owns every accepted Turn, including a start whose
                 # handle arrived after interrupt_all captured its snapshot.
                 self._track_late_shutdown_turn(active)
-            if initial_run_id is not None:
-                try:
-                    self._bindings.mark_scheduled_turn_started(
-                        initial_run_id, binding.id, handle.id,
-                    )
-                except BaseException as error:
-                    # Native accepted the Turn. Keep its sole observer alive
-                    # even when its scheduling handoff cannot be committed.
-                    receipt_attempted.set()
-                    self.close_admission()
-                    raise TurnStartFailed(
-                        "Codex 已接受本次定时任务，但首次 Turn 引用未能持久化；"
-                        "服务已停止接收新任务，请重启后对账。"
-                    ) from error
-            try:
-                self._commit_context_cursor_locked(
-                    binding=binding,
-                    commit=context_commit,
-                )
-            except BaseException:
-                # The native Turn is already accepted and tracked. Let its
-                # consumer proceed even though the caller receives the exact
-                # persistence warning instead of a normal receipt callback.
-                receipt_attempted.set()
-                raise
-            self._start_automatic_name(
-                binding.id, thread, handle.id, resolved_settings,
-                preferred_title=preferred_title,
-                external_input=input if external else None,
-            )
-            return Submission(
+            receipt = Submission(
                 disposition=SubmitDisposition.STARTED,
                 binding_id=binding.id,
                 thread_id=thread.id,
@@ -672,6 +603,13 @@ class SubmissionRuntime(CompactionRuntime):
                 task_feedback=active.task_feedback,
                 feedback_revision=active.feedback_revision,
             )
+            self._admission.accept(receipt, cursor=context_commit, initial_run_id=initial_run_id)
+            self._start_automatic_name(
+                binding.id, thread, handle.id, resolved_settings,
+                preferred_title=preferred_title,
+                external_input=input if external else None,
+            )
+            return receipt
 
     async def _prepare_submission(
         self,
@@ -706,10 +644,10 @@ class SubmissionRuntime(CompactionRuntime):
             raise SteerRace(
                 "准备本条消息期间 active 会话已切换，本条消息未执行，请重新发送。"
             )
-        revisions = _revisions(prepared_binding)
+        revisions = binding_revisions(prepared_binding)
         configured_settings = prepared_binding.turn_settings
         if admission is not None:
-            _require_unchanged_revisions(_revisions(admission), revisions)
+            require_unchanged_revisions(binding_revisions(admission), revisions)
         if external:
             # Tool-origin input is not a new human context window. Do not read
             # chat catch-up, consume its cursor or rebase it onto a user role.
@@ -737,8 +675,8 @@ class SubmissionRuntime(CompactionRuntime):
         ):
             admission = await self.capture_submission_admission(binding.id)
             prepared_binding = self._bindings.get(binding.id)
-            revisions = _revisions(prepared_binding)
-            _require_unchanged_revisions(_revisions(admission), revisions)
+            revisions = binding_revisions(prepared_binding)
+            require_unchanged_revisions(binding_revisions(admission), revisions)
             configured_settings = prepared_binding.turn_settings
 
         resolved_settings = None
@@ -819,11 +757,7 @@ class SubmissionRuntime(CompactionRuntime):
             active.activity.plan_may_be_stale = True
             active.plan_stale_after_cursor = stale_after_cursor
         active.activity_revision += 1
-        self._commit_context_cursor_locked(
-            binding=binding,
-            commit=context_commit,
-        )
-        return Submission(
+        receipt = Submission(
             disposition=SubmitDisposition.STEERED,
             binding_id=binding.id,
             thread_id=active.handle.thread_id,
@@ -831,6 +765,7 @@ class SubmissionRuntime(CompactionRuntime):
             task_feedback=active.task_feedback,
             feedback_revision=active.feedback_revision,
         )
+        return self._admission.accept(receipt, cursor=context_commit)
 
     async def _open_submission_thread_locked(
         self,
@@ -1062,19 +997,7 @@ class SubmissionRuntime(CompactionRuntime):
             if goal is not None:
                 raise SteerRace("当前任务已变为 Goal，本条消息未执行，请重新发送。")
             return
-        if admission.revision != self._admission_revision(binding_id):
-            raise SteerRace(
-                "准备本条消息期间当前任务状态已变化，本条消息未执行，请重新发送。"
-            )
-        binding = self._bindings.get(binding_id)
-        if admission.settings_revision != binding.settings_revision:
-            raise SteerRace(
-                "准备本条消息期间会话配置已变化，本条消息未执行，请重新发送。"
-            )
-        if admission.context_revision != binding.context_revision:
-            raise SteerRace(
-                "准备本条消息期间上下文边界已变化，本条消息未执行，请重新发送。"
-            )
+        self._admission.require_version(binding_id, admission)
         actual_thread_id = (
             goal.thread_id if goal is not None
             else active.handle.thread_id if active is not None else None
@@ -1083,18 +1006,7 @@ class SubmissionRuntime(CompactionRuntime):
             self._goal_steer_turn_id(goal) if goal is not None
             else active.handle.id if active is not None else None
         )
-        if (
-            admission.thread_id != actual_thread_id
-            or admission.turn_id != actual_turn_id
-        ):
-            if goal is not None:
-                # Native Goal rollover is independent of Binding revisions.
-                # Reject the captured target, never rebase it to the new Turn.
-                raise SteerRace(
-                    "准备本条消息期间 Goal 物理 Turn 已变化，本条消息未执行，请重新发送。"
-                )
-            self.close_admission()
-            raise RuntimeError(
-                "submission admission state changed without a revision; "
-                "service admission is closed"
-            )
+        self._admission.require_identity(
+            (admission.thread_id, admission.turn_id), (actual_thread_id, actual_turn_id),
+            identity_race="准备本条消息期间 Goal 物理 Turn 已变化，本条消息未执行，请重新发送。" if goal is not None else None,
+        )

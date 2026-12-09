@@ -9,9 +9,10 @@ from .bindings import BindingTaskFeedback, ThreadBinding
 from .file_evidence import FileEvidence
 from .partial_answers import PartialAnswer
 from .prompt_inputs import PreparedPrompt as PreparedPrompt, PromptImage as PromptImage
+from .runtime.admission import InputWrite
 from .runtime.turn_start import StartedTurn, TurnStartAttempt
 from .runtime.contracts import (
-    ActiveTurnSnapshot, ContextCursorCommit, StopAcknowledger, StopDisposition, Submission, SubmissionAdmission,
+    ActiveTurnSnapshot, ContextCursorCommit, StopAcknowledger, StopDisposition, SubmissionAdmission,
     TurnActivitySnapshot, TurnObservationUnavailableOutcome,
 )
 
@@ -71,7 +72,7 @@ class OrdinarySessionPort(Protocol):
         self, *, binding: ThreadBinding, cwd: Path | None, input: PreparedPrompt, owner_id: str,
         origin: object, admission: SubmissionAdmission, context_commit: ContextCursorCommit | None,
         skill_names: tuple[str, ...],
-    ) -> Submission: ...
+    ) -> InputWrite: ...
 
     def turn_activity(
         self, binding_id: str, *, thread_id: str, turn_id: str,

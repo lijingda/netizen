@@ -238,7 +238,7 @@ class SideChannel(PromptChannel):
                 on_accepted()
         except BaseException as error:
             if not accepted:
-                await self._discard_unsubmitted_attachments(prepared, error)
+                await self._discard_unsubmitted_attachments(prepared.attachments, error)
             raise
         finally:
             submit_kwargs.pop("input", None)

@@ -24,6 +24,9 @@ from netizen_cli.domain import (
     ScopeKind,
 )
 from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.admission import PendingInput
+from netizen_cli.runtime.turn_start import StartedTurn
+from netizen_cli.runtime.contracts import InputRejected, InputResultUnknown, Submission, SubmitDisposition
 from netizen_cli.management import (
     InstanceManagementService,
     ManagementRuntimePort,
@@ -215,6 +218,54 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
             root_id="om_existing_root" if scope.topic_id else None,
             parent_id="om_existing_root" if scope.topic_id else None,
         ))
+
+    async def test_each_run_waits_for_its_own_acceptance_on_the_same_execution(self):
+        scope, binding = self.binding()
+        writes = asyncio.Queue()
+
+        async def dispatch(**kwargs):
+            pending = PendingInput(self.runtime._admission, StartedTurn(binding.id, binding.native_thread_id, "execution"))
+            writes.put_nowait(pending)
+            return pending
+
+        with patch.object(self.app._ordinary, "submit", dispatch), patch.object(
+            self.app, "_present_receipt", new_callable=AsyncMock,
+        ) as present:
+            async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+                runs = []
+                for i in range(4):
+                    claim = self.claim(binding)
+                    self.queue_anchor(scope, f"om_{i}")
+                    task = group.create_task(self.app.dispatch_scheduled_run(claim))
+                    write = await writes.get()
+                    runs.append((claim.run.id, write, task))
+                for run_id, _, task in runs:
+                    run = self.store.schedules.get_run(run_id)
+                    self.assertEqual((run.phase, run.initial_turn_id, task.done()), ("starting_turn", None, False))
+                present.assert_not_called()
+                receipt = Submission(SubmitDisposition.STEERED, binding.id, binding.native_thread_id, "execution")
+                cancelled_id, late, cancelled_task = runs[3]
+                cancelled_task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await cancelled_task
+                self.assertEqual(self.store.schedules.get_run(cancelled_id).error_code, "input_unknown")
+                with self.assertRaisesRegex(ValueError, "another execution"):
+                    late.resolve(replace(receipt, turn_id="successor"))
+                released = asyncio.Event()
+                late.resolve(replace(receipt, disposition=SubmitDisposition.STARTED, release_receipt_attempt=released.set))
+                self.assertTrue(released.is_set())
+                confirmed = self.store.schedules.get_run(cancelled_id)
+                self.assertEqual((confirmed.initial_turn_id, confirmed.error_code), ("execution", None))
+                for i, result, code in ((2, InputResultUnknown("lost proof"), "input_unknown"),
+                                        (1, receipt, None), (0, InputRejected("declined"), "input_rejected")):
+                    run_id, write, task = runs[i]
+                    write.resolve(result)
+                    run = self.store.schedules.get_run(run_id)
+                    self.assertEqual((run.barrier, run.error_code), ("released", code))
+                    self.assertEqual(run.initial_turn_id, "execution" if code is None else None)
+                    await task
+            self.assertEqual(present.await_count, 1)
+            self.assertEqual(present.await_args.args[1].run_id, runs[1][0])
 
     async def finish(self, response="检查完成"):
         self.codex.handles[-1].complete(response=response)

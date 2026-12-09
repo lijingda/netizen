@@ -618,7 +618,7 @@ class GoalRuntime(TurnObservationRuntime):
                         "当前会话尚未在 Codex 中创建。"
                     )
                 thread = await self._start_native_thread(binding.id, cwd=str(creation_cwd))
-                self._bindings.assign_native_thread_id(binding.id, thread.id)
+                self._admission.register_target(binding.id, thread.id)
             else:
                 thread = await self._resume_thread_for_operation(
                     binding.native_thread_id
@@ -716,8 +716,7 @@ class GoalRuntime(TurnObservationRuntime):
             raise GoalStateUnknown(
                 "Goal 追加消息结果未确认；服务已停止接收新任务，不能自动重试。"
             ) from error
-        self._commit_context_cursor_locked(binding=binding, commit=context_commit)
-        return Submission(
+        receipt = Submission(
             disposition=SubmitDisposition.STEERED,
             binding_id=binding.id,
             thread_id=active.thread_id,
@@ -725,6 +724,7 @@ class GoalRuntime(TurnObservationRuntime):
             task_feedback=active.task_feedback,
             feedback_revision=active.feedback_revision,
         )
+        return self._admission.accept(receipt, cursor=context_commit)
 
     async def _stop_goal_locked(
         self,

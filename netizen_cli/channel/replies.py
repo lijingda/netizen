@@ -31,6 +31,7 @@ from .messages import _send_result_error_code
 from ..file_inputs import FileInputError
 from ..defaults import DefaultConfigurationError
 from ..runtime.contracts import (
+    InputRejected, InputResultUnknown,
     ContextBoundaryCommitFailed,
     GoalNotFound,
     GoalNotMaterialized,
@@ -42,7 +43,6 @@ from ..runtime.contracts import (
     SideSessionNotFound,
     SideStartFailed,
     SkillReferenceError,
-    SteerRace,
     TerminalCleanupFailed,
     ThreadCompactStartFailed,
     ThreadCompacting,
@@ -149,6 +149,8 @@ class ChannelReplies(ChannelState):
             MessageHistoryError,
             HistoricalMessageError,
             ContextBoundaryCommitFailed,
+            InputRejected,
+            InputResultUnknown,
             ModelCatalogError,
             NativeThreadMissing,
             RuntimeClosed,
@@ -174,7 +176,6 @@ class ChannelReplies(ChannelState):
             ThreadRunningConfiguration,
             ThreadStopping,
             ThreadOccupied,
-            SteerRace,
             TerminalCleanupFailed,
             TurnInterruptFailed,
             TurnStartFailed,

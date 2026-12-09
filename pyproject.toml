@@ -96,7 +96,6 @@ disable_error_code = ["arg-type"]
 [[tool.mypy.overrides]]
 module = [
     "netizen_cli.account_rate_limits",
-    "netizen_cli.channel.prompts",
     "netizen_cli.channel.questions",
     "netizen_cli.cli_setup",
     "netizen_cli.defaults.store",

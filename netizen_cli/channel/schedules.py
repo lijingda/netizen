@@ -44,11 +44,11 @@ from ..cards.scheduled import (
     schedule_trigger_instructions,
 )
 from ..runtime.contracts import (
+    InputRejected,
     GoalNotFound,
     GoalNotMaterialized,
     RuntimeClosed,
     SkillReferenceError,
-    SteerRace,
     ThreadCompacting,
     ThreadGoalActive,
     ThreadLifecycleError,
@@ -216,12 +216,12 @@ class ScheduleChannel(SessionToolChannel):
             }
             input_value = plan.instructions + "\n\n<scheduled_plan>\n" + json.dumps(projection, ensure_ascii=False) + "\n</scheduled_plan>"
             native_submission = True
-            submission = await self._runtime.submit_initial(
+            write = await self._runtime.submit_initial(
                 binding=binding, cwd=Path(workspace.cwd) if workspace is not None else project.cwd, input=input_value,
                 owner_id="scheduled_plan:" + plan.id, origin=origin,
                 run_id=run.id, skill_names=skill_names,
             )
-            await self._present_receipt(submission, origin)
+            await self._present_receipt(await write.wait_accepted(), origin)
         except BaseException as error:
             if publication_owned and not native_submission:
                 resource_reserved = store.get_run(run.id).worktree_id is not None
@@ -360,7 +360,7 @@ class ScheduleChannel(SessionToolChannel):
             current_run = store.get_run(run.id)
             if current_run.barrier != "released":
                 rejected = isinstance(error, (
-                    RuntimeClosed, SteerRace, ThreadStopping, ThreadCompacting,
+                    InputRejected, RuntimeClosed, ThreadStopping, ThreadCompacting,
                     ThreadOccupied, ThreadGoalActive, ThreadLifecycleError,
                     ModelCatalogError, SkillCatalogError, SkillReferenceError,
                     GoalNotFound, GoalNotMaterialized, WorktreeConflict,

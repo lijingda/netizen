@@ -807,7 +807,8 @@ class ScheduleStore:
             if run.target_kind != "binding" or run.phase not in {"starting_turn", "handed_off", "released"}:
                 raise ScheduleConflict("原会话输入接收回执不匹配。")
             run = self._set_run(run_id, initial_turn_id=turn_id, disposition=disposition,
-                                phase="handed_off", barrier="released")
+                                phase="handed_off", barrier="released",
+                                error_code=None if run.error_code == "input_unknown" else run.error_code)
             self._prune(run.plan_id)
             return run
 

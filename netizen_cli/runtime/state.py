@@ -25,7 +25,6 @@ from ..account_rate_limits import (
 from ..bindings import (
     BindingStore,
     BindingTaskFeedback,
-    ThreadBinding,
 )
 from ..domain import (
     ActiveState,
@@ -47,19 +46,16 @@ from .contracts import (
     NativeCodex,
     ThreadOccupied,
     SteerRace,
-    ContextBoundaryCommitFailed,
     ThreadLifecycleError,
     TurnObservationUnavailable,
     ScheduledInitialStartConflict,
     ThreadLifecycleStateUnknown,
     ThreadArchived,
     ThreadResumeNotFound,
-    ThreadActivityChanged,
     ThreadLifecycleState,
     SideSessionState,
     ThreadSubscriptionState,
     ContextWindowUsage,
-    ContextCursorCommit,
 )
 from ..sdk_gap_adapter import (
     GoalControl,
@@ -80,6 +76,7 @@ from ..user_questions import (
     SideQuestionTarget,
 )
 
+from .admission import OrdinaryAdmission
 from . import limits
 from .native_values import (
     _model_provider_rejection,
@@ -339,7 +336,7 @@ class RuntimeState:
     _subscriptions: dict[str, _ThreadSubscription]
     _sides: dict[str, _SideSession]
     _locks: WeakValueDictionary[str, asyncio.Lock]
-    _admission_revisions: dict[str, int]
+    _admission: OrdinaryAdmission
     _tasks: set[asyncio.Task[None]]
     _name_generation_requests: dict[str, asyncio.Event]
     _accepting: bool
@@ -613,34 +610,11 @@ class RuntimeState:
     def _owns_turn_observation(self, active: _ActiveTurn) -> bool:
         return self._active.get(active.binding_id) is active or self._is_retiring_turn(active)
 
-    def _commit_context_cursor_locked(
-        self,
-        *,
-        binding: ThreadBinding,
-        commit: ContextCursorCommit | None,
-    ) -> None:
-        if commit is None:
-            return
-        try:
-            self._bindings.commit_context_anchor(
-                binding_id=binding.id,
-                expected_context_revision=commit.expected_context_revision,
-                anchor=commit.anchor,
-            )
-        except BaseException as error:
-            self.close_admission()
-            raise ContextBoundaryCommitFailed(
-                "任务已被 Codex 接受，但 @ 上下文边界未能持久化；"
-                "服务已停止接收新任务，请重启后对账。"
-            ) from error
-
     def _admission_revision(self, binding_id: str) -> int:
-        return self._admission_revisions.get(binding_id, 0)
+        return self._admission.revision(binding_id)
 
     def _advance_admission_revision(self, binding_id: str) -> None:
-        self._admission_revisions[binding_id] = (
-            self._admission_revision(binding_id) + 1
-        )
+        self._admission.advance(binding_id)
 
     def _require_turn_activity_precondition_locked(
         self,
@@ -649,17 +623,11 @@ class RuntimeState:
         expected_activity_revision: int,
         expected_turn_id: str | None,
     ) -> None:
-        if expected_activity_revision != self._admission_revision(binding_id):
-            raise ThreadActivityChanged(
-                "会话运行状态已经变化，本次操作未执行；请刷新 /sessions。"
-            )
         active = self._active.get(binding_id)
-        actual_turn_id = active.handle.id if active is not None else None
-        if actual_turn_id != expected_turn_id:
-            raise ThreadActivityChanged(
-                "会话当前的任务已经变化，本次操作未执行；"
-                "请刷新 /sessions。"
-            )
+        self._admission.stop_target_matches(
+            binding_id, revision=expected_activity_revision, captured=expected_turn_id,
+            current=active.handle.id if active is not None else None,
+        )
 
     def _mark_stopping(self, active: _ActiveTurn) -> None:
         if active.state is not ActiveState.STOPPING:

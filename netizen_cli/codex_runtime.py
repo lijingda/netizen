@@ -140,6 +140,7 @@ from .terminal_cleanup import BackgroundTerminalInspector, TerminalCleanup
 from .turn_plan_observer import TurnActivityObserver
 
 from .runtime import limits
+from .runtime.admission import OrdinaryAdmission
 from .runtime.state import (
     QuestionHandler,
     InputReceivedHandler,
@@ -314,7 +315,7 @@ class CodexRuntime(ShutdownRuntime):
         self._subscriptions: dict[str, _ThreadSubscription] = {}
         self._sides: dict[str, _SideSession] = {}
         self._locks = WeakValueDictionary()
-        self._admission_revisions: dict[str, int] = {}
+        self._admission = OrdinaryAdmission(bindings, self.close_admission, "Codex")
         self._tasks: set[asyncio.Task[None]] = set()
         self._init_subscription_state(ordinary_thread_idle_seconds=ordinary_thread_idle_seconds)
         self._init_fork_state()
