@@ -60,7 +60,7 @@ class ProbeWireTests(ScriptedAcpTest):
             expect_prompt("form"), PERMISSION, {"receive": [answer(PERMISSION, {
                 "outcome": {"outcome": "selected", "optionId": "no"}})]},
             FORM, {"receive": [answer(FORM, {"action": "accept", "content": {"color": "red", "second": "red"}})]},
-            text_update("red"), response("form"))
+            text_update("红色"), response("form"))
         async with asyncio.timeout(8), AsyncExitStack() as stack:
             driver = await self.driver(stack, "form")
             self.assertEqual(await driver.form(), {"form_rendered_and_answered": True})

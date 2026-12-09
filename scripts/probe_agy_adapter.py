@@ -155,7 +155,10 @@ class Probe:
             form = {f"choice{i}": "0" for i in range(len(request.fields))}
             decision = read_decision(request, next(iter(values)), form)
             self.cards.append("form")
-            self.form_answers = decision.answers or {}
+            # The native agent sees option values; it names the choice by its label.
+            labels = {(field.name, value): label for field in request.fields for value, label in field.options}
+            self.form_answers = {name: labels.get((name, value), value)
+                                 for name, value in (decision.answers or {}).items()}
         if self.blocking_requests.lookup(item.token) is item and item.waiting:
             item.decision.set_result(decision)
 
