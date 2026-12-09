@@ -21,7 +21,7 @@ from ..domain import FeishuScope, MentionContextMode, ScopeKind
 from ..model_settings import ModelCatalog
 from ..management.chat_directory import AvailableChat
 from ..projects import Project
-from ..session_settings import BindingTurnSettings, SessionSettings
+from ..session_settings import BindingTurnSettings, SessionFormView, SessionSettings
 from ..schedules.models import AmbiguousLocalTime, ScheduleError, resolve_once_local
 from .callbacks import CardActionError, _builder, _notice, _plain, _plain_text
 from .chat_target import (
@@ -34,7 +34,7 @@ from .controls import (
     MAX_SETTING_ID_CHARS,
     _form_columns, _form_hint, _form_section,
     _decode_context_mode_reference, _decode_new_model_reference, _decode_task_feedback_fields,
-    decode_session_settings_form, session_settings_form_elements, session_settings_summary,
+    decode_session_settings_form, permitted_form_fields, session_settings_form_elements, session_settings_summary,
 )
 from .reply import TURN_FILE_CARD_JSON_LIMIT_BYTES
 from .workspace import (
@@ -173,6 +173,7 @@ class ScheduleFormDraft:
     allow_context_mode: bool
     session_fields: dict[str, str] | None = None
     workspace_fields: dict[str, str] | None = None
+    form_view: SessionFormView = SessionFormView()
 
 
 def schedule_navigation(value: Any = None) -> dict[str, Any]:
@@ -235,9 +236,10 @@ def is_schedule_card_action(value: Any, form: Any = None) -> bool:
     )
 
 
-def decode_schedule_action(*, scope: FeishuScope, value: Any, form: Any = None) -> ScheduleCardAction:
+def decode_schedule_action(*, scope: FeishuScope, value: Any, form: Any = None,
+                           form_view: SessionFormView = SessionFormView()) -> ScheduleCardAction:
     if form is not None and form != {}:
-        return _decode_form(scope, form, value=value)
+        return _decode_form(scope, form, value=value, form_view=form_view)
     if not isinstance(value, Mapping) or set(value) != {"kind", "v", "scope", "action", "payload", "request_id", "navigation", "nonce"}:
         raise CardActionError("定时任务卡片动作无效，请重新发送 /cron。")
     if value["kind"] != "netizen_cron" or type(value["v"]) is not int or value["v"] != _VERSION:
@@ -531,6 +533,7 @@ def _select(name: str, label: str, options: Sequence[tuple[str, str]], selected:
 
 
 def schedule_form_card(scope: FeishuScope, *, projects: Sequence[Project], default_timezone: str | None,
+                       form_view: SessionFormView = SessionFormView(),
                        plan: Mapping[str, Any] | None = None,
                        target_binding_id: str | None = None,
                        initial_project: str | None = None, session_settings: SessionSettings | Mapping[str, Any] | None = None,
@@ -617,7 +620,7 @@ def schedule_form_card(scope: FeishuScope, *, projects: Sequence[Project], defau
         workspace_fields = {"cron_workspace": workspace_reference(meta["project"], meta["project_revision"], policy),
                             "cron_worktree_ref": policy.get("ref") or "HEAD"}
     draft = ScheduleFormDraft(scope, meta, fields, settings, target, allow_context_mode,
-                              workspace_fields=workspace_fields)
+                              workspace_fields=workspace_fields, form_view=form_view)
     return schedule_draft_card(draft, projects=projects, catalog=catalog, catalog_error=catalog_error,
         chats=chats, chat_avatar_keys=chat_avatar_keys,
         chat_snapshot=chat_snapshot, chat_page=chat_page, chat_directory_error=chat_directory_error,
@@ -788,7 +791,7 @@ def _draft_session_fields(draft: ScheduleFormDraft, *, catalog: ModelCatalog | N
     # Catalog choices and unsaved selections are separate inputs. In particular,
     # selecting inherit must not discard the user's pending Effort/Speed values.
     settings = replace(draft.settings, turn_settings=None) if draft.session_fields is not None and catalog else draft.settings
-    return session_settings_form_elements(prefix="cron_session", settings=settings, catalog=catalog,
+    return session_settings_form_elements(form_view=draft.form_view, prefix="cron_session", settings=settings, catalog=catalog,
         catalog_error=catalog_error, allow_context_mode=draft.allow_context_mode,
         grouped=True, settings_draft=draft.session_fields)
 
@@ -902,7 +905,8 @@ def _plan_form_metadata(form: Mapping[str, Any]) -> dict[str, Any]:
     return meta
 
 
-def read_schedule_form(scope: FeishuScope, form: Mapping[str, Any]) -> ScheduleFormDraft:
+def read_schedule_form(scope: FeishuScope, form: Mapping[str, Any], *,
+                       form_view: SessionFormView = SessionFormView()) -> ScheduleFormDraft:
     """Validate native form shape, not whether incomplete business data can save."""
     name, identity = _form_identity(scope, form)
     if identity[1] != "p":
@@ -982,12 +986,14 @@ def read_schedule_form(scope: FeishuScope, form: Mapping[str, Any]) -> ScheduleF
         if target.mode == "group":
             raise CardActionError("飞书聊天选项无效，请重新选择。")
         target = replace(target, choice="")
+    if not binding_target and not (form_view.model_editable and form_view.progress_editable):
+        session_fields = permitted_form_fields(session_fields, "cron_session", form_view)
     settings = SessionSettings() if binding_target else _read_draft_settings(session_fields)
     if workspace_fields:
         read_workspace_reference(workspace_fields.get("cron_workspace"))
     return ScheduleFormDraft(scope, meta, fields, settings, target,
         "cron_session_context_mode" in session_fields, None if binding_target else session_fields,
-        None if binding_target else workspace_fields)
+        None if binding_target else workspace_fields, form_view)
 
 
 def refresh_schedule_workspace(
@@ -1037,7 +1043,7 @@ def _read_draft_settings(fields: dict[str, str]) -> SessionSettings:
     return SessionSettings(turn, feedback, mode)
 
 
-def _decode_form(scope: FeishuScope, form: Any, *, value: Any = None) -> ScheduleCardAction:
+def _decode_form(scope: FeishuScope, form: Any, *, value: Any, form_view: SessionFormView) -> ScheduleCardAction:
     name, identity = _form_identity(scope, form)
     names = [name]
     form_kind = {"p": "plan", "f": "filter", "m": "manage"}[identity[1]]
@@ -1051,7 +1057,7 @@ def _decode_form(scope: FeishuScope, form: Any, *, value: Any = None) -> Schedul
         return ScheduleCardAction("list", {}, identity[2], schedule_navigation(choice))
     if isinstance(value, Mapping) and value.get("action") in {"search_chats", "page_chats", "load_workspace"}:
         action = decode_schedule_action(scope=scope, value=value)
-        draft = read_schedule_form(scope, form)
+        draft = read_schedule_form(scope, form, form_view=form_view)
         meta = draft.meta
         if meta.get("target_kind") == "binding":
             raise CardActionError("固定 Agent 会话任务不能重新选择飞书聊天。")
@@ -1095,6 +1101,8 @@ def _decode_form(scope: FeishuScope, form: Any, *, value: Any = None) -> Schedul
     binding_target = meta.get("target_kind") == "binding"
     if binding_target and (settings_fields or workspace_fields):
         raise CardActionError("固定 Agent 会话任务沿用目标配置，请重新打开表单。")
+    if not binding_target and not (form_view.model_editable and form_view.progress_editable):
+        settings_fields = permitted_form_fields(settings_fields, "cron_session", form_view)
     settings = None if binding_target else decode_session_settings_form(settings_fields, prefix="cron_session")
     expected = {names[0], "cron_instructions", "cron_project", "cron_timezone", "cron_kind"}
     if not binding_target:
@@ -1159,7 +1167,7 @@ def _decode_auto_archive(value: Any) -> bool:
 
 def schedule_retry_card(*, app_id: str, chat_id: str, value: Any, form: Any,
                         notice: str, projects: Sequence[Project],
-                        scope: FeishuScope | None = None,
+                        scope: FeishuScope | None = None, form_view: SessionFormView = SessionFormView(),
                         catalog: ModelCatalog | None = None, catalog_error: str | None = None,
                         chats: Sequence[AvailableChat] = (), chat_avatar_keys: Mapping[str, str] | None = None,
                         chat_snapshot: ChatSearchSnapshot | None = None, chat_page: int = 0,
@@ -1173,7 +1181,7 @@ def schedule_retry_card(*, app_id: str, chat_id: str, value: Any, form: Any,
         original_scope = _retry_scope(_decoded(form["cron_project"]).get("scope"), app_id=app_id, chat_id=chat_id)
         if scope is not None and scope != original_scope:
             raise CardActionError("卡片位置已改变，请重新发送 /cron。")
-        draft = read_schedule_form(original_scope, form)
+        draft = read_schedule_form(original_scope, form, form_view=form_view)
         return original_scope, schedule_draft_card(draft, projects=projects,
             catalog=catalog, catalog_error=catalog_error,
             chats=chats, chat_avatar_keys=chat_avatar_keys, chat_snapshot=chat_snapshot, chat_page=chat_page,

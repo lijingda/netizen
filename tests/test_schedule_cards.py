@@ -36,7 +36,7 @@ from netizen_cli.model_settings import (
     ServiceTierOption,
 )
 from netizen_cli.projects import Project
-from netizen_cli.session_settings import SessionSettings
+from netizen_cli.session_settings import SessionFormView, SessionSettings
 from tests.support.channel_cards import (
     callback,
     elements,
@@ -92,6 +92,18 @@ class ScheduleCardsTest(unittest.TestCase):
                 self.assertNotIn("sender_id", action.payload)
                 if kind == "once":
                     self.assertEqual(action.payload["schedule"]["at"], "2030-09-10T09:00+08:00")
+
+    def test_session_only_model_fields_are_absent_from_topic_plan_and_redraw(self):
+        view = SessionFormView(model_editable=False, session_model_only=True)
+        card = schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC", plan=self.plan,
+                                  form_view=view)
+        values = form_values(card)
+        self.assertFalse({"cron_session_" + key for key in ("model", "effort", "speed")} & values.keys())
+        plan = decode_schedule_action(scope=self.scope, value=None, form=values, form_view=view)
+        self.assertIsNone(plan.payload["session_settings"]["turn_settings"])
+        draft = read_schedule_form(self.scope, values, form_view=view)
+        redraw = schedule_draft_card(draft, projects=[self.project])
+        self.assertEqual(form_values(redraw).keys() & {"cron_session_model", "cron_session_effort", "cron_session_speed"}, set())
 
     def test_auto_archive_round_trips_as_plan_option_and_is_hidden_for_binding(self):
         for enabled in (False, True):

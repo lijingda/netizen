@@ -1,5 +1,9 @@
 window.location = { pathname: "/sessions/ordinary", search: "", assign() {} };
 const sessionStorage = { getItem() {}, setItem() {}, removeItem() {} };
+if (process.argv[2] === "native_models") {
+  document.body.dataset.unavailable = "stored_model";
+  document.body.dataset.inheritedModel = "原生默认";
+}
 let statusError = false;
 document.querySelector("#status").classList.toggle = (_name, value) => { statusError = value; };
 Object.defineProperty(document.querySelector("#sessions-body"), "rows", {
@@ -69,6 +73,7 @@ async function fixtureResponse(path, options = {}) {
     assert.equal(options.headers["Content-Type"], "application/json");
     const body = JSON.parse(options.body);
     posts.push({ path, body });
+    if (body.nativeModel) return { message: "已应用：model。effort 的写入结果未知。", failed: "effort" };
     if (postGate) return paused(postGate, { message: "已保存 exact 会话配置" });
     if (postFailure) throw new Error("配置已变化");
     serverSessions.find((session) => session.bindingId === body.target.targetId).sessionSettings =
@@ -80,6 +85,12 @@ async function fixtureResponse(path, options = {}) {
   if (path === "/api/v1/progress-card/settings") {
     if (globalFailure) throw new Error("全局配置读取失败");
     return { settings: structuredClone(globalProgress) };
+  }
+  if (path === "/api/v1/sessions/options?bindingId=binding-exact&threadId=native-binding-exact") {
+    return { stamp: "snapshot", fields: {
+      model: { current: "a", choices: [["a", "Native A"], ["b", "Native B"]] },
+      effort: { current: "low", choices: [["low", "Low"], ["high", "High"]] },
+    } };
   }
   if (path === "/api/v1/sessions/options") {
     if (optionsFailure) throw new Error("目录读取失败");
@@ -137,6 +148,34 @@ function assertPageRetained(page) {
   assert.equal(query.get("project"), "netizen");
 }
 const cases = {
+  async native_models() {
+    serverSessions[0].sessionSettings.turn_settings = null;
+    await loadSessions();
+    await openFromList();
+    const selects = field("native-fields").querySelectorAll("select");
+    assert.equal(selects.length, 2);
+    assert(!field("native").hidden);
+    assert(field("model").closest("label").hidden);
+    assert(field("tier").closest("label").hidden);
+    selects[0].value = "b";
+    selects[0].dispatch("change");
+    selects[1].value = "high";
+    selects[1].dispatch("change");
+    assert(field("fields").disabled);
+    assert(field("save").disabled);
+    field("apply").click();
+    await flush();
+    assert.deepEqual(posts[0].body.nativeModel, {stamp: "snapshot", values: {model: "b", effort: "high"}});
+    assert(!("sessionSettings" in posts[0].body));
+    assert(statusError);
+    assert.match(document.querySelector("#status").textContent, /effort 的写入结果未知/);
+    serverSessions[0].nativeThreadId = null;
+    await loadSessions();
+    await openFromList();
+    assert(field("native").hidden);
+    assert(!gets.includes("/api/v1/sessions/options"));
+    assert.equal(gets.filter((p) => p.startsWith("/api/v1/sessions/options?")).length, 1);
+  },
   async localized_presentation() {
     const runtimeCell = document.createElement("td");
     for (const status of knownRuntimeStates) {

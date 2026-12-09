@@ -43,6 +43,7 @@ class Provider(Enum):
     ORDINARY = "ordinary"
     CODEX_RUNTIME = "codex-runtime"
     SCHEDULER = "scheduler"
+    MODEL_SETTINGS = "model-settings"
     STORED_MODELS = "stored-models"
     ARCHIVED_DIRECTORY = "archived-directory"
     CONVERSATION_RECORDS = "conversation-records"
@@ -257,11 +258,11 @@ OPERATIONS = {
     OperationId.ENABLE_GROUP: Operation("群聊启用", Provider.HOST, ("enable",)),
     OperationId.MODEL: Operation(
         "模型、思考强度或速度设置",
-        Provider.CODEX_RUNTIME,
+        Provider.MODEL_SETTINGS,
         ("model", "effort"),
         requires=(CapabilityItem.MODEL_APPLY,),
     ),
-    OperationId.SPEED: Operation("速度设置", Provider.CODEX_RUNTIME, ("fast", "speed"),
+    OperationId.SPEED: Operation("速度设置", Provider.MODEL_SETTINGS, ("fast", "speed"),
                                  requires=(CapabilityItem.MODEL_APPLY, CapabilityItem.SPEED)),
     OperationId.SIDE: Operation(
         "Side",

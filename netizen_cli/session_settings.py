@@ -27,11 +27,14 @@ class SessionFormView:
     inherited_source: str = "继承 Codex"
     backend_name: str = "Codex"
     catch_up: bool = True
+    session_model_only: bool = False
 
     @classmethod
     def from_operations(cls, allows: Callable[[OperationId], bool], *, inherited_source: str, backend_name: str,
                         catch_up: bool = True) -> SessionFormView:
-        return cls(allows(OperationId.STORED_MODEL), allows(OperationId.REPLY_CARD), inherited_source, backend_name, catch_up)
+        stored = allows(OperationId.STORED_MODEL)
+        return cls(stored, allows(OperationId.REPLY_CARD), inherited_source, backend_name, catch_up,
+                   session_model_only=not stored and allows(OperationId.MODEL))
 
     def defaults(self, catalog: ModelCatalog | None) -> SessionSettings:
         settings = SessionSettings.new_defaults(catalog if self.model_editable else None)

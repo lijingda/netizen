@@ -108,6 +108,7 @@ from .sessions.service import SessionService
 from .ordinary_sessions import OrdinarySessionPort, SessionShutdownPort
 from .runtime.codex_ordinary import CodexOrdinarySessions
 from .model_settings import StoredModelSettings
+from .session_models import MaterializedModelSettings
 from .session_providers import ConversationRecords, ExactThreadRecords, SessionDirectory, StatusSource
 from .runtime.codex_session_reads import CodexSessionReads
 from .thread_history import AppServerThreadHistory
@@ -196,6 +197,7 @@ class BackendAssembly:
     policy: BackendPolicy
     modules: ChannelModules
     stored_models: StoredModelSettings | None = None
+    session_models: MaterializedModelSettings | None = None
     directory: SessionDirectory | None = None
     conversation_records: ConversationRecords | None = None
     status_source: StatusSource | None = None
@@ -455,7 +457,7 @@ class ServiceCore:
                 projects=self._projects,
                 runtime=backend.management, policy=backend.policy, directory=backend.directory,
                 status_source=backend.status_source, conversation_records=backend.conversation_records,
-                stored_models=backend.stored_models,
+                stored_models=backend.stored_models, session_models=backend.session_models,
                 scope_coordinator=scope_coordinator,
                 chat_labels=self._channel,
                 chat_directory=FeishuChatDirectory(self._feishu_read_client),

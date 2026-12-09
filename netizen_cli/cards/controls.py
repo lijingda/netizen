@@ -34,6 +34,7 @@ from ..domain import (
     session_stop_available,
 )
 from ..model_settings import ModelCatalog, TurnModelSettings
+from ..session_models import SessionModelView, model_values
 from ..projects import Project
 from ..progress_card_settings import ProgressCardSettings
 from ..session_settings import SessionFormView, SessionSettings
@@ -503,7 +504,9 @@ def _session_settings_sections(
     model_notices: Sequence[dict[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """Share presentation while each caller owns field values and validation."""
-    if not form_view.model_editable:
+    if form_view.session_model_only:
+        sections: list[dict[str, Any]] = []
+    elif not form_view.model_editable:
         selector = model_fields[1]
         selector["placeholder"] = _plain_text(form_view.inherited_source)
         def inherited(value: str) -> bool:
@@ -646,12 +649,10 @@ def _binding_config_form(
         ),
         feedback_fields=_task_feedback_form_elements(prefix="config", initial=task_feedback),
     )
-    elements.append(
-        _form_submit_button(
-            name="binding_config_submit_v6",
-            label="保存会话配置",
-        )
-    )
+    submit = _form_submit_button(name="binding_config_submit_v6", label="保存会话配置")
+    if form_view.session_model_only:
+        submit["behaviors"] = [{"type": "callback", "value": {"config_target": model_reference(None)}}]
+    elements.append(submit)
     return {
         "tag": "form",
         "name": "binding_config_v6",
@@ -932,7 +933,7 @@ def session_settings_form_elements(
             model_fields=model_fields, context_fields=context, feedback_fields=feedback,
             model_notices=model_notices,
         )
-    return [*model_notices, *fields]
+    return [*context, *feedback] if form_view.session_model_only else [*model_notices, *fields]
 
 
 def session_settings_summary(settings: SessionSettings, *, allow_context_mode: bool = True) -> str:
@@ -1094,6 +1095,8 @@ def new_binding_card(
 
 def config_card(
     *,
+    session_models: SessionModelView | None = None,
+    native_thread_id: str | None = None,
     form_view: SessionFormView = SessionFormView(),
     scope: FeishuScope,
     binding_id: str,
@@ -1110,8 +1113,21 @@ def config_card(
     catalog_error: str | None = None,
 ) -> OutboundCard:
     builder = _builder("当前会话配置", f"Netizen 会话编号：{short_id} · {project_alias}")
-    if not form_view.model_editable:
-        builder.markdown(f"使用{form_view.inherited_source}；可调整消息范围和执行中表情。")
+    if session_models is not None and session_models.fields and native_thread_id:
+        elements = []
+        for name, field in session_models.fields.items():
+            elements.extend([_form_label(name.capitalize()), _static_select(name="native_" + name,
+                placeholder=name.capitalize(), options=tuple((label, value) for value, label in field.choices),
+                initial_option=field.current)])
+        submit = _form_submit_button(name="apply_native_models", label="应用到当前原生会话")
+        submit["behaviors"] = [{"type": "callback", "value": {
+            "config_target": _config_model_reference(binding_id=binding_id, settings_revision=settings_revision,
+                context_revision=context_revision, feedback_revision=feedback_revision, model_id=None),
+            "thread_id": native_thread_id, "stamp": session_models.stamp,
+        }}]
+        builder.raw({"tag": "form", "name": "session_models", "elements": [*elements, submit]})
+    elif not form_view.model_editable:
+        builder.markdown(catalog_error or f"使用{form_view.inherited_source}；可调整消息范围和执行中表情。")
     else:
         builder.markdown(
             "Model 可继承 Codex，也可显式选择 Model / Effort / Speed；"
@@ -2318,6 +2334,8 @@ def permitted_form_fields(payload: Mapping[str, Any], prefix: str, form_view: Se
         model = _required_string(model, f"{prefix}_model")
         model_id = (_decode_config_model_reference(model)[-1] if prefix == "config" else _decode_new_model_reference(model))
         has_model = has_model or model_id is not None
+    if form_view.session_model_only and prefix != "config":
+        fields.setdefault(f"{prefix}_model", _new_model_reference(None))
     progress = f"{prefix}_progress_card"
     enabled, settings = _decode_progress_card_reference(fields[progress], progress) if progress in fields else (False, None)
     form_view.validate(has_model, BindingTaskFeedback(progress_card_enabled=enabled, progress_card_settings=settings))
@@ -2326,6 +2344,12 @@ def permitted_form_fields(payload: Mapping[str, Any], prefix: str, form_view: Se
         fields.setdefault(progress, _progress_card_reference(False, None))
     _require_completion_mention_field(fields, prefix=prefix)
     return fields
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ModelCardIntent(CardControlIntent):
+    stamp: str
+    values: dict[str, str]
 
 
 def decode_card_form(
@@ -2340,6 +2364,25 @@ def decode_card_form(
 ) -> CardControlIntent:
     if not isinstance(form_value, Mapping):
         raise CardActionError("卡片表单值必须是对象。")
+    if isinstance(value, Mapping) and "config_target" in value:
+        if not form_view.session_model_only or tag != "button" or not message_id or not sender_id:
+            raise CardActionError("原生会话配置表单不可用。")
+        target = _required_string(value["config_target"], "config_target")
+        binding, settings, context, feedback, model = _decode_config_model_reference(target)
+        if model is not None:
+            raise CardActionError("原生会话配置不能包含已存模型设置。")
+        if set(value) == {"config_target", "thread_id", "stamp"} and all(
+            isinstance(key, str) and key.startswith("native_") for key in form_value
+        ):
+            return ModelCardIntent(scope, message_id, sender_id, CardControlName.CONFIGURE_BINDING,
+                binding_id=binding, expected_native_thread_id=_required_string(value["thread_id"], "thread_id"),
+                expected_settings_revision=settings, expected_context_revision=context, feedback_revision=feedback,
+                stamp=_required_string(value["stamp"], "stamp"),
+                values=model_values({key.removeprefix("native_"): item for key, item in form_value.items()}))
+        if set(value) != {"config_target"} or "config_model" in form_value:
+            raise CardActionError("会话配置表单字段不匹配。")
+        form_value = {**form_value, "config_model": target}
+        value = None
     fields = set(form_value)
     has_new = any(field.startswith("new_") for field in fields)
     has_config = any(field.startswith("config_") for field in fields)

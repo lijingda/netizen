@@ -2041,11 +2041,40 @@ async function saveSessionName(event) {
 let sessionSettingsEditor = null;
 const sessionSettingsInput = (name) => document.querySelector(`#session-settings-${name}`);
 
+function sessionNativeChanged(editor) {
+  return Object.entries(editor.nativeValues).some(([key, value]) => value !== editor.native.fields[key].current);
+}
+
+function showSessionNativeOptions(editor, view) {
+  editor.native = view;
+  const fields = sessionSettingsInput("native-fields");
+  fields.replaceChildren();
+  for (const [key, option] of Object.entries(view.fields)) {
+    const label = document.createElement("label");
+    label.textContent = { model: "模型", effort: "推理强度", speed: "速度" }[key];
+    const select = document.createElement("select");
+    scheduleSelectOptions(select, option.choices, option.current);
+    editor.nativeValues[key] = option.current;
+    select.addEventListener("change", () => {
+      editor.nativeValues[key] = select.value;
+      renderSessionSettingsEditor();
+    });
+    label.append(select);
+    fields.append(label);
+  }
+}
+
 function renderSessionSettingsEditor() {
   const editor = sessionSettingsEditor;
   if (!editor) return;
   renderSessionSettingsFields(sessionSettingsInput, editor.settings, editor.models, editor.contextAvailable);
-  sessionSettingsInput("fields").disabled = editor.loading || editor.saving;
+  const nativeDirty = sessionNativeChanged(editor);
+  sessionSettingsInput("model-help").hidden = inheritedModel;
+  sessionSettingsInput("native").hidden = !editor.native || !Object.keys(editor.native.fields).length;
+  sessionSettingsInput("native").disabled = editor.loading || editor.saving || !editor.action
+    || sessionSettingsFingerprint(editor.settings) !== sessionSettingsFingerprint(editor.base);
+  sessionSettingsInput("apply").disabled = !nativeDirty;
+  sessionSettingsInput("fields").disabled = editor.loading || editor.saving || nativeDirty;
   sessionSettingsInput("context-field").hidden = editor.privateChat;
   sessionSettingsInput("context").disabled = editor.privateChat;
   sessionSettingsInput("context-note").hidden = editor.privateChat;
@@ -2058,7 +2087,7 @@ function renderSessionSettingsEditor() {
   }
   sessionSettingsInput("note").textContent = notes.filter(Boolean).join(" ");
   sessionSettingsInput("note").classList.toggle("error", Boolean(editor.error));
-  sessionSettingsInput("save").disabled = editor.loading || editor.saving || !editor.action
+  sessionSettingsInput("save").disabled = editor.loading || editor.saving || nativeDirty || !editor.action
     || Boolean(progressCardSettingsError(editor.settings));
   sessionSettingsInput("save").textContent = editor.saving ? "保存中…" : "保存";
   sessionSettingsInput("cancel").disabled = editor.saving;
@@ -2074,6 +2103,13 @@ async function loadSessionSettingsOptions() {
   renderSessionSettingsEditor();
   const progressRead = !progressUnavailable && editor.settings.progress_card_settings === null ? window.NetizenProgressCard.read() : null;
   try {
+    if (inheritedModel) {
+      if (!editor.session.nativeThreadId || unavailableOperations.has("model")) return;
+      const query = new URLSearchParams({ bindingId: editor.session.bindingId, threadId: editor.session.nativeThreadId });
+      const view = await api("/api/v1/sessions/options?" + query);
+      if (sessionSettingsEditor === editor && serial === editor.optionsSerial) showSessionNativeOptions(editor, view);
+      return;
+    }
     const data = await api("/api/v1/sessions/options");
     if (sessionSettingsEditor !== editor || serial !== editor.optionsSerial) return;
     editor.models = data.models;
@@ -2099,9 +2135,10 @@ async function openSessionSettingsEditor(session, returnFocus) {
   const base = structuredClone(session.sessionSettings);
   const privateChat = session.scopeKind === "direct" || session.chatMode === "p2p";
   sessionSettingsEditor = { session, returnFocus, settings: structuredClone(base), base,
-    action: session.actions.configure, models: [], catalogError: "", error: "",
+    action: session.actions.configure, native: null, nativeValues: {}, models: [], catalogError: "", error: "",
     privateChat, contextAvailable: !privateChat && base.message_context_mode === "catch-up",
     loading: true, saving: false, optionsSerial: 0 };
+  sessionSettingsInput("native-fields").replaceChildren();
   sessionSettingsInput("editor").hidden = false;
   sessionSettingsInput("identity").textContent = `${session.nativeTitle || "未命名会话"} · Netizen 会话编号：${session.shortId} · ${session.projectAlias}`;
   renderSessionSettingsEditor();
@@ -2111,7 +2148,8 @@ async function openSessionSettingsEditor(session, returnFocus) {
   const editor = sessionSettingsEditor;
   loadSessionSettingsOptions().then(() => {
     if (sessionSettingsEditor === editor && document.activeElement === sessionSettingsInput("close")) {
-      sessionSettingsInput("model").focus();
+      (inheritedModel ? sessionSettingsInput("native-fields").querySelector("select") || sessionSettingsInput("save")
+        : sessionSettingsInput("model")).focus();
     }
   });
 }
@@ -2134,8 +2172,8 @@ async function closeSessionSettingsEditor({ saved = false, confirmed = false, ex
 }
 
 function sessionSettingsHasChanges() {
-  return Boolean(sessionSettingsEditor && sessionSettingsFingerprint(sessionSettingsEditor.settings)
-    !== sessionSettingsFingerprint(sessionSettingsEditor.base));
+  return Boolean(sessionSettingsEditor && (sessionNativeChanged(sessionSettingsEditor) ||
+    sessionSettingsFingerprint(sessionSettingsEditor.settings) !== sessionSettingsFingerprint(sessionSettingsEditor.base)));
 }
 
 function changeSessionSettings(field) {
@@ -2150,10 +2188,14 @@ function changeSessionSettings(field) {
   renderSessionSettingsEditor();
 }
 
-async function saveSessionSettings(event) {
+async function saveSessionSettings(event, native = false) {
   event.preventDefault();
   const editor = sessionSettingsEditor;
-  if (!editor || editor.loading || editor.saving || !editor.action || progressCardSettingsError(editor.settings)) return;
+  if (!editor || editor.loading || editor.saving || !editor.action || native !== sessionNativeChanged(editor)) return;
+  if (native ? sessionSettingsFingerprint(editor.settings) !== sessionSettingsFingerprint(editor.base)
+    : progressCardSettingsError(editor.settings)) return;
+  const change = native ? { nativeModel: { stamp: editor.native.stamp, values: editor.nativeValues } }
+    : { sessionSettings: structuredClone(editor.settings) };
   const action = editor.action;
   editor.action = null;
   sessionLists.session.updateActions(editor.session, { configure: null });
@@ -2164,7 +2206,7 @@ async function saveSessionSettings(event) {
   let result;
   try {
     result = await api("/api/v1/sessions/configure", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(actionPayload(action, { sessionSettings: structuredClone(editor.settings) })) });
+      body: JSON.stringify(actionPayload(action, change)) });
   } catch (error) {
     editor.error = `${error.message} 请关闭表单，刷新会话后重新打开配置。`;
     setStatus(editor.error, true);
@@ -2175,13 +2217,13 @@ async function saveSessionSettings(event) {
   editor.saving = false;
   closeSessionSettingsEditor({ saved: true });
   if (await refresh("sessions")) {
-    setStatus(result?.message || "会话配置已保存。");
+    setStatus(result?.message || "会话配置已保存。", Boolean(result?.failed));
     if (!sessionSettingsEditor && state.tab === "sessions") {
       const row = rowByIdentity("#sessions-body", "bindingId", editor.session.bindingId);
       Array.from(row?.querySelectorAll("button") || []).find((button) => button.textContent === "配置")?.focus();
     }
   } else {
-    setStatus("会话配置已保存，但会话列表刷新失败，请手动刷新。", true);
+    setStatus(native ? result.message + " 会话列表刷新失败，请手动刷新。" : "会话配置已保存，但会话列表刷新失败，请手动刷新。", true);
   }
 }
 
@@ -4860,6 +4902,7 @@ sessionSettingsInput("drawer").addEventListener("cancel", (event) => {
   closeSessionSettingsEditor();
 });
 sessionSettingsInput("editor").addEventListener("submit", saveSessionSettings);
+sessionSettingsInput("apply").addEventListener("click", (event) => saveSessionSettings(event, true));
 for (const field of ["model", "effort", "tier", "context", "reactions", "progress", "process", "completion-mention",
   ...progressCardFields.map((name) => `progress-${name}`)]) {
   sessionSettingsInput(field).addEventListener("change", () => changeSessionSettings(field));

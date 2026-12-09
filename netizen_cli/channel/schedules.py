@@ -474,7 +474,7 @@ class ScheduleChannel(SessionToolChannel):
             topic_id = fetched_card_topic_id(callback_chat_id=chat_id, fetched_message=fetched)
             chat_kind = None if topic_id is not None else _public_chat_kind(await self._channel.get_chat_info(chat_id))
             scope = scope_from_fetched_card(app_id=self._app_id, callback_chat_id=chat_id, fetched_message=fetched, chat_type=chat_kind)
-            decoded = decode_schedule_action(scope=scope, value=getattr(action, "value", None), form=getattr(action, "form_value", None))
+            decoded = decode_schedule_action(scope=scope, form_view=self._session_form, value=getattr(action, "value", None), form=getattr(action, "form_value", None))
             payload = decoded.payload
             navigation = decoded.navigation
             service = self._management.schedules
@@ -544,7 +544,7 @@ class ScheduleChannel(SessionToolChannel):
                     workspace_error=workspace_error.get("message") if workspace_error else None,
                     navigation=navigation,
                     **fixed_display)
-                card = schedule_form_card(scope, **form_options, **chat_options)
+                card = schedule_form_card(scope, form_view=self._session_form, **form_options, **chat_options)
             elif decoded.action in {"search_chats", "page_chats", "load_workspace"}:
                 # The draft is display state, not a create/update request.
                 # Search and failed saves share its renderer, not retry logic.
@@ -639,7 +639,7 @@ class ScheduleChannel(SessionToolChannel):
             catalog_error = None
             if scope is not None and getattr(action, "form_value", None):
                 catalog, catalog_error = await self._management.schedules.model_catalog_options()
-            display_scope, card = schedule_retry_card(app_id=self._app_id, chat_id=chat_id,
+            display_scope, card = schedule_retry_card(app_id=self._app_id, chat_id=chat_id, form_view=self._session_form,
                 value=getattr(action, "value", None), form=getattr(action, "form_value", None),
                 notice=notice, projects=self._projects.list(enabled_only=True), scope=scope,
                 catalog=catalog, catalog_error=catalog_error["message"] if catalog_error else None,

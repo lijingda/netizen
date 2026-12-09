@@ -12,7 +12,7 @@ from netizen_cli.cards.defaults import defaults_card, decode_defaults_action, is
 from netizen_cli.domain import FeishuScope, MentionContextMode, ScopeKind
 from netizen_cli.model_settings import EffortOption, ModelCatalog, ModelOption, ServiceTierOption
 from netizen_cli.projects import Project
-from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettings
+from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionFormView, SessionSettings
 from tests.support.channel_cards import callback, elements, form_controls, form_values, option_value
 
 
@@ -48,6 +48,15 @@ class DefaultsCardsTest(unittest.TestCase):
         metadata = {**option_value(result[name]), **updates}
         result[name] = base64.urlsafe_b64encode(json.dumps(metadata).encode()).decode().rstrip("=")
         return result
+
+    def test_session_only_model_fields_are_absent_from_chat_defaults(self):
+        view = SessionFormView(model_editable=False, catch_up=False, session_model_only=True)
+        record = {**self.record, "session_settings": SessionSettings().to_dict()}
+        card = self.card(view={**self.view, "exact": record, "effective": record}, form_view=view, catalog=False)
+        fields = form_values(card)
+        self.assertFalse({"defaults_session_" + key for key in ("model", "effort", "speed")} & fields.keys())
+        saved = decode_defaults_action(self.scope, {}, fields, form_view=view)
+        self.assertIsNone(saved["session_settings"]["turn_settings"])
 
     def test_exact_form_roundtrips_settings_and_chat_identity(self):
         card = self.card()

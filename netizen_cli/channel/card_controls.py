@@ -34,6 +34,7 @@ from ..cards import (
     rename_binding_card,
 )
 from .messages import public_chat_kind as _public_chat_kind
+from ..cards.controls import ModelCardIntent
 from ..cards.defaults import decode_defaults_action
 from ..defaults import DefaultConfigurationError
 from ..runtime.contracts import (
@@ -434,6 +435,17 @@ class CardControlChannel(TurnFileChannel):
         assert intent.expected_settings_revision is not None
         assert intent.expected_context_revision is not None
         assert intent.feedback_revision is not None
+        if isinstance(intent, ModelCardIntent):
+            assert intent.expected_native_thread_id is not None
+            try:
+                receipt = await self._management.apply_session_models(
+                    CurrentBindingTarget(intent.scope.key, intent.binding_id), thread_id=intent.expected_native_thread_id,
+                    revisions=(intent.expected_settings_revision, intent.expected_context_revision, intent.feedback_revision),
+                    stamp=intent.stamp, values=intent.values)
+            except (NoCurrentBinding, CurrentBindingChanged) as error:
+                raise CardActionError("当前会话已切换，请重新发送 /config。") from error
+            await self._safe_reply_to_card(intent, receipt.message)
+            return
         assert intent.message_context_mode is not None
         assert intent.reaction_pulse_enabled is not None
         assert intent.progress_card_enabled is not None

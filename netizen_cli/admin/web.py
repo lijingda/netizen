@@ -15,7 +15,7 @@ import logging
 import socket
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from functools import partial
 from http.cookies import SimpleCookie
@@ -175,6 +175,7 @@ from ..project_files import FileBrowseError, file_language
 from ..schedules.models import AmbiguousLocalTime, ScheduleError, resolve_once_local
 from ..defaults import DefaultConfigurationError
 from ..session_settings import SessionSettings, SessionSettingsError
+from ..session_models import ModelWriteReceipt, SessionModelChanged, model_values
 from ..group_access import GroupAccessRule, GroupAccessService
 from ..sessions.policy import SessionAccessPolicy, SessionPolicyService
 from ..worktrees.errors import WorktreeError
@@ -730,7 +731,15 @@ class AdminWebApplication:
         return _json_response(200, {"requestId": context.request.request_id, "chat": _available_chat_json(chat)})
 
     async def _session_options(self, context: _RequestContext) -> Response:
-        _require_query_keys(context.query, set())
+        if context.query:
+            _require_query_keys(context.query, {"bindingId", "threadId"})
+            self._backend_policy.require(OperationId.MODEL, "api")
+            binding = _optional_text_query(context.query, "bindingId", maximum=256)
+            thread = _optional_text_query(context.query, "threadId", maximum=256)
+            if not binding or not thread:
+                raise SessionSettingsError("请选择已物化的原生会话。")
+            view = self._management.session_model_options(binding, thread)
+            return _json_response(200, {"requestId": context.request.request_id, **asdict(view)})
         if self._management.defaults is None:
             raise AdminWebError(503, "unavailable", "会话配置选项暂不可用。")
         options = await self._default_manage({"mode": "options"})
@@ -2340,14 +2349,29 @@ class AdminWebApplication:
         )
 
     async def _session_configure(self, context: _RequestContext) -> Response:
-        payload, grant = self._redeem(
-            context,
-            "sessions.configure",
-            expected_resource="binding",
-            allowed_extra={"sessionSettings"},
-        )
-        settings = SessionSettings.from_dict(payload.get("sessionSettings"))
+        payload = _parse_json(context.request)
+        field = "nativeModel" if "nativeModel" in payload else "sessionSettings"
+        _require_body_keys(payload, _ACTION_KEYS | {field})
+        if field == "nativeModel":
+            self._backend_policy.require(OperationId.MODEL, "api")
+        grant = self._redeem_parsed(context, payload, "sessions.configure", _action_target(payload),
+                                    expected_resource="binding")
         preconditions = _grant_preconditions(grant)
+        if field == "nativeModel":
+            native = payload[field]
+            if not isinstance(native, dict) or set(native) != {"stamp", "values"}:
+                raise SessionSettingsError("原生会话模型配置请求无效。")
+            thread = _expected_optional(preconditions.native_thread_id, "native session")
+            if not thread:
+                raise SessionSettingsError("目标会话尚未物化。")
+            receipt = await self._mutation(context, "sessions.configure", grant.target.target_id,
+                self._management.apply_session_models(_binding_target(grant), thread_id=thread,
+                    revisions=(_expected_value(preconditions.settings_revision, "settings revision"),
+                               _expected_value(preconditions.context_revision, "context revision"),
+                               _expected_value(preconditions.feedback_revision, "feedback revision")),
+                    stamp=_required_text(native, "stamp", maximum=64), values=model_values(native["values"])))
+            return _json_response(200, {"requestId": context.request.request_id, **asdict(receipt), "message": receipt.message})
+        settings = SessionSettings.from_dict(payload.get("sessionSettings"))
         revision = _expected_value(
             preconditions.settings_revision,
             "Binding settings revision",
@@ -2860,6 +2884,9 @@ class AdminWebApplication:
                 if isinstance(result, ProjectDeletionResult) and not result.deleted:
                     terminal = "incomplete"
                     error_name = result.code
+                elif isinstance(result, ModelWriteReceipt) and result.failed:
+                    terminal = "incomplete"
+                    error_name = result.outcome
                 elif action_kind == "worktrees.delete" and isinstance(result, Mapping) and not result.get("deleted"):
                     terminal = "incomplete"
                     error_name = str(result.get("code", "outcome_unknown"))
@@ -3810,6 +3837,8 @@ def _map_error(error: BaseException) -> AdminWebError | None:
     if isinstance(error, UpdateError):
         mapped = _UPDATE_HTTP_ERRORS.get(error.code)
         return AdminWebError(*mapped) if mapped is not None else None
+    if isinstance(error, SessionModelChanged):
+        return AdminWebError(409, error.code, str(error))
     if isinstance(error, SessionSettingsError):
         return AdminWebError(400, error.code, str(error))
     if isinstance(error, BindingQueryLimitExceeded):

@@ -23,6 +23,7 @@ from ..cards.questions import (
     is_question_card_action,
 )
 from ..backends import BackendUnsupported, OperationId
+from ..session_settings import SessionSettingsError
 from ..cards.defaults import is_defaults_card_action
 from ..cards.status import (
     is_status_command,
@@ -221,6 +222,7 @@ class ChannelEntry(CommandChannel):
         except (
             BackendUnsupported,
             CardActionError,
+            SessionSettingsError,
             BindingContextRevisionConflict,
             BindingNotFound,
             ContextAnchorRequired,
