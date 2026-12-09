@@ -39,7 +39,8 @@ from openai_codex.generated.v2_all import (
 )
 from openai_codex.models import Notification
 
-from .partial_answers import PartialAnswer, project_partial_answer
+from .partial_answers import PartialAnswer
+from .runtime.codex_partials import project_partial_answer
 from .progress_card_settings import ProgressCardSettings
 from .user_questions import QuestionRequest, UserQuestion
 

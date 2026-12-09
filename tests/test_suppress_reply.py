@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 from lark_channel import Identity, OutboundCard, OutboundText
 
-from netizen_cli import turn_files
+from netizen_cli.runtime import codex_files
 from tests.support.reply_events import open_card
 from netizen_cli.channel.reply_events import PresentationKey
 from netizen_cli.bindings import BindingTaskFeedback
@@ -244,7 +244,7 @@ class SuppressReplyTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(response["suppressed"])
 
     async def test_file_projection_waits_for_delivery_and_failure_keeps_final_text(self):
-        with patch("netizen_cli.turn_files.project_file_evidence", side_effect=ValueError("bad file evidence")) as project:
+        with patch("netizen_cli.runtime.codex_files.project_file_evidence", side_effect=ValueError("bad file evidence")) as project:
             outcomes = (
                 self.outcome(result=completed_turn_result(final_response="ordinary answer")),
                 self.side_outcome(final_response="side answer"),
@@ -313,7 +313,7 @@ class SuppressReplyTest(unittest.IsolatedAsyncioTestCase):
             result=completed_turn_result(file_change_item("secret.txt", "secret.png"), final_response=""),
         )
         await self.suppress(outcome)
-        with patch.object(turn_files, "_file_change_counts", wraps=turn_files._file_change_counts) as counts:
+        with patch.object(codex_files, "_file_change_counts", wraps=codex_files._file_change_counts) as counts:
             await self.app.handle_completion(outcome)
         counts.assert_not_called()
         self.assertEqual(self.channel.upload_calls, [])
@@ -322,7 +322,7 @@ class SuppressReplyTest(unittest.IsolatedAsyncioTestCase):
         self.assert_cleaned(outcome)
 
     async def test_done_reaction_precedes_ordinary_file_parsing(self):
-        parser = turn_files._file_change_counts
+        parser = codex_files._file_change_counts
         reactions_at_parse = []
 
         def record_parse(*args):
@@ -330,7 +330,7 @@ class SuppressReplyTest(unittest.IsolatedAsyncioTestCase):
             return parser(*args)
 
         outcome = self.outcome(result=completed_turn_result(file_change_item("result.txt"), final_response="answer"))
-        with patch.object(turn_files, "_file_change_counts", side_effect=record_parse):
+        with patch.object(codex_files, "_file_change_counts", side_effect=record_parse):
             await self.app.handle_completion(outcome)
         self.assertEqual(reactions_at_parse, [((self.origin.id, "DONE"),)])
 

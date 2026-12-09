@@ -6,7 +6,8 @@ import logging
 
 
 from ..activity_accumulator import ActivityAccumulator
-from ..partial_answers import PartialAnswer, partial_answers_from_items
+from ..partial_answers import PartialAnswer
+from .codex_partials import partial_answers_from_items
 from .codex_contracts import ActiveGoalSnapshot, BindingRuntimeSnapshot
 from .contracts import (
     SideSessionState,

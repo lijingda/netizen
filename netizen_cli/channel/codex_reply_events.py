@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from functools import partial
 
 from lark_channel import OutboundCard, OutboundPost, SendResult
 
@@ -12,7 +11,7 @@ from ..bindings import BindingTaskFeedback
 from ..error_messages import describe_error
 from ..ordinary_sessions import OrdinaryConclusion, OrdinarySessionPort
 from ..runtime.codex_contracts import GoalOutcome
-from ..runtime.codex_replies import outcome_file_evidence
+from ..runtime.codex_replies import lazy_file_evidence
 from ..runtime.contracts import GoalFinalizationStatus, GoalStateUnknown, SideTurnOutcome, TerminalStateUnknown
 from .modules import ChannelModules, required
 from .app_values import (
@@ -101,7 +100,7 @@ class CodexReplyEvents:
         if isinstance(native, OrdinaryConclusion):
             evidence = native.file_evidence
         else:
-            evidence = partial(outcome_file_evidence, native)
+            evidence = lazy_file_evidence(native)
         # The existing Goal tap attributes these items to this exact stream. Only
         # their display key is shared; item identity retains the native physical ID.
         parts = tuple(

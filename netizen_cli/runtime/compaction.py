@@ -9,7 +9,8 @@ import logging
 from ..bindings import (
     ThreadBinding,
 )
-from ..error_messages import describe_error, native_turn_failure
+from ..error_messages import describe_error
+from .codex_errors import native_turn_failure
 from .contracts import (
     ModelProviderRejected,
     NativeThread,

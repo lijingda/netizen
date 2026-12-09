@@ -17,7 +17,8 @@ from openai_codex.types import ThreadTokenUsageUpdatedNotification
 from ..domain import (
     ActiveState,
 )
-from ..error_messages import describe_error, native_turn_failure
+from ..error_messages import describe_error
+from .codex_errors import native_turn_failure
 from .contracts import (
     TerminalCleanupFailed,
     TurnInterruptFailed,

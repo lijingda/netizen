@@ -3,9 +3,10 @@
 from collections.abc import Awaitable, Callable
 from functools import cache
 
-from ..error_messages import describe_error, native_turn_failure
+from ..error_messages import describe_error
+from .codex_errors import native_turn_failure
 from ..file_evidence import FileEvidence
-from ..turn_files import completed_file_evidence
+from .codex_files import completed_file_evidence
 from ..ordinary_sessions import OrdinaryCompletionHandler, OrdinaryConclusion
 from .codex_contracts import CompletionHandler, GoalOutcome, RuntimeOutcome
 from .contracts import (
@@ -38,15 +39,19 @@ def outcome_file_evidence(outcome: TurnOutcome | SideTurnOutcome | GoalOutcome) 
     )
 
 
-def ordinary_conclusion(turn: TurnOutcome) -> OrdinaryConclusion:
+def lazy_file_evidence(outcome: TurnOutcome | SideTurnOutcome | GoalOutcome) -> Callable[[], FileEvidence]:
     @cache
-    def file_evidence() -> FileEvidence:
-        return outcome_file_evidence(turn)
+    def read() -> FileEvidence:
+        return outcome_file_evidence(outcome)
 
+    return read
+
+
+def ordinary_conclusion(turn: TurnOutcome) -> OrdinaryConclusion:
     return OrdinaryConclusion(
         binding_id=turn.binding_id, thread_id=turn.thread_id, turn_id=turn.turn_id,
         owner_id=turn.owner_id, origin=turn.origin, status=turn.status,
-        final_response=turn.final_response, file_evidence=file_evidence, cwd=turn.cwd,
+        final_response=turn.final_response, file_evidence=lazy_file_evidence(turn), cwd=turn.cwd,
         execution_unknown=isinstance(turn.error, TerminalStateUnknown),
         error_detail=describe_error(turn.error) if turn.error is not None else None,
         native_failure_detail=native_failure_detail(turn.result),
