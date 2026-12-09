@@ -185,12 +185,6 @@ disable_error_code = ["arg-type", "assignment", "union-attr"]
 
 [[tool.mypy.overrides]]
 module = [
-    "netizen_cli.turn_activity",
-]
-disable_error_code = ["arg-type", "attr-defined", "union-attr"]
-
-[[tool.mypy.overrides]]
-module = [
     "netizen_cli.cards.scheduled",
     "netizen_cli.sessions.service",
 ]

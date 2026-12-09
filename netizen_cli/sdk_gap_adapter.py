@@ -28,10 +28,10 @@ from pydantic import ValidationError
 
 from .domain import GoalStatus
 from .progress_card_settings import ProgressCardSettings
+from .runtime.codex_activity import project_turn_activity_notification
 from .turn_activity import (
     TurnActivityNotificationProjection,
     TurnActivityProjectionUnavailable,
-    project_turn_activity_notification,
 )
 
 

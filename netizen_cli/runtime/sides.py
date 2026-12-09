@@ -48,10 +48,8 @@ from .contracts import (
     SideLifecycleOutcome,
     StopAcknowledger,
 )
-from ..turn_activity import (
-    SIDE_ACTIVITY_QUEUE_HIGH_WATER,
-    project_question,
-)
+from ..turn_activity import SIDE_ACTIVITY_QUEUE_HIGH_WATER
+from .codex_activity import project_question
 from ..turn_patch_children import TaskPatchChildren
 
 from ..prompt_inputs import PreparedPrompt
