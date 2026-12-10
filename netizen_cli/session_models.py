@@ -35,6 +35,15 @@ class SessionModelChanged(SessionSettingsError):
     code = "session_model_changed"
 
 
+class SessionModelUnavailable(RuntimeError):
+    """The backend could not open the materialized session's model editor."""
+
+
+def require_model_thread(binding: ThreadBinding, thread_id: str | None) -> None:
+    if not thread_id or binding.native_thread_id != thread_id:
+        raise SessionModelChanged("目标原生会话已变化，请重新打开配置。")
+
+
 class ModelWriteRejected(Exception):
     """The provider has positive evidence that this write had no effect."""
 
@@ -49,6 +58,10 @@ class ModelWriter(Protocol):
 
 
 class MaterializedModelSettings(Protocol):
+    async def load_options(self, binding: ThreadBinding) -> SessionModelOptions:
+        """Open the editor for this exact session, resuming it if needed."""
+        ...
+
     def options(self, binding: ThreadBinding) -> SessionModelOptions:
         """Latest native configuration for this exact session, from the adapter's cache."""
         ...

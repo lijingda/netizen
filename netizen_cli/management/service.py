@@ -113,7 +113,10 @@ from ..schedules.service import ScheduleService
 from ..defaults.service import SessionDefaultsService
 from ..model_settings import StoredModelSettings
 from ..session_deletion import BindingDeletion
-from ..session_models import MaterializedModelSettings, ModelWriteReceipt, SessionModelChanged, SessionModelView, apply_model_fields
+from ..session_models import (
+    MaterializedModelSettings, ModelWriteReceipt, SessionModelChanged, SessionModelView, apply_model_fields,
+    require_model_thread,
+)
 from ..session_inventory import NativeSessionCursor as SessionNativeCursor
 from ..worktrees.errors import WorktreeError
 from ..worktrees.models import WorktreeConflict, WorktreeNotFound
@@ -996,15 +999,15 @@ class InstanceManagementService:
             catch_up=self.policy.supports(CapabilityItem.CATCH_UP),
         )
 
-    def session_model_options(self, binding_id: str, thread_id: str) -> SessionModelView:
+    async def session_model_options(self, binding_id: str, thread_id: str) -> SessionModelView:
         self.policy.require(OperationId.MODEL)
         port = self.session_models
         if port is None:
             raise BackendUnsupported("原生会话模型设置")
         binding = self._bindings.get(binding_id)
-        if not thread_id or binding.native_thread_id != thread_id:
-            raise SessionModelChanged("目标原生会话已变化，请重新打开配置。")
-        return SessionModelView.capture(binding, port.options(binding), speed=self.policy.allows(OperationId.SPEED))
+        require_model_thread(binding, thread_id)
+        options = await port.load_options(binding)
+        return SessionModelView.capture(binding, options, speed=self.policy.allows(OperationId.SPEED))
 
     async def apply_session_models(
         self, target: CurrentBindingTarget | ExactBindingTarget, *, thread_id: str,
@@ -1017,8 +1020,7 @@ class InstanceManagementService:
             self.policy.require(OperationId.SPEED)
         async with self._scope_coordinator.hold(target.scope_key):
             binding = self._require_current(target) if isinstance(target, CurrentBindingTarget) else self._require_exact(target)[0]
-            if not thread_id or binding.native_thread_id != thread_id:
-                raise SessionModelChanged("目标原生会话已变化，请重新打开配置。")
+            require_model_thread(binding, thread_id)
             async with self.session_models.edit(binding) as writer:
                 binding = self._bindings.get(binding.id)
                 if revisions != (binding.settings_revision, binding.context_revision, binding.feedback_revision):
@@ -1027,7 +1029,9 @@ class InstanceManagementService:
                 if snapshot.lifecycle is not None or (snapshot.turn is not None and snapshot.turn.state
                         in {ActiveState.STOPPING, ActiveState.OBSERVATION_UNAVAILABLE}):
                     raise SessionModelChanged("会话正在停止、变更或状态未确认，暂不能修改模型配置。")
-                current = self.session_model_options(binding.id, thread_id)
+                require_model_thread(binding, thread_id)
+                options = self.session_models.options(binding)
+                current = SessionModelView.capture(binding, options, speed=self.policy.allows(OperationId.SPEED))
                 return await apply_model_fields(writer, current, stamp, values)
 
     def title_writer_for(self) -> ManualTitleWriter:

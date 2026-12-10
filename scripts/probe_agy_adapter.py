@@ -329,7 +329,7 @@ class Probe:
         submit, = callbacks(form)
         selects = {item["name"]: item for item in elements(form, "tag", "select_static")}
         fields = {name: select["initial_option"] for name, select in selects.items()}
-        view = management.session_model_options(binding.id, binding.native_thread_id)
+        view = await management.session_model_options(binding.id, binding.native_thread_id)
         check(submit["stamp"] == view.stamp and all(fields["native_" + k] == v.current for k, v in view.fields.items()),
               "model-card-snapshot")
         current = fields["native_model"]

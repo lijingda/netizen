@@ -22,7 +22,7 @@ from ..contracts import (
     ScheduledInitialStartConflict, ThreadRunningConfiguration, TurnObservationUnavailable, TurnProgressSnapshot,
 )
 from ...session_views import Availability, ModelStatusFields, SessionField
-from ...session_models import ModelWriteRejected, SessionModelChanged, SessionModelOptions
+from ...session_models import ModelWriteRejected, SessionModelChanged, SessionModelOptions, SessionModelUnavailable, require_model_thread
 from ..execution_host import HostedExecutions
 from ..turn_start import StartedTurn, StartFailure, TurnStartAttempt, acknowledge_stop
 from .delivery import AgyDelivery
@@ -120,6 +120,22 @@ class AgyOrdinarySessions(AgySessions):
         if stream is None or stream.session_id != binding.native_thread_id:
             return SessionModelOptions()
         return stream.model_options
+
+    async def load_options(self, binding: ThreadBinding) -> SessionModelOptions:
+        def require_available() -> None:
+            self.lifecycle.require_open()
+            self._require_available(binding.id)
+            require_model_thread(self._bindings.get(binding.id), binding.native_thread_id)
+
+        async with self.lock(binding.id):
+            try:
+                require_available()
+                stream = await self.attach_locked(binding.id, None, before_attach=require_available)
+            except SessionModelChanged:
+                raise
+            except Exception as error:
+                raise SessionModelUnavailable("原生会话模型配置暂不可用。") from error
+            return stream.model_options
 
     @asynccontextmanager
     async def edit(self, binding: ThreadBinding) -> AsyncIterator[AgyModelWriter]:

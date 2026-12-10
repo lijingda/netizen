@@ -597,7 +597,7 @@ class MaterializedModelForm(BindingModelForm):
     async def load(self, management: InstanceManagementService, binding: ThreadBinding) -> ModelCatalog | None:
         self.thread_id = binding.native_thread_id
         if self.thread_id is not None:
-            self.options = management.session_model_options(binding.id, self.thread_id)
+            self.options = await management.session_model_options(binding.id, self.thread_id)
         return None
 
     def heading(self, builder: Any, reference: Callable[[str | None], str], catalog: ModelCatalog | None, turn_settings: BindingTurnSettings | None,

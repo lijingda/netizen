@@ -128,7 +128,7 @@ class SessionResourcesTests(AgyChannelFixture, ScriptedAcpTest):
         async with self.runtime.lock(self.binding.id):
             stream = await self.runtime.attach_locked(self.binding.id, self.directory)
         target = CurrentBindingTarget(self.binding.scope_key, self.binding.id)
-        view = self.management.session_model_options(self.binding.id, "s")
+        view = await self.management.session_model_options(self.binding.id, "s")
         self.assertEqual(tuple(view.fields), ("model", "effort"))
         self.assertEqual(view.fields["effort"].choices, (("small", "Small"), ("large", "Large")))
         async def apply(stamp, model):
@@ -137,16 +137,16 @@ class SessionResourcesTests(AgyChannelFixture, ScriptedAcpTest):
 
         receipt = await apply(view.stamp, "b")
         self.assertEqual((receipt.confirmed, receipt.failed, receipt.outcome), (("model",), "effort", "rejected"))
-        new_view = self.management.session_model_options(self.binding.id, "s")
+        new_view = await self.management.session_model_options(self.binding.id, "s")
         self.assertEqual(new_view.fields["model"].current, "b")
         with self.assertRaises(SessionModelChanged):
             await apply(view.stamp, "b")
         receipt = await apply(new_view.stamp, "b")
         self.assertEqual((receipt.confirmed, receipt.outcome), (("effort",), "confirmed"))
-        self.assertEqual(self.management.session_model_options(self.binding.id, "s").fields["effort"].current, "large")
+        self.assertEqual((await self.management.session_model_options(self.binding.id, "s")).fields["effort"].current, "large")
         await stream.connection.client.list_sessions()
-        self.assertEqual(self.management.session_model_options(self.binding.id, "s").stamp, view.stamp)
+        self.assertEqual((await self.management.session_model_options(self.binding.id, "s")).stamp, view.stamp)
         receipt = await asyncio.wait_for(apply(view.stamp, "a"), 4)
         self.assertEqual((receipt.confirmed, receipt.failed, receipt.outcome), ((), "effort", "unknown"))
-        self.assertEqual(tuple(self.management.session_model_options(self.binding.id, "s").fields), ("model",))
+        self.assertEqual(tuple((await self.management.session_model_options(self.binding.id, "s")).fields), ("model",))
         (self.directory / "release").touch()

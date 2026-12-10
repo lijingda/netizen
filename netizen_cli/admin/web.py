@@ -176,7 +176,7 @@ from ..project_files import FileBrowseError, file_language
 from ..schedules.models import AmbiguousLocalTime, ScheduleError, resolve_once_local
 from ..defaults import DefaultConfigurationError
 from ..session_settings import SessionSettings, SessionSettingsError
-from ..session_models import ModelWriteReceipt, SessionModelChanged, model_values
+from ..session_models import ModelWriteReceipt, SessionModelChanged, SessionModelUnavailable, model_values
 from ..group_access import GroupAccessRule, GroupAccessService
 from ..sessions.policy import SessionAccessPolicy, SessionPolicyService
 from ..worktrees.errors import WorktreeError
@@ -751,7 +751,7 @@ class AdminWebApplication:
             thread = _optional_text_query(context.query, "threadId", maximum=256)
             if not binding or not thread:
                 raise SessionSettingsError("请选择已物化的原生会话。")
-            view = self._management.session_model_options(binding, thread)
+            view = await self._management.session_model_options(binding, thread)
             return _json_response(200, {"requestId": context.request.request_id, **asdict(view)})
         if self._management.defaults is None:
             raise AdminWebError(503, "unavailable", "会话配置选项暂不可用。")
@@ -3848,6 +3848,8 @@ def _map_error(error: BaseException) -> AdminWebError | None:
         return AdminWebError(*mapped) if mapped is not None else None
     if isinstance(error, SessionModelChanged):
         return AdminWebError(409, error.code, str(error))
+    if isinstance(error, SessionModelUnavailable):
+        return AdminWebError(503, "unavailable", str(error))
     if isinstance(error, SessionSettingsError):
         return AdminWebError(400, error.code, str(error))
     if isinstance(error, BindingQueryLimitExceeded):

@@ -16,6 +16,7 @@ from netizen_cli.runtime.contracts import (
     InputRejected, InputResultUnknown, StopDisposition, SubmitDisposition, ThreadStopping, TurnObservationUnavailable,
 )
 from netizen_cli.runtime.execution_host import HostedExecutions
+from netizen_cli.turn_activity import ACTIVITY_TEXT_HARD_LIMIT
 from tests.test_agy_process import ScriptedAcpTest
 
 
@@ -134,7 +135,8 @@ class ExecutionTests(ScriptedAcpTest):
                 self.assertEqual([row.text for row in result.activity.process_items if row.kind == "commentary"], final)
 
     async def check_wake_order(self, *, split):
-        before = [text_update("first"), text_update(" phase"),
+        usage = {"update": {"sessionUpdate": "usage_update", "used": 2, "size": 5}}
+        before = [text_update("\n\nfirst"), text_update(" phase"), usage, text_update("\n\nsecond phase  "),
                   text_update("thought-sentinel", kind="agent_thought_chunk"),
                   {"update": {"sessionUpdate": "tool_call", "toolCallId": "tool", "title": "title-sentinel",
                               "kind": "execute", "rawInput": {"value": "input-sentinel"}}},
@@ -142,9 +144,8 @@ class ExecutionTests(ScriptedAcpTest):
                               "rawOutput": "output-sentinel"}},
                   {"update": {"sessionUpdate": "plan", "entries": [
                       {"content": "plan", "priority": "medium", "status": "completed"}]}},
-                  text_update("fi"), {"update": {"sessionUpdate": "usage_update", "used": 2, "size": 5}},
-                  text_update("nal"), response("one")]
-        wake = [text_update("wa"), text_update("ke")]
+                  text_update("\n\nfi"), usage, text_update("nal\n\n"), response("one")]
+        wake = [text_update("\n" * ACTIVITY_TEXT_HARD_LIMIT), text_update("\n\nwa"), usage, text_update("ke\n")]
         batches = ([{"batch": before}, {"expect": "session/list"}, {"batch": wake},
                     {"reply": "session/list", "result": {"sessions": []}}] if split
                    else [{"batch": before + wake}])
@@ -162,7 +163,7 @@ class ExecutionTests(ScriptedAcpTest):
         self.assertTrue(receipt.is_set())
         self.assertEqual((outcome.turn_id, outcome.origin, outcome.final_response),
                          (proof.turn_id, "opener", "final"))
-        self.assertEqual([row.text for row in outcome.activity.commentary], ["first phase"])
+        self.assertEqual([row.text for row in outcome.activity.commentary], ["first phase\n\nsecond phase"])
         self.assertEqual([s.step for s in outcome.activity.steps], ["plan"])
         self.assertEqual([(r.kind.value, r.status.value) for r in outcome.activity.operations], [("command", "completed")])
         self.assertNotIn("sentinel", repr(outcome))

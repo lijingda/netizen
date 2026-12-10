@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from netizen_cli import cli
+from netizen_cli.admin.transport import Request
 from netizen_cli.admin.users import AdminUsers
 from netizen_cli.backends import BackendPolicy, BackendUnsupported, CapabilityItem, OperationId, instance_backend
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback
@@ -23,6 +24,7 @@ from netizen_cli.worktrees.policy import WorkspacePolicy
 from tests.support.channel_cards import callback, direct_card_event, elements, form_values
 from tests.support.channel_messages import FakeChannel, FakeMessage
 from tests.support.channel_results import sent_result
+from tests.test_agy_catalog import page
 from tests.test_agy_execution import expect_prompt, response, text_update
 from tests.test_agy_process import ScriptedAcpTest, handshake
 from tests.test_agy_session_resources import configs, config_write
@@ -154,6 +156,58 @@ class AgyAssemblyTests(ScriptedAcpTest):
         finally:
             (self.directory / "release").touch()
             await asyncio.wait_for(owner, 4)
+
+    async def test_native_model_editors_resume_exact_sessions_and_status_only_observes(self):
+        def resume(session):
+            cwd = str(self.directory / session)
+            return (*page({"sessionId": session, "cwd": cwd}),
+                    {"expect": "session/resume", "params": {"sessionId": session, "cwd": cwd}},
+                    {"reply": "session/resume", "result": {"configOptions": configs("b", "large")}})
+
+        app, runtime = await self.assembled(
+            *page({"sessionId": "card", "cwd": str(self.directory)}),  # /status reads cwd
+            *page(), *resume("card"), *page(), *resume("web"), *page(),
+            {"expect": "session/cancel"}, {"expect": "session/cancel"})
+        def persisted(chat, session):
+            binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", chat, ScopeKind.DIRECT),
+                project_alias="test", creator_id="ou_user")
+            self.store.assign_native_thread_id(binding.id, session)
+            return binding
+
+        persisted("oc_direct", "card")
+        web = persisted("other", "web")
+        await app.handle_message(FakeMessage("/status", message_id="status"))
+        self.assertIn("未观测", str(self.channel.replies[-1][1].card))
+        self.assertFalse(runtime.attached)
+        await app.handle_message(FakeMessage("/config", message_id="config"))
+        card = self.channel.replies[-1][1]
+        self.assertIn("原生会话模型配置暂不可用", str(card.card))
+        self.assertFalse(any(k.startswith("native_") or k == "config_model" for k in form_values(card)))
+        self.assertFalse(runtime.attached)
+        for _ in range(2):
+            await app.handle_message(FakeMessage("/config", message_id="config"))
+            fields = form_values(self.channel.replies[-1][1])
+            self.assertEqual((fields["native_model"], fields["native_effort"]), ("b", "large"))
+        admin = self.core._admin
+        member, = admin._auth.users.list()
+        token = admin._auth.issue_session(member.identity, source_ip="127.0.0.1", expected_add_revision=member.add_revision).token
+        address = admin.addresses[0]
+        headers = ((b"Host", f"127.0.0.1:{address[1]}".encode()),
+                   (b"Cookie", f"{admin.application._session_cookie}={token}".encode()))
+        path = f"/api/v1/sessions/options?bindingId={web.id}&threadId=web"
+        for expected in (503, 200, 200):
+            response = await admin.application.handle(Request(b"GET", path.encode(), b"1.1", headers, b"",
+                ("127.0.0.1", 1234), address, "options"))
+            self.assertEqual(response.status, expected, response.body)
+            data = json.loads(response.body)
+            if expected == 503:
+                self.assertIn("原生会话模型配置暂不可用", data["message"])
+                self.assertNotIn("web", runtime.attached)
+            else:
+                self.assertEqual((data["fields"]["model"]["current"], data["fields"]["effort"]["current"]), ("b", "large"))
+        self.assertEqual(set(runtime.attached), {"card", "web"})
+        # Fence the script: a second opening of either editor must not send a second resume.
+        await runtime.attached["web"].connection.client.list_sessions()
 
     async def test_service_message_opens_and_delivers_and_closed_tools_cannot_write(self):
         app, runtime = await self.assembled({"expect": "session/new", "params": {"additionalDirectories": [str(self.skill_root)]}},

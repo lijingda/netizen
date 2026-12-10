@@ -40,12 +40,12 @@ class SegmentActivity:
 
     @property
     def answer(self) -> str | None:
-        return "".join(self._chunks) or None
+        return "".join(self._chunks).strip() or None
 
     def _commentary(self, window: ActivityAccumulator) -> None:
         settings = self.feedback.progress_card_settings
         assert settings is not None
-        text = sanitize_activity_text("".join(self._chunks), limit=settings.commentary_max_chars)
+        text = sanitize_activity_text(self.answer or "", limit=settings.commentary_max_chars)
         if text:
             # Process messages pin published rows. A longer runless preview replaces
             # its old row in the snapshot, without mutating a published row's text.
@@ -86,7 +86,8 @@ class SegmentActivity:
                 # A runless segment needs only its bounded display prefix.
                 prefix = self._chunks[0] if self._chunks else ""
                 limit = ACTIVITY_TEXT_HARD_LIMIT + 1
-                self._chunks = [(prefix + event.content.text[:limit])[:limit]]
+                chunk = event.content.text if prefix else event.content.text.lstrip()
+                self._chunks = [(prefix + chunk[:limit])[:limit]]
             else:
                 self._chunks.append(event.content.text)
             return

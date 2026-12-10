@@ -120,6 +120,9 @@ class NativeModelProvider:
         self.reads.append(binding.native_thread_id)
         return self.config
 
+    async def load_options(self, binding):
+        return self.options(binding)
+
     @asynccontextmanager
     async def edit(self, binding):
         assert binding.native_thread_id == "native"
