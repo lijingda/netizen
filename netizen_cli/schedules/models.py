@@ -376,6 +376,11 @@ class Run:
     worktree_id: str | None = None
     self_reported_outcome: str | None = None
 
+    def opening_receipt(self, binding_id: str, turn_id: str) -> dict[str, object]:
+        if self.target_kind != "new_topic" or self.binding_id != binding_id or self.phase not in {"starting_turn", "handed_off", "released"}:
+            raise ScheduleConflict("定时初轮交接不匹配。")
+        return {"initial_turn_id": turn_id, "phase": "handed_off"}
+
 
 @dataclass(frozen=True, slots=True)
 class Claim:

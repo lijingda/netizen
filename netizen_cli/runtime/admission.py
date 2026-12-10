@@ -5,7 +5,12 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+from ..schedules.port import RunHandoff
+
+if TYPE_CHECKING:
+    from ..schedules.deferred import DeferredRunHandoff
 
 from ..bindings import BindingStore, ThreadBinding
 from ..schedules.models import ScheduleConflict
@@ -28,13 +33,17 @@ class PendingInput:
     def __init__(
         self, admission: OrdinaryAdmission, target: StartedTurn, *,
         cursor: ContextCursorCommit | None = None, initial_run_id: str | None = None,
+        handoff: DeferredRunHandoff | None = None, scheduled_run_id: str | None = None,
     ) -> None:
         self._admission = admission
         self._target = target
         self._cursor = cursor
         self._initial_run_id = initial_run_id
+        self._handoff = handoff
+        self._run_id = initial_run_id or scheduled_run_id
         if initial_run_id is not None:
-            admission.register_opening(initial_run_id, target)
+            assert handoff is not None
+            handoff.register(initial_run_id, target)
         self._ready = asyncio.Event()
         self._result: Submission | BaseException | None = None
         self._record: InputProofHandler | None = None
@@ -63,7 +72,8 @@ class PendingInput:
             raise
         finally:
             if self._initial_run_id is not None:
-                self._admission.forget_opening(self._initial_run_id, self._target.binding_id)
+                assert self._handoff is not None
+                self._handoff.forget(self._initial_run_id, self._target)
             self._ready.set()
         self._record_proof()
         if self._abandoned:
@@ -99,7 +109,10 @@ class PendingInput:
         if self._ready.is_set():
             self._record_proof()
         try:
-            await self._ready.wait()
+            if self._handoff is None:
+                await self._ready.wait()
+            else:
+                await self._handoff.wait_for_proof(self._ready, self._run_id)
         except asyncio.CancelledError:
             # The producer still owns the write and will record a later proof.
             self.abandon()
@@ -141,7 +154,8 @@ def _fail_initial(bindings: BindingStore, run_id: str, binding_id: str, *, begun
             store.set_run(run_id, barrier="unknown", error_code="initial_start_unknown")
 
 
-def record_run_proof(bindings: BindingStore, run_id: str, binding_id: str, proof: InputProof, *, initial: bool) -> None:
+def record_run_proof(bindings: BindingStore, run_id: str, binding_id: str, proof: InputProof, *, initial: bool,
+                     handoff: RunHandoff = RunHandoff()) -> None:
     """Apply the proof of this write to its captured Run. A join never owns the opening receipt."""
     run = bindings.schedules.get_run(run_id)
     if run.binding_id != binding_id or run.target_kind != ("new_topic" if initial else "binding"):
@@ -152,7 +166,7 @@ def record_run_proof(bindings: BindingStore, run_id: str, binding_id: str, proof
         if initial:
             if proof.disposition is not SubmitDisposition.STARTED:
                 raise ValueError("scheduled input must open its execution")
-            bindings.mark_scheduled_turn_started(run_id, binding_id, proof.turn_id)
+            handoff.mark_started(bindings, run_id, binding_id, proof.turn_id)
         else:
             bindings.schedules.finish_binding_submission(run_id, proof.turn_id, proof.disposition.value)
     elif initial:
@@ -164,7 +178,8 @@ def record_run_proof(bindings: BindingStore, run_id: str, binding_id: str, proof
 class OrdinaryAdmission:
     """Synchronous host checks/effects under the caller's existing Binding lock."""
 
-    def __init__(self, bindings: BindingStore, close: Callable[[], None], backend_label: str) -> None:
+    def __init__(self, bindings: BindingStore, close: Callable[[], None], backend_label: str, *, handoff: RunHandoff = RunHandoff()) -> None:
+        self.handoff = handoff
         self._bindings = bindings
         self._close = close
         self._backend_label = backend_label
@@ -214,7 +229,7 @@ class OrdinaryAdmission:
         return True
 
     def require_scheduled_access(self, binding_id: str, *, joining_execution: str | None = None) -> None:
-        if self._bindings.scheduled_initial_reservation(binding_id, joining_execution=joining_execution) is not None:
+        if self.handoff.reservation(self._bindings, binding_id, joining_execution) is not None:
             raise ScheduledInitialStartConflict("定时任务正在启动，请稍后重发。")
 
     def mark_execution_unknown(self, target: StartedTurn) -> None:
@@ -229,12 +244,6 @@ class OrdinaryAdmission:
     def record_initial_failure(self, run_id: str, binding_id: str, proof: InputRejected | InputResultUnknown) -> None:
         record_run_proof(self._bindings, run_id, binding_id, proof, initial=True)
 
-    def register_opening(self, run_id: str, target: StartedTurn) -> None:
-        self._bindings.register_scheduled_opening(run_id, target.binding_id, target.thread_id, target.turn_id)
-
-    def forget_opening(self, run_id: str, binding_id: str) -> None:
-        self._bindings.forget_scheduled_opening(run_id, binding_id)
-
     def fail_initial(self, run_id: str, binding_id: str, *, begun: bool, rejected: bool) -> None:
         _fail_initial(self._bindings, run_id, binding_id, begun=begun, rejected=rejected)
 
@@ -245,7 +254,7 @@ class OrdinaryAdmission:
         try:
             if initial_run_id is not None:
                 try:
-                    record_run_proof(self._bindings, initial_run_id, receipt.binding_id, receipt, initial=True)
+                    record_run_proof(self._bindings, initial_run_id, receipt.binding_id, receipt, initial=True, handoff=self.handoff)
                 except BaseException as error:
                     raise TurnStartFailed(
                         f"{self._backend_label} 已接受本次定时任务，但首次 Turn 引用未能持久化；"

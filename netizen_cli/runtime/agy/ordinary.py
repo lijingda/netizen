@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ...schedules.deferred import DeferredRunHandoff
 from ...bindings import BindingStore, BindingTaskFeedback, BindingTurnSettings, ThreadBinding
 from ...domain import ActiveState, MentionContextMode, MessageContextAnchor
 from ...ordinary_sessions import PreparedPrompt, StopPreview
@@ -43,8 +44,9 @@ class AgyOrdinarySessions(AgySessions):
         resources: AgySessionResources, blocked_by_lifecycle: Callable[[str], bool] = lambda _: False,
     ) -> None:
         self._delivery = AgyDelivery()
-        admission = OrdinaryAdmission(bindings, self.close_admission, "agy")
-        super().__init__(bindings, admission, HostedExecutions(admission, self._delivery.host_gone),
+        self.run_handoff = DeferredRunHandoff(bindings)
+        admission = OrdinaryAdmission(bindings, self.close_admission, "agy", handoff=self.run_handoff)
+        super().__init__(bindings, admission, HostedExecutions(admission, self._delivery.host_gone, handoff=self.run_handoff),
                          self._delivery, defaults, resources,
                          lambda bid: self.lifecycle.blocked(bid) or blocked_by_lifecycle(bid))
         self._accepting = True

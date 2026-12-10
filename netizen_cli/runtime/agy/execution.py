@@ -13,7 +13,7 @@ from acp import RequestError, schema
 from ...bindings import BindingTaskFeedback
 from ...channel.reply_events import PresentationKey, TurnSuperseded
 from ...blocking_requests import Approval, BlockingRequests, Decision, RequestForm, RequestTarget
-from ...domain import ActiveState, FeishuScope
+from ...domain import ActiveState, FeishuScope, ScheduledBindingOrigin
 from ...session_models import SessionModelOptions
 from ...ordinary_sessions import BackgroundActivity, OrdinaryConclusion
 from ...prompt_inputs import PreparedPrompt
@@ -149,7 +149,8 @@ class SessionStream:
             segment = self._open(origin, owner_id)
         execution = segment.execution
         try:
-            write = self._host.input(execution, cursor=cursor, initial_run_id=initial_run_id)
+            write = self._host.input(execution, cursor=cursor, initial_run_id=initial_run_id,
+                scheduled_run_id=origin.run_id if isinstance(origin, ScheduledBindingOrigin) else None)
         except Exception:
             if opening:
                 self._host.finish(execution)

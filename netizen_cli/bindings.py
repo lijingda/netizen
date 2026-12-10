@@ -228,8 +228,6 @@ class BindingStore(BindingReader):
         self._id_factory = id_factory or (lambda: str(uuid.uuid4()))
         self._wall_clock = wall_clock
         self._lock = threading.RLock()
-        # Live opening identity permits joins before the scheduled write's acceptance is known.
-        self._pending_openings: dict[str, tuple[str, str]] = {}
         self._project_delete_intents: dict[str, ProjectDeleteSnapshot] = {}
         self._initialize_query_executor()
         if create and not self._is_memory:
@@ -813,40 +811,14 @@ class BindingStore(BindingReader):
             ).fetchone()
             return _binding(row) if row is not None else None
 
-    def register_scheduled_opening(self, run_id: str, binding_id: str, session_id: str, execution_id: str) -> None:
-        with self._lock:
-            run = self.schedules.get_run(run_id)
-            if (run.phase != "starting_turn" or run.barrier != "held" or run.binding_id != binding_id
-                    or run.target_kind != "new_topic" or self.get(binding_id).native_thread_id != session_id
-                    or binding_id in self._pending_openings):
-                raise ScheduleConflict("定时初轮交接不匹配。")
-            self._pending_openings[binding_id] = (run_id, execution_id)
-
-    def forget_scheduled_opening(self, run_id: str, binding_id: str) -> None:
-        with self._lock:
-            pending = self._pending_openings.get(binding_id)
-            if pending is not None and pending[0] == run_id:
-                del self._pending_openings[binding_id]
-
-    def owns_scheduled_opening(self, run: Run, binding_id: str, execution_id: str) -> bool:
-        with self._lock:
-            return run.binding_id == binding_id and (
-                run.initial_turn_id == execution_id or
-                (run.barrier != "released" and self._pending_openings.get(binding_id) == (run.id, execution_id))
-            )
-
-    def scheduled_initial_reservation(self, binding_id: str, *, joining_execution: str | None = None) -> str | None:
+    def scheduled_initial_reservation(self, binding_id: str) -> str | None:
         with self._lock:
             row = self._connection.execute(
                 "SELECT run_id FROM schedule_runs WHERE binding_id=? "
                 "AND target_kind='new_topic' AND phase IN ('binding_ready','starting_turn') AND barrier != 'released'",
                 (binding_id,),
             ).fetchone()
-            # Dispatch timeout can precede the producer's proof. Only the exact
-            # live opening may be joined; a restarted process has no such entry.
-            if row is None or self._pending_openings.get(binding_id) == (row["run_id"], joining_execution):
-                return None
-            return row["run_id"]
+            return row["run_id"] if row is not None else None
 
     def require_scheduled_initial(self, run_id: str, binding_id: str) -> Run:
         with self._lock:
@@ -873,27 +845,12 @@ class BindingStore(BindingReader):
             return self.schedules._set_run(run_id, phase="starting_turn")
 
     def mark_scheduled_turn_started(self, run_id: str, binding_id: str, turn_id: str) -> Run:
-        with self._transaction():
-            run = self.schedules.get_run(run_id)
-            if run.target_kind != "new_topic" or run.binding_id != binding_id or run.phase not in {"starting_turn", "handed_off", "released"}:
-                raise ScheduleConflict("定时初轮交接不匹配。")
-            pending = self._pending_openings.get(binding_id)
-            if pending is not None and pending != (run_id, turn_id):
-                raise ScheduleConflict("定时初轮交接不匹配。")
-            if pending is not None and run.phase == "starting_turn" and run.barrier == "unknown":
-                # Dispatch can time out before its producer receives positive proof.
-                return self.schedules._set_run(run_id, initial_turn_id=turn_id, phase="handed_off",
-                                               barrier="held", error_code=None)
-            return self.schedules._set_run(run_id, initial_turn_id=turn_id, phase="handed_off")
+        return self.schedules.transition_run(run_id, lambda run: run.opening_receipt(binding_id, turn_id))
 
     def release_scheduled_initial_turn(
         self, binding_id: str, turn_id: str, *, opening_run_id: str | None = None,
     ) -> None:
         with self._transaction():
-            # Only a native start already proven by its adapter may recover a
-            # missing receipt. A pending write must first supply its own proof.
-            if binding_id in self._pending_openings:
-                return
             row = self._connection.execute(
                 "SELECT run_id FROM schedule_runs WHERE binding_id=? AND barrier != 'released' "
                 "AND target_kind='new_topic' "

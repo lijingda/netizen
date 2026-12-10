@@ -338,7 +338,7 @@ class ServiceCore:
 
         return BackendAssembly(ordinary=runtime, shutdown=runtime,
             management=ManagementRuntimePort(None, ordinary=runtime, controls=runtime),
-            policy=policy, modules=ChannelModules(scheduling=SchedulingPort(initial=runtime), activity=runtime,
+            policy=policy, modules=ChannelModules(scheduling=SchedulingPort(initial=runtime, handoff=runtime.run_handoff), activity=runtime,
                 probes=lambda: frozenset({NativeCapability.DELETE, NativeCapability.RELEASE})),
             session_models=runtime, status_source=StatusSource(lifecycle.snapshot, model=runtime.model_status),
             handoffs=lifecycle.handoffs, deletions=lifecycle.deletions, directory=runtime.directory, attach=attach)
@@ -583,7 +583,7 @@ class ServiceCore:
             if backend.modules.scheduling is not None and schedules is not None:
                 self._scheduler = Scheduler(
                     bindings=self._store, runtime=backend.modules.scheduling,
-                    app_id=self._settings.app_id,
+                    app_id=self._settings.app_id, handoff=backend.modules.scheduling.handoff,
                     dispatch=self.application.dispatch_scheduled_run, validate_plan=lambda plan: require_plan(backend.policy, plan),
                 )
                 schedules.set_wake_handler(self._scheduler.wake)

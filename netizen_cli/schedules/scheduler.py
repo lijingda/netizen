@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable
 
 from ..bindings import BindingStore, ProjectDeleting
 from ..backends import BackendUnsupported
-from .port import ScheduledTurnReader
+from .port import RunHandoff, ScheduledTurnReader
 from .models import Claim, MutationResult, Plan, Run, ScheduleError, ScheduleNotFound
 from ..worktrees.models import WorktreeNotFound
 
@@ -43,12 +43,13 @@ class Scheduler:
         app_id: str,
         dispatch: Callable[[Claim], Awaitable[None]],
         wall_clock: Callable[[], float] = time.time,
-        *, validate_plan: Callable[[Plan], None] | None = None,
+        *, validate_plan: Callable[[Plan], None] | None = None, handoff: RunHandoff = RunHandoff(),
     ) -> None:
         self._bindings = bindings
         self._store = bindings.schedules
         self._runtime = runtime
         self._app_id = app_id
+        self._handoff = handoff
         self._dispatch = dispatch
         self._validate_plan = validate_plan
         self._wall_clock = wall_clock
@@ -326,7 +327,7 @@ class Scheduler:
                 else WORKTREE_DISPATCH_TIMEOUT_SECONDS if claim.plan.workspace.mode == "new"
                 else DISPATCH_TIMEOUT_SECONDS
             )
-            async with asyncio.timeout(timeout):
+            async with self._handoff.dispatch(claim.run.id, timeout):
                 await self._dispatch(claim)
         except asyncio.CancelledError:
             self._settle_dispatch(claim.run.id, "dispatch_cancelled")
@@ -419,7 +420,7 @@ class Scheduler:
     async def drain_project_creation(self, alias: str, deadline: float) -> bool:
         """Project deletion has already frozen new claims; only observe tasks."""
         loop = self._own_loop()
-        tasks = {task for project, task in self._dispatches.values() if project == alias and not task.done()}
+        tasks = self._handoff.project_creations(self._dispatches, alias)
         if not tasks:
             return True
         _, pending = await asyncio.wait(tasks, timeout=max(0, deadline - loop.time()))

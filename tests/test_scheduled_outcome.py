@@ -12,6 +12,7 @@ from netizen_cli.ordinary_sessions import BackgroundActivity, ExecutionHostGone
 from netizen_cli.runtime.admission import OrdinaryAdmission
 from netizen_cli.runtime.execution_host import HostedExecutions
 from netizen_cli.runtime.turn_start import StartedTurn
+from netizen_cli.schedules.deferred import DeferredRunHandoff
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.schedules.outcome_mcp import OutcomeMcpRunner, TOOL
 from tests.support.channel_fixtures import scheduled_channel_fixture
@@ -149,6 +150,7 @@ class OutcomeChannelTest(unittest.IsolatedAsyncioTestCase):
     async def test_opening_only_assessment_refuses_later_current_execution(self):
         app = self.f.app
         app._policy = replace(app._policy, declaration=replace(app._policy.declaration, opening_only_assessment=True))
+        app._modules = replace(app._modules, scheduling=replace(app._modules.scheduling, handoff=DeferredRunHandoff(self.f.store)))
         for execution, outcome in (("turn-initial", "succeeded"), ("followup", "failed")):
             self.f.runtime.turn_activity_values[self.binding.id] = turn_activity_snapshot(
                 binding_id=self.binding.id, thread_id=self.thread_id, turn_id=execution)

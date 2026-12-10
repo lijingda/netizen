@@ -21,6 +21,7 @@ from netizen_cli.settings import Settings
 from netizen_cli.lark_app import encode_lark_app
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from tests.support.channel_messages import FakeChannel, FakeMessage
+from tests.support.channel_results import sent_result
 from tests.test_agy_execution import expect_prompt, response, text_update
 from tests.test_agy_process import ScriptedAcpTest, handshake
 from tests.test_agy_session_resources import configs
@@ -189,3 +190,71 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertEqual((run.initial_turn_id, run.barrier, run.self_reported_outcome), (opened.turn_id, "released", "succeeded"))
         with self.assertRaises(ScheduledTurnReadError):
             await port.read_scheduled_turn(binding.id, opened.turn_id)
+
+    async def check_dispatch_budget(self, kind, *, steer=False):
+        _, runtime = await self.assembled(
+            {"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "native"}},
+            *([expect_prompt("human", "native")] if steer else []),
+            expect_prompt("scheduled", "native"), {"barrier": "settle"},
+            text_update("result", session="native"), response("scheduled"), *([response("human")] if steer else []),
+            {"expect": "session/cancel", "params": {"sessionId": "native"}})
+        if kind == "binding":
+            binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "chat", ScopeKind.GROUP),
+                project_alias="test", creator_id="ou_user")
+            human = None
+            if steer:
+                human = await runtime.submit(binding=binding, cwd=self.directory, input=PreparedPrompt("human"),
+                    owner_id="ou_user", origin=FakeMessage("human", message_id="human"),
+                    admission=await runtime.capture_submission_admission(binding.id), context_commit=None, skill_names=())
+            target = {"workspace": None, "target_binding_id": binding.id, "session_settings": None}
+            anchor = sent_result("anchor", chat_id="chat")
+        else:
+            target = {"workspace": WorkspacePolicy()}
+            anchor = sent_result("root", chat_id="chat", root_id="root", thread_id="topic")
+        self.channel.send_results.append(anchor)
+        plan = self.store.schedules.create(name="plan", instructions="work", project_alias="test", target_kind=kind,
+            app_id="cli_test", chat_id="chat", schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
+            request_id="budget", now=100, **target)
+        claim = self.store.schedules.claim_due(plan.plan_id, app_id="cli_test", now=160)
+        scheduler = self.core._scheduler
+        budgets = []
+        timeout = asyncio.timeout
+        def capture(seconds):
+            budget = timeout(seconds)
+            if seconds == 123.875:
+                budgets.append(budget)
+            return budget
+        with (patch("netizen_cli.schedules.scheduler.DISPATCH_TIMEOUT_SECONDS", 123.875),
+              patch("netizen_cli.schedules.scheduler.BINDING_DISPATCH_TIMEOUT_SECONDS", 123.875),
+              patch("asyncio.timeout", side_effect=capture)):
+            scheduler._dispatch_claim(claim)
+            task = scheduler._dispatches[claim.run.id][1]
+            try:
+                await self.at_barrier()
+                run = self.store.schedules.get_run(claim.run.id)
+                self.assertEqual((run.phase, run.barrier, run.initial_turn_id), ("starting_turn", "held", None))
+                self.assertEqual(len(budgets), 1)
+                self.assertIsNone(budgets[0].when())
+                self.assertFalse(task.done())
+                self.assertTrue(await scheduler.drain_project_creation("test", asyncio.get_running_loop().time()))
+                exact = runtime.active_turn(run.binding_id).turn_id
+            finally:
+                (self.directory / "settle").touch()
+            await asyncio.wait_for(task, 5)
+        self.assertIsNotNone(budgets[0].when())
+        if steer:
+            (await human.wait_accepted()).release_receipt_attempt()
+        await runtime._delivery.drain()
+        run = self.store.schedules.get_run(claim.run.id)
+        if kind == "binding":
+            self.assertEqual(run.disposition, "steered" if steer else "started")
+        self.assertEqual((run.initial_turn_id, run.barrier, run.error_code), (exact, "released", None))
+
+    async def test_scheduled_topic_deadline_bounds_creation_and_receipt_delivery(self):
+        await self.check_dispatch_budget("new_topic")
+
+    async def test_scheduled_binding_deadline_bounds_creation_and_receipt_delivery(self):
+        await self.check_dispatch_budget("binding")
+
+    async def test_scheduled_steer_owns_its_deadline_independently_of_the_opening_input(self):
+        await self.check_dispatch_budget("binding", steer=True)

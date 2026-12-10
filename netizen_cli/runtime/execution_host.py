@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from ..ordinary_sessions import ExecutionHostGone
+from ..schedules.deferred import DeferredRunHandoff
 from .admission import OrdinaryAdmission, PendingInput
 from .contracts import ContextCursorCommit, InputProof, InputResultUnknown
 from .turn_start import StartedTurn
@@ -25,7 +26,9 @@ class HostedExecutions:
     """One live generation. Its callbacks retain the exact execution they observed."""
 
     def __init__(self, admission: OrdinaryAdmission,
-                 display_unknown: Callable[[StartedTurn, object | None], Awaitable[None]]) -> None:
+                 display_unknown: Callable[[StartedTurn, object | None], Awaitable[None]], *,
+                 handoff: DeferredRunHandoff | None = None) -> None:
+        self._handoff = handoff
         self._admission = admission
         self._display_unknown = display_unknown
         self._generation: object | None = None
@@ -52,10 +55,11 @@ class HostedExecutions:
         return self.current(execution.target.binding_id) is execution
 
     def input(self, execution: HostedExecution, *, cursor: ContextCursorCommit | None = None,
-              initial_run_id: str | None = None) -> PendingInput:
+              initial_run_id: str | None = None, scheduled_run_id: str | None = None) -> PendingInput:
         if not self.owns(execution) or execution.origin is None:
             raise RuntimeError("input requires its current input-owned execution")
-        write = PendingInput(self._admission, execution.target, cursor=cursor, initial_run_id=initial_run_id)
+        write = PendingInput(self._admission, execution.target, cursor=cursor, initial_run_id=initial_run_id,
+                             handoff=self._handoff, scheduled_run_id=scheduled_run_id)
         execution.writes.add(write)
         return write
 

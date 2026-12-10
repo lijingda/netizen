@@ -769,6 +769,11 @@ class ScheduleStore:
             self._db.execute("UPDATE schedule_runs SET " + ",".join(f"{key}=?" for key in changes) + " WHERE run_id=?", (*changes.values(), run_id))
         return self.get_run(run_id)
 
+    def transition_run(self, run_id: str, changes: Callable[[Run], dict[str, object]]) -> Run:
+        """Validate the prior phase and commit the resulting facts in one transaction."""
+        with self.owner._transaction():
+            return self._set_run(run_id, **changes(self.get_run(run_id)))
+
     def set_run(self, run_id: str, **changes: Any) -> Run:
         try:
             with self.owner._transaction():

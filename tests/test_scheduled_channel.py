@@ -52,7 +52,8 @@ from netizen_cli.runtime.contracts import (
 from netizen_cli.runtime.admission import OrdinaryAdmission, PendingInput
 from netizen_cli.runtime.turn_start import StartedTurn
 from netizen_cli.group_access import GroupAccessRule, GroupAccessService
-from netizen_cli.schedules.models import ScheduleRule
+from netizen_cli.schedules.deferred import DeferredRunHandoff
+from netizen_cli.schedules.models import ScheduleConflict, ScheduleRule
 from netizen_cli.session_settings import SessionSettings
 from netizen_cli.partial_answers import PartialAnswer
 from netizen_cli.activity_accumulator import ActivityAccumulator
@@ -140,7 +141,9 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.replies, [])
 
     async def test_new_topic_dispatch_waits_for_first_write_proof(self):
-        admission = OrdinaryAdmission(self.store, lambda: self.fail("unexpected admission closure"), "native")
+        handoff = DeferredRunHandoff(self.store)
+        self.app._modules = replace(self.app._modules, scheduling=replace(self.app._modules.scheduling, handoff=handoff))
+        admission = OrdinaryAdmission(self.store, lambda: self.fail("unexpected admission closure"), "native", handoff=handoff)
         for i, failure in enumerate((None, InputRejected("declined"), InputResultUnknown("disconnected"), None)):
             with self.subTest(failure=failure):
                 plan_id = self.fixture.manager_plan(f"plan-{i}")
@@ -154,7 +157,7 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
                     self.store.begin_scheduled_initial(run_id, binding.id)
                     target = StartedTurn(binding.id, f"session-{i}", "execution")
                     admission.register_target(binding.id, target.thread_id)
-                    write = PendingInput(admission, target, initial_run_id=run_id)
+                    write = PendingInput(admission, target, initial_run_id=run_id, handoff=handoff)
                     receipt = Submission(SubmitDisposition.STARTED, binding.id, target.thread_id,
                                          target.turn_id, released.set)
                     dispatched.set_result((write, receipt))
@@ -176,8 +179,9 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
                         joined = PendingInput(admission, StartedTurn(run.binding_id, receipt.thread_id, receipt.turn_id))
                         joined.resolve(replace(receipt, disposition=SubmitDisposition.STEERED))
                         self.assertEqual((await joined.wait_accepted()).turn_id, receipt.turn_id)
-                        self.store.release_scheduled_initial_turn(run.binding_id, "later", opening_run_id=run.id)
-                        self.store.release_scheduled_initial_turn(run.binding_id, "execution", opening_run_id=run.id)
+                        # A terminal without an accepted opening cannot supply the missing receipt.
+                        self.store.release_scheduled_initial_turn(run.binding_id, "later")
+                        self.store.release_scheduled_initial_turn(run.binding_id, "execution")
                         self.assertEqual(self.store.schedules.get_run(run.id), run)
                         self.app._policy = replace(self.app._policy, declaration=replace(
                             self.app._policy.declaration, opening_only_assessment=True))
@@ -187,6 +191,8 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
                             result = await self.app.report_run_outcome(
                                 source_thread_id=receipt.thread_id, source_turn_id=execution, outcome="failed")
                             self.assertEqual(result.get("recorded", False), execution == receipt.turn_id)
+                        with self.assertRaises(ScheduleConflict):
+                            handoff.mark_started(self.store, run.id, run.binding_id, "later")
                         with self.assertRaises(ValueError):
                             write.resolve(replace(receipt, disposition=SubmitDisposition.STEERED))
                         if i == 3:
