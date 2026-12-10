@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from netizen_cli.runtime.contracts import ThreadActivityChanged
 from tests.support.agy_channel import AgyChannelFixture
+from tests.support.channel_cards import elements
 from tests.support.channel_results import sent_result
 from tests.test_agy_execution import ERROR, expect_prompt, response, text_update
 from tests.test_agy_process import ScriptedAcpTest
@@ -36,6 +37,22 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
 
     async def test_rejected_opener_finishes_the_open_card_once(self):
         await self.rejected_opener(True)
+
+    async def test_stop_during_a_tool_keeps_the_preceding_text_once_on_the_card(self):
+        await self.channel(cards=True)
+        self.script(*self.new_session(), expect_prompt("one"), text_update("foreground progress"),
+                    {"update": {"sessionUpdate": "tool_call", "toolCallId": "tool", "title": "tool"}},
+                    {"expect": "session/cancel"}, response("one", "cancelled"))
+        owner = asyncio.create_task(self.message("opener"))
+        await self.until(lambda: self.transport.replies)
+        await self.message("stop", "/stop")
+        await asyncio.wait_for(owner, 4)
+        await self.runtime._delivery.drain()
+        anchor, final = self.transport.updates[-1]
+        self.assertEqual(anchor, "running-card")
+        body = "\n".join(item["content"] for item in elements(final["body"], "markdown"))
+        self.assertEqual(body.count("foreground progress"), 1)
+        self.assertIn("任务已中断", body)
 
     async def test_rejected_steer_only_reports_to_its_message_while_opener_runs(self):
         await self.channel()
@@ -215,6 +232,21 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertEqual(self.transport.replies[-1], ("opener", "执行进程已退出，本次执行的结果未知。"))
         self.assertEqual(self.transport.reactions, [("opener", "Typing")])
         self.assertEqual(len(self.transport.reaction_removals), 1)
+
+    async def test_host_exit_publishes_last_text_as_progress_on_the_open_card(self):
+        await self.channel(cards=True)
+        self.script(*self.new_session(), expect_prompt("one"), {"barrier": "release"},
+                    text_update("work in progress"), "exit")
+        owner = asyncio.create_task(self.message("opener"))
+        await self.at_barrier()
+        await self.until(lambda: self.transport.replies)
+        (self.directory / "release").touch()
+        await asyncio.wait_for(owner, 4)
+        await self.until(lambda: any("结果未知" in str(card) for _, card in self.transport.updates))
+        anchor, card = self.transport.updates[-1]
+        self.assertEqual(anchor, "running-card")
+        self.assertIn("结果未知", str(card))
+        self.assertIn("work in progress", str(card))
 
     async def test_delayed_preparation_cannot_start_another_turn_after_idle_aba(self):
         await self.channel()

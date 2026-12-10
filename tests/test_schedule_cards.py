@@ -714,7 +714,7 @@ class ScheduleCardsTest(unittest.TestCase):
         self.assertNotEqual(retry["nonce"], value["nonce"])
 
     def test_empty_form_value_on_navigation_still_decodes_button(self):
-        value = callback(schedule_manager_card(self.scope, {"plans": []}), "新建定时任务")
+        value = callback(schedule_manager_card(self.scope, {"plans": []}), "新建独立话题任务")
         self.assertEqual(decode_schedule_action(scope=self.scope, value=value, form={}).action, "new")
 
     def test_once_picker_rejects_dst_gap_and_preserves_exact_overlap_on_edit(self):
@@ -1062,7 +1062,7 @@ class ScheduleCardsTest(unittest.TestCase):
             self.assertEqual(refresh.payload, {"plan_id": chosen["id"]})
             body = detail.card["body"]["elements"]
             self.assertEqual(body[-2]["tag"], "hr")
-            self.assertEqual(body[-1]["text"]["content"], "新建定时任务")
+            self.assertEqual(body[-1]["text"]["content"], "新建独立话题任务")
             self.assertEqual(body[-1]["type"], "primary_filled")
         self.assertNotEqual(callbacks[0], callbacks[2])
         self.assertEqual([option_value(next(iter(value.values())))["plan_id"] for value in callbacks],
@@ -1082,7 +1082,7 @@ class ScheduleCardsTest(unittest.TestCase):
                 {**chosen, **manager_form(card, "cron_filter")}):
             with self.subTest(values=values), self.assertRaises(CardActionError):
                 decode_schedule_action(scope=self.scope, value=None, form=values)
-        value = callback(card, "新建定时任务")
+        value = callback(card, "新建独立话题任务")
         for malformed in ({key: item for key, item in value.items() if key != "navigation"},
                 {**value, "v": 1}, {**value, "v": 2}, {**value, "navigation": {"filter": "bad"}},
                 {**value, "action": "list", "payload": {"all": True}},

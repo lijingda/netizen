@@ -20,11 +20,12 @@ from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.settings import Settings
 from netizen_cli.lark_app import encode_lark_app
 from netizen_cli.worktrees.policy import WorkspacePolicy
+from tests.support.channel_cards import callback, direct_card_event, elements, form_values
 from tests.support.channel_messages import FakeChannel, FakeMessage
 from tests.support.channel_results import sent_result
 from tests.test_agy_execution import expect_prompt, response, text_update
 from tests.test_agy_process import ScriptedAcpTest, handshake
-from tests.test_agy_session_resources import configs
+from tests.test_agy_session_resources import configs, config_write
 
 
 class AgyAssemblyTests(ScriptedAcpTest):
@@ -108,6 +109,51 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.addAsyncCleanup(self.core.close)
         self.core.open_admission()
         return self.core.application, self.core._backend.ordinary
+
+    async def test_one_config_submit_reports_native_and_feedback_outcomes(self):
+        app, runtime = await self.assembled(
+            {"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s", "configOptions": configs()}},
+            expect_prompt("first"), response("first"),
+            config_write("model", "b"), {"reply": "session/set_config_option", "result": {"configOptions": configs("b", "large")}},
+            expect_prompt("run"), {"barrier": "started"}, config_write("thought_level", "small"),
+            {"reply": "session/set_config_option", "result": {"configOptions": configs("b", "small")}},
+            {"barrier": "release"}, response("run"), {"expect": "session/cancel"})
+        binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user")
+        await app.handle_message(FakeMessage("first", message_id="first"))
+        await runtime._delivery.drain()
+
+        async def submit(**changes):
+            await app.handle_message(FakeMessage("/config", message_id="config"))
+            _, card = self.channel.replies[-1]
+            self.assertEqual(len(elements(card.card, "form")), 1)
+            self.assertEqual(len(elements(card.card, "button")), 1)
+            fields = form_values(card)
+            event = direct_card_event(self.channel, fields | changes)
+            event.action.value = callback(card, "保存会话配置")
+            await app.handle_card_action(event)
+            return self.channel.replies[-1][1]
+
+        changed = await submit(native_model="b", config_task_reactions="task-feedback:v2:on")
+        self.assertIn("已应用：model", changed)
+        self.assertIn("会话设置已保存", changed)
+        self.assertTrue(self.store.get(binding.id).task_feedback.reaction_pulse_enabled)
+        unchanged = await submit(config_task_reactions="task-feedback:v2:off")
+        self.assertIn("模型设置没有变化", unchanged)
+        self.assertIn("会话设置已保存", unchanged)
+        self.assertFalse(self.store.get(binding.id).task_feedback.reaction_pulse_enabled)
+
+        owner = asyncio.create_task(app.handle_message(FakeMessage("run", message_id="run")))
+        try:
+            await self.at_barrier()
+            (self.directory / "started").touch()
+            running = await submit(native_effort="small", config_task_reactions="task-feedback:v2:on")
+            self.assertIn("已应用：effort", running)
+            self.assertIn("当前任务正在执行", running)
+            self.assertFalse(self.store.get(binding.id).task_feedback.reaction_pulse_enabled)
+        finally:
+            (self.directory / "release").touch()
+            await asyncio.wait_for(owner, 4)
 
     async def test_service_message_opens_and_delivers_and_closed_tools_cannot_write(self):
         app, runtime = await self.assembled({"expect": "session/new", "params": {"additionalDirectories": [str(self.skill_root)]}},

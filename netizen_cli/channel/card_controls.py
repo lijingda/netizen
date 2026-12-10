@@ -50,7 +50,7 @@ from ..domain import (
     ScopeKind,
 )
 from ..error_messages import describe_error
-from ..model_settings import ModelCatalogError
+from ..model_settings import ModelCatalogError, TurnModelSettings
 from ..management import (
     ActivePointerChanged,
     CurrentBindingChanged,
@@ -430,58 +430,12 @@ class CardControlChannel(TurnFileChannel):
             )
 
     async def _card_configure_binding(self, intent: CardControlIntent) -> None:
-        assert intent.binding_id is not None
-        assert intent.expected_settings_revision is not None
-        assert intent.expected_context_revision is not None
-        assert intent.feedback_revision is not None
         if isinstance(intent, ModelCardIntent):
-            assert intent.expected_native_thread_id is not None
-            try:
-                receipt = await self._management.apply_session_models(
-                    CurrentBindingTarget(intent.scope.key, intent.binding_id), thread_id=intent.expected_native_thread_id,
-                    revisions=(intent.expected_settings_revision, intent.expected_context_revision, intent.feedback_revision),
-                    stamp=intent.stamp, values=intent.values)
-            except (NoCurrentBinding, CurrentBindingChanged) as error:
-                raise CardActionError("当前会话已切换，请重新发送 /config。") from error
-            await self._safe_reply_to_card(intent, receipt.message)
+            await self._card_apply_materialized_settings(intent)
             return
-        assert intent.message_context_mode is not None
-        assert intent.reaction_pulse_enabled is not None
-        assert intent.progress_card_enabled is not None
-        assert intent.process_enabled is not None
-        assert intent.completion_mention_enabled is not None
         settings = await self._resolve_card_model_settings(intent)
-        before = self._bindings.get(intent.binding_id)
-        task_feedback = replace(
-            before.task_feedback,
-            reaction_pulse_enabled=bool(intent.reaction_pulse_enabled),
-            progress_card_enabled=bool(intent.progress_card_enabled),
-            process_enabled=intent.process_enabled,
-            completion_mention_enabled=bool(intent.completion_mention_enabled),
-        )
-        context_anchor = None
-        if (
-            before.message_context_mode is MentionContextMode.CURRENT_ONLY
-            and intent.message_context_mode is MentionContextMode.CATCH_UP
-        ):
-            context_anchor = await self._resolve_context_anchor(
-                intent.scope,
-                intent.source_id,
-            )
         try:
-            binding = await self._management.configure_current_binding(
-                target=CurrentBindingTarget(
-                    intent.scope.key,
-                    intent.binding_id,
-                ),
-                expected_settings_revision=intent.expected_settings_revision,
-                expected_context_revision=intent.expected_context_revision,
-                expected_feedback_revision=intent.feedback_revision,
-                settings=_binding_turn_settings(settings),
-                task_feedback=task_feedback,
-                message_context_mode=intent.message_context_mode,
-                context_anchor=context_anchor,
-            )
+            binding = await self._save_card_binding_settings(intent, settings)
         except NoCurrentBinding as error:
             raise CardActionError(
                 "当前 Scope 已没有 active 会话，请重新发送 /new。"
@@ -522,6 +476,69 @@ class CardControlChannel(TurnFileChannel):
                 f"结束时 @ 提醒：{'开启' if binding.task_feedback.completion_mention_enabled else '关闭'}。"
                 "会话后续每条新 Turn 都会应用。",
             )
+
+    async def _card_apply_materialized_settings(self, intent: ModelCardIntent) -> None:
+        assert intent.binding_id is not None and intent.expected_native_thread_id is not None
+        assert intent.expected_settings_revision is not None and intent.expected_context_revision is not None
+        assert intent.feedback_revision is not None
+        try:
+            receipt = await self._management.apply_session_models(
+                CurrentBindingTarget(intent.scope.key, intent.binding_id), thread_id=intent.expected_native_thread_id,
+                revisions=(intent.expected_settings_revision, intent.expected_context_revision, intent.feedback_revision),
+                stamp=intent.stamp, values=intent.values, changed_fields_only=True)
+            model = receipt.message
+        except (NoCurrentBinding, CurrentBindingChanged, BindingNotFound):
+            model = "当前会话已变化，请重新打开配置。"
+        except Exception as error:
+            model = describe_error(error)
+
+        try:
+            await self._save_card_binding_settings(intent, None)
+            feedback = "会话设置已保存。"
+        except (NoCurrentBinding, CurrentBindingChanged, BindingNotFound,
+                BindingSettingsRevisionConflict, BindingContextRevisionConflict, BindingFeedbackRevisionConflict):
+            feedback = "会话或设置已变化，请重新打开配置。"
+        except Exception as error:
+            feedback = describe_error(error)
+        await self._safe_reply_to_card(intent, f"模型配置：{model}\n消息与反馈：{feedback}")
+
+    async def _save_card_binding_settings(self, intent: CardControlIntent, settings: TurnModelSettings | None) -> ThreadBinding:
+        assert intent.binding_id is not None
+        assert intent.expected_settings_revision is not None
+        assert intent.expected_context_revision is not None
+        assert intent.feedback_revision is not None
+        assert intent.message_context_mode is not None
+        assert intent.reaction_pulse_enabled is not None
+        assert intent.progress_card_enabled is not None
+        assert intent.process_enabled is not None
+        assert intent.completion_mention_enabled is not None
+        before = self._bindings.get(intent.binding_id)
+        task_feedback = replace(
+            before.task_feedback,
+            reaction_pulse_enabled=bool(intent.reaction_pulse_enabled),
+            progress_card_enabled=bool(intent.progress_card_enabled),
+            process_enabled=intent.process_enabled,
+            completion_mention_enabled=bool(intent.completion_mention_enabled),
+        )
+        context_anchor = None
+        if (
+            before.message_context_mode is MentionContextMode.CURRENT_ONLY
+            and intent.message_context_mode is MentionContextMode.CATCH_UP
+        ):
+            context_anchor = await self._resolve_context_anchor(
+                intent.scope,
+                intent.source_id,
+            )
+        return await self._management.configure_current_binding(
+            target=CurrentBindingTarget(intent.scope.key, intent.binding_id),
+            expected_settings_revision=intent.expected_settings_revision,
+            expected_context_revision=intent.expected_context_revision,
+            expected_feedback_revision=intent.feedback_revision,
+            settings=_binding_turn_settings(settings),
+            task_feedback=task_feedback,
+            message_context_mode=intent.message_context_mode,
+            context_anchor=context_anchor,
+        )
 
     async def _card_generate_binding_name(self, intent: CardControlIntent) -> None:
         assert intent.binding_id is not None

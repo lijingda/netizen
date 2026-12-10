@@ -376,7 +376,7 @@ def schedule_manager_card(scope: FeishuScope, result: dict[str, Any], *, navigat
         builder.raw(_plain("选择一个任务后，在这里查看详情和管理。"))
     builder.divider()
     if allow_new_topic:
-        builder.raw(_button(scope, "新建定时任务", "new", navigation=state, primary=True))
+        builder.raw(_button(scope, "新建独立话题任务", "new", navigation=state, primary=True))
     if current_binding_id:
         builder.raw(_button(scope, "在当前 Agent 会话中定时执行", "new",
             {"target_kind": "binding", "target_binding_id": current_binding_id}, navigation=state))

@@ -96,6 +96,43 @@ class ExecutionTests(ScriptedAcpTest):
     async def test_last_response_and_split_wake(self):
         await self.check_wake_order(split=True)
 
+    async def test_foreground_text_is_progress_at_a_boundary_or_an_unsuccessful_terminal(self):
+        tool = {"update": {"sessionUpdate": "tool_call", "toolCallId": "tool", "title": "tool"}}
+        tool_end = {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "tool", "status": "completed"}}
+        cases = (
+            ([tool], [tool_end], "cancelled", ["first"], ["first"], "first"),
+            ([tool], [text_update("final")], "end_turn", ["first"], ["first"], "final"),
+            ([tool], [], "end_turn", ["first"], ["first"], "first"),
+            ([], [], "end_turn", [], [], "first"),
+            ([], [], "cancelled", [], ["first"], "first"),
+            ([], [], "error", [], ["first"], "first"),
+        )
+        sync = ({"expect": "session/list"}, {"reply": "session/list", "result": {"sessions": []}})
+        steps = []
+        for updates, following, reason, *_ in cases:
+            terminal = {"reply": "run", "error": ERROR} if reason == "error" else response("run", reason)
+            steps.extend((expect_prompt("run"), text_update("first"), *updates, *sync, *sync, *following, terminal))
+        self.script(*self.new_session(), *steps)
+        stream = await self.attach()
+        for updates, following, reason, live, final, answer in cases:
+            with self.subTest(updates=updates, following=following, reason=reason):
+                write, task = await self.dispatch(stream, "owner")
+                await stream.connection.client.list_sessions()
+                observed = stream.snapshot().commentary
+                self.assertEqual([row.text for row in observed], live)
+                await stream.connection.client.list_sessions()
+                await asyncio.wait_for(task, 4)
+                if reason == "error":
+                    with self.assertRaises(InputRejected):
+                        await write.wait_accepted()
+                else:
+                    (await write.wait_accepted()).release_receipt_attempt()
+                result, _ = await self.next_outcome()
+                self.assertEqual(([row.text for row in result.activity.commentary], result.final_response),
+                                 (final, answer))
+                self.assertEqual(result.activity.commentary[:len(observed)], observed)
+                self.assertEqual([row.text for row in result.activity.process_items if row.kind == "commentary"], final)
+
     async def check_wake_order(self, *, split):
         before = [text_update("first"), text_update(" phase"),
                   text_update("thought-sentinel", kind="agent_thought_chunk"),

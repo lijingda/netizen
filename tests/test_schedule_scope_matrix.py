@@ -205,7 +205,7 @@ class ScheduleScopeMatrixTest(unittest.IsolatedAsyncioTestCase):
                     old_scope = state.scope
                     await state.app.handle_message(self.message(state, "/cron", "om_old_open"))
                     listed = state.channel.replies[-1][1]
-                    form = await self.card_action(state, value=callback(listed, "新建定时任务"))
+                    form = await self.card_action(state, value=callback(listed, "新建独立话题任务"))
                     old_save = self.fill(form, name="old draft", instructions="old instructions")
 
                     # Public fetch now proves the original flat card became a
@@ -221,7 +221,7 @@ class ScheduleScopeMatrixTest(unittest.IsolatedAsyncioTestCase):
 
                     await state.app.handle_message(self.message(state, "/cron", "om_new_open"))
                     listed = state.channel.replies[-1][1]
-                    form = await self.card_action(state, value=callback(listed, "新建定时任务"))
+                    form = await self.card_action(state, value=callback(listed, "新建独立话题任务"))
                     await self.card_action(state, form=self.fill(form, name="new topic draft", instructions="new instructions"))
                     plans = (await state.store.schedules.list(app_id="app", chat_id=state.scope.chat_id))
                     self.assertEqual([(plan.name, plan.instructions) for plan in plans], [("new topic draft", "new instructions")])
@@ -234,7 +234,7 @@ class ScheduleScopeMatrixTest(unittest.IsolatedAsyncioTestCase):
             listed = state.channel.replies[-1][1]
             self.assertIsInstance(listed, OutboundCard)
             self.assertNotIn(state.decoy_id, str(listed.card))
-            form = await self.card_action(state, value=callback(listed, "新建定时任务"))
+            form = await self.card_action(state, value=callback(listed, "新建独立话题任务"))
             detail = await self.card_action(state, form=self.fill(form, name=state.label, instructions="check resource"))
             plans = (await state.store.schedules.list(app_id="app", chat_id=state.scope.chat_id))
             self.assertEqual(len(plans), 1)

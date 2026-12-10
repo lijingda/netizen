@@ -507,19 +507,24 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         config = await self.command("/config")
         options = json.loads((await self.request(path + "native")).body)
         self.assertEqual(set(options["fields"]), {"model", "effort"})
-        self.assertEqual(form_values(config), {"native_model": "a", "native_effort": "low"})
-        action = _card_button_value(config, "应用到当前原生会话")
+        fields = form_values(config)
+        self.assertEqual({k: v for k, v in fields.items() if k.startswith("native_")},
+                         {"native_model": "a", "native_effort": "low"})
+        action = _card_button_value(config, "保存会话配置")
         self.assertEqual(action["stamp"], options["stamp"])
         refused = await self.request("/api/v1/sessions/configure", self.payload(lazy_grant,
             nativeModel={"stamp": options["stamp"], "values": {"model": "b", "effort": "high"}}))
         self.assertEqual(refused.status, 400)
         self.assertEqual(port.writes, [])
-        event = direct_card_event(self.fx.channel, {"native_model": "b", "native_effort": "high"})
+        event = direct_card_event(self.fx.channel, fields | {"native_model": "b", "native_effort": "high",
+                                                             "config_task_reactions": "task-feedback:v2:on"})
         event.action.value = action
         port.fail = ("effort", ModelWriteRejected())
         await self.fx.app.handle_card_action(event)
         self.assertEqual(port.writes, [("model", "b"), ("effort", "high")])
         self.assertIn("已应用：model。effort 已被原生会话拒绝", self.fx.channel.replies[-1][1])
+        self.assertIn("会话设置已保存", self.fx.channel.replies[-1][1])
+        self.assertTrue(self.fx.store.get(self.binding.id).task_feedback.reaction_pulse_enabled)
         await self.fx.app.handle_card_action(event)
         self.assertEqual(len(port.writes), 2)
         route = "/api/v1/sessions/configure"
@@ -541,7 +546,7 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.request(route, payload)).status, 409)
         self.assertEqual(port.writes[2:], [("model", "a"), ("effort", "high")])
         self.assertIsNone(self.fx.store.get(self.binding.id).turn_settings)
-        self.assertEqual(self.fx.runtime.configure_settings_calls, [])
+        self.assertTrue(all(call["settings"] is None for call in self.fx.runtime.configure_settings_calls))
         self.assertEqual(self.fx.runtime.model_catalog_calls, 0)
 
     async def test_apply_only_creation_defaults_and_saved_plans_do_not_store_model_intent(self):
@@ -568,6 +573,19 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.fx.store.schedules.get(plan["plan"]["id"]).session_settings.turn_settings)
         self.assertEqual((port.reads, port.writes, self.fx.runtime.model_catalog_calls), ([], [], 0))
 
+    async def test_old_two_form_save_asks_to_reopen_instead_of_dropping_native_selections(self):
+        port = await self.native_model_editor()
+        self.fx.runtime.materialize(self.binding.id, "native", cwd=self.fx.project)
+        card = await self.command("/config")
+        fields = {k: v for k, v in form_values(card).items() if not k.startswith("native_")}
+        fields["config_task_reactions"] = "task-feedback:v2:on"
+        event = direct_card_event(self.fx.channel, fields)
+        event.action.value = {"config_target": _card_button_value(card, "保存会话配置")["config_target"]}
+        await self.fx.app.handle_card_action(event)
+        self.assertEqual(self.fx.runtime.configure_settings_calls, [])
+        self.assertEqual(port.writes, [])
+        self.assertIn("重新发送 /config", str(self.fx.channel.updates[-1][1]))
+
     async def test_each_confirmed_response_determines_which_following_field_needs_a_write(self):
         port = await self.native_model_editor()
         self.fx.runtime.materialize(self.binding.id, "native", cwd=self.fx.project)
@@ -589,12 +607,13 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         port.config = replace(port.config, model=None)
         self.fx.runtime.materialize(self.binding.id, "native", cwd=self.fx.project)
         config = await self.command("/model")
-        self.assertEqual(form_values(config), {"native_effort": "low", "native_speed": "slow"})
+        self.assertEqual({k: v for k, v in form_values(config).items() if k.startswith("native_")},
+                         {"native_effort": "low", "native_speed": "slow"})
         target = CurrentBindingTarget(self.scope.key, self.binding.id)
         values = {"effort": "high", "speed": "fast"}
         async def apply(thread="native", revisions=(1, 1, 1)):
             return await self.fx.management.apply_session_models(target, thread_id=thread, revisions=revisions,
-                stamp=_card_button_value(config, "应用到当前原生会话")["stamp"], values=values)
+                stamp=_card_button_value(config, "保存会话配置")["stamp"], values=values)
         for thread, revisions in [("native", (1, 1, 2)), ("other", (1, 1, 1))]:
             with self.assertRaises(SessionSettingsError):
                 await apply(thread, revisions)
@@ -606,8 +625,9 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(port.writes, [])
         self.assertEqual((await apply()).confirmed, ("effort", "speed"))
         self.assertEqual(port.writes, list(values.items()))
-        event = direct_card_event(self.fx.channel, {"native_effort": "low", "native_speed": "slow"})
-        event.action.value = _card_button_value(await self.command("/model"), "应用到当前原生会话")
+        config = await self.command("/model")
+        event = direct_card_event(self.fx.channel, form_values(config) | {"native_effort": "low", "native_speed": "slow"})
+        event.action.value = _card_button_value(config, "保存会话配置")
         await self.fx.new()
         await self.fx.app.handle_card_action(event)
         self.assertEqual(port.writes, list(values.items()))

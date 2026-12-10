@@ -53,6 +53,17 @@ class Segment:
     opening_accepted: bool = False
     request_target: RequestTarget | None = None
 
+    def snapshot(self) -> TurnActivitySnapshot:
+        target = self.execution.target
+        window = self.activity.snapshot_window()
+        settings = self.activity.feedback.progress_card_settings
+        assert settings is not None
+        snapshot = BackgroundActivity if self.execution.origin is None else TurnActivitySnapshot
+        return snapshot(target.binding_id, target.thread_id, target.turn_id, self.revision, self.state,
+                        self.steer_count, window.plan_available, window.plan_generated, window.plan_may_be_stale,
+                        window.steps, window.commentary, window.operations(settings), progress_card_settings=settings,
+                        physical_turn_id=target.turn_id, process_items=window.process_items)
+
 
 def _blocks(input: PreparedPrompt) -> list[schema.TextContentBlock | schema.ImageContentBlock]:
     blocks: list[schema.TextContentBlock | schema.ImageContentBlock] = []
@@ -117,15 +128,7 @@ class SessionStream:
         segment = self.segment
         if segment is None or not self._host.owns(segment.execution):
             return None
-        target = segment.execution.target
-        window = segment.activity.snapshot_window()
-        settings = segment.activity.feedback.progress_card_settings
-        assert settings is not None
-        snapshot = BackgroundActivity if segment.execution.origin is None else TurnActivitySnapshot
-        return snapshot(target.binding_id, target.thread_id, target.turn_id, segment.revision, segment.state,
-                        segment.steer_count, window.plan_available, window.plan_generated, window.plan_may_be_stale,
-                        window.steps, window.commentary, window.operations(settings), progress_card_settings=settings,
-                        physical_turn_id=target.turn_id, process_items=window.process_items)
+        return segment.snapshot()
 
     async def prompt(
         self, input: PreparedPrompt, owner_id: str, origin: object, dispatched: Callable[[PendingInput], None], *,
@@ -209,7 +212,7 @@ class SessionStream:
         answer = segment.activity.answer
         if suffix:
             answer = f"{answer}\n\n{suffix}" if answer else suffix
-        segment.activity.window.close()
+        segment.activity.close(answer_as_result=status == "completed")
         conclusion = OrdinaryConclusion(self.binding_id, self.session_id, execution.target.turn_id,
                                         segment.owner_id, execution.origin, status, answer, error_detail=detail,
                                         task_feedback=segment.activity.feedback, feedback_revision=segment.feedback_revision,

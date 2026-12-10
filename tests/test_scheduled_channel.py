@@ -1406,7 +1406,7 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.store.schedules.release(ended_claim.run.id, error_code="recovery_no_start")
         await self.app.handle_message(FakeMessage("/cron", message_id="om_open", chat_id="oc_group", chat_type="group"))
         card = self.channel.replies[-1][1]
-        self.assertEqual(callback(card, "新建定时任务")["navigation"], {"filter": "current_enabled"})
+        self.assertEqual(callback(card, "新建独立话题任务")["navigation"], {"filter": "current_enabled"})
         self.assertIn("可执行任务", str(card.card))
         for hidden in ("暂停任务", "已结束任务", "刷新任务"):
             self.assertNotIn(hidden, str(card.card))
@@ -1478,7 +1478,7 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(callback(card, "编辑")["payload"]["plan_id"], plan_id)
             self.assertEqual(callback(card, "编辑")["navigation"]["plan_id"], plan_id)
         card = await self.card_action(form=manager_form(card, "cron_filter", option="all"))
-        self.assertNotIn("plan_id", callback(card, "新建定时任务")["navigation"])
+        self.assertNotIn("plan_id", callback(card, "新建独立话题任务")["navigation"])
         self.assertIn("其他会话任务", str(card.card))
         card = await self.card_action(form=manager_form(card, "cron_manage", plan_id=other))
         editor = await self.card_action(value=callback(card, "编辑"))
@@ -1510,14 +1510,14 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         scope = FeishuScope("app", "oc_group", ScopeKind.GROUP)
         card = await self.app._schedule_manager_card(scope, navigation={"filter": "current_enabled", "plan_id": plan_id})
         paused = await self.card_action(value=callback(card, "暂停"))
-        self.assertEqual(callback(paused, "新建定时任务")["navigation"], {"filter": "current_enabled"})
+        self.assertEqual(callback(paused, "新建独立话题任务")["navigation"], {"filter": "current_enabled"})
         self.assertFalse(self.store.schedules.get(plan_id).enabled)
         self.assertIn("不符合当前筛选", str(paused.card))
         paused = await self.card_action(form=manager_form(paused, "cron_filter", option="current_paused"))
         paused = await self.card_action(form=manager_form(paused, "cron_manage", plan_id=plan_id))
         deleted = await self.card_action(value=callback(paused, "删除计划"))
         self.assertTrue(self.store.schedules.get(plan_id, include_deleted=True).deleted)
-        self.assertEqual(callback(deleted, "新建定时任务")["navigation"], {"filter": "current_paused"})
+        self.assertEqual(callback(deleted, "新建独立话题任务")["navigation"], {"filter": "current_paused"})
         self.assertNotIn("唯一任务", str(deleted.card))
         # An old read-only selector refreshes the manager after external deletion.
         deleted = await self.card_action(value=callback(paused, "刷新任务"))
@@ -1530,9 +1530,9 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         scope = FeishuScope("app", "oc_group", ScopeKind.GROUP)
         card = await self.app._schedule_manager_card(scope)
         page_two = await self.card_action(value=callback(card, "下一页任务"))
-        self.assertIn("cursor", callback(page_two, "新建定时任务")["navigation"])
+        self.assertIn("cursor", callback(page_two, "新建独立话题任务")["navigation"])
         all_plans = await self.card_action(form=manager_form(page_two, "cron_filter", option="all"))
-        self.assertEqual(callback(all_plans, "新建定时任务")["navigation"], {"filter": "all"})
+        self.assertEqual(callback(all_plans, "新建独立话题任务")["navigation"], {"filter": "all"})
 
     async def test_form_save_survives_new_application_without_server_draft(self):
         from netizen_cli.cards.scheduled import decode_schedule_action, schedule_form_card
@@ -1562,8 +1562,8 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         scope = FeishuScope("app", "oc_group", ScopeKind.GROUP)
         await self.app.handle_message(FakeMessage("/cron", message_id="om_open", chat_id="oc_group", chat_type="group"))
         listed = self.channel.replies[-1][1]
-        self.assertIn("新建定时任务", str(listed.card))
-        form_card = await self.card_action(value=callback(listed, "新建定时任务"))
+        self.assertIn("新建独立话题任务", str(listed.card))
+        form_card = await self.card_action(value=callback(listed, "新建独立话题任务"))
         form = form_values(form_card)
         form[next(key for key in form if key.startswith("cron_name"))] = "日报"
         form["cron_instructions"] = "检查明确资源"
@@ -1593,7 +1593,7 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         scope = FeishuScope("app", "oc_group", ScopeKind.DIRECT)
         await self.app.handle_message(FakeMessage("/cron", message_id="om_open_private", chat_id="oc_group", chat_type="p2p"))
         listed = self.channel.replies[-1][1]
-        form_card = await self.card_action(value=callback(listed, "新建定时任务"))
+        form_card = await self.card_action(value=callback(listed, "新建独立话题任务"))
         form = form_values(form_card)
         form[next(key for key in form if key.startswith("cron_name"))] = "私聊计划"
         form["cron_instructions"] = "回复验收成功"

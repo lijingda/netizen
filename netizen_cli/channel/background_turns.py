@@ -110,13 +110,13 @@ class HostedTurnChannel(CompletionPresentationChannel):
     async def handle_turn_superseded(self, event: TurnSuperseded) -> None:
         await self._progress_cards.supersede(event)
 
-    async def host_execution_unknown(self, turn: StartedTurn, origin: object | None) -> None:
+    async def host_execution_unknown(self, turn: StartedTurn, origin: object | None, activity: Activity | None = None) -> None:
         key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)
-        self._progress_cards.process_result(key, "timeout", None)
+        self._progress_cards.process_result(key, "timeout", activity)
         self._reply_suppression.discard(turn.thread_id, turn.turn_id)
         if origin is not None:
             await self._reactions.stop(turn.turn_id)
         receipt = await self._progress_cards.finish(
-            key=key, activity=None, render=partial(background_activity_card, host_gone=True))
+            key=key, activity=activity, render=partial(background_activity_card, host_gone=True))
         if origin is not None and (receipt is None or not receipt.updated):
             await self._reply_to_origin(origin, "执行进程已退出，本次执行的结果未知。")

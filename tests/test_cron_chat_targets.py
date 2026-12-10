@@ -55,7 +55,7 @@ class CronChatTargetsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.channel.updates), previous + 1)
         return SimpleNamespace(card=self.channel.updates[-1][1])
 
-    async def editor(self, *, plan_id=None, scope=None, label="新建定时任务"):
+    async def editor(self, *, plan_id=None, scope=None, label="新建独立话题任务"):
         scope = scope or self.scope
         navigation = {"filter": "all", "plan_id": plan_id} if plan_id else None
         manager = await self.app._schedule_manager_card(scope, navigation=navigation)
@@ -247,7 +247,7 @@ class CronChatTargetsTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("计划已保存", str(rendered.card))
         self.assertIn("oc_private", str(rendered.card))
         self.assertIn("不符合当前筛选", str(rendered.card))
-        self.assertNotIn("plan_id", callback(rendered, "新建定时任务")["navigation"])
+        self.assertNotIn("plan_id", callback(rendered, "新建独立话题任务")["navigation"])
         # Editing that private destination never asks the group-only display
         # validator to recognize P2P, and preserves the saved ID.
         self.management.validate_available_chat = AsyncMock(side_effect=AssertionError("P2P is not a group"))

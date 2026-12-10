@@ -35,7 +35,7 @@ class SegmentActivity:
         self._chunks: list[str] = []
         self._number = 0
         self._timestamp = 0
-        self._boundary = True
+        self._text_open = False
         self._tools: dict[str, tuple[TurnActivityKind, TurnActivityStatus]] = {}
 
     @property
@@ -60,18 +60,28 @@ class SegmentActivity:
             return window
         return self.window
 
+    def _end_text(self) -> None:
+        if self._text_open:
+            self._commentary(self.window)
+            self._text_open = False
+            if self.background:
+                self._chunks.clear()
+
+    def close(self, *, answer_as_result: bool) -> None:
+        if not answer_as_result:
+            self._end_text()
+        self.window.close()
+
     def update(self, event: ExecutionUpdate) -> None:
         now = int(time() * 1000)
         if isinstance(event, schema.AgentMessageChunk) and isinstance(event.content, schema.TextContentBlock):
             if not event.content.text:
                 return
-            if self._boundary:
-                if self._chunks:
-                    self._commentary(self.window)
+            if not self._text_open:
                 self._chunks = []
                 self._number += 1
                 self._timestamp = now
-                self._boundary = False
+                self._text_open = True
             if self.background:
                 # A runless segment needs only its bounded display prefix.
                 prefix = self._chunks[0] if self._chunks else ""
@@ -81,10 +91,7 @@ class SegmentActivity:
                 self._chunks.append(event.content.text)
             return
 
-        self._boundary = True
-        if self.background and self._chunks:
-            self._commentary(self.window)
-            self._chunks.clear()
+        self._end_text()
         if isinstance(event, (schema.ToolCallStart, schema.ToolCallProgress)):
             # ACP progress frames are patches. Keep only the last bounded, safe projection.
             kind, state = self._tools.pop(event.tool_call_id, (TurnActivityKind.TOOL, TurnActivityStatus.IN_PROGRESS))
