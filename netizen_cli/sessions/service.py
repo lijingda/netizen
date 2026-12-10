@@ -229,7 +229,7 @@ class SessionService:
         search = data.get("searchTerm", "").strip().casefold()
         identity = [self._app_id, archived, search, revision]
         read = self._directory.archived_page if archived else self._directory.active_page
-        offset_limit = None if read is not None and read.native_page_size else NATIVE_SESSION_PAGE_SIZE
+        offset_limit = read.max_page_size if read is not None else NATIVE_SESSION_PAGE_SIZE
         position = _decode_cursor(data.get("cursor"), identity, offset_limit=offset_limit)
         if policy.discovery.mode == "disabled" or (policy.discovery.mode == "only" and not policy.discovery.chat_ids):
             return self._list_result([], None, archived)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from ..bindings import BindingCursor
@@ -53,7 +54,8 @@ class SessionCardPage:
             positions.pop(0)
 
     @classmethod
-    def decode(cls, token: str | None, scope: FeishuScope, *, state: str = "active") -> SessionCardPage:
+    def decode(cls, token: str | None, scope: FeishuScope, *, state: str = "active",
+               page_size_bound: Callable[[str], int] | None = None) -> SessionCardPage:
         if token is None:
             return cls(state=state)
         try:
@@ -70,7 +72,8 @@ class SessionCardPage:
                 or len(raw_positions) > page + 1
             ):
                 raise ValueError
-            positions = tuple(_decode_position(raw, state) for raw in raw_positions)
+            bound = page_size_bound(state) if page_size_bound is not None else None
+            positions = tuple(_decode_position(raw, state, bound) for raw in raw_positions)
             if any(position is None for position in positions[1:]):
                 raise ValueError
             return cls(state, page, positions)
@@ -90,7 +93,7 @@ def _encode_position(cursor: SessionCursor) -> list[object] | None:
     return [cursor.cursor, cursor.offset]
 
 
-def _decode_position(raw: object, state: str) -> SessionCursor:
+def _decode_position(raw: object, state: str, bound: int | None) -> SessionCursor:
     if raw is None:
         return None
     if not isinstance(raw, list) or len(raw) != 2:
@@ -99,4 +102,4 @@ def _decode_position(raw: object, state: str) -> SessionCursor:
         if not all(isinstance(value, str) and value for value in raw):
             raise ValueError
         return BindingCursor(*raw)
-    return SessionNativeCursor(*raw)
+    return SessionNativeCursor(raw[0], raw[1], bound)

@@ -815,6 +815,7 @@ class ChannelState:
                 )
             return intent
         return decode_button_action(
+            page_size_bound=self._management.directory.page_size_bound,
             app_id=self._app_id,
             message_id=message_id,
             callback_chat_id=chat_id,

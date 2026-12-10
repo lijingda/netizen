@@ -42,7 +42,8 @@ def session_directory(process: AgyProcess) -> SessionDirectory:
             for row in page.sessions
         ), page.next_cursor)
 
-    return SessionDirectory(active_page=DirectoryPage(read))
+    # ACP has no requested page size or sort order. Cap the returned rows at the adapter's catalogue read bound.
+    return SessionDirectory(active_page=DirectoryPage(read, limits.THREAD_CATALOG_MAX_ITEMS, frozenset()))
 
 
 async def find_session_row(client: ClientSideConnection, session_id: str, *, require_complete: bool) -> schema.SessionInfo | None:

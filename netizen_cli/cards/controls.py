@@ -34,6 +34,7 @@ from ..domain import (
     session_stop_available,
 )
 from ..model_settings import ModelCatalog, TurnModelSettings
+from ..session_inventory import NATIVE_SESSION_PAGE_SIZE
 from ..session_models import SessionModelView, model_values
 from ..projects import Project
 from ..progress_card_settings import ProgressCardSettings
@@ -2066,6 +2067,7 @@ def decode_button_action(
     sender_id: str,
     tag: str,
     value: Any,
+    page_size_bound: Callable[[str], int] = lambda _: NATIVE_SESSION_PAGE_SIZE,
 ) -> CardControlIntent:
     if tag != "button":
         raise CardActionError(f"不支持的卡片组件：{tag or 'unknown'}")
@@ -2278,7 +2280,7 @@ def decode_button_action(
     if "session_cursor" in payload:
         session_cursor = _bounded_string(payload["session_cursor"], "session_cursor", max_chars=1024)
         try:
-            navigation = SessionCardPage.decode(session_cursor, scope)
+            navigation = SessionCardPage.decode(session_cursor, scope, page_size_bound=page_size_bound)
         except ValueError as error:
             raise CardActionError(str(error)) from error
         if page is not None and page != navigation.page:

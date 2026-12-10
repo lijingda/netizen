@@ -1525,8 +1525,6 @@ class InstanceManagementService:
                 else self.directory.active_page)
         if read is None:
             raise BackendUnsupported("原生会话目录")
-        if read.native_page_size and cursor is not None and cursor.offset:
-            raise ValueError("Native-sized directory pages require an exact page cursor")
         page = await read.query(self._bindings, replace(query, local=local), cursor, limit, deadline)
         native_state = NativeThreadCatalogState(query.inventory_state.value)
         return self._session_page(

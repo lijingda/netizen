@@ -89,6 +89,7 @@ from .queries import (
 )
 from .transport import AdminHttpState, AdminHttpTransport, Request, Response
 from .port_config import ConfigConflict, ConfigUnavailable, AdminPortConfigurationError, ConfigFileSnapshot, persist_admin_port
+from ..session_inventory import NATIVE_SESSION_PAGE_SIZE
 from ..session_providers import SessionDirectory
 from ..backends import BackendDeclaration, CapabilityItem, OperationId, OPERATIONS
 from ..backends import BackendUnsupported
@@ -665,9 +666,6 @@ class AdminWebApplication:
             if close is not None:
                 attributes.extend((f'data-release-label="{html.escape(close.label)}"',
                                    f'data-release-confirm="{html.escape(close.confirmation)}"'))
-            native_sizes = self._native_page_states()
-            if native_sizes:
-                attributes.append('data-native-page-size="' + " ".join(native_sizes) + '"')
             missing_items = [item.value for item in CapabilityItem if not self._backend_policy.supports(item)]
             if missing_items:
                 attributes.append('data-missing-items="' + " ".join(missing_items) + '"')
@@ -1737,13 +1735,6 @@ class AdminWebApplication:
             raise AdminWebError(503, "conversation_unavailable", "会话历史暂时不可读取，请稍后刷新。") from error
         raise AssertionError("conversation page did not produce a response")
 
-    def _native_page_states(self) -> tuple[str, ...]:
-        directory = getattr(self._management, "directory", None)
-        if not isinstance(directory, SessionDirectory):
-            return ()
-        return tuple(state for state, reader in (("active", directory.active_page), ("archived", directory.archived_page))
-                     if reader is not None and reader.native_page_size)
-
     async def _sessions(self, context: _RequestContext) -> Response:
         grants = _ActionGrantPlan(self._auth, context.session_token)
         allowed = {
@@ -1796,10 +1787,11 @@ class AdminWebApplication:
             "updatedBefore": updated_before,
         }
         fingerprint = _fingerprint("sessions", filter_values)
-        native_page_size = inventory_state.value in self._native_page_states()
+        directory = getattr(self._management, "directory", None)
         cursor = _decode_session_cursor(
             _optional_one(context.query, "cursor"), fingerprint,
-            inventory_state=inventory_state, native_page_size=native_page_size,
+            inventory_state=inventory_state,
+            page_size_bound=directory.page_size_bound(inventory_state.value) if isinstance(directory, SessionDirectory) else NATIVE_SESSION_PAGE_SIZE,
         )
         deadline = (
             asyncio.get_running_loop().time() + _SESSION_QUERY_DEADLINE_SECONDS
@@ -1848,7 +1840,7 @@ class AdminWebApplication:
                 "requestId": context.request.request_id,
                 "items": items,
                 "nextCursor": _encode_session_cursor(page.next_cursor, fingerprint),
-                "pageSize": len(items) if native_page_size else page_size,
+                "pageSize": page_size,
             },
         )
 

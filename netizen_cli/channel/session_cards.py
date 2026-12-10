@@ -133,7 +133,7 @@ class SessionCardChannel(BlockingRequestChannel):
         if page and session_cursor is None:
             raise CardActionError("会话分页已过期，请重新发送 /sessions。")
         try:
-            navigation = SessionCardPage.decode(session_cursor, scope)
+            navigation = SessionCardPage.decode(session_cursor, scope, page_size_bound=self._management.directory.page_size_bound)
         except ValueError as error:
             raise CardActionError(str(error)) from error
         if navigation.state == "archived":
@@ -203,7 +203,7 @@ class SessionCardChannel(BlockingRequestChannel):
         notice_is_error: bool = False,
     ) -> OutboundCard:
         try:
-            navigation = SessionCardPage.decode(session_cursor, scope, state="archived")
+            navigation = SessionCardPage.decode(session_cursor, scope, state="archived", page_size_bound=self._management.directory.page_size_bound)
             if navigation.state != "archived":
                 raise ValueError("归档列表分页已过期，请重新发送 /sessions archived。")
         except ValueError as error:

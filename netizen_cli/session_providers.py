@@ -185,14 +185,16 @@ class CatalogRead(Protocol):
 class DirectoryPage:
     """A native catalogue read, joined to local Bindings by the shared pager."""
     read: CatalogRead
-    native_page_size: bool = True
+    max_page_size: int
+    ordered_fields: frozenset[str]
 
     async def query(
         self, bindings: BindingStore, query: SessionQuery, cursor: NativeSessionCursor | None, limit: int, deadline: float, *,
         match: Callable[[BindingInventoryRecord, NativeThreadMetadata], bool] | None = None,
     ) -> NativeSessionPage:
         return await query_native_sessions(
-            bindings=bindings, read_page=partial(self.read, query), query=query.local, native_page_size=self.native_page_size,
+            bindings=bindings, read_page=partial(self.read, query), query=query.local,
+            max_page_size=self.max_page_size, ordered_fields=self.ordered_fields,
             cursor=cursor, limit=limit, deadline=deadline, sort_key=query.sort_by, sort_direction=query.sort_direction,
             created_from=query.created_from, created_before=query.created_before,
             updated_from=query.updated_from, updated_before=query.updated_before, match=match,
@@ -210,6 +212,10 @@ class SessionDirectory:
     archived_page: DirectoryPage | None = None
     summary_exact: SummaryRead | None = None
 
+    def page_size_bound(self, state: str) -> int:
+        page = self.archived_page if state == "archived" else self.active_page
+        return page.max_page_size if page is not None else NATIVE_SESSION_PAGE_SIZE
+
     @classmethod
     def ordered_catalog(cls, read: Callable[..., Awaitable[NativeThreadCatalogPage]], summary: SummaryRead | None) -> SessionDirectory:
         """The native catalog accepts a requested size, search and ordering."""
@@ -219,8 +225,9 @@ class SessionDirectory:
                 sort_key=query.sort_by, sort_direction=query.sort_direction,
                 **({"search_term": query.search_term} if query.search_term is not None else {}),
             )
-        return cls(DirectoryPage(partial(fetch, False), native_page_size=False),
-                   DirectoryPage(partial(fetch, True), native_page_size=False), summary)
+        ordered = frozenset({"updated_at", "created_at"})
+        return cls(DirectoryPage(partial(fetch, False), NATIVE_SESSION_PAGE_SIZE, ordered),
+                   DirectoryPage(partial(fetch, True), NATIVE_SESSION_PAGE_SIZE, ordered), summary)
 
 
 class ConversationRecords(Protocol):

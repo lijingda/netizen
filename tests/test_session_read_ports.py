@@ -28,27 +28,25 @@ class SessionReadPortsTest(unittest.IsolatedAsyncioTestCase):
             self.bindings.append(self.fx.store.get(binding.id))
         self.deadline = asyncio.get_running_loop().time() + 5
 
-    async def test_native_page_keeps_size_order_empty_continuation_and_exact_current(self):
+    async def test_native_scan_keeps_order_and_exact_current_across_filtered_pages(self):
         # More candidates than a SQLite join batch. The oldest row comes first.
         outside = tuple(NativeThreadMetadata(str(i), None, "", updated_at=10) for i in range(101))
         first = NativeThreadMetadata("first", None, "", updated_at=1)
         second = NativeThreadMetadata("second", "Automatic title", "", updated_at=20)
-        read = AsyncMock(side_effect=[NativeThreadCatalogPage((*outside, first, second), "next"),
-                                      NativeThreadCatalogPage(outside, "last"),
-                                      NativeThreadCatalogPage((first, second), None)])
-        self.service.directory = SessionDirectory(active_page=DirectoryPage(read))
+        raw = NativeThreadCatalogPage((*outside, first, second), None)
+        read = AsyncMock(side_effect=[NativeThreadCatalogPage(outside, "matches"), raw, raw])
+        self.service.directory = SessionDirectory(active_page=DirectoryPage(read, 200, frozenset()))
         self.service.policy = declaration(Item.ACTIVE_DIRECTORY)
         page = await self.service.query_scope_sessions(scope=self.scope, limit=1, deadline=self.deadline)
-        self.assertEqual([row.native.metadata for row in page.items], [first, second])
+        self.assertEqual([row.native.metadata for row in page.items], [first])
         self.assertEqual(page.current.record.binding, self.bindings[-1])
         self.assertIsNone(page.current.native.metadata)
-        self.assertEqual(page.next_cursor, NativeSessionCursor("next"))
-        empty = await self.service.query_sessions(cursor=page.next_cursor, deadline=self.deadline)
-        self.assertEqual((empty.items, empty.next_cursor), ((), NativeSessionCursor("last")))
-        filtered = await self.service.query_sessions(query=SessionQuery(updated_from=5), cursor=empty.next_cursor,
-                                                    deadline=self.deadline)
-        self.assertEqual([row.native.metadata for row in filtered.items], [second])
-        self.assertEqual([call.kwargs["cursor"] for call in read.await_args_list], [None, "next", "last"])
+        self.assertEqual(page.next_cursor, NativeSessionCursor("matches", 102, 200))
+        rest = await self.service.query_sessions(query=SessionQuery(updated_from=5), cursor=page.next_cursor,
+                                                 deadline=self.deadline)
+        self.assertEqual([row.native.metadata for row in rest.items], [second])
+        self.assertIsNone(rest.next_cursor)
+        self.assertEqual([call.kwargs["cursor"] for call in read.await_args_list], [None, "matches", "matches"])
         self.assertEqual(self.fx.runtime.thread_summary_calls, [])
 
     async def test_each_read_can_be_the_only_declared_item(self):
@@ -59,7 +57,7 @@ class SessionReadPortsTest(unittest.IsolatedAsyncioTestCase):
         summary = AsyncMock(return_value=row)
         records = AsyncMock()
         records.read_page.return_value = NativeConversationPage("current")
-        self.service.directory = SessionDirectory(DirectoryPage(active), DirectoryPage(archived), summary)
+        self.service.directory = SessionDirectory(DirectoryPage(active, 100, frozenset()), DirectoryPage(archived, 100, frozenset()), summary)
         self.service.conversation_records = records
         for only in (Item.ACTIVE_DIRECTORY, Item.ARCHIVED_DIRECTORY, Item.SESSION_SUMMARY, Item.CONVERSATION_RECORDS):
             with self.subTest(only=only):

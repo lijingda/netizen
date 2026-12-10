@@ -16,31 +16,29 @@ def page(*rows, cursor=None, following=None):
 
 
 class AgyCatalogTests(AgyChannelFixture, ScriptedAcpTest):
-    async def test_directory_joins_one_native_page_in_order_and_at_native_size(self):
+    async def test_directory_fills_across_filtered_pages_and_resumes_within_a_native_page(self):
         await self.channel()
         self.store.assign_native_thread_id(self.binding.id, "b")
         second = self.store.create_channel_binding(scope=FeishuScope("cli_test", "two", ScopeKind.DIRECT),
             project_alias="test", creator_id="owner")
         self.store.assign_native_thread_id(second.id, "a")
         position = "opaque: %=/?"
-        self.script(*page({"sessionId": "a", "cwd": "/one", "title": "Alpha"},
-                          {"sessionId": "unregistered", "cwd": "/outside"},
-                          {"sessionId": "b", "cwd": "/two", "updatedAt": "2025-01-01T00:00:00Z"}, following=position),
-                    *page(cursor=position, following="after-empty"), *page(cursor="after-empty"))
+        matches = page({"sessionId": "a", "cwd": "/one", "title": "Alpha"},
+                       {"sessionId": "unregistered", "cwd": "/outside"},
+                       {"sessionId": "b", "cwd": "/two", "updatedAt": "2025-01-01T00:00:00Z"}, cursor=position)
+        self.script(*page({"sessionId": "foreign", "cwd": "/elsewhere"}, following=position), *matches, *matches)
         directory = self.runtime.directory
         self.assertIsNone(directory.summary_exact)
         self.assertIsNone(directory.archived_page)
         read = directory.active_page
         deadline = asyncio.get_running_loop().time() + 4
         result = await read.query(self.store, SessionQuery(), None, 1, deadline)
-        self.assertEqual([(r.metadata.thread_id, r.metadata.name, r.metadata.updated_at, r.metadata.created_at)
-                          for r in result.items], [("a", "Alpha", None, None), ("b", None, 1735689600, None)])
-        self.assertEqual((result.next_cursor.cursor, result.next_cursor.offset), (position, 0))
-        empty = await read.query(self.store, SessionQuery(), result.next_cursor, 1, deadline)
-        self.assertEqual(empty.items, ())
-        self.assertEqual(empty.next_cursor.cursor, "after-empty")
-        end = await read.query(self.store, SessionQuery(), empty.next_cursor, 1, deadline)
-        self.assertIsNone(end.next_cursor)
+        self.assertEqual([(r.metadata.thread_id, r.metadata.name) for r in result.items], [("a", "Alpha")])
+        self.assertEqual((result.next_cursor.cursor, result.next_cursor.offset), (position, 1))
+        rest = await read.query(self.store, SessionQuery(), result.next_cursor, 2, deadline)
+        self.assertEqual([(r.metadata.thread_id, r.metadata.updated_at, r.metadata.created_at)
+                          for r in rest.items], [("b", 1735689600, None)])
+        self.assertIsNone(rest.next_cursor)
 
     async def test_cold_resume_fails_closed_and_next_attempt_can_prove_cwd(self):
         await self.channel()

@@ -229,11 +229,6 @@ window.NetizenSessionLists = (() => {
         const query = page.query == null
           ? options.draftQuery()
           : new URLSearchParams(page.query);
-        if (kind === "session" && document.body?.dataset?.nativePageSize) {
-          const nativePage = document.body.dataset.nativePageSize.split(" ").includes(query.get("inventoryState") || "active");
-          document.querySelector("#session-page-size").parentElement.hidden = nativePage;
-          if (nativePage) query.delete("pageSize");
-        }
         if (nativeSortClosed(query)) {
           query.delete("sortBy");
           query.delete("sortDirection");
