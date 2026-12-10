@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-11-12
 amends: 0031, 0083
-amended_by: 0101
+amended_by: 0101, 0116
 ---
 
 # Admin 按轮分页查看只读对话记录

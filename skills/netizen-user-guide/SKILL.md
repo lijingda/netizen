@@ -10,8 +10,7 @@ description: >-
 
 # Netizen 用户指南
 
-Netizen 通过官方 SDK 将飞书接入原生 Codex。
-默认按当前 Netizen 飞书场景解答。用户明确指定其他宿主时，按其指定场景解释或比较。
+机器人使用 Codex 或 [Antigravity](references/user-guide.md#使用-antigravity)。默认说明飞书用法，用户指定其他宿主时按需比较。
 
 ## 查阅
 

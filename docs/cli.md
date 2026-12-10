@@ -29,7 +29,7 @@ netizen status --root /absolute/path/to/.netizen
 
 单实例操作的 root 选择顺序为 `--root`、`NETIZEN_ROOT`、有效账号的 `~/.netizen`；
 `doctor` 未显式传 `--root` 时改为列出全部受管实例，见下文。包安装只安装程序、
-依赖和资源，不生成实例、注册服务或迁移数据库。首次 setup 检查共享 Codex 登录，通过
+依赖和资源，不生成实例、注册服务或迁移数据库。首次 setup 检查所选后端，通过
 官方飞书浏览器流程准备应用凭据并校验权限，再确认当前应用的首位管理员，初始化数据、
 注册服务，但不默认启动。无 TTY 也可用浏览器完成；agent 应逐次转交验证 URL 并保留
 同一进程，不索取 App Secret。应用绑定和首管理员身份确认可能分别要求一次授权；
@@ -38,7 +38,9 @@ netizen status --root /absolute/path/to/.netizen
 可用范围和机器人入群仍需用户完成。应用需开通 user 类型 `component:selector`、
 `offline_access`，新 Admin 登录也统一请求这两项授权。首次可用 `--admin-port` 指定端口。
 
-首次 setup 可显式指定 `--backend codex`。后端按 root 固定；省略参数时沿用已有配置，缺少 `instance.backend` 时使用 Codex。
+首次 setup 默认使用 Codex，也可运行 `netizen setup --backend agy` 选择 Antigravity。后端按 root 固定，重做 setup 沿用已有选择，历史配置缺少 `instance.backend` 时使用 Codex。
+
+选择 agy 前，用服务账号安装并登录 agy 1.5.26 或更高版本。setup 检查可执行文件、ACP 版本和所需能力。此实例只供所有者本人使用：飞书应用的可用范围只设本人，不在有其他成员的群聊中启用。
 
 本机受信操作者也可手填当前应用下的 Open ID，支持人和 Agent 的非交互流程：
 
