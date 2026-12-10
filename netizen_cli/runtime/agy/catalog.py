@@ -46,25 +46,23 @@ def session_directory(process: AgyProcess) -> SessionDirectory:
     return SessionDirectory(active_page=DirectoryPage(read, limits.THREAD_CATALOG_MAX_ITEMS, frozenset()))
 
 
-async def find_session_row(client: ClientSideConnection, session_id: str, *, require_complete: bool) -> schema.SessionInfo | None:
+async def find_session_row(client: ClientSideConnection, session_id: str) -> schema.SessionInfo | None:
     """None proves absence only after exhausting the native cursor within the read limits."""
     cursor = None
     seen: set[str] = set()
     remaining = limits.THREAD_CATALOG_MAX_ITEMS
-    match = None
     async with asyncio.timeout(limits.PREPARED_CWD_READ_TIMEOUT_SECONDS):
         for _ in range(limits.THREAD_CATALOG_MAX_PAGES):
             page = await client.list_sessions(cursor=cursor)
-            if match is None:
-                match = next((row for row in islice(page.sessions, remaining) if row.session_id == session_id), None)
-                if match is not None and not require_complete:
-                    return match
+            match = next((row for row in islice(page.sessions, remaining) if row.session_id == session_id), None)
+            if match is not None:
+                return match
             remaining -= len(page.sessions)
             if remaining < 0:
                 break
             cursor = page.next_cursor
             if cursor is None:
-                return match
+                return None
             if not cursor or not remaining or cursor in seen:
                 break
             seen.add(cursor)
@@ -74,7 +72,7 @@ async def find_session_row(client: ClientSideConnection, session_id: str, *, req
 async def exact_workspace_row(client: ClientSideConnection, session_id: str) -> schema.SessionInfo:
     """Only the matching active row proves cwd. An exhausted scan proves no lifecycle state."""
     try:
-        row = await find_session_row(client, session_id, require_complete=False)
+        row = await find_session_row(client, session_id)
         if row is not None and Path(row.cwd).is_absolute():
             return row
     except Exception:

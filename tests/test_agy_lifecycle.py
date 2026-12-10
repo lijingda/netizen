@@ -5,8 +5,9 @@ from unittest.mock import patch
 
 from netizen_cli.bindings import BindingNotFound
 from netizen_cli.domain import FeishuScope, ScopeKind
+from netizen_cli.runtime import limits
 from netizen_cli.runtime.contracts import (
-    InputRejected, ReleaseDisposition, SteerRace, ThreadDeleteTargetChanged, ThreadLifecycleError,
+    InputRejected, ReleaseDisposition, SteerRace, ThreadDeleteRejected, ThreadDeleteTargetChanged, ThreadLifecycleError,
     ThreadLifecycleStateUnknown, ThreadReleaseError, ThreadReleaseStateUnknown, ThreadSubscriptionState,
 )
 from tests.support.agy_channel import AgyChannelFixture
@@ -190,9 +191,19 @@ class AgyLifecycleTests(AgyChannelFixture, ScriptedAcpTest):
             self.store.get(self.bid)
         self.assertEqual(len((self.directory / "clean-calls").read_text().splitlines()), 1)
 
+    async def test_nonzero_clean_rejects_a_listed_target_without_following_its_cursor(self):
+        self.source()
+        self.script(*close(), {"reply": "session/close", "result": {}}, *page(self.row, following="more"))
+        (self.directory / "clean-mode").write_text("failure")
+        with patch.object(limits, "THREAD_CATALOG_MAX_PAGES", 1), self.assertRaisesRegex(ThreadLifecycleError, "已保留") as rejected:
+            await self.delete()
+        self.assertIsInstance(rejected.exception.__cause__, ThreadDeleteRejected)
+        self.assertEqual(self.store.get(self.bid).native_thread_id, SOURCE)
+        self.assertEqual(len((self.directory / "clean-calls").read_text().splitlines()), 1)
+
     async def test_nonzero_clean_with_incomplete_catalogue_retains_unknown_without_retry(self):
         self.source()
-        self.script(*close(), {"reply": "session/close", "result": {}}, *page(self.row, following="next"),
+        self.script(*close(), {"reply": "session/close", "result": {}}, *page({"sessionId": CHILD, "cwd": "/other"}, following="next"),
                     *page(cursor="next", following="next"))
         (self.directory / "clean-mode").write_text("failure")
         for _ in range(2):

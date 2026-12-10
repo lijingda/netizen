@@ -192,7 +192,7 @@ class AgyLifecycle(ForkPublications):
         try:
             await self.sessions.process.clean(thread_id)
         except CleanerNonzeroExit:
-            if await find_session_row(handle.client, thread_id, require_complete=True) is not None:
+            if await find_session_row(handle.client, thread_id) is not None:
                 raise ThreadDeleteRejected() from None
         finally:
             if retired is not None:
