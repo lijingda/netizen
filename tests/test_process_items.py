@@ -1,10 +1,11 @@
 import json
+import random
 import unittest
 from dataclasses import FrozenInstanceError
 from itertools import permutations
 
 from netizen_cli.process_messages import (
-    CONTENT_LIMIT, ITEM_LIMIT, ITEM_TEXT_LIMIT, StepItem, TextItem, ToolItem, build_items, finish_items, item_events,
+    CONTENT_LIMIT, EVENT_LIMIT, ITEM_TEXT_LIMIT, StepItem, TextItem, ToolItem, build_items, finish_items, item_events,
 )
 
 
@@ -38,44 +39,72 @@ class ItemProjection(unittest.TestCase):
 
     def test_cap_keeps_all_running_and_most_recently_finished_items(self):
         running = (ToolItem("running", "运行", T - 1), StepItem("step", "进行中", T - 5))
-        finished = tuple(ToolItem(str(i), str(i), T - i, T + i) for i in range(ITEM_LIMIT + 20))
+        finished = tuple(ToolItem(str(i), str(i), T - i, T + i) for i in range(30))
         selected = build_items((*finished, *running))
-        self.assertEqual(len(selected), ITEM_LIMIT)
-        self.assertEqual(set(selected), {*running, *finished[-(ITEM_LIMIT - 2):]})
+        self.assertEqual(set(selected), {*running, *finished[-23:]})
         self.assertEqual(selected, build_items((*running, *reversed(finished))))
         final = finish_items((*running, *finished), T + 2)
         self.assertEqual({i.item_id for i in final}, {i.item_id for i in selected})
         self.assertTrue(all(i.finished_at is not None for i in final))
         self.assertEqual(finish_items(final, T + 200), final)
-        self.assertEqual(len(item_events(final)), 2 * ITEM_LIMIT)
+        self.assertEqual(len(item_events(final)), EVENT_LIMIT)
 
     def test_full_running_list_has_no_finished_slots(self):
-        running = tuple(ToolItem(str(i), "工具", T) for i in range(ITEM_LIMIT))
-        self.assertEqual(set(build_items((*running, TextItem("text", "进展", T, T)))), set(running))
+        running = tuple(ToolItem(f"tool-{i:02}", "工具", T) for i in range(26))
+        self.assertEqual(build_items((*running, TextItem("text", "进展", T, T))), running[:25])
         with self.assertRaises(ValueError):
             build_items((running[0], running[0].finish(T)))
 
     def test_running_overflow_keeps_oldest_and_admits_next_when_a_slot_opens(self):
-        # Items 59 and 60 straddle the window at the same second.
-        running = [ToolItem(f"tool-{i:02}", "运行", T + (i + 1) // 2) for i in range(62)]
-        self.assertEqual(build_items(running[::-1]), tuple(running[:60]))
+        # Items 24 and 25 straddle the window at the same second.
+        running = [ToolItem(f"tool-{i:02}", "运行", T + i // 2) for i in range(27)]
+        self.assertEqual(build_items(running[::-1]), tuple(running[:25]))
         final = finish_items(running[::-1], T + 100)
-        self.assertEqual(final, tuple(item.finish(T + 100) for item in running[:60]))
+        self.assertEqual(final, tuple(item.finish(T + 100) for item in running[:25]))
 
         running[0] = running[0].finish(T + 100)
-        self.assertEqual(build_items(running[::-1]), tuple(running[1:61]))
+        self.assertEqual(build_items(running[::-1]), tuple(running[1:26]))
 
     def test_window_rolls_between_writes_while_an_old_tool_waits_for_its_end(self):
         running = ToolItem("old-tool", "运行", T)
-        items = [TextItem(f"text-{i}", "进展", T + i, T + i) for i in range(59)]
+        items = [TextItem(f"text-{i}", "进展", T + i, T + i) for i in range(16)]
         for first in range(4):
             window = build_items([running, *items])
             self.assertEqual({i.item_id for i in window},
-                             {"old-tool", *(f"text-{i}" for i in range(first, first + 59))})
-            items.append(TextItem(f"text-{first + 59}", "新进展", T + first + 59, T + first + 59))
+                             {"old-tool", *(f"text-{i}" for i in range(first, first + 16))})
+            items.append(TextItem(f"text-{first + 16}", "新进展", T + first + 16, T + first + 16))
         final = item_events([running.finish(T + 100), *items])
         self.assertEqual([e["event_type"] for e in final if "toolCallId" in json.loads(e["content"])],
                          ["TOOL_CALL_START", "TOOL_CALL_END"])
+
+    def test_finished_window_stops_at_first_item_that_does_not_fit(self):
+        recent = tuple(TextItem(f"text-{i}", "进展", T + i, T + i) for i in range(1, 17))
+        next_text = TextItem("next", "进展", T, T)
+        older_tool = ToolItem("older", "操作", T - 1, T - 1)
+        self.assertEqual(build_items((older_tool, next_text, *recent)), recent)
+
+    def test_mixed_windows_fit_before_and_after_completion(self):
+        rng = random.Random(107)
+        for count in (0, 1, *range(15, 28), 50):
+            for sample in range(8):
+                with self.subTest(count=count, sample=sample):
+                    items = []
+                    for i in range(count):
+                        kind = rng.choice((ToolItem, StepItem, TextItem))
+                        start = T + rng.randrange(4)
+                        finished = start + rng.randrange(4) if kind is TextItem or rng.randrange(2) else None
+                        items.append(kind(str(i), str(i), start, finished))
+                    selected = build_items(items)
+                    if sum(len(item_events((item.finish(T + 10),))) for item in items) <= EVENT_LIMIT:
+                        self.assertCountEqual(selected, items)
+                    rng.shuffle(items)
+                    self.assertEqual(build_items(items), selected)
+                    self.assertEqual(build_items(selected), selected)
+                    self.assertLessEqual(len(item_events(items)), EVENT_LIMIT)
+                    closed = finish_items(items, T + 10)
+                    self.assertEqual(closed, tuple(item.finish(T + 10) for item in selected))
+                    self.assertEqual(build_items(closed), closed)
+                    self.assertLessEqual(len(item_events(closed)), EVENT_LIMIT)
 
     def test_clips_visible_text_to_300_including_ellipsis(self):
         for char in ("字", "🍎", '"', "\\", "\n"):

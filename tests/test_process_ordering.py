@@ -13,7 +13,9 @@ from netizen_cli.bindings import BindingTaskFeedback
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_messages import FakeMessage
 from netizen_cli.process_activity import ProcessActivityWindow
-from netizen_cli.process_messages import Ok, Rejected, Unknown, item_events
+from netizen_cli.process_messages import (
+    EVENT_LIMIT, Ok, Rejected, ToolItem, Unknown, build_items, finish_items, item_events,
+)
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.turn_activity import (
     TurnActivityEvent, TurnActivityKind as Kind, TurnActivityStatus as Status,
@@ -25,6 +27,15 @@ from tests.test_process_presentation import process_port, process_snapshot
 
 
 T = 1_800_000_000
+
+
+def check_write_budget(desired):
+    assert build_items(desired) == desired
+    assert len(item_events(desired)) <= EVENT_LIMIT
+    closed = finish_items(desired, T + 100)
+    # Encode individually so a second pass through build_items cannot hide a dropped END.
+    assert sum(len(item_events((item,))) for item in closed) <= EVENT_LIMIT, "final write exceeds event budget"
+    assert build_items(closed) == closed
 
 
 class ProcessOrderingTest(unittest.IsolatedAsyncioTestCase):
@@ -231,27 +242,39 @@ class ProcessOrderingTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(AssertionError):
                 assert required.keys() <= ended
 
-    def test_oldest_sixty_then_promotes_waiting_rows(self):
+    def test_running_cost_mutation_breaks_final_write_budget(self):
+        import netizen_cli.process_messages as adapter
+        cost = adapter.finished_event_cost
+
+        def undercharge(item):
+            return 1 if item.finished_at is None else cost(item)
+
+        running = tuple(ToolItem(str(i), "工具", T) for i in range(26))
+        with patch.object(adapter, "finished_event_cost", undercharge):
+            with self.assertRaisesRegex(AssertionError, "final write exceeds event budget"):
+                check_write_budget(build_items(running))
+
+    def test_oldest_running_rows_fill_event_budget_then_promote_waiting_rows(self):
         window = ProcessActivityWindow(lambda:T)
         settings = ProgressCardSettings(show_plan=False)
-        for n in range(63):
+        for n in range(28):
             window.observe(TurnActivityEvent(str(n),Kind.TOOL,Status.IN_PROGRESS,0),settings)
         snapshot = replace(process_snapshot(1),process_items=window.rows)
         output = ProcessList(PresentationKey("binding", "native-one", "turn-one"))
         output.observe(snapshot,T)
         expected = sorted(row.identity for row in window.rows)
-        self.assertEqual([item.item_id for item in output.desired], expected[:60])
+        self.assertEqual([item.item_id for item in output.desired], expected[:25])
         output.offered(output.desired)
         remaining = [row for row in window.rows if row.identity not in expected[:3]]
         output.observe(replace(snapshot,process_items=tuple(remaining)),T+1)
         ends = output.desired
-        self.assertEqual({item.item_id for item in ends}, set(expected[:60]))
+        self.assertEqual({item.item_id for item in ends}, set(expected[:25]))
         output.offered(ends)
         output.confirmed(ends)
         self.assertEqual({item.item_id for item in output.desired}, set(expected[3:]))
 
     def test_an_offered_start_keeps_a_slot_until_its_end_is_confirmed(self):
-        for count in (1, 2, 59, 60):
+        for count in (1, 2, 24, 25):
             with self.subTest(count=count):
                 window = ProcessActivityWindow(lambda: T)
                 settings = ProgressCardSettings(operation_limit=1)
@@ -263,14 +286,17 @@ class ProcessOrderingTest(unittest.IsolatedAsyncioTestCase):
                 def write(*, confirm=True):
                     output.observe(replace(process_snapshot(1), process_items=window.rows), T)
                     sent = output.desired
+                    check_write_budget(sent)
+                    self.assertLessEqual(output.running_offers.keys(), {item.item_id for item in sent})
                     offered, finished = check_pairs(item_events(sent))
                     starts.update(offered)
                     if confirm:
                         ends.update(finished)
                     output.offered(sent)
+                    reserved = output.running_offers.values()
+                    self.assertLessEqual(sum(len(item_events((item.finish(T),))) for item in reserved), EVENT_LIMIT)
                     if confirm:
                         output.confirmed(sent)
-                    self.assertLessEqual(len(output.running_offers), 60)
                     return finished
                 observe(range(count), Status.IN_PROGRESS)
                 write()

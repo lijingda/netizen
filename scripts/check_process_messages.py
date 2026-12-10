@@ -21,8 +21,8 @@ from lark_oapi.api.im.v1 import GetMessageRequest
 from netizen_cli.channel.topics import validate_topic_message
 from netizen_cli.lark_app import LARK_APP_RELATIVE_PATH, load_lark_app
 from netizen_cli.process_messages import (
-    ITEM_TEXT_LIMIT, Created, Ok, ProcessItem, ProcessMessages, Rejected, RejectionCode,
-    StepItem, TextItem, ToolItem, Unknown, finish_items, item_events,
+    EVENT_LIMIT, ITEM_TEXT_LIMIT, Created, Ok, ProcessItem, ProcessMessages, Rejected, RejectionCode,
+    StepItem, TextItem, ToolItem, Unknown, build_items, finish_items, item_events,
 )
 
 
@@ -77,7 +77,7 @@ async def probe(root: Path, chat: str, report: dict[str, object]) -> None:
                             outbound=OutboundConfig(retry=RetryConfig(max_attempts=1)))
     cases = {
         "A": "活动条目：桌面端请记录工具、清单和进展文字以及完成对勾的显示。",
-        "B": "大小预算：验证适配层能发送的最大单事件与完成后拒绝更新。",
+        "B": "大小预算：验证最大单事件、完整 50 事件列表与完成后拒绝更新。",
         "C": "并发样本：在本消息内发出六次重叠更新。",
     }
     reports: dict[str, dict[str, object]] = {}
@@ -168,6 +168,15 @@ async def check_writes(port: ProcessMessages, target: Created, case: str, report
             items = (ToolItem("budget", '"' * ITEM_TEXT_LIMIT, started_at, started_at),)
             report["max_event_characters"] = max(len(e["content"]) for e in item_events(items))
             await require_write("budget", items)
+            report["phase"] = "full_list"
+            full_list = build_items(tuple(StepItem(f"step-{i}", '"' * ITEM_TEXT_LIMIT, started_at, started_at)
+                                          for i in range(26)))
+            events = item_events(full_list)
+            report["full_list_events"] = len(events)
+            report["full_list_characters"] = sum(len(event["content"]) for event in events)
+            if len(events) != EVENT_LIMIT:
+                raise GateFailed
+            await require_write("full_list", full_list)
         elif case == "C":
             report["phase"] = "concurrent_updates"
             # This isolated burst is the sole intentional multi-writer sample.
