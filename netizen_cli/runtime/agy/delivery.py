@@ -42,7 +42,8 @@ class AgyDelivery:
 
         async def open_activity() -> None:
             if superseding is not None:
-                await asyncio.gather(superseding, return_exceptions=True)
+                # Cancelling this opener cannot cancel the preceding card's final write.
+                await asyncio.shield(asyncio.gather(superseding, return_exceptions=True))
             feedback = segment.activity.feedback
             if origin is None:
                 await self.channel.open_background_turn(target, feedback)
@@ -55,10 +56,14 @@ class AgyDelivery:
         _, opening = self._opening.pop(event.key)
 
         async def retire() -> None:
-            await self.channel.handle_turn_superseded(event)
-            # The binding destination read can still be ahead of presenter registration.
-            opening.cancel()
-            await asyncio.gather(opening, return_exceptions=True)
+            try:
+                await self.channel.handle_turn_superseded(event)
+            finally:
+                # The binding destination read can still be ahead of presenter registration.
+                opening.cancel()
+                await asyncio.gather(opening, return_exceptions=True)
+                if self._superseding.get(event.key.owner_id) is asyncio.current_task():
+                    del self._superseding[event.key.owner_id]
 
         self._superseding[event.key.owner_id] = self._schedule(retire())
 

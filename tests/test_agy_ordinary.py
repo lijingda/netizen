@@ -177,13 +177,13 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
             owner = asyncio.create_task(self.message("next"))
             try:
                 await self.at_barrier()
-                await self.until(lambda: any(anchor == "next" for anchor, _ in self.transport.replies))
                 if during_post:
                     send.assert_awaited_once()
                     self.assertFalse(returned.is_set())
                     late.set()
                     await asyncio.wait_for(returned.wait(), 4)
-                else:
+                await self.until(lambda: any(anchor == "next" for anchor, _ in self.transport.replies))
+                if not during_post:
                     self.assertTrue(lookup_cancelled.is_set())
                     send.assert_not_awaited()
                 self.assertNotIn(("next", "Typing"), self.transport.reactions)
@@ -192,15 +192,86 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
                 (self.directory / "release").touch()
                 await asyncio.wait_for(owner, 4)
             await self.runtime._delivery.drain()
-        self.assertEqual([anchor for anchor, _ in self.transport.updates], ["running-card", "second-card"])
+        expected = ["running-card", "late-background-card", "second-card"] if during_post else ["running-card", "second-card"]
+        self.assertEqual([anchor for anchor, _ in self.transport.updates], expected)
         self.assertEqual(self.transport.reactions, [("first", "Typing"), ("first", "DONE"),
                                                    ("next", "Typing"), ("next", "DONE")])
 
     async def test_supersession_cancels_a_pending_destination_lookup_before_publication(self):
         await self.supersede_background(during_post=False)
 
-    async def test_supersession_ignores_the_receipt_of_a_started_post(self):
+    async def test_supersession_uses_the_receipt_of_a_started_post_to_finish_only_that_card(self):
         await self.supersede_background(during_post=True)
+
+    async def test_background_stop_ends_its_card_and_later_execution_opens_another(self):
+        await self.channel(cards=True)
+        sync = {"reply": "session/list", "result": {"sessions": []}}
+        self.script(*self.new_session(), expect_prompt("one"), {"batch": [response("one"), text_update("first wake")]},
+                    {"expect": "session/list"}, {"batch": [text_update(" latest text"),
+                        {"update": {"sessionUpdate": "usage_update", "used": 1, "size": 2}}, sync]},
+                    {"expect": "session/cancel", "params": {"sessionId": "s"}}, {"expect": "session/list"},
+                    {"batch": [text_update("second wake"), sync]})
+        for mid in ("first-wake-card", "second-wake-card"):
+            self.transport.send_results.append(sent_result(mid, chat_id="oc_direct"))
+        await asyncio.wait_for(self.message("first"), 4)
+        stream = self.runtime.attached["s"]
+        await self.until(lambda: self.transport.send_calls)
+        first_key = stream.snapshot().turn_id
+        await stream.connection.client.list_sessions()
+        self.assertEqual(stream.snapshot().turn_id, first_key)
+        await asyncio.wait_for(self.message("stop", "/stop"), 4)
+        self.assertIn("无法确认", self.transport.replies[-1][1])
+        self.assertIsNone(stream.snapshot())
+        await stream.connection.client.list_sessions()
+        await self.runtime._delivery.drain()
+        self.assertNotEqual(stream.snapshot().turn_id, first_key)
+        final = dict(self.transport.updates)["first-wake-card"]
+        self.assertEqual(final["header"]["title"]["content"], "后台活动已停止更新")
+        self.assertIn("first wake latest text", str(final))
+        self.assertNotIn("second wake", str(final))
+        self.assertIn("second wake", str(self.transport.send_calls[-1][1].card))
+
+    async def test_stopping_a_second_wake_cannot_revoke_the_first_cards_final_write(self):
+        await self.channel(cards=True)
+        cancel = {"expect": "session/cancel", "params": {"sessionId": "s"}}
+        self.script(*self.new_session(), expect_prompt("one"), {"batch": [response("one"), text_update("first wake")]},
+                    cancel, {"expect": "session/list"}, {"batch": [text_update("second wake"),
+                        {"reply": "session/list", "result": {"sessions": []}}]}, cancel)
+        posting, release, second_ended = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        finish = self.app.handle_turn_superseded
+
+        async def post(chat, card, opts):
+            posting.set()
+            await release.wait()
+            return sent_result("first-wake-card", chat_id=chat)
+
+        async def end(event):
+            await finish(event)
+            if event.key.turn_id != first:
+                second_ended.set()
+
+        with (patch.object(self.transport, "send", side_effect=post) as sends,
+              patch.object(self.app, "handle_turn_superseded", end)):
+            async with asyncio.timeout(4):
+                try:
+                    await self.message("first")
+                    await posting.wait()
+                    stream = self.runtime.attached["s"]
+                    first = stream.snapshot().turn_id
+                    await self.message("first-stop", "/stop")
+                    await stream.connection.client.list_sessions()
+                    self.assertNotEqual(stream.snapshot().turn_id, first)
+                    await self.message("second-stop", "/stop")
+                    await second_ended.wait()
+                finally:
+                    release.set()
+                await self.runtime._delivery.drain()
+            sends.assert_awaited_once()
+        updates = [card for mid, card in self.transport.updates if mid == "first-wake-card"]
+        self.assertEqual(len(updates), 1)
+        self.assertIn("后台活动已停止更新", str(updates[0]))
+        self.assertIn("first wake", str(updates[0]))
+        self.assertNotIn("second wake", str(updates[0]))
 
     async def test_host_exit_releases_occupancy_while_accepted_receipt_is_in_flight(self):
         await self.channel()

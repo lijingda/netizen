@@ -16,7 +16,7 @@ from ..cards import turn_progress_card
 from ..cards.reply import feishu_answer_text
 from ..partial_answers import PartialAnswer
 from .process_presentation import ProcessLocation, ProcessPresentation, Reason
-from .reply_events import Activity, ActivityChanged, PresentationKey, ReplyTarget, TurnOpened, TurnResult, TurnSuperseded
+from .reply_events import Activity, ActivityChanged, PresentationKey, ReplyTarget, TurnOpened, TurnResult
 from .messages import _send_result_error_code, _receipt_message_id
 from .ports import ReplyChannel
 
@@ -398,24 +398,6 @@ class _ReplyCardPresenter:
         session = self._sessions.pop(key, None)
         if session is not None:
             await session.stop()
-
-    async def supersede(self, event: TurnSuperseded) -> None:
-        key = event.key
-        session = self._sessions.pop(key, None)
-        process = self._process.pop(key, None)
-        self._process_tombstones.discard(key)
-        tasks = []
-        if session is not None:
-            session.stopped.set()
-            if session.task is not None and not session.task.done():
-                session.task.cancel()
-                tasks.append(session.task)
-        if process is not None:
-            process.revoke()
-            if process.task is not None:
-                tasks.append(process.task)
-        if tasks:
-            await asyncio.wait(tasks, timeout=self.operation_timeout)
 
     async def abandon_thread(
         self,

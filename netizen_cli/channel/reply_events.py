@@ -111,6 +111,7 @@ class TurnOpened:
 @dataclass(frozen=True, slots=True)
 class TurnSuperseded:
     key: PresentationKey
+    activity: Activity | None = None
 
 
 @dataclass(frozen=True, slots=True)

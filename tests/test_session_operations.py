@@ -586,9 +586,10 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(port.writes, [])
         self.assertIn("重新发送 /config", str(self.fx.channel.updates[-1][1]))
 
-    async def test_each_confirmed_response_determines_which_following_field_needs_a_write(self):
+    async def test_admin_model_change_preserves_a_native_change_to_an_unedited_field(self):
         port = await self.native_model_editor()
         self.fx.runtime.materialize(self.binding.id, "native", cwd=self.fx.project)
+        self.fx.runtime.thread_metadata_values["native"] = NativeThreadMetadata("native", None, "")
         original_write = port.write
         async def write(name, value):
             await original_write(name, value)
@@ -596,11 +597,14 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
                 port.config = replace(port.config, effort=replace(port.config.effort, current="high"))
             return port.config
         with patch.object(port, "write", write):
-            view = self.fx.management.session_model_options(self.binding.id, "native")
-            receipt = await self.fx.management.apply_session_models(CurrentBindingTarget(self.scope.key, self.binding.id),
-                thread_id="native", revisions=(1, 1, 1), stamp=view.stamp, values={"model": "b", "effort": "low"})
-        self.assertEqual(port.writes, [("model", "b"), ("effort", "low")])
-        self.assertEqual(receipt.confirmed, ("model", "effort"))
+            view = await self.request(f"/api/v1/sessions/options?bindingId={self.binding.id}&threadId=native")
+            native = {"stamp": json.loads(view.body)["stamp"], "values": {"model": "b", "effort": "low"}}
+            receipt = await self.request("/api/v1/sessions/configure",
+                self.payload((await self.actions())["configure"], nativeModel=native))
+        self.assertEqual(receipt.status, 200, receipt.body)
+        self.assertEqual(json.loads(receipt.body)["confirmed"], ["model"])
+        self.assertEqual(port.writes, [("model", "b")])
+        self.assertEqual(port.config.effort.current, "high")
 
     async def test_native_editor_validates_identity_revision_and_independent_dimensions(self):
         port = await self.native_model_editor(CapabilityItem.SPEED)

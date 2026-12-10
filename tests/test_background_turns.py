@@ -75,13 +75,16 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
             await self.app.handle_turn_superseded(TurnSuperseded(PresentationKey(binding.id, turn.thread_id, turn.turn_id)))
         self.assertEqual(self.f.channel.reactions, [])
         self.assertEqual(self.f.channel.replies, [])
-        self.assertEqual(self.f.channel.updates, [])
+        self.assertEqual([mid for mid, _ in self.f.channel.updates], ["card", "card"])
+        for _, final in self.f.channel.updates:
+            self.assertEqual(final["header"]["title"]["content"], "后台活动已停止更新")
+            self.assertIn("agent text spontaneous", str(final))
 
     async def test_superseded_inflight_publication_cannot_touch_successor_or_another_binding(self):
         scope = FeishuScope("cli_test", "group", ScopeKind.GROUP)
         a, b = self.binding(scope), self.binding(scope)
         old, other = self.observe(a, "old"), self.observe(b, "old")
-        publishing, late = asyncio.Event(), asyncio.Event()
+        publishing, retiring, late = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
         async def send(chat, card, opts):
             if not publishing.is_set():
@@ -95,50 +98,66 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
         presenter = self.app._progress_cards
         old_key = PresentationKey(a.id, old.thread_id, old.turn_id)
         other_key = PresentationKey(b.id, other.thread_id, other.turn_id)
+
+        async def end_old():
+            retiring.set()
+            await self.app.handle_turn_superseded(TurnSuperseded(old_key))
+
         with patch.object(self.f.channel, "send", side_effect=send), patch.object(self.app, "_present_run_end") as ended:
             async with asyncio.timeout(5), asyncio.TaskGroup() as group:
                 opening = group.create_task(self.app.open_background_turn(old, self.feedback))
                 await publishing.wait()
                 self.assertTrue(await self.app.open_background_turn(other, self.feedback))
-                await self.app.handle_turn_superseded(TurnSuperseded(old_key))
+                ending = group.create_task(end_old())
+                await retiring.wait()
                 self.assertFalse(opening.done())
                 new = self.observe(a, "next")
                 self.assertTrue(await self.app.open_background_turn(new, self.feedback))
                 late.set()
                 self.assertFalse(await opening)
+                await ending
             await self.app.handle_turn_superseded(TurnSuperseded(old_key))
             self.assertTrue(presenter.has_card(other_key))
             self.assertTrue(presenter.has_card(PresentationKey(a.id, new.thread_id, new.turn_id)))
             self.assertFalse(presenter.has_card(old_key))
             ended.assert_not_called()
-        self.assertEqual(self.f.channel.reactions + self.f.channel.replies + self.f.channel.updates, [])
+        self.assertEqual(self.f.channel.reactions + self.f.channel.replies, [])
+        self.assertEqual([mid for mid, _ in self.f.channel.updates], ["old-card"])
+        self.assertIn("agent text old", str(self.f.channel.updates[0][1]))
 
-    async def test_superseding_process_activity_revokes_its_writer_without_completion(self):
+    async def test_superseding_process_activity_finishes_the_exact_message_once(self):
         turn = self.observe(self.binding(FeishuScope("cli_test", "group", ScopeKind.GROUP)), "background")
         key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)
         snapshot = self.f.runtime.turn_activity_values[turn.binding_id]
         self.f.runtime.turn_activity_values[turn.binding_id] = replace(snapshot, process_items=(
             ObservedProcessItem("tool", "operation", "safe activity", 1_800_000_000),))
-        updating, revoked = asyncio.Event(), asyncio.Event()
+        updating, release, completed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        writes = []
 
-        async def update(*args):
+        async def update(cot, mid, items):
+            writes.append(("update", cot, mid, [item.finished_at is not None for item in items]))
             updating.set()
-            try:
-                await asyncio.Future()
-            finally:
-                revoked.set()
+            await release.wait()
+            return Ok()
+
+        async def complete(cot, mid, reason):
+            writes.append(("complete", cot, mid, reason))
+            completed.set()
+            return Ok()
 
         port = SimpleNamespace(create=AsyncMock(return_value=Created("cot", "mid")),
-                               update=AsyncMock(side_effect=update), complete=AsyncMock(return_value=Ok()))
+                               update=update, complete=complete)
         self.app._progress_cards._process_port = port
         async with asyncio.timeout(3):
             self.assertTrue(await self.app.open_background_turn(turn, replace(self.feedback, progress_card_enabled=False)))
             await updating.wait()
             await self.app.handle_turn_superseded(TurnSuperseded(key))
-            await revoked.wait()
+            await self.app.handle_turn_superseded(TurnSuperseded(key))
+            release.set()
+            await completed.wait()
         port.create.assert_awaited_once_with("group", None, False)
-        port.update.assert_awaited_once()
-        port.complete.assert_not_awaited()
+        self.assertEqual(writes, [("update", "cot", "mid", [False]), ("update", "cot", "mid", [True]),
+                                  ("complete", "cot", "mid", "done")])
         self.assertEqual(self.f.channel.send_calls + self.f.channel.reactions + self.f.channel.replies, [])
 
     async def test_shutdown_discards_inflight_background_card_receipt(self):

@@ -28,7 +28,7 @@ class BindingDestination:
 
 
 class _BackgroundCardSession(_TurnProgressCardSession):
-    """A host exit can arrive before this card has a confirmed Feishu message ID."""
+    """Finish just this background card when its initial POST is still in flight."""
 
     _publication: asyncio.Task[str | None] | None = None
 
@@ -50,11 +50,12 @@ class _BackgroundCardSession(_TurnProgressCardSession):
         return await asyncio.shield(self._publication)
 
     async def finish(self, timeout: float) -> str | None:
-        if self._publication is not None:
+        await self.stop()
+        if self.message_id is None and self._publication is not None:
             done, _ = await asyncio.wait((self._publication,), timeout=timeout)
             if done and not self._publication.cancelled():
                 self.message_id = self._publication.result()
-        return await super().finish(timeout)
+        return self.message_id
 
 
 class HostedTurnChannel(CompletionPresentationChannel):
@@ -108,7 +109,9 @@ class HostedTurnChannel(CompletionPresentationChannel):
         return await self._progress_cards.open(event, session_type=_BackgroundCardSession)
 
     async def handle_turn_superseded(self, event: TurnSuperseded) -> None:
-        await self._progress_cards.supersede(event)
+        self._progress_cards.process_result(event.key, "done", event.activity)
+        await self._progress_cards.finish(
+            key=event.key, activity=event.activity, render=partial(background_activity_card, title="后台活动已停止更新"))
 
     async def host_execution_unknown(self, turn: StartedTurn, origin: object | None, activity: Activity | None = None) -> None:
         key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)
@@ -117,6 +120,6 @@ class HostedTurnChannel(CompletionPresentationChannel):
         if origin is not None:
             await self._reactions.stop(turn.turn_id)
         receipt = await self._progress_cards.finish(
-            key=key, activity=activity, render=partial(background_activity_card, host_gone=True))
+            key=key, activity=activity, render=partial(background_activity_card, title="执行进程已退出，结果未知"))
         if origin is not None and (receipt is None or not receipt.updated):
             await self._reply_to_origin(origin, "执行进程已退出，本次执行的结果未知。")

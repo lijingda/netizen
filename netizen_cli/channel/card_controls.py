@@ -485,7 +485,7 @@ class CardControlChannel(TurnFileChannel):
             receipt = await self._management.apply_session_models(
                 CurrentBindingTarget(intent.scope.key, intent.binding_id), thread_id=intent.expected_native_thread_id,
                 revisions=(intent.expected_settings_revision, intent.expected_context_revision, intent.feedback_revision),
-                stamp=intent.stamp, values=intent.values, changed_fields_only=True)
+                stamp=intent.stamp, values=intent.values)
             model = receipt.message
         except (NoCurrentBinding, CurrentBindingChanged, BindingNotFound):
             model = "当前会话已变化，请重新打开配置。"

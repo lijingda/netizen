@@ -1008,7 +1008,7 @@ class InstanceManagementService:
 
     async def apply_session_models(
         self, target: CurrentBindingTarget | ExactBindingTarget, *, thread_id: str,
-        revisions: tuple[int, int, int], stamp: str, values: dict[str, str], changed_fields_only: bool = False,
+        revisions: tuple[int, int, int], stamp: str, values: dict[str, str],
     ) -> ModelWriteReceipt:
         self.policy.require(OperationId.MODEL)
         if self.session_models is None:
@@ -1028,7 +1028,7 @@ class InstanceManagementService:
                         in {ActiveState.STOPPING, ActiveState.OBSERVATION_UNAVAILABLE}):
                     raise SessionModelChanged("会话正在停止、变更或状态未确认，暂不能修改模型配置。")
                 current = self.session_model_options(binding.id, thread_id)
-                return await apply_model_fields(writer, current, stamp, values, changed_fields_only=changed_fields_only)
+                return await apply_model_fields(writer, current, stamp, values)
 
     def title_writer_for(self) -> ManualTitleWriter:
         self.policy.require(OperationId.MANUAL_RENAME)

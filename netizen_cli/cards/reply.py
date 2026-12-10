@@ -646,9 +646,8 @@ def turn_progress_card(
     ))
 
 
-def background_activity_card(snapshot: TurnActivitySnapshot | SideTurnActivitySnapshot, *, host_gone: bool = False) -> OutboundCard:
+def background_activity_card(snapshot: TurnActivitySnapshot | SideTurnActivitySnapshot, *, title: str = "后台活动") -> OutboundCard:
     """Only the bounded Activity projection is public on a background Turn."""
-    title = "执行进程已退出，结果未知" if host_gone else "后台活动"
     projection = ReplyCardProjection(activity=ReplyCardActivityModule(
         progress=_turn_progress_manifest(snapshot), hidden_steps=max(0, len(snapshot.steps) - _TURN_PROGRESS_MAX_STEPS),
     ))

@@ -96,7 +96,7 @@ def model_values(raw: object) -> dict[str, str]:
 
 
 async def apply_model_fields(
-    writer: ModelWriter, current: SessionModelView, stamp: str, values: Mapping[str, str], *, changed_fields_only: bool,
+    writer: ModelWriter, current: SessionModelView, stamp: str, values: Mapping[str, str],
 ) -> ModelWriteReceipt:
     if stamp != current.stamp:
         raise SessionModelChanged("原生模型配置已变化，请重新打开配置。")
@@ -109,7 +109,7 @@ async def apply_model_fields(
     confirmed: list[str] = []
     latest = current.fields
     for name, field in current.fields.items():
-        if changed_fields_only and values[name] == field.current:
+        if values[name] == field.current:
             continue
         effective = latest.get(name)
         if effective is not None and effective.current == values[name]:

@@ -130,6 +130,15 @@ class SessionStream:
             return None
         return segment.snapshot()
 
+    def _end_background_display(self, segment: Segment) -> None:
+        if not self._host.finish(segment.execution):
+            return  # The captured segment was already retired, e.g. by process exit during cancel.
+        self.segment = None
+        target = segment.execution.target
+        segment.activity.close(answer_as_result=False)
+        key = PresentationKey(target.binding_id, target.thread_id, target.turn_id)
+        self._display.superseded(TurnSuperseded(key, segment.snapshot()))
+
     async def prompt(
         self, input: PreparedPrompt, owner_id: str, origin: object, dispatched: Callable[[PendingInput], None], *,
         cursor: ContextCursorCommit | None = None, initial_run_id: str | None = None,
@@ -143,10 +152,8 @@ class SessionStream:
         if initial_run_id is not None and segment is not None and segment.execution.origin is not None:
             raise ScheduledInitialStartConflict("本次定时任务需要单独开始。")
         if segment is not None and segment.execution.origin is None:
-            old = segment.execution.target
-            self._host.finish(segment.execution)
-            self._display.superseded(TurnSuperseded(PresentationKey(old.binding_id, old.thread_id, old.turn_id)))
-            segment = self.segment = None
+            self._end_background_display(segment)
+            segment = None
         opening = segment is None
         if segment is None:
             segment = self._open(origin, owner_id)
@@ -257,5 +264,8 @@ class SessionStream:
             segment.state = ActiveState.STOPPING
             segment.revision += 1
         await self.cancel_native_work()
-        return StopDisposition.REQUESTED if input_owned else StopDisposition.SENT_UNCONFIRMED
+        if input_owned:
+            return StopDisposition.REQUESTED
+        self._end_background_display(segment)
+        return StopDisposition.SENT_UNCONFIRMED
 
