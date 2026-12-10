@@ -42,6 +42,7 @@ from ..progress_card_settings import ProgressCardSettings
 from ..session_settings import SessionFormView, SessionSettings
 from ..sdk_gap_adapter import GoalSnapshot
 from .callbacks import (
+    session_stop_button,
     ACTION_VERSION,
     CardActionError,
     SettingsCardActionError,
@@ -505,11 +506,16 @@ def _form_section(title: str, elements: list[dict[str, Any]]) -> dict[str, Any]:
 class BindingModelForm:
     catalog_error = "Model / Effort / Speed 暂不可用。"
 
-    def __init__(self, view: SessionFormView) -> None:
+    def __init__(self, view: SessionFormView, state: ActiveState | None = None) -> None:
         self.view = view
+        self.state = state
 
-    def available(self, binding: ThreadBinding, state: ActiveState | None) -> bool:
-        return state is None
+    @property
+    def feedback_editable(self) -> bool:
+        return self.state is None
+
+    def available(self, binding: ThreadBinding) -> bool:
+        return self.feedback_editable
 
     async def load(self, management: InstanceManagementService, binding: ThreadBinding) -> ModelCatalog | None:
         if self.view.model_editable:
@@ -518,9 +524,9 @@ class BindingModelForm:
         return None
 
     def heading(self, builder: Any, reference: Callable[[str | None], str], catalog: ModelCatalog | None, turn_settings: BindingTurnSettings | None,
-                catalog_error: str | None) -> None:
+                catalog_error: str | None, *, context_allowed: bool) -> None:
         if not self.view.model_editable:
-            builder.markdown(catalog_error or f"使用{self.view.inherited_source}；可调整消息范围和执行中表情。")
+            builder.markdown(catalog_error or self.view.feedback_hint(context_allowed))
         else:
             builder.markdown(
                 "Model 可继承 Codex，也可显式选择 Model / Effort / Speed；"
@@ -575,6 +581,16 @@ class BindingModelForm:
     def flat_fields(self, model_fields: list[dict[str, Any]], model_notices: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         return [*model_notices, *model_fields]
 
+    def config_elements(self, model_fields: list[dict[str, Any]], reference: Callable[[str | None], str],
+                        mode: MentionContextMode, feedback: BindingTaskFeedback, allow_context: bool) -> list[dict[str, Any]]:
+        elements = _session_settings_sections(
+            editor=self, model_fields=model_fields,
+            context_fields=(_context_mode_form_elements(prefix="config", initial_mode=mode, backend_name=self.view.backend_name)
+                            if allow_context else []),
+            feedback_fields=_task_feedback_form_elements(prefix="config", initial=feedback),
+        )
+        return [*elements, self.feedback_submit(reference)]
+
     def feedback_submit(self, reference: Callable[[str | None], str]) -> dict[str, Any]:
         return _form_submit_button(name="binding_config_submit_v6", label="保存会话配置")
 
@@ -593,8 +609,8 @@ class MaterializedModelForm(BindingModelForm):
     options: SessionModelView | None = None
     thread_id: str | None = None
 
-    def available(self, binding: ThreadBinding, state: ActiveState | None) -> bool:
-        return super().available(binding, state) or (bool(binding.native_thread_id) and state is ActiveState.RUNNING)
+    def available(self, binding: ThreadBinding) -> bool:
+        return self.feedback_editable or (bool(binding.native_thread_id) and self.state is ActiveState.RUNNING)
 
     async def load(self, management: InstanceManagementService, binding: ThreadBinding) -> ModelCatalog | None:
         self.thread_id = binding.native_thread_id
@@ -603,11 +619,11 @@ class MaterializedModelForm(BindingModelForm):
         return None
 
     def heading(self, builder: Any, reference: Callable[[str | None], str], catalog: ModelCatalog | None, turn_settings: BindingTurnSettings | None,
-                catalog_error: str | None) -> None:
+                catalog_error: str | None, *, context_allowed: bool) -> None:
         if self.options is not None and self.options.unavailable_notice:
             builder.markdown(self.options.unavailable_notice)
         elif self.options is None or not self.options.fields:
-            super().heading(builder, reference, catalog, turn_settings, catalog_error)
+            super().heading(builder, reference, catalog, turn_settings, catalog_error, context_allowed=context_allowed)
 
     def sections(self, model_fields: list[dict[str, Any]], model_notices: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         if self.options is None or not self.options.fields:
@@ -622,9 +638,21 @@ class MaterializedModelForm(BindingModelForm):
     def flat_fields(self, model_fields: list[dict[str, Any]], model_notices: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         return []
 
+    def config_elements(self, model_fields: list[dict[str, Any]], reference: Callable[[str | None], str],
+                        mode: MentionContextMode, feedback: BindingTaskFeedback, allow_context: bool) -> list[dict[str, Any]]:
+        if self.feedback_editable:
+            return super().config_elements(model_fields, reference, mode, feedback, allow_context)
+        elements = self.sections(model_fields, ())
+        submit = [self.feedback_submit(reference)] if elements else []
+        if allow_context and self.view.catch_up:
+            elements.append(_plain(_context_mode_summary(mode, self.view.backend_name)))
+        elements.append(_form_section("任务反馈", [_plain(task_feedback_summary(feedback)),
+            _form_hint("任务运行中不能修改消息与反馈设置，请在结束后再改。")]))
+        return [*elements, *submit]
+
     def feedback_submit(self, reference: Callable[[str | None], str]) -> dict[str, Any]:
         submit = super().feedback_submit(reference)
-        target: dict[str, object] = {"config_target": reference(None), "v": 2}
+        target: dict[str, object] = {"config_target": reference(None), "v": 2 if self.feedback_editable else 3}
         if self.options is not None and self.options.fields:
             assert self.thread_id is not None
             target.update(thread_id=self.thread_id, stamp=self.options.stamp)
@@ -639,7 +667,7 @@ class MaterializedModelForm(BindingModelForm):
     def decode_apply(self, scope: FeishuScope, message_id: str, sender_id: str, tag: str,
                      form_value: Mapping[str, Any], value: Mapping[str, Any]) -> CardControlIntent:
         # A save from the old two-form card cannot tell us what its native selects contained.
-        if value.get("v") != 2:
+        if value.get("v") not in (2, 3):
             raise CardActionError("这张配置卡片已过期，请重新发送 /config。")
         if "config_model" in form_value:
             raise CardActionError("会话配置表单字段不匹配。")
@@ -651,7 +679,14 @@ class MaterializedModelForm(BindingModelForm):
             intent = ModelCardIntent(scope, message_id, sender_id, CardControlName.CONFIGURE_BINDING,
                 expected_native_thread_id=_required_string(value["thread_id"], "thread_id"),
                 stamp=_required_string(value["stamp"], "stamp"), values=model_values(native))
-        elif set(value) == {"v", "config_target"}:
+            if value["v"] == 3:
+                if fields or tag != "button" or not message_id or not sender_id:
+                    raise CardActionError("这张卡片只能修改模型配置，请重新打开配置。")
+                binding_id, settings, context, feedback, _ = _decode_config_model_reference(
+                    _required_string(value["config_target"], "config_target"))
+                return replace(intent, binding_id=binding_id, expected_settings_revision=settings,
+                               expected_context_revision=context, feedback_revision=feedback)
+        elif value["v"] == 2 and set(value) == {"v", "config_target"}:
             intent = CardControlIntent(scope, message_id, sender_id, CardControlName.CONFIGURE_BINDING)
         else:
             raise CardActionError("会话配置表单字段不匹配。")
@@ -659,8 +694,8 @@ class MaterializedModelForm(BindingModelForm):
         return _decode_config_form(intent, tag, permitted_form_fields(fields, "config", self.view))
 
 
-def model_form(view: SessionFormView) -> BindingModelForm:
-    return MaterializedModelForm(view) if view.session_model_only else BindingModelForm(view)
+def model_form(view: SessionFormView, state: ActiveState | None = None) -> BindingModelForm:
+    return MaterializedModelForm(view, state) if view.session_model_only else BindingModelForm(view, state)
 
 
 def _session_settings_sections(
@@ -758,7 +793,6 @@ def _binding_config_form(
     allow_context_mode: bool,
     catalog: ModelCatalog | None,
 ) -> dict[str, Any]:
-    form_view = editor.view
     if catalog is None:
         model_fields = [
             _form_label("Model"),
@@ -777,16 +811,7 @@ def _binding_config_form(
             model_value_encoder=model_reference,
             inherit_initial_when_unset=True,
         )
-    elements = _session_settings_sections(
-        editor=editor,
-        model_fields=model_fields,
-        context_fields=(
-            _context_mode_form_elements(prefix="config", initial_mode=message_context_mode, backend_name=form_view.backend_name)
-            if allow_context_mode else []
-        ),
-        feedback_fields=_task_feedback_form_elements(prefix="config", initial=task_feedback),
-    )
-    elements.append(editor.feedback_submit(model_reference))
+    elements = editor.config_elements(model_fields, model_reference, message_context_mode, task_feedback, allow_context_mode)
     return {
         "tag": "form",
         "name": "binding_config_v6",
@@ -1076,7 +1101,7 @@ def session_settings_summary(settings: SessionSettings, *, backend_name: str, al
         f"Model：{turn.model_id}\nEffort：{turn.effort_id}\nSpeed：{turn.service_tier_id}"
     )
     context = "\n" + _context_mode_summary(settings.message_context_mode, backend_name) if allow_context_mode else ""
-    return model + context + "\n" + _task_feedback_summary(settings.task_feedback)
+    return model + context + "\n" + task_feedback_summary(settings.task_feedback)
 
 
 def decode_session_settings_fields(
@@ -1192,7 +1217,7 @@ def new_binding_card(
         )
     else:
         if not form_view.model_editable:
-            builder.markdown(f"使用{form_view.inherited_source}；可调整消息范围和执行中表情。")
+            builder.markdown(form_view.feedback_hint(allow_context_mode))
         else:
             builder.markdown(
                 "不确定模型配置时，可选择“继承 Codex”；"
@@ -1256,7 +1281,7 @@ def config_card(
             model_id=model_id,
         )
 
-    editor.heading(builder, model_reference, catalog, turn_settings, catalog_error)
+    editor.heading(builder, model_reference, catalog, turn_settings, catalog_error, context_allowed=allow_context_mode)
     builder.raw(
         _binding_config_form(
             editor=editor,
@@ -1388,7 +1413,8 @@ def delete_binding_card(
     else:
         builder.markdown(
             f"即将删除：`{_md_code(title)}`\n"
-            + (f"{backend.display_name} 会处理该 Thread 当前的活动。" if backend.deletion.stops_tasks else "")
+            + ((backend.deletion.activity_notice or f"删除前会停止该 {backend.native_session_label}的当前工作。")
+               if backend.deletion.stops_tasks else "")
             + _delete_description(backend)
         )
         confirm_body = (
@@ -1588,9 +1614,12 @@ def sessions_card(
     lazy: bool = False,
     has_lazy: bool = False,
     policy: BackendPolicy,
+    ordered_fields: frozenset[str] = frozenset(),
 ) -> OutboundCard:
     session_cursor = _session_action_cursor(scope, session_cursor)
-    subtitle = "尚未开始对话的会话" if lazy else f"按 {policy.display_name} 更新时间排序"
+    subtitle = f"按 {policy.display_name} 更新时间排序" if "updated_at" in ordered_fields else ""
+    if lazy:
+        subtitle = "尚未开始对话的会话"
     builder = _builder("会话", subtitle)
     if notice:
         builder.raw(_notice(notice, error=notice_is_error))
@@ -1613,8 +1642,8 @@ def sessions_card(
     if not sessions:
         builder.markdown(
             ("本页没有未开始的会话。" if lazy else "本页没有普通会话。")
-            + "发送 `/new` 新建会话，"
-            "或发送 `/sessions archived` 查找已归档会话。"
+            + "发送 `/new` 新建会话"
+            + ("，或发送 `/sessions archived` 查找已归档会话。" if policy.allows(OperationId.ARCHIVED) else "。")
         )
     for session in sessions:
         builder.raw(
@@ -1631,7 +1660,7 @@ def sessions_card(
 
     builder.raw(_sessions_pagination(
         scope=scope, page=page, previous_cursor=previous_cursor, next_cursor=next_cursor,
-        state="lazy" if lazy else "active", has_lazy=has_lazy,
+        state="lazy" if lazy else "active", has_lazy=has_lazy, has_archived=policy.allows(OperationId.ARCHIVED),
     ))
     return _session_list_card(builder.to_dict())
 
@@ -1744,9 +1773,8 @@ def _session_row(
         )
     if policy.allows(OperationId.STOP) and session_stop_available(session.state):
         controls.append(
-            _callback_button(
-                label="停止",
-                confirm=("停止任务", policy.declaration.stop_scope.confirmation) if policy.declaration.stop_scope.confirmation else None,
+            session_stop_button(
+                policy.declaration.stop_scope,
                 value=_envelope(
                     scope,
                     CardControlName.STOP_EXACT_BINDING,
@@ -1823,6 +1851,7 @@ def _sessions_pagination(
     next_cursor: str | None,
     state: str = "active",
     has_lazy: bool = False,
+    has_archived: bool = True,
 ) -> dict[str, Any]:
     buttons = []
     if previous_cursor is not None:
@@ -1846,7 +1875,7 @@ def _sessions_pagination(
         ),
     ))
     for target, label in (("active", "普通会话"), ("archived", "已归档"), ("lazy", "未开始")):
-        if target == state or target == "lazy" and not has_lazy:
+        if target == state or (target == "lazy" and not has_lazy) or (target == "archived" and not has_archived):
             continue
         buttons.append(_repeatable_callback_button(
             label=label, value=_sessions_page_envelope(
@@ -2083,9 +2112,14 @@ def binding_created_card(
     builder.markdown(_model_source_summary(settings, form_view))
     builder.markdown(_context_mode_summary(message_context_mode, form_view.backend_name))
     builder.markdown(
-        _task_feedback_summary(task_feedback or BindingTaskFeedback())
+        task_feedback_summary(task_feedback or BindingTaskFeedback())
     )
     return OutboundCard(card=builder.to_dict())
+
+
+def config_receipt_identity(short_id: str, project_alias: str | None) -> str:
+    identity = f"Netizen 会话编号：{short_id}"
+    return f"{project_alias} · {identity}" if project_alias else identity
 
 
 def binding_configured_card(
@@ -2099,13 +2133,13 @@ def binding_configured_card(
 ) -> OutboundCard:
     builder = _builder(
         "会话配置已保存",
-        f"{project_alias} · Netizen 会话编号：{short_id}",
+        config_receipt_identity(short_id, project_alias),
         template="green",
     )
     builder.markdown(_model_source_summary(settings, form_view))
     builder.markdown(_context_mode_summary(message_context_mode, form_view.backend_name))
     builder.markdown(
-        _task_feedback_summary(task_feedback or BindingTaskFeedback())
+        task_feedback_summary(task_feedback or BindingTaskFeedback())
     )
     return OutboundCard(card=builder.to_dict())
 
@@ -2133,7 +2167,7 @@ def _context_mode_summary(mode: MentionContextMode, backend_name: str = "Codex")
     return "@ 时读取的消息范围：仅这条 @ 消息。"
 
 
-def _task_feedback_summary(feedback: BindingTaskFeedback) -> str:
+def task_feedback_summary(feedback: BindingTaskFeedback) -> str:
     pulse = "开启" if feedback.reaction_pulse_enabled else "关闭"
     mention = "开启" if feedback.completion_mention_enabled else "关闭"
     return f"执行中表情闪烁：{pulse}\n回复消息类型：{feedback.reply_type_label}\n过程展示：{feedback.process_label}\n结束时 @ 提醒：{mention}"
@@ -2451,7 +2485,7 @@ class ModelCardIntent(CardControlIntent):
     stamp: str
     values: dict[str, str]
 
-    def result_card(self, message: str, *, applied: bool, failed: bool) -> OutboundCard:
+    def result_card(self, message: str, *, identity: str, applied: bool, failed: bool) -> OutboundCard:
         assert self.binding_id is not None
         title, template = {
             (True, False): ("会话配置已更新", "green"),
@@ -2459,7 +2493,7 @@ class ModelCardIntent(CardControlIntent):
             (False, True): ("会话配置未生效", "red"),
             (False, False): ("会话配置没有变化", "blue"),
         }[applied, failed]
-        builder = _builder(title, f"Netizen 会话编号：{self.binding_id[:8]}", template=template)
+        builder = _builder(title, identity, template=template)
         builder.raw(_plain(message))
         return OutboundCard(card=builder.to_dict())
 

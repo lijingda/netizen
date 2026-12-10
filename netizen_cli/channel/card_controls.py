@@ -34,7 +34,7 @@ from ..cards import (
     rename_binding_card,
 )
 from .messages import public_chat_kind as _public_chat_kind
-from ..cards.controls import ModelCardIntent
+from ..cards.controls import ModelCardIntent, config_receipt_identity, task_feedback_summary
 from ..cards.defaults import decode_defaults_action
 from ..defaults import DefaultConfigurationError
 from ..runtime.contracts import (
@@ -496,19 +496,20 @@ class CardControlChannel(TurnFileChannel):
 
         applied = receipt is not None and bool(receipt.applied)
         failed = receipt is None or receipt.failed is not None
+        binding = None
         try:
             binding = self._bindings.get(intent.binding_id)
             current = binding.task_feedback
-            if (binding.message_context_mode == intent.message_context_mode
+            if intent.message_context_mode is None or (binding.message_context_mode == intent.message_context_mode
                     and current.reaction_pulse_enabled == intent.reaction_pulse_enabled
                     and current.progress_card_enabled == intent.progress_card_enabled
                     and current.process_enabled == intent.process_enabled
                     and current.completion_mention_enabled == intent.completion_mention_enabled):
-                feedback = "没有改动。"
+                feedback = "没有改动。\n" + task_feedback_summary(current)
             else:
-                await self._save_card_binding_settings(intent, None)
+                binding = await self._save_card_binding_settings(intent, None)
                 applied = True
-                feedback = "已保存。"
+                feedback = "已保存。\n" + task_feedback_summary(binding.task_feedback)
         except ThreadRunningConfiguration:
             failed = True
             feedback = "任务运行中不能修改消息与反馈设置，请在结束后再改。"
@@ -520,8 +521,10 @@ class CardControlChannel(TurnFileChannel):
             failed = True
             feedback = describe_error(error)
         message = f"模型配置：{model}\n消息与反馈：{feedback}"
-        if not await self._safe_update_card(intent.source_id, intent.result_card(message, applied=applied, failed=failed)):
-            await self._safe_reply_to_card(intent, message)
+        identity = config_receipt_identity(binding.short_id, binding.project_alias) if binding else config_receipt_identity(intent.binding_id[:8], None)
+        card = intent.result_card(message, identity=identity, applied=applied, failed=failed)
+        if not await self._safe_update_card(intent.source_id, card):
+            await self._safe_reply_to_card(intent, f"{identity}\n{message}")
 
     async def _save_card_binding_settings(self, intent: CardControlIntent, settings: TurnModelSettings | None) -> ThreadBinding:
         assert intent.binding_id is not None

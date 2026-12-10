@@ -64,7 +64,7 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
                     await self.app.open_background_turn(turn, replace(self.feedback, progress_card_settings=settings))
                     running = channel.send_calls[-1][1].card
                     if status == "completed":
-                        await self.app.finish_background_turn(turn, snapshot, answer)
+                        await self.app.finish_background_turn(turn, snapshot, answer, card_reply=True)
                     elif status == "interrupted":
                         key = PresentationKey(binding.id, turn.thread_id, turn.turn_id)
                         await self.app.handle_turn_superseded(TurnSuperseded(key, snapshot))
@@ -175,7 +175,7 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.app, "_present_run_end") as run_end:
             await self.app.open_background_turn(turn, replace(self.feedback, progress_card_enabled=False))
             await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[binding.id],
-                                                  "answer <at id=all></at>")
+                                                  "answer <at id=all></at>", card_reply=False)
             run_end.assert_not_called()
         (chat, body, opts), = self.f.channel.send_calls
         self.assertEqual((chat, opts.reply_to, opts.reply_in_thread), ("group", "anchor", True))
@@ -199,7 +199,7 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
                 if not recovers:
                     channel.send_results.append(sent_result("fallback", chat_id="group"))
                 with self.assertLogs("netizen_cli.channel.reply_presenter", level="ERROR"):
-                    await self.app.finish_background_turn(turn, snapshot, "final <at id=all></at>")
+                    await self.app.finish_background_turn(turn, snapshot, "final <at id=all></at>", card_reply=True)
                 updates = [card for target, card in channel.updates if target == mid]
                 self.assertEqual(len(updates), 2 if recovers else 3)
                 self.assertEqual(updates, [updates[0]] * len(updates))
@@ -210,12 +210,30 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((chat, opts.reply_to, opts.reply_in_thread), ("group", None, False))
         self.assertEqual(channel.replies + channel.reactions, [])
 
+    async def test_terminal_only_card_with_process_off_falls_back_only_when_delivery_fails(self):
+        binding = self.binding(FeishuScope("cli_test", "group", ScopeKind.GROUP))
+        for post_fails in (False, True):
+            turn = self.observe(binding, f"wake-{post_fails}")
+            channel = self.f.channel
+            before = len(channel.send_calls)
+            if post_fails:
+                channel.send_results.append(TimeoutError("result card not confirmed"))
+            channel.send_results.append(sent_result("result", chat_id="group"))
+            await self.app.open_background_turn(turn, replace(self.feedback, process_enabled=False))
+            await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[binding.id], "final", card_reply=True)
+            bodies = [body for _, body, _ in channel.send_calls[before:]]
+            card = bodies[0].card
+            self.assertIn("final", str(card["body"]))
+            self.assertEqual(elements(card, "collapsible_panel"), [])
+            self.assertEqual(bodies[1:], ["final"] if post_fails else [])
+        self.assertEqual(self.f.channel.updates + self.f.channel.reactions, [])
+
     async def test_empty_wake_closes_its_card_without_a_result_or_a_message(self):
         binding = self.binding(FeishuScope("cli_test", "group", ScopeKind.GROUP))
         turn = self.observe(binding, "wake")
         self.f.channel.send_results.append(sent_result("card", chat_id="group"))
         self.assertTrue(await self.app.open_background_turn(turn, self.feedback))
-        await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[binding.id], None)
+        await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[binding.id], None, card_reply=True)
         (mid, card), = self.f.channel.updates
         self.assertEqual((mid, card["header"]["title"]["content"]), ("card", "后台活动已完成"))
         self.assertFalse(any(item.get("element_id") == "turnanswerv1" for item in elements(card["body"], "column_set")))
@@ -228,7 +246,7 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.app.open_background_turn(turn, self.feedback))
         answer = "答" * 25_000
         with self.assertLogs("netizen_cli.channel.reply_presenter", level="ERROR"):
-            await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[binding.id], answer)
+            await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[binding.id], answer, card_reply=True)
         self.assertEqual(self.f.channel.updates, [])
         self.assertEqual([body for _, body, _ in self.f.channel.send_calls[1:]], [answer])
 
@@ -247,7 +265,7 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
                 opening = group.create_task(self.app.open_background_turn(turn, self.feedback))
                 await posting.wait()
                 asyncio.get_running_loop().call_soon(release.set)
-                await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[binding.id], "late result")
+                await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[binding.id], "late result", card_reply=True)
             self.assertFalse(opening.result())
             sends.assert_awaited_once()
         (mid, card), = self.f.channel.updates
@@ -287,7 +305,7 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await self.app.open_background_turn(turn, replace(self.feedback, progress_card_enabled=False)))
             await updating.wait()
             if idle:
-                await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[turn.binding_id], None)
+                await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[turn.binding_id], None, card_reply=False)
             else:
                 await self.app.handle_turn_superseded(TurnSuperseded(key))
             await self.app.handle_turn_superseded(TurnSuperseded(key))

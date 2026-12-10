@@ -115,18 +115,28 @@ class HostedTurnChannel(CompletionPresentationChannel):
     async def _finish_background_activity(
         self, key: PresentationKey, activity: Activity | None, title: str, *, terminal_status: TerminalStatus,
         final_response: str | None = None,
-    ) -> bool:
+    ) -> bool | None:
+        had_card = self._progress_cards.has_card(key)
         self._progress_cards.process_result(key, "done", activity)
         render = partial(background_activity_card, title=title, terminal_status=terminal_status, final_response=final_response)
         attempt = await self._progress_cards.finish(key=key, activity=activity, render=render)
-        return attempt is not None and attempt.updated
+        if attempt is None:
+            return False if had_card else None
+        return attempt.updated
 
-    async def finish_background_turn(self, turn: StartedTurn, activity: Activity, answer: str | None) -> None:
+    async def finish_background_turn(self, turn: StartedTurn, activity: Activity, answer: str | None, *, card_reply: bool) -> None:
         key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)
         content = FEISHU_AT_TAG_START.sub("‹", feishu_answer_text(answer)) if answer else None
         updated = await self._finish_background_activity(
             key, activity, "后台活动已完成", terminal_status="completed", final_response=content)
         if content and not updated and (dest := await self._binding_destination(turn)) is not None:
+            if updated is None and card_reply and self._policy.allows(OperationId.REPLY_CARD):
+                try:
+                    card = background_activity_card(None, title="后台活动已完成", final_response=content)
+                    await self._send_to_binding(dest, card)
+                    return
+                except Exception:
+                    logging.getLogger(__name__).exception("failed to deliver background result card")
             await self._send_to_binding(dest, content)
 
     async def host_execution_unknown(self, turn: StartedTurn, origin: object | None, activity: Activity | None = None,

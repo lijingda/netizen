@@ -100,7 +100,9 @@ _STATES = {
 }
 
 
-def _display_state(value: Any) -> str:
+def _display_state(value: Any, *, archive: bool = True) -> str:
+    if value == "target_inactive" and not archive:
+        return "目标 Agent 会话已切换，自动暂停"
     return _STATES.get(str(value), "状态待确认")
 
 
@@ -339,7 +341,7 @@ def _navigation_form(scope: FeishuScope, *, kind: str, label: str, options: Sequ
 def schedule_manager_card(scope: FeishuScope, result: dict[str, Any], *, navigation: Any = None,
                           selected: dict[str, Any] | None = None, runs: dict[str, Any] | None = None,
                           notice: str | None = None, current_binding_id: str | None = None,
-                          allow_new_topic: bool = True, backend_name: str = CODEX_DECLARATION.display_name) -> OutboundCard:
+                          allow_new_topic: bool = True, archive: bool = True, backend_name: str = CODEX_DECLARATION.display_name) -> OutboundCard:
     state = schedule_navigation(navigation)
     plan = selected.get("plan") if selected else None
     if plan is not None:
@@ -358,7 +360,7 @@ def schedule_manager_card(scope: FeishuScope, result: dict[str, Any], *, navigat
     if plans:
         builder.raw(_navigation_form(scope, kind="manage", label="选择定时任务",
             options=[(_encoded({**state, "plan_id": item["id"]}),
-                f"{str(item.get('name', ''))[:60]} · {_display_state(item.get('status') or ('enabled' if item.get('enabled') else 'paused'))} · {str(item['id'])[:8]}") for item in plans],
+                f"{str(item.get('name', ''))[:60]} · {_display_state(item.get('status') or ('enabled' if item.get('enabled') else 'paused'), archive=archive)} · {str(item['id'])[:8]}") for item in plans],
             selected=_encoded(state) if plan is not None else None, submit="查看任务"))
     else:
         builder.raw(_plain("还没有符合条件的任务。可新建独立话题任务，或在当前 Agent 会话中定时继续。"))
@@ -370,9 +372,9 @@ def schedule_manager_card(scope: FeishuScope, result: dict[str, Any], *, navigat
     if pages:
         builder.raw(_row(*pages))
     if plan is not None:
-        _render_selected_plan(builder, scope, selected, navigation=state, backend_name=backend_name)
+        _render_selected_plan(builder, scope, selected, navigation=state, backend_name=backend_name, archive=archive)
         if runs is not None:
-            builder.raw(_runs_panel(scope, runs, plan_id=plan["id"], navigation=state))
+            builder.raw(_runs_panel(scope, runs, plan_id=plan["id"], navigation=state, archive=archive))
     elif plans:
         builder.raw(_plain("选择一个任务后，在这里查看详情和管理。"))
     builder.divider()
@@ -384,9 +386,9 @@ def schedule_manager_card(scope: FeishuScope, result: dict[str, Any], *, navigat
     return _card(builder)
 
 
-def _plan_summary(plan: Mapping[str, Any]) -> str:
+def _plan_summary(plan: Mapping[str, Any], *, archive: bool) -> str:
     rule = plan.get("schedule", {})
-    status = _display_state(plan.get("status") or ("enabled" if plan.get("enabled") else "paused"))
+    status = _display_state(plan.get("status") or ("enabled" if plan.get("enabled") else "paused"), archive=archive)
     blocked = plan.get("blocked_reason")
     rule_text = _KINDS.get(rule.get("kind"), str(rule.get("kind", "")))
     if rule.get("at"):
@@ -408,10 +410,10 @@ def _plan_summary(plan: Mapping[str, Any]) -> str:
         + ("工作目录：" if plan.get("target_kind") == "binding" else "worktree 使用方式：")
         + workspace_summary(None if plan.get("target_kind") == "binding"
             else plan.get("workspace", {"mode": "project"}), new_label="每次执行新建 worktree") + "\n"
-        + ("" if plan.get("target_kind") == "binding" else f"成功后自动归档：{'开启' if plan.get('auto_archive') else '关闭'}\n")
+        + ("" if plan.get("target_kind") == "binding" or not archive else f"成功后自动归档：{'开启' if plan.get('auto_archive') else '关闭'}\n")
         + f"启停：{'已启用' if plan.get('enabled') else '已暂停'}\n"
         + f"时间：{rule_text} · {rule.get('timezone', '')}\n"
-        f"状态：{status}" + (f" · {_display_state(blocked)}" if blocked else "")
+        f"状态：{status}" + (f" · {_display_state(blocked, archive=archive)}" if blocked else "")
         + deadline
         + f"\n下次：{plan.get('next_due_local') or '无'}"
         + (f"\n最近触发：{plan['latest_run']['due_local']} · {_trigger_source(plan['latest_run'].get('trigger_source'))}" if plan.get("latest_run") else "")
@@ -420,9 +422,9 @@ def _plan_summary(plan: Mapping[str, Any]) -> str:
     )
 
 
-def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, Any], *, navigation: dict[str, Any], backend_name: str) -> None:
+def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, Any], *, navigation: dict[str, Any], backend_name: str, archive: bool) -> None:
     plan = result["plan"]
-    builder.raw(_section(_plain(_plan_summary(plan))))
+    builder.raw(_section(_plain(_plan_summary(plan, archive=archive))))
     if plan.get("workspace_error"):
         builder.raw(_notice(str(plan["workspace_error"]["message"]), error=True))
     instructions = str(plan.get("instructions", ""))
@@ -447,7 +449,7 @@ def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, An
             if plan.get("target_kind") == "binding" else "立即运行会按当前保存的内容执行一次，并新建话题；原定时安排保持不变。"))
         actions.append(_button(scope, "立即运行", "run_now", exact, navigation=navigation, primary=True))
     elif plan.get("blocked_reason"):
-        builder.raw(_plain("暂不能立即运行：" + _display_state(plan["blocked_reason"]) + "。请处理后刷新任务。"))
+        builder.raw(_plain("暂不能立即运行：" + _display_state(plan["blocked_reason"], archive=archive) + "。请处理后刷新任务。"))
     elif inflight:
         builder.raw(_plain("本次输入正在交接，暂不能立即运行；可刷新任务查看最新状态。" if plan.get("target_kind") == "binding"
             else "上次首轮执行尚未确认结束，暂不能立即运行；可刷新任务查看最新状态。"))
@@ -488,7 +490,7 @@ def _run_workspace_receipt(run: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _runs_panel(scope: FeishuScope, result: dict[str, Any], *, plan_id: str, navigation: dict[str, Any]) -> dict[str, Any]:
+def _runs_panel(scope: FeishuScope, result: dict[str, Any], *, plan_id: str, navigation: dict[str, Any], archive: bool) -> dict[str, Any]:
     items = []
     runs = result.get("runs", [])
     if not runs:
@@ -499,7 +501,7 @@ def _runs_panel(scope: FeishuScope, result: dict[str, Any], *, plan_id: str, nav
         items.append(_plain(
             f"时间：{run.get('due_local') or _utc_time(run.get('due_at'))}\n"
             f"来源：{_trigger_source(run.get('trigger_source'))}\n"
-            f"状态：{_display_state(run.get('status') or run.get('error_code') or run.get('phase'))}\n"
+            f"状态：{_display_state(run.get('status') or run.get('error_code') or run.get('phase'), archive=archive)}\n"
             + delivery + _assessment_line(run)
             + (f"\n合并漏跑：{run['missed_count']} 次" if run.get("missed_count", 0) > 1 else "")
             + _run_workspace_receipt(run)
@@ -603,7 +605,8 @@ def schedule_form_card(scope: FeishuScope, *, projects: Sequence[Project], defau
         meta["target_workspace_description"] = _binding_workspace_summary(
             existing.get("effective_workspace") or effective_workspace, form_view.backend_name)
     else:
-        fields["cron_auto_archive"] = "true" if existing.get("auto_archive", False) else "false"
+        if form_view.archive:
+            fields["cron_auto_archive"] = "true" if existing.get("auto_archive", False) else "false"
         meta["project"] = existing.get("project_alias") or initial_project or projects[0].alias
         project = next((project for project in projects if project.alias == meta["project"]), None)
         meta["project_revision"] = project.revision if project is not None and project.revision > 0 else None
@@ -706,7 +709,9 @@ def _render_schedule_draft_card(draft: ScheduleFormDraft, *, projects: Sequence[
         elements.append(_plain("所属飞书聊天：" + (target_chat_label + " · " if target_chat_label else "") + target_chat_id
             + (f"\n所属飞书话题：{target_topic_id}" if target_topic_id else "")))
         elements.append(_plain(meta.get("target_workspace_description") or _binding_workspace_summary(None, draft.form_view.backend_name)))
-        elements.append(_plain("沿用目标 Agent 会话的 Project、模型、上下文和反馈。到点提交一条输入，空闲时启动新一轮，忙碌时追加当前任务。切换或归档后自动暂停，恢复后继续；删除目标 Agent 会话也会删除计划。"))
+        elements.append(_plain("沿用目标 Agent 会话的 Project、模型、上下文和反馈。到点提交一条输入，空闲时启动新一轮，忙碌时追加当前任务。"
+            + ("切换或归档后自动暂停，恢复后继续；" if draft.form_view.archive else "切换后自动暂停，切回后继续；")
+            + "删除目标 Agent 会话也会删除计划。"))
     else:
         elements.extend(_new_topic_form_fields(draft, projects=projects, project_meta=project_meta,
             catalog=catalog, catalog_error=catalog_error))
@@ -725,8 +730,9 @@ def _render_schedule_draft_card(draft: ScheduleFormDraft, *, projects: Sequence[
             new_label="每次执行新建 worktree",
             footer="已有 worktree 由各次执行共享文件；不可用时不新建话题，不切回项目目录。已生成 worktree 需在 Admin 显式管理。",
         )))
-        if "cron_auto_archive" in fields:
-            elements.extend(_labeled("成功后自动归档\n<font color='grey'>首轮正常结束且结果送达后归档，恢复使用 /sessions archived。</font>",
+        if draft.form_view.archive and "cron_auto_archive" in fields:
+            recovery = "，恢复使用 /sessions archived" if draft.form_view.archived_directory else ""
+            elements.extend(_labeled(f"成功后自动归档\n<font color='grey'>首轮正常结束且结果送达后归档{recovery}。</font>",
                 _select("cron_auto_archive", "成功后自动归档",
                 [("false", "关闭"), ("true", "开启")], fields["cron_auto_archive"])))
     elements.append({"tag": "button", "name": "cron_save", "text": _plain_text("保存修改" if editing else "创建任务"),

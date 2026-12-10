@@ -28,13 +28,20 @@ class SessionFormView:
     backend_name: str = "Codex"
     catch_up: bool = True
     session_model_only: bool = False
+    archive: bool = True
+    archived_directory: bool = True
 
     @classmethod
     def from_operations(cls, allows: Callable[[OperationId], bool], *, inherited_source: str, backend_name: str,
                         catch_up: bool = True) -> SessionFormView:
         stored = allows(OperationId.STORED_MODEL)
         return cls(stored, allows(OperationId.REPLY_CARD), inherited_source, backend_name, catch_up,
-                   session_model_only=not stored and allows(OperationId.MODEL))
+                   session_model_only=not stored and allows(OperationId.MODEL), archive=allows(OperationId.ARCHIVE),
+                   archived_directory=allows(OperationId.ARCHIVED))
+
+    def feedback_hint(self, context_allowed: bool) -> str:
+        fields = "消息范围和执行中表情" if context_allowed and self.catch_up else "执行中表情"
+        return f"使用{self.inherited_source}；可调整{fields}。"
 
     def defaults(self, catalog: ModelCatalog | None) -> SessionSettings:
         settings = SessionSettings.new_defaults(catalog if self.model_editable else None)

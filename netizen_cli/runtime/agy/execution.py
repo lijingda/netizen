@@ -281,8 +281,7 @@ class SessionStream:
                                         segment.owner_id, execution.origin, status, answer, error_detail=detail,
                                         task_feedback=segment.activity.feedback, feedback_revision=segment.feedback_revision,
                                         activity=self.snapshot(), cwd=self.cwd,
-                                        terminal_notice=(f"任务未完成：{detail}" if detail else
-                                                         "任务已中断。" if status == "interrupted" else None))
+                                        terminal_notice="任务已中断。" if status == "interrupted" else None)
         self._host.finish(execution)
         self.segment = None
         try:

@@ -35,6 +35,7 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         (anchor, notice), = notices
         self.assertEqual(anchor, "running-card" if cards else "opener")
         self.assertIn("任务未完成：synthetic rejection", notice)
+        self.assertIn("/config", notice)
         self.assertNotIn("Codex", notice)
         self.assertEqual(self.transport.reactions, [("opener", "Typing"), ("opener", "ERROR")])
         self.assertEqual([anchor for anchor, _ in self.transport.reaction_removals], ["opener"])
@@ -56,6 +57,7 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         (mid, notice), = self.transport.replies
         self.assertEqual(mid, "opening")
         self.assertIn("结果未知", notice)
+        self.assertNotIn("/config", notice)
         self.assertNotIn("进程已退出", notice)
         self.assertEqual([mid for mid, _ in self.transport.reaction_removals], ["opening"])
         await self.message("next")

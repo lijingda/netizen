@@ -58,7 +58,9 @@ class AgyDelivery:
 
     def background_idle(self, turn: StartedTurn, activity: TurnActivitySnapshot, answer: str | None) -> None:
         key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)
-        self._retire_background(key, partial(self.channel.finish_background_turn, turn, activity, answer))
+        segment, _ = self._opening[key]
+        self._retire_background(key, partial(self.channel.finish_background_turn, turn, activity, answer,
+                                             card_reply=segment.activity.feedback.progress_card_enabled))
 
     def _retire_background(self, key: PresentationKey, finish: Callable[[], Coroutine[object, object, None]]) -> None:
         _, opening = self._opening.pop(key)

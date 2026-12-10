@@ -104,7 +104,11 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(self.f.app.handle_card_action(event), self.f.app.handle_card_action(self.event(mid, card)))
         self.assertEqual(await task, Decision("selected", option_id="native-no"))
         self.assertEqual([i for i, _ in self.f.channel.updates], [copy_id])
-        self.assertIn("已提交", str(self.f.channel.updates))
+        receipt = self.f.channel.updates[0][1]
+        self.assertEqual(receipt["header"]["template"], "green")
+        self.assertIn("Clicker", str(receipt["header"]))
+        self.assertIn(APPROVAL.once[1].label, str(receipt["body"]))
+        self.assertEqual(elements(receipt, "button"), [])
         self.assertIn("已失效", str(self.f.channel.replies))
         self.assertFalse(self.f.runtime.submit_calls or self.f.channel.reactions)
 
@@ -113,12 +117,36 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
         task, mid, card, _ = await self.ask(form)
         self.assertEqual(len(elements(card.card, "form")), 1)
         self.assertEqual(len(elements(card.card, "button")), 1)
+        choice, required = elements(card.card, "select_static")
+        self.assertEqual(choice["initial_option"], "free")
+        self.assertNotIn("free", [option["value"] for option in required["options"]])
+        self.assertEqual(card.card["config"]["width_mode"], "compact")
         for bad in ({"choice0": "0"}, {"choice0": "0", "text0": "冲突", "choice1": "0"},
                     {"choice0": "42", "choice1": "0"}, {"choice1": "0", "forged": "value"}):
             await self.f.app.handle_card_action(self.event(mid, card, form=bad))
             self.assertFalse(task.done())
-        await self.f.app.handle_card_action(self.event(mid, card, form={"choice0": "free", "text0": "紫色", "choice1": "1"}))
+        await self.f.app.handle_card_action(self.event(mid, card, form={"text0": "紫色", "choice1": "1"}))
         self.assertEqual(await task, Decision("accept", answers={"color_other": "紫色", "second": "blue"}))
+        receipt = self.f.channel.updates[-1][1]
+        self.assertEqual(elements(receipt, "form"), [])
+        for text in ("Clicker", "紫色", "蓝色"):
+            self.assertIn(text, str(receipt))
+
+    async def test_unconfirmed_edit_acknowledges_one_submission_at_the_clicked_card(self):
+        self.f.channel.card_update_success = False
+        for request, form, expected in (
+            (APPROVAL, None, Decision("selected", option_id="native-yes")),
+            (RequestForm.from_schema("问题", SCHEMA), {"choice0": "free", "choice1": "0"}, Decision("accept", answers={"second": "red"})),
+        ):
+            task, mid, card, _ = await self.ask(request)
+            event = self.event(mid, card, form=form)
+            before = len(self.f.channel.replies)
+            await self.f.app.handle_card_action(event)
+            self.assertEqual(await task, expected)
+            self.assertEqual([anchor for anchor, _ in self.f.channel.replies[before:]], [mid])
+            await self.f.app.handle_card_action(event)
+            self.assertNotEqual(self.f.channel.replies[-1], self.f.channel.replies[before])
+            self.assertEqual([m for m, _ in self.f.channel.updates].count(mid), 1)
 
     async def test_unrenderable_requests_settle_without_a_post(self):
         for schema in ({"type": "array"}, dict(SCHEMA, required=["missing"]), dict(SCHEMA, anyOf=[]),
@@ -163,6 +191,7 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
             event.operator = SimpleNamespace(open_id="ou_clicker")
             await self.f.app.handle_card_action(event)
             self.assertEqual(await asyncio.wait_for(task, 2), expected)
+            self.assertIn("ou_clicker", str(self.f.channel.updates[-1][1]["header"]))
         self.f.channel.get_chat_members.assert_not_awaited()
 
     async def test_location_operator_pointer_and_cancellation_after_lookup(self):

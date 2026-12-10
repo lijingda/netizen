@@ -112,14 +112,49 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.core.open_admission()
         return self.core.application, self.core._backend.ordinary
 
+    async def test_feishu_commands_show_only_available_controls_and_native_effects(self):
+        app, _ = await self.assembled(*page())
+        declaration = self.core._management.policy.declaration
+
+        async def command(text, **location):
+            await app.handle_message(FakeMessage(text, message_id=text, **location))
+            return self.channel.replies[-1][1]
+
+        help_text = await command("/help")
+        self.assertIn(declaration.stop_scope.summary, help_text)
+        for unavailable in ("archived", "速度", "群聊消息范围", "后续新任务生效", "上下文用量"):
+            self.assertNotIn(unavailable, help_text)
+        new = await command("/new", chat_type="group", chat_id="oc_group")
+        self.assertTrue(elements(new.card, "form"))
+        self.assertNotIn("消息范围", str(new.card))
+        directory = (await command("/sessions")).card
+        self.assertNotIn("排序", str(directory["header"]))
+        self.assertNotIn("已归档", str(directory["body"]))
+        self.assertNotIn("/sessions archived", str(directory["body"]))
+
+        binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user")
+        status = (await command("/status")).card
+        buttons = {row["behaviors"][0]["value"]["command"]: row for row in elements(status, "button")}
+        self.assertNotIn("archive", buttons)
+        self.assertEqual(buttons["stop"]["confirm"]["text"]["content"], declaration.stop_scope.confirmation)
+        self.assertEqual(buttons["stop"]["behaviors"][0]["value"]["target_id"], binding.id)
+        panel, = elements(status, "collapsible_panel")
+        self.assertNotIn("订阅", str(panel["header"]))
+        self.store.assign_native_thread_id(binding.id, "s")
+        delete = (await command("/delete")).card
+        self.assertIn(declaration.native_session_label, str(delete["body"]))
+        self.assertNotIn("Thread", str(delete["body"]))
+        self.assertEqual(delete["header"]["template"], "red")
+
     async def test_one_config_submit_reports_native_and_feedback_outcomes(self):
         app, runtime = await self.assembled(
             {"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s", "configOptions": configs()}},
             expect_prompt("first"), response("first"),
             config_write("model", "b"), {"reply": "session/set_config_option", "result": {"configOptions": configs("b", "large")}},
-            expect_prompt("run"), {"barrier": "started"}, config_write("thought_level", "small"),
-            {"reply": "session/set_config_option", "result": {"configOptions": configs("b", "small")}},
-            config_write("model", "a"), {"reply": "session/set_config_option", "result": {"configOptions": configs("a", "small")}},
+            expect_prompt("run"), {"barrier": "started"}, config_write("model", "a"),
+            {"reply": "session/set_config_option", "result": {"configOptions": configs("a", "large")}},
+            config_write("thought_level", "small"), {"reply": "session/set_config_option", "result": {"configOptions": configs("a", "small")}},
             {"barrier": "release"}, response("run"),
             config_write("model", "b"), {"reply": "session/set_config_option", "result": {}},
             {"expect": "session/list"}, {"batch": [{"update": {"sessionUpdate": "config_option_update", "configOptions": configs()}},
@@ -131,9 +166,12 @@ class AgyAssemblyTests(ScriptedAcpTest):
 
         titles = {}
 
-        async def submit(template, *, update_succeeds=True, **changes):
+        async def editor():
             await app.handle_message(FakeMessage("/config", message_id="config"))
-            _, card = self.channel.replies[-1]
+            return self.channel.replies[-1][1]
+
+        async def submit(template, *, card=None, update_succeeds=True, **changes):
+            card = card or await editor()
             self.assertEqual(len(elements(card.card, "form")), 1)
             self.assertEqual(len(elements(card.card, "button")), 1)
             fields = form_values(card)
@@ -145,32 +183,36 @@ class AgyAssemblyTests(ScriptedAcpTest):
             self.assertEqual([target for target, _ in self.channel.updates[updates:]], [event.message_id])
             result = self.channel.updates[-1][1]
             self.assertFalse(elements(result, "form"))
+            self.assertIn(binding.project_alias, result["header"]["subtitle"]["content"])
+            self.assertIn(binding.short_id, result["header"]["subtitle"]["content"])
             self.assertEqual(result["header"]["template"], template)
             title = result["header"]["title"]["content"]
             self.assertEqual(titles.setdefault(template, title), title)
             text = "\n".join(item["content"] for item in elements(result["body"], "plain_text"))
-            self.assertEqual(self.channel.replies[replies:], [] if update_succeeds else [(event.message_id, text)])
+            self.assertEqual(self.channel.replies[replies:], [] if update_succeeds else [(event.message_id, result["header"]["subtitle"]["content"] + "\n" + text)])
             return text
 
         changed = await submit("green", native_model="b", config_task_reactions="task-feedback:v2:on")
         self.assertIn("Beta", changed)
+        self.assertIn(binding.task_feedback.reply_type_label, changed)
         self.assertTrue(self.store.get(binding.id).task_feedback.reaction_pulse_enabled)
         await submit("green", update_succeeds=False, config_task_reactions="task-feedback:v2:off")
         self.assertFalse(self.store.get(binding.id).task_feedback.reaction_pulse_enabled)
         await submit("blue")
+        idle = await editor()
 
         owner = asyncio.create_task(app.handle_message(FakeMessage("run", message_id="run")))
         try:
             await self.at_barrier()
             (self.directory / "started").touch()
             with patch.object(runtime, "configure_context_exact", wraps=runtime.configure_context_exact) as save:
-                running = await submit("green", native_effort="small")
-                self.assertIn("Small", running)
-                save.assert_not_awaited()
-                partial = await submit("orange", native_model="a", config_task_reactions="task-feedback:v2:on")
+                await submit("red", card=idle, config_task_reactions="task-feedback:v2:on")
+                partial = await submit("orange", card=idle, native_model="a", config_task_reactions="task-feedback:v2:on")
                 self.assertIn("Alpha", partial)
-                save.assert_awaited_once()
-                await submit("red", config_task_reactions="task-feedback:v2:on")
+                running = await editor()
+                self.assertEqual(set(form_values(running)), {"native_model", "native_effort"})
+                self.assertIn(binding.task_feedback.reply_type_label, str(running.card["body"]))
+                self.assertIn("Small", await submit("green", card=running, native_effort="small"))
                 self.assertEqual(save.await_count, 2)
             self.assertFalse(self.store.get(binding.id).task_feedback.reaction_pulse_enabled)
         finally:

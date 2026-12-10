@@ -9,10 +9,10 @@ from typing import Any
 
 from lark_channel import OutboundCard
 
-from ..backends import BackendDeclaration, CODEX_DECLARATION
+from ..backends import BackendDeclaration, CapabilityItem, CODEX_DECLARATION
 from ..domain import ControlIntent, ControlName, FeishuScope
 from .callbacks import (
-    CardActionError, _builder, _button_row, _repeatable_callback_button, _plain,
+    CardActionError, _builder, _button_row, _repeatable_callback_button, _plain, session_stop_button,
     _plain_text, _required_string,
 )
 from ..session_views import Availability, ContextUsageField, ModelStatusFields, SessionField, SessionStatusView
@@ -116,17 +116,20 @@ def _decode_snapshot(target_kind: str, value: Any) -> dict[str, Any]:
 
 def _command_buttons(
     scope: FeishuScope, target_kind: str, target_id: str, snapshot: dict[str, Any],
+    backend: BackendDeclaration = CODEX_DECLARATION,
 ) -> dict[str, Any]:
     commands = _SIDE_COMMANDS if target_kind == "side" else _BINDING_COMMANDS
-    return _button_row(*(
-        _repeatable_callback_button(label=label, value={
-            "v": 1, "intent": _STATUS_COMMAND, "scope": scope.key,
-            "target_kind": target_kind, "target_id": target_id,
-            "command": command.value,
-            "snapshot": snapshot,
-        })
-        for label, command, _arguments in commands
-    ), equal_width=False)
+    buttons = []
+    for label, command, _arguments in commands:
+        if command is ControlName.ARCHIVE and CapabilityItem.ARCHIVE not in backend.items:
+            continue
+        value = {"v": 1, "intent": _STATUS_COMMAND, "scope": scope.key, "target_kind": target_kind,
+                 "target_id": target_id, "command": command.value, "snapshot": snapshot}
+        if command is ControlName.STOP and target_kind == "binding":
+            buttons.append(session_stop_button(backend.stop_scope, value, repeatable=True))
+        else:
+            buttons.append(_repeatable_callback_button(label=label, value=value))
+    return _button_row(*buttons, equal_width=False)
 
 
 def _status_card(card: dict[str, Any]) -> OutboundCard:
@@ -166,7 +169,7 @@ def session_status_card(
         identity_lines=session_identity_lines(short_id=short_id, native_thread_id=native_thread_id, backend=backend),
         subscription_lines=(subscription_line,) if subscription_line else (),
     )
-    return render_session_status(view, (_command_buttons(scope, "binding", binding_id, snapshot),))
+    return render_session_status(view, (_command_buttons(scope, "binding", binding_id, snapshot, backend),))
 
 
 def context_usage_line(field: ContextUsageField) -> str:
@@ -218,7 +221,7 @@ def render_session_status(view: SessionStatusView, controls: tuple[dict[str, Any
         builder.raw(_plain("\n".join(view.progress_lines[1:])))
 
     builder.raw({
-        "tag": "collapsible_panel", "expanded": False, "header": {"title": _plain_text("会话详情与订阅")},
+        "tag": "collapsible_panel", "expanded": False, "header": {"title": _plain_text("会话详情与订阅" if view.subscription_lines else "会话详情")},
         "elements": [_plain("\n".join((*view.identity_lines, *view.subscription_lines)))],
     })
     for button in controls:

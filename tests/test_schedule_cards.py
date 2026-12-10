@@ -66,6 +66,20 @@ class ScheduleCardsTest(unittest.TestCase):
             "high", "priority", (EffortOption("low", "", "low"), EffortOption("high", "", "high")),
             (ServiceTierOption("priority", "Fast", ""),)),))
 
+    def test_archive_capability_controls_topic_and_existing_target_editors_and_details(self):
+        for archive in (True, False):
+            view = SessionFormView(archive=archive, archived_directory=archive)
+            for existing in (True, False):
+                with self.subTest(archive=archive, existing=existing):
+                    plan = dict(self.plan, blocked_reason="target_inactive")
+                    if existing:
+                        plan.update(target_kind="binding", target_binding_id="target")
+                    editor = schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC", plan=plan, form_view=view)
+                    self.assertEqual("cron_auto_archive" in form_values(editor), archive and not existing)
+                    self.assertEqual("归档" in str(editor.card), archive)
+                    detail = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan}, archive=archive)
+                    self.assertEqual("归档" in str(detail.card), archive)
+
     def test_one_form_selects_four_rules_and_decodes_directly_to_save(self):
         card = schedule_form_card(self.scope, projects=[self.project], default_timezone="Asia/Shanghai")
         original = form_values(card)

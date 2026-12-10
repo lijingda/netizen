@@ -16,5 +16,5 @@ def session_identity_lines(
     tools = "（跨会话工具）" if CapabilityItem.COLLABORATION_READ in backend.items else ""
     return (
         f"Netizen 会话编号（/resume）：{short_id}",
-        f"{backend.display_name} 会话 ID{tools}：{native}",
+        f"{backend.native_session_label} ID{tools}：{native}",
     )

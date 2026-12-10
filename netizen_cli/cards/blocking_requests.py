@@ -9,6 +9,7 @@ from lark_channel import OutboundCard
 from ..blocking_requests import Approval, Decision, PendingRequest, RequestForm
 from ..completion_mention import valid_completion_mention_user_id
 from .callbacks import CardActionError, card_element_count, _builder, _callback_button, _plain, _plain_text
+from .questions import numbered_suggestions, question_choices
 from .reply import TURN_FILE_CARD_JSON_LIMIT_BYTES
 
 
@@ -65,25 +66,55 @@ def request_card(item: PendingRequest, *, mention: str | None, repost: bool) -> 
         elements: list[dict[str, Any]] = []
         for i, field in enumerate(request.fields):
             elements.append(_plain(field.label))
-            options_ui = [{"value": str(n), "text": _plain_text(label)} for n, (_, label) in enumerate(field.options)]
-            if field.other_label is not None and not field.required:
-                options_ui.append({"value": "free", "text": _plain_text("自行填写")})
-                elements.append({"tag": "input", "name": f"text{i}", "label": _plain_text(field.other_label),
+            free = field.other_label is not None and not field.required
+            labels = tuple(label for _, label in field.options)
+            options_ui = question_choices(labels, free=free)
+            if not field.other_required:
+                elements.append(_plain("\n".join(numbered_suggestions(labels))))
+            if free:
+                elements.append({"tag": "input", "name": f"text{i}", "label": _plain_text(field.other_label or "自行填写"),
                                  "required": field.other_required, "input_type": "text", "width": "fill"})
             if not field.other_required:
                 if len(options_ui) > 100:
                     return None
                 elements.append({"tag": "select_static", "name": f"choice{i}", "options": options_ui,
-                                 "required": field.required, "placeholder": _plain_text("请选择"), "width": "fill"})
+                                 "required": field.required, "placeholder": _plain_text("请选择"), "width": "fill",
+                                 **({"initial_option": "free"} if free else {})})
+                if free:
+                    elements.append(_plain("要使用建议，请清空输入框并切换到对应选项。"))
         submit = _callback_button(label="提交回答", value=payload, style="primary_filled")
         elements.append(dict(submit, name="submit_answers", form_action_type="submit"))
         builder.raw({"tag": "form", "name": KIND, "elements": elements})
         card = builder.to_dict()
+        card["config"]["width_mode"] = "compact"
     return OutboundCard(card=card) if _fits(card) and card_element_count(card) <= 200 else None
 
 
-def submitted_card() -> OutboundCard:
-    return OutboundCard(card=_builder("已提交", "").raw(_plain("后续进展请查看会话消息。")).to_dict())
+def submitted_card(request: Approval | RequestForm, decision: Decision, actor: str) -> OutboundCard:
+    def clip(text: str, limit: int) -> str:
+        return text if len(text) <= limit else text[:limit - 1] + "…"
+
+    if isinstance(request, Approval):
+        option = next(option for option in request.once if option.id == decision.option_id)
+        action = "允许这一次" if option.kind == "allow_once" else "拒绝这一次"
+        rows = [clip(request.title, 160), f"{action}（{clip(option.label, 160)}）"]
+    else:
+        rows = [clip(request.message, 160)]
+        answers = decision.answers or {}
+        for field in request.fields:
+            if field.name in answers:
+                answer = dict(field.options)[answers[field.name]]
+            elif field.name + "_other" in answers:
+                answer = answers[field.name + "_other"]
+            else:
+                continue
+            rows.append(f"{clip(field.label, 120)}：{clip(answer, 240)}")
+    builder = _builder("已提交", f"提交人：{clip(actor, 128)}", template="green")
+    builder.raw(_plain(clip("\n".join(rows), 1600)))
+    builder.raw(_plain("后续进展请查看会话消息。"))
+    card = builder.to_dict()
+    card["config"]["width_mode"] = "compact"
+    return OutboundCard(card=card)
 
 
 def read_decision(request: Approval | RequestForm, value: dict[str, Any], form: Any) -> Decision:
@@ -103,10 +134,11 @@ def read_decision(request: Approval | RequestForm, value: dict[str, Any], form: 
         selected, text = remaining.pop(f"choice{i}", ""), remaining.pop(f"text{i}", "")
         if not isinstance(selected, str) or not isinstance(text, str):
             raise CardActionError("无法读取回答，请重新填写。")
-        if field.other_required or selected == "free":
-            if not field.other_label or field.required or not text.strip() or (field.other_required and selected):
+        if field.other_required or selected == "free" or (not selected and text):
+            if not field.other_label or field.required or (field.other_required and (selected or not text.strip())):
                 raise CardActionError("请检查自行填写的回答。")
-            answers[field.name + "_other"] = text
+            if text.strip():
+                answers[field.name + "_other"] = text
         elif text:
             raise CardActionError("建议选项和自行填写只能选一种。")
         elif selected:

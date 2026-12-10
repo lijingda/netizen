@@ -113,6 +113,7 @@ class DeleteEffects:
     history_client: str | None = None
     stops_tasks: bool = False
     unavailable_reason: str = "原生会话删除能力不可用"
+    activity_notice: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +141,7 @@ class SessionStopScope:
     already_stopping: str | None = None
     admin_acknowledgement: str | None = None
     confirmation: str | None = None
+    summary: str = "停止当前任务"
 
     def notice(self, disposition: "StopDisposition", *, admin: bool = False) -> str | None:
         from .runtime.contracts import StopDisposition
@@ -152,7 +154,7 @@ class SessionStopScope:
 
 
 AGY_STOP = SessionStopScope("正在停止当前任务、子任务和后台工作。",
-                            confirmation="停止当前任务、子任务和后台工作？")
+                            confirmation="停止当前任务、子任务和后台工作？", summary="停止当前任务、子任务和后台工作")
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,14 +170,18 @@ class BackendDeclaration:
     def __post_init__(self) -> None:
         object.__setattr__(self, "items", frozenset(self.items))
 
+    @property
+    def native_session_label(self) -> str:
+        return f"{self.display_name} 会话"
+
     def delete_subject(self, *, possessive: bool = False) -> str:
         descendants = "、其派生会话" if possessive else "、派生会话"
         if not self.deletion.descendants:
             descendants = ""
-        return f"{self.display_name} 会话{descendants}与 Netizen 中的会话记录"
+        return f"{self.native_session_label}{descendants}与 Netizen 中的会话记录"
 
     def delete_warning(self, *, project: bool = False) -> str:
-        subjects = [f"{self.display_name} 会话"]
+        subjects = [self.native_session_label]
         if self.deletion.descendants:
             subjects.append("派生子会话" if project else "派生会话")
         if self.deletion.history_client:
@@ -200,9 +206,11 @@ CODEX_DECLARATION = BackendDeclaration("codex", "Codex", frozenset({
     CapabilityItem.WORK_ITEM_TOOLS, CapabilityItem.WORKTREES,
     CapabilityItem.PROJECT_DELETE,
 }), deletion=DeleteEffects(descendants=True, history_client="Codex App/CLI", stops_tasks=True,
+    activity_notice="Codex 会处理该 Thread 当前的活动。",
     unavailable_reason="当前 SDK/App Server 的 Thread Delete 兼容契约未通过"), stop_scope=SessionStopScope(
         "已请求中断这一轮 Codex 任务；确认终态前会话仍显示为停止中。",
         "该会话正在停止；已再次尝试完成中断与终端清理。",
+        summary="中断当前任务，并请求清理已登记的后台终端；不保证前台工具进程退出",
         admin_acknowledgement="已请求中断这一轮 Codex 任务；确认终态前仍会显示为停止中。",
     ))
 

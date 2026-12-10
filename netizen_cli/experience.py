@@ -79,7 +79,7 @@ COMMAND_SPECS = (
         ControlName.CONFIG,
         CommandOwner.NATIVE_THREAD,
         "/config",
-        "调整当前会话的模型、思考强度、速度、任务反馈和群聊消息范围，后续新任务生效",
+        "{config_fields}",
         group=CommandGroup.START,
     ),
     CommandSpec(
@@ -133,14 +133,14 @@ COMMAND_SPECS = (
         ControlName.STATUS,
         CommandOwner.HYBRID,
         "/status",
-        "查看当前项目、Git 分支、会话、任务状态和上下文用量",
+        "查看当前项目、Git 分支、会话、任务状态{context_usage}",
     ),
     CommandSpec(
         "stop",
         ControlName.STOP,
         CommandOwner.HYBRID,
         "/stop",
-        "中断当前任务，并请求清理已登记的后台终端；不保证前台工具进程退出",
+        "{stop_scope}",
     ),
     CommandSpec(
         "side",
@@ -532,15 +532,31 @@ def command_help(
         "",
         "**已有会话？** 发送 `/sessions` 查看并切换，继续之前的工作。",
     ]
+    fields: list[str] = []
+    if policy.supports(CapabilityItem.MODEL_APPLY) or policy.supports(CapabilityItem.MODEL_INTENT):
+        fields.extend(("模型", "思考强度"))
+    if policy.supports(CapabilityItem.SPEED):
+        fields.append("速度")
+    fields.append("任务反馈")
+    if policy.supports(CapabilityItem.CATCH_UP):
+        fields.append("群聊消息范围")
+    config = "调整当前会话的" + "、".join(fields[:-1]) + ("和" if len(fields) > 1 else "") + fields[-1]
+    if policy.supports(CapabilityItem.MODEL_INTENT):
+        config += "，后续新任务生效"
     for group in CommandGroup:
         entries = tuple(spec for spec in available if spec.group is group)
         if entries:
             lines.extend(("", "---", "", f"### {group.value}", ""))
             for spec in entries:
-                summary = spec.summary.replace("{backend}", policy.display_name)
+                usage = spec.usage
+                summary = spec.summary.format(backend=policy.display_name, config_fields=config,
+                    stop_scope=policy.declaration.stop_scope.summary,
+                    context_usage="和上下文用量" if policy.supports(CapabilityItem.CONTEXT_USAGE) else "")
+                if spec.intent is ControlName.SESSIONS and not policy.supports(CapabilityItem.ARCHIVED_DIRECTORY):
+                    usage, summary = "/sessions", "列出当前聊天或话题的普通会话"
                 if spec.intent is ControlName.RELEASE and policy.declaration.close_on_release is not None:
                     summary = policy.declaration.close_on_release.summary
-                lines.append(f"- `{spec.usage}` — {summary}")
+                lines.append(f"- `{usage}` — {summary}")
     lines.extend(
         (
             "",

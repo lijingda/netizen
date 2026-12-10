@@ -300,8 +300,8 @@ class CommandChannel(CardControlChannel):
                 "当前会话正在压缩上下文，完成前不能修改会话配置。",
             )
             return
-        editor = model_form(self._session_form)
-        if not editor.available(binding, active.state if active is not None else None):
+        editor = model_form(self._session_form, active.state if active else None)
+        if not editor.available(binding):
             assert active is not None
             if active.state is ActiveState.STOPPING:
                 notice = (

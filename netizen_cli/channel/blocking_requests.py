@@ -105,7 +105,7 @@ class BlockingRequestChannel(QuestionChannel):
                 if (scope != item.target.scope or kind not in {"group", "p2p"}
                         or getattr(event, "app_id", self._app_id) != self._app_id):
                     raise CardActionError("请回到原会话，从请求卡片提交。")
-                card_operator_identity(event.operator)
+                actor = card_operator_identity(event.operator)
                 if (registry.lookup(item.token) is not item or not self._owns_request(item)
                         or not self._group_access.snapshot()[0].allows(chat, kind)):
                     raise CardActionError(_EXPIRED)
@@ -113,13 +113,16 @@ class BlockingRequestChannel(QuestionChannel):
                 if binding is None or binding.id != item.target.execution.binding_id:
                     raise CardActionError("请通过 /sessions 切回发出请求的会话，再提交卡片。")
                 decision = read_decision(item.request, value, getattr(event.action, "form_value", None))
+                receipt = submitted_card(item.request, decision, actor.get("display_name") or actor["open_id"])
                 item.decision.set_result(decision)
-            await self._safe_update_card(mid, submitted_card())
-            return
         except CardActionError as error:
             notice = str(error)
         except Exception as error:
             logging.getLogger(__name__).warning("request card callback unavailable (%s)", type(error).__name__)
             notice = "无法核实这次提交，请回到原卡片重试。"
+        else:
+            if await self._safe_update_card(mid, receipt):
+                return
+            notice = "已提交你的选择，原卡片未确认更新。后续进展请查看会话消息。"
         await self._reply_to_origin(_CardReplyTarget(mid, mid, chat, _CardReplyConversation(topic)), notice)
 

@@ -180,7 +180,9 @@ class SessionCardChannel(BlockingRequestChannel):
                 turn_id=snapshot.turn.turn_id if snapshot.turn is not None else None,
             ))
         current_session = sessions.pop() if current is not None else None
+        active_page = self._management.directory.active_page
         return sessions_card(
+            ordered_fields=active_page.ordered_fields if active_page else frozenset(),
             scope=scope, sessions=tuple(sessions), current=current_session,
             native_delete_available=self._management.native_delete_available,
             policy=self._policy,
