@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import ExitStack
 from unittest.mock import patch
 
 from netizen_cli.runtime.contracts import ThreadActivityChanged
@@ -129,35 +130,60 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertEqual([anchor for anchor, _ in self.transport.updates], ["running-card"])
         self.assertEqual(len(self.transport.replies), 1)
 
-    async def test_background_post_in_flight_is_superseded_before_next_card(self):
+    async def supersede_background(self, *, during_post):
         await self.channel(cards=True)
         self.script(*self.new_session(), expect_prompt("one"), {"batch": [response("one"), text_update("wake")]},
                     expect_prompt("two"), {"barrier": "release"}, response("two"))
-        posting = asyncio.Event()
-        revoked = asyncio.Event()
+        started, lookup_cancelled = asyncio.Event(), asyncio.Event()
+        late, returned = asyncio.Event(), asyncio.Event()
 
-        async def background_post(*args):
-            posting.set()
+        async def lookup(*args):
+            started.set()
             try:
                 await asyncio.Future()
             finally:
-                revoked.set()
+                lookup_cancelled.set()
 
-        with patch.object(self.transport, "send", background_post):
+        async def background_post(chat, card, opts):
+            started.set()
+            await late.wait()
+            returned.set()
+            return sent_result("late-background-card", chat_id=chat)
+
+        with ExitStack() as mocks:
+            send = mocks.enter_context(patch.object(self.transport, "send", side_effect=background_post))
+            if not during_post:
+                mocks.enter_context(patch.object(self.app, "_binding_destination", side_effect=lookup))
             await asyncio.wait_for(self.message("first"), 4)
-            await asyncio.wait_for(posting.wait(), 4)
+            await asyncio.wait_for(started.wait(), 4)
             self.transport.reply_results.append(sent_result("second-card", chat_id="oc_direct"))
             owner = asyncio.create_task(self.message("next"))
-            await self.at_barrier()
-            await self.until(lambda: any(anchor == "next" for anchor, _ in self.transport.replies))
-            self.assertTrue(revoked.is_set())
-            self.assertNotIn(("next", "Typing"), self.transport.reactions)
-            (self.directory / "release").touch()
-            await asyncio.wait_for(owner, 4)
+            try:
+                await self.at_barrier()
+                await self.until(lambda: any(anchor == "next" for anchor, _ in self.transport.replies))
+                if during_post:
+                    send.assert_awaited_once()
+                    self.assertFalse(returned.is_set())
+                    late.set()
+                    await asyncio.wait_for(returned.wait(), 4)
+                else:
+                    self.assertTrue(lookup_cancelled.is_set())
+                    send.assert_not_awaited()
+                self.assertNotIn(("next", "Typing"), self.transport.reactions)
+            finally:
+                late.set()
+                (self.directory / "release").touch()
+                await asyncio.wait_for(owner, 4)
             await self.runtime._delivery.drain()
         self.assertEqual([anchor for anchor, _ in self.transport.updates], ["running-card", "second-card"])
         self.assertEqual(self.transport.reactions, [("first", "Typing"), ("first", "DONE"),
                                                    ("next", "Typing"), ("next", "DONE")])
+
+    async def test_supersession_cancels_a_pending_destination_lookup_before_publication(self):
+        await self.supersede_background(during_post=False)
+
+    async def test_supersession_ignores_the_receipt_of_a_started_post(self):
+        await self.supersede_background(during_post=True)
 
     async def test_host_exit_releases_occupancy_while_accepted_receipt_is_in_flight(self):
         await self.channel()

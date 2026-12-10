@@ -30,28 +30,30 @@ class BindingDestination:
 class _BackgroundCardSession(_TurnProgressCardSession):
     """A host exit can arrive before this card has a confirmed Feishu message ID."""
 
-    _receipt: asyncio.Future[str | None] | None = None
+    _publication: asyncio.Task[str | None] | None = None
 
     @staticmethod
     def running_card(snapshot: Activity) -> OutboundCard:
         return background_activity_card(snapshot)
 
     async def publish(self, event: TurnOpened, timeout: float) -> str | None:
-        receipt = self._receipt = asyncio.get_running_loop().create_future()
-        message_id = None
-        try:
-            message_id = await super().publish(event, timeout)
-            return message_id
-        finally:
-            receipt.set_result(message_id)
-            self._receipt = None
+        caller = asyncio.current_task()
+        publish = super().publish
+
+        async def post() -> str | None:
+            # A revoked opener can still be queued before this task's first step.
+            if self.stopped.is_set() or (caller is not None and caller.cancelling()):
+                return None
+            return await publish(event, timeout)
+
+        self._publication = asyncio.create_task(post())
+        return await asyncio.shield(self._publication)
 
     async def finish(self, timeout: float) -> str | None:
-        receipt = self._receipt
-        if receipt is not None:
-            done, _ = await asyncio.wait((receipt,), timeout=timeout)
-            if done:
-                self.message_id = receipt.result()
+        if self._publication is not None:
+            done, _ = await asyncio.wait((self._publication,), timeout=timeout)
+            if done and not self._publication.cancelled():
+                self.message_id = self._publication.result()
         return await super().finish(timeout)
 
 
