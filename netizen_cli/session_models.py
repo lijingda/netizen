@@ -88,7 +88,7 @@ class ModelWriteReceipt:
 
 
 def model_values(raw: object) -> dict[str, str]:
-    if not isinstance(raw, dict) or not raw or raw.keys() - {"model", "effort", "speed"} or any(
+    if not isinstance(raw, dict) or raw.keys() - {"model", "effort", "speed"} or any(
         not isinstance(value, str) or not value for value in raw.values()
     ):
         raise SessionSettingsError("原生模型配置字段无效，请重新打开配置。")
@@ -100,22 +100,23 @@ async def apply_model_fields(
 ) -> ModelWriteReceipt:
     if stamp != current.stamp:
         raise SessionModelChanged("原生模型配置已变化，请重新打开配置。")
-    if not values or values.keys() != current.fields.keys():
+    if values.keys() - current.fields.keys():
         raise SessionSettingsError("原生模型配置字段不匹配，请重新打开配置。")
     for name, value in values.items():
         field = current.fields[name]
-        if value != field.current and value not in dict(field.choices):
+        if value not in dict(field.choices):
             raise SessionSettingsError("原生模型配置选项无效，请重新打开配置。")
     confirmed: list[str] = []
     latest = current.fields
     for name, field in current.fields.items():
-        if values[name] == field.current:
+        requested = values.get(name)
+        if requested is None or requested == field.current:
             continue
         effective = latest.get(name)
-        if effective is not None and effective.current == values[name]:
+        if effective is not None and effective.current == requested:
             continue
         try:
-            updated = await writer.write(name, values[name])
+            updated = await writer.write(name, requested)
         except ModelWriteRejected:
             return ModelWriteReceipt(tuple(confirmed), name, "rejected")
         except Exception:

@@ -533,8 +533,9 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         async def submit(body):
             return await self.request(route, self.payload((await self.actions())["configure"], nativeModel=body))
         self.assertEqual((await submit(native)).status, 409)
+        self.assertEqual((await submit({**native, "values": {}})).status, 409)
         native["stamp"] = json.loads((await self.request(path + "native")).body)["stamp"]
-        for forged in ({"model": "bad", "effort": "high"}, {"model": "a"}, {**values, "speed": "fast"}):
+        for forged in ({"model": "bad"}, {"model": "a", "effort": "bad"}, {"unknown": "a"}, {**values, "speed": "fast"}):
             self.assertGreaterEqual((await submit({**native, "values": forged})).status, 400)
         self.assertEqual(len(port.writes), 2)
         port.fail = ("effort", TimeoutError())
@@ -548,6 +549,35 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.fx.store.get(self.binding.id).turn_settings)
         self.assertTrue(all(call["settings"] is None for call in self.fx.runtime.configure_settings_calls))
         self.assertEqual(self.fx.runtime.model_catalog_calls, 0)
+
+    async def test_feishu_and_admin_apply_only_submitted_native_selects(self):
+        port = await self.native_model_editor()
+        self.fx.runtime.materialize(self.binding.id, "native", cwd=self.fx.project)
+        self.fx.runtime.thread_metadata_values["native"] = NativeThreadMetadata("native", None, "")
+
+        async def feishu(values):
+            card = await self.command("/config")
+            fields = {key: value for key, value in form_values(card).items() if not key.startswith("native_")}
+            event = direct_card_event(self.fx.channel, fields | {"native_" + k: v for k, v in values.items()})
+            event.action.value = _card_button_value(card, "保存会话配置")
+            await self.fx.app.handle_card_action(event)
+            return self.fx.channel.replies[-1][1]
+
+        async def admin(values):
+            view = await self.request(f"/api/v1/sessions/options?bindingId={self.binding.id}&threadId=native")
+            native = {"stamp": json.loads(view.body)["stamp"], "values": values}
+            response = await self.request("/api/v1/sessions/configure",
+                self.payload((await self.actions())["configure"], nativeModel=native))
+            self.assertEqual(response.status, 200, response.body)
+            return json.loads(response.body)["message"]
+
+        for submit, model in ((feishu, "b"), (admin, "a")):
+            with self.subTest(entry=submit.__name__):
+                port.writes.clear()
+                self.assertIn("已应用：model", await submit({"model": model}))
+                self.assertIn("没有变化", await submit({}))
+                self.assertEqual(port.writes, [("model", model)])
+                self.assertEqual(port.config.effort.current, "low")
 
     async def test_apply_only_creation_defaults_and_saved_plans_do_not_store_model_intent(self):
         port = await self.native_model_editor(CapabilityItem.SCHEDULE_TOPIC)
