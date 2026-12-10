@@ -2041,54 +2041,127 @@ async function saveSessionName(event) {
 let sessionSettingsEditor = null;
 const sessionSettingsInput = (name) => document.querySelector(`#session-settings-${name}`);
 
-function sessionNativeChanged(editor) {
-  return Object.entries(editor.nativeValues).some(([key, value]) => value !== editor.native.fields[key].current);
-}
+class SessionSettingsControls {
+  static install() {
+    sessionSettingsInput("editor").addEventListener("submit", saveSessionSettings);
+  }
 
-function showSessionNativeOptions(editor, view) {
-  editor.native = view;
-  const fields = sessionSettingsInput("native-fields");
-  fields.replaceChildren();
-  for (const [key, option] of Object.entries(view.fields)) {
-    const label = document.createElement("label");
-    label.textContent = { model: "模型", effort: "推理强度", speed: "速度" }[key];
-    const select = document.createElement("select");
-    scheduleSelectOptions(select, option.choices, option.current);
-    editor.nativeValues[key] = option.current;
-    select.addEventListener("change", () => {
-      editor.nativeValues[key] = select.value;
-      renderSessionSettingsEditor();
-    });
-    label.append(select);
-    fields.append(label);
+  changed(editor) {
+    return sessionSettingsFingerprint(editor.settings) !== sessionSettingsFingerprint(editor.base);
+  }
+
+  async load(editor, current) {
+    if (inheritedModel) return;
+    const data = await api("/api/v1/sessions/options");
+    if (!current()) return;
+    editor.models = data.models;
+    editor.catalogError = data.model_catalog_error || "";
+  }
+
+  firstInput() {
+    return sessionSettingsInput(inheritedModel ? "save" : "model");
+  }
+
+  render(editor) {
+    const busy = editor.loading || editor.saving;
+    sessionSettingsInput("model-help").hidden = inheritedModel;
+    sessionSettingsInput("fields").disabled = busy;
+    sessionSettingsInput("save").disabled = busy || !editor.action || Boolean(progressCardSettingsError(editor.settings));
+    const notes = [editor.loading ? "正在读取模型目录…" : "", editor.catalogError, editor.error];
+    if (!inheritedModel && editor.settings.turn_settings && !editor.models.some((model) => model.id === editor.settings.turn_settings.model_id)) {
+      notes.push("已保存的模型当前不可用，原选择保持不变；可调整其他配置，或显式选择继承 Codex。");
+    }
+    sessionSettingsInput("note").textContent = notes.filter(Boolean).join(" ");
+  }
+
+  submit(editor) {
+    if (!progressCardSettingsError(editor.settings)) {
+      return postSessionSettings(editor, { sessionSettings: structuredClone(editor.settings) },
+        () => "会话配置已保存，但会话列表刷新失败，请手动刷新。");
+    }
   }
 }
+
+class NativeSessionSettingsControls extends SessionSettingsControls {
+  static install() {
+    super.install();
+    sessionSettingsInput("apply").addEventListener("click", (event) => saveSessionSettings(event, sessionSettingsInput("apply")));
+  }
+
+  constructor() {
+    super();
+    this.values = {};
+    this.view = null;
+    sessionSettingsInput("native-fields").replaceChildren();
+  }
+
+  async load(editor, current) {
+    if (!editor.session.nativeThreadId) return;
+    const query = new URLSearchParams({ bindingId: editor.session.bindingId, threadId: editor.session.nativeThreadId });
+    const view = await api("/api/v1/sessions/options?" + query);
+    if (!current()) return;
+    this.view = view;
+    const fields = sessionSettingsInput("native-fields");
+    fields.replaceChildren();
+    for (const [key, option] of Object.entries(view.fields)) {
+      const label = document.createElement("label");
+      label.textContent = { model: "模型", effort: "推理强度", speed: "速度" }[key];
+      const select = document.createElement("select");
+      scheduleSelectOptions(select, option.choices, option.current);
+      this.values[key] = option.current;
+      select.addEventListener("change", () => {
+        this.values[key] = select.value;
+        renderSessionSettingsEditor();
+      });
+      label.append(select);
+      fields.append(label);
+    }
+  }
+
+  nativeChanged() {
+    return Object.entries(this.values).some(([key, value]) => value !== this.view.fields[key].current);
+  }
+
+  changed(editor) { return this.nativeChanged() || super.changed(editor); }
+
+  firstInput() { return sessionSettingsInput("native-fields").querySelector("select") || sessionSettingsInput("save"); }
+
+  render(editor) {
+    super.render(editor);
+    sessionSettingsInput("native").hidden = !this.view || !Object.keys(this.view.fields).length;
+    sessionSettingsInput("native").disabled = editor.loading || editor.saving || !editor.action || super.changed(editor);
+    sessionSettingsInput("apply").disabled = !this.nativeChanged();
+    if (this.nativeChanged()) {
+      sessionSettingsInput("fields").disabled = true;
+      sessionSettingsInput("save").disabled = true;
+    }
+  }
+
+  submit(editor, button) {
+    if (button !== sessionSettingsInput("apply")) {
+      if (!this.nativeChanged()) return super.submit(editor);
+    } else if (this.nativeChanged() && !super.changed(editor)) {
+      return postSessionSettings(editor, { nativeModel: { stamp: this.view.stamp, values: this.values } },
+        (result) => result.message + " 会话列表刷新失败，请手动刷新。");
+    }
+  }
+}
+
+const sessionSettingsControls = inheritedModel && !unavailableOperations.has("model")
+  ? NativeSessionSettingsControls : SessionSettingsControls;
 
 function renderSessionSettingsEditor() {
   const editor = sessionSettingsEditor;
   if (!editor) return;
   renderSessionSettingsFields(sessionSettingsInput, editor.settings, editor.models, editor.contextAvailable);
-  const nativeDirty = sessionNativeChanged(editor);
-  sessionSettingsInput("model-help").hidden = inheritedModel;
-  sessionSettingsInput("native").hidden = !editor.native || !Object.keys(editor.native.fields).length;
-  sessionSettingsInput("native").disabled = editor.loading || editor.saving || !editor.action
-    || sessionSettingsFingerprint(editor.settings) !== sessionSettingsFingerprint(editor.base);
-  sessionSettingsInput("apply").disabled = !nativeDirty;
-  sessionSettingsInput("fields").disabled = editor.loading || editor.saving || nativeDirty;
+  editor.controls.render(editor);
   sessionSettingsInput("context-field").hidden = editor.privateChat;
   sessionSettingsInput("context").disabled = editor.privateChat;
   sessionSettingsInput("context-note").hidden = editor.privateChat;
   sessionSettingsInput("context-note").textContent = editor.contextAvailable
     ? "补齐未读上下文会在下次 @ 时带入同一位置未 @ 机器人的成员消息。关闭后，请到飞书 /config 重新开启。"
     : "开启补齐未读上下文，请到飞书 /config 设置。";
-  const notes = [editor.loading ? "正在读取模型目录…" : "", editor.catalogError, editor.error];
-  if (!inheritedModel && editor.settings.turn_settings && !editor.models.some((model) => model.id === editor.settings.turn_settings.model_id)) {
-    notes.push("已保存的模型当前不可用，原选择保持不变；可调整其他配置，或显式选择继承 Codex。");
-  }
-  sessionSettingsInput("note").textContent = notes.filter(Boolean).join(" ");
   sessionSettingsInput("note").classList.toggle("error", Boolean(editor.error));
-  sessionSettingsInput("save").disabled = editor.loading || editor.saving || nativeDirty || !editor.action
-    || Boolean(progressCardSettingsError(editor.settings));
   sessionSettingsInput("save").textContent = editor.saving ? "保存中…" : "保存";
   sessionSettingsInput("cancel").disabled = editor.saving;
   sessionSettingsInput("close").disabled = editor.saving;
@@ -2103,17 +2176,7 @@ async function loadSessionSettingsOptions() {
   renderSessionSettingsEditor();
   const progressRead = !progressUnavailable && editor.settings.progress_card_settings === null ? window.NetizenProgressCard.read() : null;
   try {
-    if (inheritedModel) {
-      if (!editor.session.nativeThreadId || unavailableOperations.has("model")) return;
-      const query = new URLSearchParams({ bindingId: editor.session.bindingId, threadId: editor.session.nativeThreadId });
-      const view = await api("/api/v1/sessions/options?" + query);
-      if (sessionSettingsEditor === editor && serial === editor.optionsSerial) showSessionNativeOptions(editor, view);
-      return;
-    }
-    const data = await api("/api/v1/sessions/options");
-    if (sessionSettingsEditor !== editor || serial !== editor.optionsSerial) return;
-    editor.models = data.models;
-    editor.catalogError = data.model_catalog_error || "";
+    await editor.controls.load(editor, () => sessionSettingsEditor === editor && serial === editor.optionsSerial);
   } catch (error) {
     if (sessionSettingsEditor !== editor || serial !== editor.optionsSerial) return;
     editor.models = [];
@@ -2135,10 +2198,9 @@ async function openSessionSettingsEditor(session, returnFocus) {
   const base = structuredClone(session.sessionSettings);
   const privateChat = session.scopeKind === "direct" || session.chatMode === "p2p";
   sessionSettingsEditor = { session, returnFocus, settings: structuredClone(base), base,
-    action: session.actions.configure, native: null, nativeValues: {}, models: [], catalogError: "", error: "",
+    action: session.actions.configure, controls: new sessionSettingsControls(), models: [], catalogError: "", error: "",
     privateChat, contextAvailable: !privateChat && base.message_context_mode === "catch-up",
     loading: true, saving: false, optionsSerial: 0 };
-  sessionSettingsInput("native-fields").replaceChildren();
   sessionSettingsInput("editor").hidden = false;
   sessionSettingsInput("identity").textContent = `${session.nativeTitle || "未命名会话"} · Netizen 会话编号：${session.shortId} · ${session.projectAlias}`;
   renderSessionSettingsEditor();
@@ -2148,8 +2210,7 @@ async function openSessionSettingsEditor(session, returnFocus) {
   const editor = sessionSettingsEditor;
   loadSessionSettingsOptions().then(() => {
     if (sessionSettingsEditor === editor && document.activeElement === sessionSettingsInput("close")) {
-      (inheritedModel ? sessionSettingsInput("native-fields").querySelector("select") || sessionSettingsInput("save")
-        : sessionSettingsInput("model")).focus();
+      editor.controls.firstInput().focus();
     }
   });
 }
@@ -2172,8 +2233,7 @@ async function closeSessionSettingsEditor({ saved = false, confirmed = false, ex
 }
 
 function sessionSettingsHasChanges() {
-  return Boolean(sessionSettingsEditor && (sessionNativeChanged(sessionSettingsEditor) ||
-    sessionSettingsFingerprint(sessionSettingsEditor.settings) !== sessionSettingsFingerprint(sessionSettingsEditor.base)));
+  return Boolean(sessionSettingsEditor && sessionSettingsEditor.controls.changed(sessionSettingsEditor));
 }
 
 function changeSessionSettings(field) {
@@ -2188,14 +2248,13 @@ function changeSessionSettings(field) {
   renderSessionSettingsEditor();
 }
 
-async function saveSessionSettings(event, native = false) {
+function saveSessionSettings(event, button) {
   event.preventDefault();
   const editor = sessionSettingsEditor;
-  if (!editor || editor.loading || editor.saving || !editor.action || native !== sessionNativeChanged(editor)) return;
-  if (native ? sessionSettingsFingerprint(editor.settings) !== sessionSettingsFingerprint(editor.base)
-    : progressCardSettingsError(editor.settings)) return;
-  const change = native ? { nativeModel: { stamp: editor.native.stamp, values: editor.nativeValues } }
-    : { sessionSettings: structuredClone(editor.settings) };
+  if (editor && !editor.loading && !editor.saving && editor.action) return editor.controls.submit(editor, button);
+}
+
+async function postSessionSettings(editor, change, refreshFailure) {
   const action = editor.action;
   editor.action = null;
   sessionLists.session.updateActions(editor.session, { configure: null });
@@ -2223,7 +2282,7 @@ async function saveSessionSettings(event, native = false) {
       Array.from(row?.querySelectorAll("button") || []).find((button) => button.textContent === "配置")?.focus();
     }
   } else {
-    setStatus(native ? result.message + " 会话列表刷新失败，请手动刷新。" : "会话配置已保存，但会话列表刷新失败，请手动刷新。", true);
+    setStatus(refreshFailure(result), true);
   }
 }
 
@@ -4901,8 +4960,7 @@ sessionSettingsInput("drawer").addEventListener("cancel", (event) => {
   event.preventDefault();
   closeSessionSettingsEditor();
 });
-sessionSettingsInput("editor").addEventListener("submit", saveSessionSettings);
-sessionSettingsInput("apply").addEventListener("click", (event) => saveSessionSettings(event, true));
+sessionSettingsControls.install();
 for (const field of ["model", "effort", "tier", "context", "reactions", "progress", "process", "completion-mention",
   ...progressCardFields.map((name) => `progress-${name}`)]) {
   sessionSettingsInput(field).addEventListener("change", () => changeSessionSettings(field));

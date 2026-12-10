@@ -7,7 +7,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lark_channel import OutboundCard
 
@@ -16,6 +16,7 @@ from ..bindings import (
     BindingTaskFeedback,
     BindingTurnSettings,
     SideTopicState,
+    ThreadBinding,
 )
 from ..completion_mention import valid_completion_mention_user_id
 from ..channel.session_pages import SessionCardPage
@@ -81,6 +82,9 @@ from .callbacks import (
     _task_feedback_reference,
     _turn_reference,
 )
+if TYPE_CHECKING:
+    from ..management import InstanceManagementService
+
 from .reply import reply_card
 from .session_ids import session_identity_lines
 
@@ -496,6 +500,165 @@ def _form_section(title: str, elements: list[dict[str, Any]]) -> dict[str, Any]:
     return _form_columns((1, [{"tag": "markdown", "content": f"**{title}**"}, *elements]))
 
 
+class BindingModelForm:
+    catalog_error = "Model / Effort / Speed 暂不可用。"
+
+    def __init__(self, view: SessionFormView) -> None:
+        self.view = view
+
+    def available(self, binding: ThreadBinding, state: ActiveState | None) -> bool:
+        return state is None
+
+    async def load(self, management: InstanceManagementService, binding: ThreadBinding) -> ModelCatalog | None:
+        if self.view.model_editable:
+            assert management.stored_models is not None
+            return await management.stored_models.model_catalog()
+        return None
+
+    def heading(self, builder: Any, reference: Callable[[str | None], str], catalog: ModelCatalog | None, turn_settings: BindingTurnSettings | None,
+                catalog_error: str | None) -> None:
+        if not self.view.model_editable:
+            builder.markdown(catalog_error or f"使用{self.view.inherited_source}；可调整消息范围和执行中表情。")
+        else:
+            builder.markdown(
+                "Model 可继承 Codex，也可显式选择 Model / Effort / Speed；"
+                "保存不会启动任务。Model 是模型，Effort 是思考强度，Speed 是速度。"
+            )
+        if catalog is None and self.view.model_editable:
+            builder.raw(
+                _notice(
+                    (catalog_error or "Model / Effort / Speed 暂不可用。")
+                    + " 当前仍可清除显式配置并改为继承 Codex。",
+                    error=True,
+                )
+            )
+        elif catalog is not None and turn_settings is not None:
+            try:
+                catalog.resolve(
+                    model_id=turn_settings.model_id,
+                    effort_id=turn_settings.effort_id,
+                    service_tier_id=turn_settings.service_tier_id,
+                )
+            except ValueError:
+                builder.raw(
+                    _notice(
+                        "已保存的会话配置不再出现在当前模型目录中；"
+                        "发送任务会明确失败并保留配置。请在下方重新选择三项配置。",
+                        error=True,
+                    )
+                )
+
+    def sections(self, model_fields: list[dict[str, Any]], model_notices: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not self.view.model_editable:
+            selector = model_fields[1]
+            selector["placeholder"] = _plain_text(self.view.inherited_source)
+            def inherited(value: str) -> bool:
+                if selector["name"] == "config_model":
+                    return _decode_config_model_reference(value)[-1] is None
+                return _decode_new_model_reference(value) is None
+
+            inherit = next(option["value"] for option in selector["options"] if inherited(option["value"]))
+            selector["options"] = [{"text": _plain_text(self.view.inherited_source), "value": inherit}]
+            selector["initial_option"] = inherit
+            return [_form_section("模型来源", [selector])]
+        else:
+            model_elements = [*model_notices, model_fields[1]]
+            if len(model_fields) > 2:
+                model_elements.append(_form_columns(*(
+                    (1, [{"tag": "markdown", "content": label["text"]["content"]}, select])
+                    for label, select in zip(model_fields[2::2], model_fields[3::2], strict=True)
+                )))
+            return [_form_section("模型配置", model_elements)]
+
+    def flat_fields(self, model_fields: list[dict[str, Any]], model_notices: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [*model_notices, *model_fields]
+
+    def feedback_submit(self, reference: Callable[[str | None], str]) -> dict[str, Any]:
+        return _form_submit_button(name="binding_config_submit_v6", label="保存会话配置")
+
+    def decode_model_fields(self, fields: dict[str, Any], prefix: str) -> bool:
+        has_model = any(f"{prefix}_{key}" in fields for key in ("effort", "speed"))
+        model = fields.get(f"{prefix}_model")
+        if model is not None:
+            model = _required_string(model, f"{prefix}_model")
+            model_id = (_decode_config_model_reference(model)[-1] if prefix == "config" else _decode_new_model_reference(model))
+            has_model = has_model or model_id is not None
+        return has_model
+
+
+class MaterializedModelForm(BindingModelForm):
+    catalog_error = "原生会话模型配置暂不可用。"
+    options: SessionModelView | None = None
+    thread_id: str | None = None
+
+    def available(self, binding: ThreadBinding, state: ActiveState | None) -> bool:
+        return super().available(binding, state) or (bool(binding.native_thread_id) and state is ActiveState.RUNNING)
+
+    async def load(self, management: InstanceManagementService, binding: ThreadBinding) -> ModelCatalog | None:
+        self.thread_id = binding.native_thread_id
+        if self.thread_id is not None:
+            self.options = management.session_model_options(binding.id, self.thread_id)
+        return None
+
+    def heading(self, builder: Any, reference: Callable[[str | None], str], catalog: ModelCatalog | None, turn_settings: BindingTurnSettings | None,
+                catalog_error: str | None) -> None:
+        if self.options is not None and self.options.fields and self.thread_id:
+            elements = []
+            for name, field in self.options.fields.items():
+                elements.extend([_form_label(name.capitalize()), _static_select(name="native_" + name,
+                    placeholder=name.capitalize(), options=tuple((label, value) for value, label in field.choices),
+                    initial_option=field.current)])
+            submit = _form_submit_button(name="apply_native_models", label="应用到当前原生会话")
+            submit["behaviors"] = [{"type": "callback", "value": {
+                "config_target": reference(None),
+                "thread_id": self.thread_id, "stamp": self.options.stamp,
+            }}]
+            builder.raw({"tag": "form", "name": "session_models", "elements": [*elements, submit]})
+        else:
+            super().heading(builder, reference, catalog, turn_settings, catalog_error)
+
+    def sections(self, model_fields: list[dict[str, Any]], model_notices: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        return []
+
+    def flat_fields(self, model_fields: list[dict[str, Any]], model_notices: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        return []
+
+    def feedback_submit(self, reference: Callable[[str | None], str]) -> dict[str, Any]:
+        submit = super().feedback_submit(reference)
+        submit["behaviors"] = [{"type": "callback", "value": {"config_target": reference(None)}}]
+        return submit
+
+    def decode_model_fields(self, fields: dict[str, Any], prefix: str) -> bool:
+        if prefix != "config":
+            fields.setdefault(f"{prefix}_model", _new_model_reference(None))
+        return super().decode_model_fields(fields, prefix)
+
+    def decode_apply(self, scope: FeishuScope, message_id: str, sender_id: str, tag: str,
+                     form_value: Mapping[str, Any], value: Mapping[str, Any]) -> CardControlIntent:
+        if tag != "button" or not message_id or not sender_id:
+            raise CardActionError("原生会话配置表单不可用。")
+        target = _required_string(value["config_target"], "config_target")
+        binding, settings, context, feedback, model = _decode_config_model_reference(target)
+        if model is not None:
+            raise CardActionError("原生会话配置不能包含已存模型设置。")
+        if set(value) == {"config_target", "thread_id", "stamp"} and all(
+            isinstance(key, str) and key.startswith("native_") for key in form_value
+        ):
+            return ModelCardIntent(scope, message_id, sender_id, CardControlName.CONFIGURE_BINDING,
+                binding_id=binding, expected_native_thread_id=_required_string(value["thread_id"], "thread_id"),
+                expected_settings_revision=settings, expected_context_revision=context, feedback_revision=feedback,
+                stamp=_required_string(value["stamp"], "stamp"),
+                values=model_values({key.removeprefix("native_"): item for key, item in form_value.items()}))
+        if set(value) != {"config_target"} or "config_model" in form_value:
+            raise CardActionError("会话配置表单字段不匹配。")
+        return decode_card_form(scope=scope, message_id=message_id, sender_id=sender_id, tag=tag,
+            form_value={**form_value, "config_model": target}, form_view=self.view)
+
+
+def model_form(view: SessionFormView) -> BindingModelForm:
+    return MaterializedModelForm(view) if view.session_model_only else BindingModelForm(view)
+
+
 def _session_settings_sections(
     *,
     form_view: SessionFormView = SessionFormView(),
@@ -505,28 +668,7 @@ def _session_settings_sections(
     model_notices: Sequence[dict[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """Share presentation while each caller owns field values and validation."""
-    if form_view.session_model_only:
-        sections: list[dict[str, Any]] = []
-    elif not form_view.model_editable:
-        selector = model_fields[1]
-        selector["placeholder"] = _plain_text(form_view.inherited_source)
-        def inherited(value: str) -> bool:
-            if selector["name"] == "config_model":
-                return _decode_config_model_reference(value)[-1] is None
-            return _decode_new_model_reference(value) is None
-
-        inherit = next(option["value"] for option in selector["options"] if inherited(option["value"]))
-        selector["options"] = [{"text": _plain_text(form_view.inherited_source), "value": inherit}]
-        selector["initial_option"] = inherit
-        sections = [_form_section("模型来源", [selector])]
-    else:
-        model_elements = [*model_notices, model_fields[1]]
-        if len(model_fields) > 2:
-            model_elements.append(_form_columns(*(
-                (1, [{"tag": "markdown", "content": label["text"]["content"]}, select])
-                for label, select in zip(model_fields[2::2], model_fields[3::2], strict=True)
-            )))
-        sections = [_form_section("模型配置", model_elements)]
+    sections = model_form(form_view).sections(model_fields, model_notices)
     if context_fields and form_view.catch_up:
         context = context_fields
         if form_view.model_editable:
@@ -604,25 +746,13 @@ def _new_workspace_load_button() -> dict[str, Any]:
 def _binding_config_form(
     *,
     form_view: SessionFormView = SessionFormView(),
-    binding_id: str,
-    settings_revision: int,
-    context_revision: int,
-    feedback_revision: int,
+    model_reference: Callable[[str | None], str],
     turn_settings: BindingTurnSettings | None,
     message_context_mode: MentionContextMode,
     task_feedback: BindingTaskFeedback,
     allow_context_mode: bool,
     catalog: ModelCatalog | None,
 ) -> dict[str, Any]:
-    def model_reference(model_id: str | None) -> str:
-        return _config_model_reference(
-            binding_id=binding_id,
-            settings_revision=settings_revision,
-            context_revision=context_revision,
-            feedback_revision=feedback_revision,
-            model_id=model_id,
-        )
-
     if catalog is None:
         model_fields = [
             _form_label("Model"),
@@ -650,10 +780,7 @@ def _binding_config_form(
         ),
         feedback_fields=_task_feedback_form_elements(prefix="config", initial=task_feedback),
     )
-    submit = _form_submit_button(name="binding_config_submit_v6", label="保存会话配置")
-    if form_view.session_model_only:
-        submit["behaviors"] = [{"type": "callback", "value": {"config_target": model_reference(None)}}]
-    elements.append(submit)
+    elements.append(model_form(form_view).feedback_submit(model_reference))
     return {
         "tag": "form",
         "name": "binding_config_v6",
@@ -934,7 +1061,7 @@ def session_settings_form_elements(
             model_fields=model_fields, context_fields=context, feedback_fields=feedback,
             model_notices=model_notices,
         )
-    return [*context, *feedback] if form_view.session_model_only else [*model_notices, *fields]
+    return [*model_form(form_view).flat_fields(model_fields, model_notices), *context, *feedback]
 
 
 def session_settings_summary(settings: SessionSettings, *, allow_context_mode: bool = True) -> str:
@@ -1096,8 +1223,7 @@ def new_binding_card(
 
 def config_card(
     *,
-    session_models: SessionModelView | None = None,
-    native_thread_id: str | None = None,
+    editor: BindingModelForm | None = None,
     form_view: SessionFormView = SessionFormView(),
     scope: FeishuScope,
     binding_id: str,
@@ -1114,56 +1240,21 @@ def config_card(
     catalog_error: str | None = None,
 ) -> OutboundCard:
     builder = _builder("当前会话配置", f"Netizen 会话编号：{short_id} · {project_alias}")
-    if session_models is not None and session_models.fields and native_thread_id:
-        elements = []
-        for name, field in session_models.fields.items():
-            elements.extend([_form_label(name.capitalize()), _static_select(name="native_" + name,
-                placeholder=name.capitalize(), options=tuple((label, value) for value, label in field.choices),
-                initial_option=field.current)])
-        submit = _form_submit_button(name="apply_native_models", label="应用到当前原生会话")
-        submit["behaviors"] = [{"type": "callback", "value": {
-            "config_target": _config_model_reference(binding_id=binding_id, settings_revision=settings_revision,
-                context_revision=context_revision, feedback_revision=feedback_revision, model_id=None),
-            "thread_id": native_thread_id, "stamp": session_models.stamp,
-        }}]
-        builder.raw({"tag": "form", "name": "session_models", "elements": [*elements, submit]})
-    elif not form_view.model_editable:
-        builder.markdown(catalog_error or f"使用{form_view.inherited_source}；可调整消息范围和执行中表情。")
-    else:
-        builder.markdown(
-            "Model 可继承 Codex，也可显式选择 Model / Effort / Speed；"
-            "保存不会启动任务。Model 是模型，Effort 是思考强度，Speed 是速度。"
-        )
-    if catalog is None and form_view.model_editable:
-        builder.raw(
-            _notice(
-                (catalog_error or "Model / Effort / Speed 暂不可用。")
-                + " 当前仍可清除显式配置并改为继承 Codex。",
-                error=True,
-            )
-        )
-    elif catalog is not None and turn_settings is not None:
-        try:
-            catalog.resolve(
-                model_id=turn_settings.model_id,
-                effort_id=turn_settings.effort_id,
-                service_tier_id=turn_settings.service_tier_id,
-            )
-        except ValueError:
-            builder.raw(
-                _notice(
-                    "已保存的会话配置不再出现在当前模型目录中；"
-                    "发送任务会明确失败并保留配置。请在下方重新选择三项配置。",
-                    error=True,
-                )
-            )
-    builder.raw(
-        _binding_config_form(
-            form_view=form_view,
+    editor = editor or model_form(form_view)
+    def model_reference(model_id: str | None) -> str:
+        return _config_model_reference(
             binding_id=binding_id,
             settings_revision=settings_revision,
             context_revision=context_revision,
             feedback_revision=feedback_revision,
+            model_id=model_id,
+        )
+
+    editor.heading(builder, model_reference, catalog, turn_settings, catalog_error)
+    builder.raw(
+        _binding_config_form(
+            form_view=form_view,
+            model_reference=model_reference,
             turn_settings=turn_settings,
             message_context_mode=message_context_mode,
             task_feedback=task_feedback or BindingTaskFeedback(),
@@ -2337,14 +2428,7 @@ def decode_button_action(
 
 def permitted_form_fields(payload: Mapping[str, Any], prefix: str, form_view: SessionFormView) -> dict[str, Any]:
     fields = dict(payload)
-    has_model = any(f"{prefix}_{key}" in fields for key in ("effort", "speed"))
-    model = fields.get(f"{prefix}_model")
-    if model is not None:
-        model = _required_string(model, f"{prefix}_model")
-        model_id = (_decode_config_model_reference(model)[-1] if prefix == "config" else _decode_new_model_reference(model))
-        has_model = has_model or model_id is not None
-    if form_view.session_model_only and prefix != "config":
-        fields.setdefault(f"{prefix}_model", _new_model_reference(None))
+    has_model = model_form(form_view).decode_model_fields(fields, prefix)
     progress = f"{prefix}_progress_card"
     enabled, settings = _decode_progress_card_reference(fields[progress], progress) if progress in fields else (False, None)
     form_view.validate(has_model, BindingTaskFeedback(progress_card_enabled=enabled, progress_card_settings=settings))
@@ -2374,24 +2458,10 @@ def decode_card_form(
     if not isinstance(form_value, Mapping):
         raise CardActionError("卡片表单值必须是对象。")
     if isinstance(value, Mapping) and "config_target" in value:
-        if not form_view.session_model_only or tag != "button" or not message_id or not sender_id:
+        editor = model_form(form_view)
+        if not isinstance(editor, MaterializedModelForm):
             raise CardActionError("原生会话配置表单不可用。")
-        target = _required_string(value["config_target"], "config_target")
-        binding, settings, context, feedback, model = _decode_config_model_reference(target)
-        if model is not None:
-            raise CardActionError("原生会话配置不能包含已存模型设置。")
-        if set(value) == {"config_target", "thread_id", "stamp"} and all(
-            isinstance(key, str) and key.startswith("native_") for key in form_value
-        ):
-            return ModelCardIntent(scope, message_id, sender_id, CardControlName.CONFIGURE_BINDING,
-                binding_id=binding, expected_native_thread_id=_required_string(value["thread_id"], "thread_id"),
-                expected_settings_revision=settings, expected_context_revision=context, feedback_revision=feedback,
-                stamp=_required_string(value["stamp"], "stamp"),
-                values=model_values({key.removeprefix("native_"): item for key, item in form_value.items()}))
-        if set(value) != {"config_target"} or "config_model" in form_value:
-            raise CardActionError("会话配置表单字段不匹配。")
-        form_value = {**form_value, "config_model": target}
-        value = None
+        return editor.decode_apply(scope, message_id, sender_id, tag, form_value, value)
     fields = set(form_value)
     has_new = any(field.startswith("new_") for field in fields)
     has_config = any(field.startswith("config_") for field in fields)

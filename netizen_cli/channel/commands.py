@@ -28,6 +28,7 @@ from ..cards import (
     rename_binding_card,
 )
 from .messages import public_chat_kind as _public_chat_kind
+from ..cards.controls import model_form
 from ..cards.status import (
     context_usage_line, model_status_lines, decode_status_command, session_status_card,
 )
@@ -299,9 +300,9 @@ class CommandChannel(CardControlChannel):
                 "当前会话正在压缩上下文，完成前不能修改会话配置。",
             )
             return
-        if active is not None and not (
-            self._session_form.session_model_only and binding.native_thread_id and active.state is ActiveState.RUNNING
-        ):
+        editor = model_form(self._session_form)
+        if not editor.available(binding, active.state if active is not None else None):
+            assert active is not None
             if active.state is ActiveState.STOPPING:
                 notice = (
                     "当前 Turn 正在停止，不能修改会话配置；"
@@ -319,23 +320,18 @@ class CommandChannel(CardControlChannel):
             return
         catalog = None
         catalog_error = None
-        session_models = None
         try:
-            if self._session_form.session_model_only and binding.native_thread_id is not None:
-                session_models = self._management.session_model_options(binding.id, binding.native_thread_id)
-            elif self._session_form.model_editable:
-                catalog = await required(self._management.stored_models).model_catalog()
+            catalog = await editor.load(self._management, binding)
         except Exception as error:
             logger.warning(
                 "native model catalog unavailable for /config settings",
                 extra={"error_type": type(error).__name__},
             )
-            catalog_error = ("原生会话模型配置暂不可用。" if self._session_form.session_model_only
-                             else "Model / Effort / Speed 暂不可用。")
+            catalog_error = editor.catalog_error
         await self._reply(
             message,
             config_card(
-                session_models=session_models, native_thread_id=binding.native_thread_id,
+                editor=editor,
                 form_view=self._session_form,
                 scope=intent.scope,
                 binding_id=binding.id,
