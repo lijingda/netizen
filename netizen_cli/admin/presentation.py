@@ -8,7 +8,7 @@ from enum import Enum
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from ..backends import BackendPolicy, CapabilityItem
+from ..backends import CODEX_DECLARATION, BackendDeclaration, BackendPolicy, CapabilityItem
 from ..feishu_links import chat_open_url
 from ..feishu_links import topic_open_url as _topic_open_url  # noqa: F401 - re-exported for admin.web
 from ..runtime.contracts import (
@@ -139,15 +139,9 @@ def _runtime_binding_json(status: BindingStatusProjection, policy: BackendPolicy
     }
 
 
-def _stop_disposition_message(disposition: StopDisposition) -> str:
-    return disposition.unconfirmed_notice or {
+def _stop_disposition_message(disposition: StopDisposition, backend: BackendDeclaration = CODEX_DECLARATION) -> str:
+    return backend.stop_scope.notice(disposition, admin=True) or {
         StopDisposition.NOT_RUNNING: "该会话当前没有运行任务。",
-        StopDisposition.REQUESTED: (
-            "已请求中断这一轮 Codex 任务；确认终态前仍会显示为停止中。"
-        ),
-        StopDisposition.STOPPING: (
-            "该会话正在停止；已再次尝试完成中断与终端清理。"
-        ),
         StopDisposition.COMPACTING: (
             "该会话正在压缩，当前没有已验证的安全取消能力。"
         ),

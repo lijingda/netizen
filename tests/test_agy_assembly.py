@@ -16,7 +16,7 @@ from netizen_cli.domain import FeishuScope, ScheduledConversation, ScheduledOrig
 from netizen_cli.main import ServiceCore
 from netizen_cli.ordinary_sessions import PreparedPrompt
 from netizen_cli.projects import ProjectRegistry
-from netizen_cli.runtime.contracts import ScheduledInitialStartConflict, ScheduledTurnReadError, SubmitDisposition
+from netizen_cli.runtime.contracts import ScheduledInitialStartConflict, ScheduledTurnReadError, TurnStartFailed
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.settings import Settings
 from netizen_cli.lark_app import encode_lark_app
@@ -119,7 +119,10 @@ class AgyAssemblyTests(ScriptedAcpTest):
             config_write("model", "b"), {"reply": "session/set_config_option", "result": {"configOptions": configs("b", "large")}},
             expect_prompt("run"), {"barrier": "started"}, config_write("thought_level", "small"),
             {"reply": "session/set_config_option", "result": {"configOptions": configs("b", "small")}},
-            {"barrier": "release"}, response("run"), {"expect": "session/cancel"})
+            {"barrier": "release"}, response("run"),
+            config_write("model", "a"), {"reply": "session/set_config_option", "result": {}},
+            {"expect": "session/list"}, {"batch": [{"update": {"sessionUpdate": "config_option_update", "configOptions": configs()}},
+                {"reply": "session/list", "result": {"sessions": []}}]}, {"expect": "session/cancel"})
         binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
             project_alias="test", creator_id="ou_user")
         await app.handle_message(FakeMessage("first", message_id="first"))
@@ -168,6 +171,19 @@ class AgyAssemblyTests(ScriptedAcpTest):
         finally:
             (self.directory / "release").touch()
             await asyncio.wait_for(owner, 4)
+
+        await runtime._delivery.drain()
+        failed = await submit(native_model="a")
+        self.assertIn("/release 再发送 /config", failed)
+        await app.handle_message(FakeMessage("/config", message_id="after-unknown"))
+        _, unavailable = self.channel.replies[-1]
+        self.assertIn("关闭连接会停止后台工作", str(unavailable.card))
+        self.assertFalse(any(k.startswith("native_") for k in form_values(unavailable)))
+        await runtime.attached["s"].connection.client.list_sessions()
+        await app.handle_message(FakeMessage("/config", message_id="after-update"))
+        _, refreshed = self.channel.replies[-1]
+        self.assertEqual(form_values(refreshed)["native_model"], "a")
+        self.assertNotIn("/release", str(refreshed.card))
 
     async def test_native_model_editors_resume_exact_sessions_and_status_only_observes(self):
         def resume(session):
@@ -265,7 +281,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
     async def test_scheduled_initial_owns_exact_segment_and_has_no_historical_reader(self):
         app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "native"}},
             expect_prompt("scheduled", "native"), expect_prompt("follow", "native"), response("follow"),
-            {"barrier": "complete"}, response("scheduled"),
+            {"expect": "session/cancel"}, {"barrier": "complete"}, response("scheduled", "cancelled"),
             {"expect": "session/cancel", "params": {"sessionId": "native"}})
         plan = self.store.schedules.create(workspace=WorkspacePolicy(), name="test", instructions="fixture", project_alias="test",
             app_id="cli_test", chat_id="chat", schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
@@ -276,17 +292,19 @@ class AgyAssemblyTests(ScriptedAcpTest):
         binding = self.store.create_scheduled_binding(run_id=run_id, scope=FeishuScope("cli_test", "chat", ScopeKind.TOPIC, "topic"))
         with self.assertRaises(ScheduledInitialStartConflict):
             await runtime.capture_submission_admission(binding.id)
+        async def message(text):
+            await asyncio.wait_for(app.handle_message(FakeMessage(text, message_id=text, chat_id="chat",
+                chat_type="group", thread_id="topic")), 5)
+
+        await message("early")
+        self.assertIn("定时任务正在启动", str(self.channel.replies[-1]))
         port = self.core._backend.modules.scheduling
         write = await port.initial.submit_initial(run_id=run_id, binding=binding, cwd=self.directory, input="scheduled input",
             owner_id="scheduled_plan:" + plan.plan_id, origin=ScheduledOrigin("cli_test", "chat", "seed",
                 ScheduledConversation("topic"), plan.plan_id, run_id))
         opened = runtime.active_turn(binding.id)
-        follow = await runtime.submit(binding=self.store.get(binding.id), cwd=self.directory, input=PreparedPrompt("follow"),
-            admission=await runtime.capture_submission_admission(binding.id), owner_id="human", origin=FakeMessage("follow", message_id="follow"),
-            context_commit=None, skill_names=())
-        joined = await asyncio.wait_for(follow.wait_accepted(), 5)
-        self.assertEqual((joined.disposition, joined.turn_id), (SubmitDisposition.STEERED, opened.turn_id))
-        await self.at_barrier()
+        await message("follow")
+        self.assertEqual(runtime.turn_progress(binding.id).steer_count, 1)
         run = self.store.schedules.get_run(run_id)
         self.assertEqual((run.phase, run.barrier, run.initial_turn_id), ("starting_turn", "held", None))
         outcome = self.core._mcp["outcome"]
@@ -294,6 +312,9 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertTrue((await outcome._call_tool(SimpleNamespace(meta={"threadId": "native"}), params)).is_error)
         self.assertTrue((await outcome._call_tool(SimpleNamespace(meta={
             "antigravity.google/conversation_id": "native"}), params)).structured_content["recorded"])
+        await message("/stop")
+        self.assertIn("子任务和后台工作", str(self.channel.replies[-1]))
+        await self.at_barrier()
         (self.directory / "complete").touch()
         accepted = await write.wait_accepted()
         accepted.release_receipt_attempt()
@@ -302,6 +323,45 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertEqual((run.initial_turn_id, run.barrier, run.self_reported_outcome), (opened.turn_id, "released", "succeeded"))
         with self.assertRaises(ScheduledTurnReadError):
             await port.read_scheduled_turn(binding.id, opened.turn_id)
+
+    async def check_opening_persistence_failure(self, *, release):
+        app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+            expect_prompt("opening"), {"barrier": "finish"}, text_update("actual terminal"), response("opening"))
+        plan = self.store.schedules.create(workspace=WorkspacePolicy(), name="plan", instructions="fixture", project_alias="test",
+            app_id="cli_test", chat_id="chat", schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
+            request_id="manual", now=100)
+        run_id = self.store.schedules.claim_due(plan.plan_id, app_id="cli_test", now=160).run.id
+        self.store.schedules.set_run(run_id, phase="publishing_topic", root_message_id="root", topic_id="topic", origin_message_id="seed")
+        binding = self.store.create_scheduled_binding(run_id=run_id, scope=FeishuScope("cli_test", "chat", ScopeKind.TOPIC, "topic"))
+        writer = await runtime.submit_initial(run_id=run_id, binding=binding, cwd=self.directory, input="opening",
+            owner_id="scheduler", origin=ScheduledOrigin("cli_test", "chat", "seed", ScheduledConversation("topic"), plan.plan_id, run_id))
+        await self.at_barrier()
+        stream = runtime.attached["s"]
+        segment = stream.segment
+        fail = patch.object(stream, "_release_opening", side_effect=OSError()) if release else patch.object(
+            runtime.run_handoff, "mark_started", side_effect=OSError())
+        with fail, patch.object(app, "handle_ordinary_completion") as delivered:
+            (self.directory / "finish").touch()
+            if release:
+                (await asyncio.wait_for(writer.wait_accepted(), 4)).release_receipt_attempt()
+            else:
+                with self.assertRaises(TurnStartFailed):
+                    await asyncio.wait_for(writer.wait_accepted(), 4)
+            await asyncio.wait_for(runtime._delivery.drain(), 4)
+            delivered.assert_awaited_once()
+            result, = delivered.await_args.args
+            self.assertEqual((result.turn_id, result.final_response), (segment.execution.target.turn_id, "actual terminal"))
+        self.assertIsNone(runtime.active_turn(binding.id))
+        self.assertFalse(segment.execution.writes)
+        run = self.store.schedules.get_run(run_id)
+        self.assertEqual(run.initial_turn_id, result.turn_id if release else None)
+        self.assertEqual(run.barrier, "held")
+
+    async def test_terminal_survives_opening_receipt_persistence_failure(self):
+        await self.check_opening_persistence_failure(release=False)
+
+    async def test_terminal_survives_opening_barrier_release_failure(self):
+        await self.check_opening_persistence_failure(release=True)
 
     async def check_dispatch_budget(self, kind, *, steer=False):
         _, runtime = await self.assembled(

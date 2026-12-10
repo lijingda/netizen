@@ -25,6 +25,7 @@ from ..cards.questions import (
 from ..backends import BackendUnsupported, CapabilityItem, OperationId
 from ..cards.blocking_requests import KIND as BLOCKING_REQUEST_KIND
 from ..session_settings import SessionSettingsError
+from ..schedules.port import RunHandoff
 from ..cards.defaults import is_defaults_card_action
 from ..cards.status import (
     is_status_command,
@@ -120,13 +121,9 @@ class ChannelEntry(CommandChannel):
             direct = _message_chat_type(message) == "p2p"
             if not direct and not bool(getattr(message, "mentioned_bot", False)):
                 return
-            pending = self._bindings.schedules.pending_route(
-                app_id=self._app_id,
-                chat_id=scope.chat_id,
-                topic_id=scope.topic_id,
-                root_message_id=_inbound_root_message_id(message),
-            )
-            if pending is not None:
+            scheduling = self._modules.scheduling
+            handoff = scheduling.handoff if scheduling is not None else RunHandoff()
+            if handoff.pending_route(self._bindings, scope, _inbound_root_message_id(message)) is not None:
                 await self._reply(message, "定时任务正在启动，请稍后重发。")
                 return
             current_images = self._current_image_references(message)

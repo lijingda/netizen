@@ -662,6 +662,9 @@ class AdminWebApplication:
         if context.method == "GET" and context.path in _ADMIN_PAGE_PATHS:
             page = self._assets["index.html"]
             attributes = [f'data-backend-name="{html.escape(self._backend_policy.display_name)}"']
+            stop_scope = self._backend_policy.declaration.stop_scope
+            if stop_scope.confirmation:
+                attributes.append(f'data-stop-confirmation="{html.escape(stop_scope.confirmation)}"')
             close = self._backend_policy.declaration.close_on_release
             if close is not None:
                 attributes.extend((f'data-release-label="{html.escape(close.label)}"',
@@ -2568,7 +2571,7 @@ class AdminWebApplication:
                 "requestId": context.request.request_id,
                 "bindingId": stopped.binding.id,
                 "disposition": stopped.disposition.value,
-                "message": _stop_disposition_message(stopped.disposition),
+                "message": _stop_disposition_message(stopped.disposition, self._backend_policy.declaration),
             },
         )
 

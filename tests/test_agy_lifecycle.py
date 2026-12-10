@@ -73,6 +73,34 @@ class AgyLifecycleTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertFalse(self.life.handoffs.has_publication("test"))
         self.assertEqual(await self.life.worktree_usage(bound.id), {"cwd": str(self.directory), "status": "unknown"})
 
+    async def test_ambiguous_fork_protects_exact_directory_until_confirmed_exit(self):
+        source = self.source()
+        self.script(*self.fork_steps()[:-1], {"barrier": "cancelled"}, {"expect": "$/cancel_request"},
+                    {"reply": "session/fork", "result": {"sessionId": CHILD}},
+                    *self.fork_steps()[:-1], {"reply": "session/fork", "error": ERROR},
+                    *page(self.row), {"barrier": "exit"}, "exit")
+
+        async def copy():
+            async with self.life.track_fork_creation("test"):
+                return await self.life.copy_fork(source, expected_project_revision=self.revision, title=None)
+
+        fork = asyncio.create_task(copy())
+        await self.at_barrier()
+        self.assertTrue(self.life.unbound_usage(self.directory))
+        fork.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await fork
+        (self.directory / "cancelled").touch()
+        with self.assertRaisesRegex(ThreadLifecycleError, "未接受"):
+            await copy()
+        self.assertEqual(self.runtime.unadopted, {})
+        self.assertTrue(self.life.unbound_usage(self.directory))
+        self.assertFalse(self.life.unbound_usage(self.directory.with_suffix(".other")))
+        self.assertEqual((await self.life.worktree_usage(source.id))["status"], "unknown")
+        (self.directory / "exit").touch()
+        await self.until(lambda: self.runtime.number is None)
+        self.assertFalse(self.life.unbound_usage(self.directory))
+
     async def test_wrong_child_cwd_releases_only_the_verified_orphan_and_duplicate_id_is_never_closed(self):
         source = self.source()
         self.script(*page(), *self.fork_steps(SOURCE), *self.fork_steps(),
@@ -102,7 +130,6 @@ class AgyLifecycleTests(AgyChannelFixture, ScriptedAcpTest):
     async def test_only_explicit_release_reserves_then_cancels_then_closes(self):
         release = self.life.handoffs.release.release_exact
         self.assertIsNone(self.life.handoffs.pointer_changed)
-        self.assertTrue(self.life.handoffs.require_idle_for_removal)
         self.assertEqual(await release(self.bid), ReleaseDisposition.NOT_MATERIALIZED)
         self.script(*self.new_source(), *close(), {"reply": "session/close", "error": ERROR},
                     *close(), {"barrier": "finish-close"}, {"reply": "session/close", "result": {}}, *page(self.row))

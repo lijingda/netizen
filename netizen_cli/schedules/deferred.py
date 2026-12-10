@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from ..bindings import BindingStore
+from ..domain import FeishuScope
 from ..runtime.turn_start import StartedTurn
 from .models import Run, ScheduleConflict
 from .port import RunHandoff
@@ -80,6 +81,13 @@ class DeferredRunHandoff(RunHandoff):
     def _owns(self, run_id: str | None, binding_id: str, execution_id: str | None) -> bool:
         opening = self._openings.get(binding_id)
         return opening is not None and opening[0] == run_id and opening[1].turn_id == execution_id
+
+    def pending_route(self, bindings: BindingStore, scope: FeishuScope, root_message_id: str | None) -> Run | None:
+        run = super().pending_route(bindings, scope, root_message_id)
+        # Registration lasts only while this exact opening still owns its pending write.
+        if run and run.binding_id and (opening := self._openings.get(run.binding_id)) and opening[0] == run.id:
+            return None
+        return run
 
     def reservation(self, bindings: BindingStore, binding_id: str, execution_id: str | None) -> str | None:
         reservation = super().reservation(bindings, binding_id, execution_id)

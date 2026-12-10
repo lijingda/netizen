@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ...backends import AGY_STOP
 from ...schedules.deferred import DeferredRunHandoff
 from ...bindings import BindingStore, BindingTaskFeedback, BindingTurnSettings, ThreadBinding
 from ...domain import ActiveState, MentionContextMode, MessageContextAnchor
@@ -52,6 +53,10 @@ class AgyOrdinarySessions(AgySessions):
         self.lifecycle = AgyLifecycle(self)
         self._starting: dict[str, TurnStartAttempt] = {}
         self._feeds: set[asyncio.Task[None]] = set()
+
+    async def _exited(self, number: int) -> None:
+        self.lifecycle.process_exited(number)
+        await super()._exited(number)
 
     def attach_channel(self, channel: NativeReplyChannel) -> None:
         self._delivery.channel = channel
@@ -313,7 +318,7 @@ class AgyOrdinarySessions(AgySessions):
         if self._stream(binding.id) is None:
             return None
         active = self.active_turn(binding.id)
-        return StopPreview("正在停止当前任务、子任务和后台工作。",
+        return StopPreview(AGY_STOP.acknowledgement,
                            precondition=(self._admission.revision(binding.id), active.turn_id if active else None))
 
     async def stop_exact(

@@ -1817,7 +1817,7 @@ function wireSessionActions(actions, session) {
     const button = actionButton("配置", () => openSessionSettingsEditor(session, button));
     actions.append(button);
   }
-  if (a.stop) actions.append(actionButton("停止", async () => await window.NetizenConfirm.ask({ body: "停止这个会话的当前运行？", danger: false }) && mutate("/api/v1/sessions/stop", a.stop)));
+  if (a.stop) actions.append(actionButton("停止", async () => await window.NetizenConfirm.ask({ body: document.body.dataset.stopConfirmation || "停止这个会话的当前运行？", danger: false }) && mutate("/api/v1/sessions/stop", a.stop)));
   if (a.activate) {
     actions.append(actionButton("设为当前", () => mutate("/api/v1/sessions/activate", a.activate)));
   }
@@ -2101,6 +2101,7 @@ class NativeSessionSettingsControls extends SessionSettingsControls {
     const view = await api("/api/v1/sessions/options?" + query);
     if (!current()) return;
     this.view = view;
+    editor.catalogError = view.unavailable_notice || "";
     const fields = sessionSettingsInput("native-fields");
     fields.replaceChildren();
     for (const [key, option] of Object.entries(view.fields)) {

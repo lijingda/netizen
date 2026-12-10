@@ -109,10 +109,9 @@ class AgyDelivery:
         segment, opening = self._opening.pop(key)
 
         async def end_unknown() -> None:
-            activity = None
+            segment.activity.close(answer_as_result=False)
+            activity = segment.snapshot()
             if origin is not None:
-                segment.activity.close(answer_as_result=False)
-                activity = segment.snapshot()
                 await asyncio.gather(opening, return_exceptions=True)
                 await segment.opening_receipt.wait()
             await self.channel.host_execution_unknown(target, origin, activity, reason=reason)

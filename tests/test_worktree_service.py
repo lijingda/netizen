@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 import subprocess
@@ -20,6 +21,7 @@ from netizen_cli.projects import ProjectRegistry
 from netizen_cli.worktrees.errors import WorktreeError
 from netizen_cli.worktrees.git import GitError, WorktreeState
 from netizen_cli.worktrees.models import WorktreeConflict
+from netizen_cli.worktrees.removal import IdleWorktreeRemoval
 from netizen_cli.worktrees.settings import WorktreeSettings, WorktreeSettingsService
 
 
@@ -268,6 +270,7 @@ class WorktreeServiceTest(unittest.IsolatedAsyncioTestCase):
         resource = await self.resource(origin_binding_id=origin.id)
         first = await self.binding(resource, "native-one")
         second = await self.binding(resource)
+        self.runtime.busy.add(first.id)  # Default removal delegates selected sessions to native delete.
         preview = await self.service.preview_delete(resource["id"], delete_sessions=True)
         result = await self.service.delete(resource["id"], delete_sessions=True,
                                           expected_fingerprint=preview["fingerprint"])
@@ -336,7 +339,9 @@ class WorktreeServiceTest(unittest.IsolatedAsyncioTestCase):
                         self.store.worktrees.require_binding_not_deleting(candidate.id)
             return {"cwd": binding.working_cwd or str(self.repo), "status": "unknown" if binding_id in attached else "idle"}
 
-        handoffs = SessionHandoffs(workspace=SimpleNamespace(worktree_usage=read_usage), require_idle_for_removal=True)
+        unbound = set()
+        handoffs = SessionHandoffs(workspace=SimpleNamespace(worktree_usage=read_usage),
+                                    removal=partial(IdleWorktreeRemoval, unbound_usage=unbound.__contains__))
         declaration = BackendDeclaration("sample", "Sample", frozenset({CapabilityItem.WORKTREES, CapabilityItem.PROJECT_DELETE, CapabilityItem.DELETE}))
         self.management = InstanceManagementService(bindings=self.store, projects=self.projects, runtime=self.runtime,
             scope_coordinator=ScopeCoordinator(), handoffs=handoffs, policy=BackendPolicy("sample", declaration=declaration))
@@ -344,6 +349,14 @@ class WorktreeServiceTest(unittest.IsolatedAsyncioTestCase):
         creator = self.store.create_channel_binding(scope=self.scope, creator_id="user", project_alias="repo")
         first = await self.resource()
         second = await self.resource(origin_binding_id=creator.id)
+        unused = await self.service.preview_delete(first["id"], delete_sessions=True)
+        self.assertEqual(unused["bindings"], [])
+        unbound.add(Path(first["root"]))
+        with self.assertRaises(WorktreeError) as blocked:
+            await self.service.delete(first["id"], delete_sessions=True, expected_fingerprint=unused["fingerprint"])
+        self.assertEqual(blocked.exception.code, "unsafe_delete")
+        self.assertTrue(Path(first["root"]).exists())
+        unbound.clear()
         associated.extend([await self.binding(first, "one"), await self.binding(second, "two")])
         nested = self.store.create_channel_binding(scope=self.scope, creator_id="user", project_alias="repo",
                                                   working_cwd=str(Path(second["root"]) / "sub"))

@@ -217,17 +217,20 @@ class SessionStream:
                 segment.opening_receipt.set()
         except (Exception, asyncio.CancelledError) as error:
             if self._host.owns(execution):
-                segment.state = ActiveState.OBSERVATION_UNAVAILABLE
-                segment.revision += 1
                 if isinstance(error, (ConnectionError, EOFError)):
+                    segment.state = ActiveState.OBSERVATION_UNAVAILABLE
+                    segment.revision += 1
                     # A lost transport retains occupancy until confirmed process exit.
                     segment.connection_lost = True
-                unknown = InputResultUnknownWithResult if opening and not segment.connection_lost else InputResultUnknown
+                unknown = (InputResultUnknownWithResult if opening and execution.writes == {write}
+                           and not segment.connection_lost else InputResultUnknown)
                 notice = "连接中断，无法确认这条消息的处理结果。" if segment.connection_lost else "无法确认这条消息的处理结果。"
-                self._host.resolve(execution, write, unknown(notice))
-                if opening:
-                    segment.opening_receipt.set()
-                self._finish_unobserved(segment)
+                try:
+                    self._host.resolve(execution, write, unknown(notice))
+                finally:
+                    if opening:
+                        segment.opening_receipt.set()
+                    self._finish_unobserved(segment)
             if isinstance(error, asyncio.CancelledError):
                 raise
             return
@@ -247,12 +250,13 @@ class SessionStream:
             if not opening:
                 segment.steer_count += 1
                 segment.revision += 1
-        if not self._host.resolve(execution, write, proof):
+        if not self._host.owns(execution):
             return
-        if segment.state is ActiveState.OBSERVATION_UNAVAILABLE:
-            self._finish_unobserved(segment)
-        elif not execution.writes:
-            self._complete(segment, status, suffix, detail)
+        try:
+            self._host.resolve(execution, write, proof)
+        finally:
+            if not execution.writes and not segment.connection_lost:
+                self._complete(segment, status, suffix, detail)
         if isinstance(proof, InputRejected):
             if opening and execution.writes:
                 self._display.opening_rejected(segment)
@@ -283,9 +287,11 @@ class SessionStream:
                                                          "任务已中断。" if status == "interrupted" else None))
         self._host.finish(execution)
         self.segment = None
-        if segment.scheduled_opening:
-            self._release_opening(self.binding_id, execution.target.turn_id)
-        self._display.completed(conclusion, segment.opening_receipt)
+        try:
+            if segment.scheduled_opening:
+                self._release_opening(self.binding_id, execution.target.turn_id)
+        finally:
+            self._display.completed(conclusion, segment.opening_receipt)
 
     async def ask(self, request: Approval | RequestForm | None) -> Decision:
         segment = self.segment

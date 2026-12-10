@@ -6,7 +6,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from .runtime.contracts import ReleaseDisposition
+    from .runtime.contracts import ReleaseDisposition, StopDisposition
 
 from .domain import NativeCapability
 from .management_errors import ManagementError
@@ -135,6 +135,27 @@ class SessionCloseOnRelease:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionStopScope:
+    acknowledgement: str
+    already_stopping: str | None = None
+    admin_acknowledgement: str | None = None
+    confirmation: str | None = None
+
+    def notice(self, disposition: "StopDisposition", *, admin: bool = False) -> str | None:
+        from .runtime.contracts import StopDisposition
+
+        if disposition is StopDisposition.REQUESTED:
+            return (self.admin_acknowledgement if admin else None) or self.acknowledgement
+        if disposition is StopDisposition.STOPPING:
+            return self.already_stopping or self.acknowledgement
+        return disposition.unconfirmed_notice
+
+
+AGY_STOP = SessionStopScope("正在停止当前任务、子任务和后台工作。",
+                            confirmation="停止当前任务、子任务和后台工作？")
+
+
+@dataclass(frozen=True, slots=True)
 class BackendDeclaration:
     id: str
     display_name: str
@@ -142,6 +163,7 @@ class BackendDeclaration:
     deletion: DeleteEffects = DeleteEffects()
     close_on_release: SessionCloseOnRelease | None = None
     opening_only_assessment: bool = False
+    stop_scope: SessionStopScope = SessionStopScope("正在停止当前任务。")
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "items", frozenset(self.items))
@@ -178,7 +200,11 @@ CODEX_DECLARATION = BackendDeclaration("codex", "Codex", frozenset({
     CapabilityItem.WORK_ITEM_TOOLS, CapabilityItem.WORKTREES,
     CapabilityItem.PROJECT_DELETE,
 }), deletion=DeleteEffects(descendants=True, history_client="Codex App/CLI", stops_tasks=True,
-    unavailable_reason="当前 SDK/App Server 的 Thread Delete 兼容契约未通过"))
+    unavailable_reason="当前 SDK/App Server 的 Thread Delete 兼容契约未通过"), stop_scope=SessionStopScope(
+        "已请求中断这一轮 Codex 任务；确认终态前会话仍显示为停止中。",
+        "该会话正在停止；已再次尝试完成中断与终端清理。",
+        admin_acknowledgement="已请求中断这一轮 Codex 任务；确认终态前仍会显示为停止中。",
+    ))
 
 
 AGY_DECLARATION = BackendDeclaration("agy", "Antigravity", frozenset({
@@ -187,7 +213,7 @@ AGY_DECLARATION = BackendDeclaration("agy", "Antigravity", frozenset({
     CapabilityItem.MODEL_APPLY, CapabilityItem.SKILL_ROOT, CapabilityItem.ACTIVITY, CapabilityItem.BLOCKING_REQUESTS,
     CapabilityItem.SCHEDULE_TOPIC, CapabilityItem.SCHEDULE_BINDING, CapabilityItem.WORK_ITEM_TOOLS,
     CapabilityItem.WORKTREES, CapabilityItem.PROJECT_DELETE,
-}), deletion=DeleteEffects(stops_tasks=True), close_on_release=SessionCloseOnRelease(), opening_only_assessment=True)
+}), deletion=DeleteEffects(stops_tasks=True), close_on_release=SessionCloseOnRelease(), opening_only_assessment=True, stop_scope=AGY_STOP)
 
 
 _DECLARATIONS = {d.id: d for d in (CODEX_DECLARATION, AGY_DECLARATION)}

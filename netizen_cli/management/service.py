@@ -6,7 +6,6 @@ import asyncio
 import logging
 import math
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -769,6 +768,7 @@ class InstanceManagementService:
         self._runtime = runtime
         self.deletions: BindingDeletion = runtime if deletions is None else deletions
         self.handoffs = handoffs or codex_session_handoffs(runtime)
+        self.removal = self.handoffs.removal(bindings, self.handoffs.workspace)
         self.forks = self.handoffs.forks
         self.removal_sides = self.handoffs.live_sides if policy.supports(CapabilityItem.SIDE) else None
         self.names = runtime.names if isinstance(runtime, ManagementRuntimePort) else SessionNames.from_runtime(runtime)
@@ -1291,7 +1291,6 @@ class InstanceManagementService:
         failed_side_id: str | None = None
         deleted_worktree_count = 0
         code = "deleted"
-        worktree_reservations = ExitStack()
         deleted = False
         try:
             if self.handoffs.has_publication(alias):
@@ -1311,72 +1310,67 @@ class InstanceManagementService:
                 for run in self._bindings.schedules.project_pending_runs(alias)
             ):
                 raise SchedulePublicationInProgress(alias)
-            if delete_worktrees and snapshot.worktrees and self.handoffs.require_idle_for_removal:
-                if self.worktrees is None:
-                    raise WorktreeError("unavailable", "worktree 管理不可用，剩余目录保留。")
-                async with asyncio.timeout_at(deadline):
-                    await self.worktrees.reserve_idle_cascade(snapshot.worktrees, worktree_reservations)
-            bindings_by_id = {item.binding.id: item.binding for item in snapshot.bindings}
-            parent_ids = tuple(dict.fromkeys([
-                *bindings_by_id,
-                *(side.parent_binding_id for side in snapshot.sides),
-            ]))
-            for index, parent_id in enumerate(parent_ids):
-                binding = bindings_by_id.get(parent_id)
-                failed_binding_id = binding.id if binding is not None else None
-                failed_side_id = None
-                sides = tuple(
-                    side for side in snapshot.sides if side.parent_binding_id == parent_id
-                )
-                if sides:
-                    if loop.time() >= deadline:
-                        raise TimeoutError("Project deletion deadline elapsed")
-                    async with asyncio.timeout_at(min(deadline, loop.time() + _PROJECT_DELETE_STEP_SECONDS)):
-                        if self.removal_sides is not None:
-                            await self.removal_sides.drain_project_side_creation(parent_id)
-                    for side in sides:
-                        failed_side_id = side.id
-                        if self.removal_sides is not None and self._bindings.get_side_topic(side.id).state is SideTopicState.CREATING:
-                            # Native setup may be done while Feishu is still
-                            # publishing the root/topic.  Closing now could
-                            # strand a late message without its route tombstone.
-                            raise SidePublicationInProgress(side.id)
+            async with self.removal.cascade_bindings(snapshot, delete_worktrees=delete_worktrees,
+                    available=self.worktrees is not None, deadline=deadline) as bindings_by_id:
+                parent_ids = tuple(dict.fromkeys([
+                    *bindings_by_id,
+                    *(side.parent_binding_id for side in snapshot.sides),
+                ]))
+                for index, parent_id in enumerate(parent_ids):
+                    binding = bindings_by_id.get(parent_id)
+                    failed_binding_id = binding.id if binding is not None else None
+                    failed_side_id = None
+                    sides = tuple(
+                        side for side in snapshot.sides if side.parent_binding_id == parent_id
+                    )
+                    if sides:
                         if loop.time() >= deadline:
                             raise TimeoutError("Project deletion deadline elapsed")
                         async with asyncio.timeout_at(min(deadline, loop.time() + _PROJECT_DELETE_STEP_SECONDS)):
-                            closed = await self.close_side_for_removal(side)
-                            if (
-                                not closed.record.state.terminal
-                                or (closed.outcome is not None and closed.outcome.error is not None)
-                                or self.live_removal_side(side.id) is not None
-                            ):
-                                raise SideCloseFailed("关联 Side 的关闭尚未确认。")
-                failed_side_id = None
-                if binding is None:
-                    continue
-                if loop.time() >= deadline:
-                    raise TimeoutError("Project deletion deadline elapsed")
-                try:
-                    async with asyncio.timeout_at(min(deadline, loop.time() + _PROJECT_DELETE_STEP_SECONDS)):
-                        await self.delete_exact_binding(
-                            target=ExactBindingTarget(binding.scope_key, binding.id, None),
-                            expected_native_thread_id=binding.native_thread_id,
-                        )
-                except BindingNotFound:
-                    # Another exact deletion may have completed since preview.
-                    # Only absence of this same local identity can be skipped.
+                            if self.removal_sides is not None:
+                                await self.removal_sides.drain_project_side_creation(parent_id)
+                        for side in sides:
+                            failed_side_id = side.id
+                            if self.removal_sides is not None and self._bindings.get_side_topic(side.id).state is SideTopicState.CREATING:
+                                # Native setup may be done while Feishu is still
+                                # publishing the root/topic.  Closing now could
+                                # strand a late message without its route tombstone.
+                                raise SidePublicationInProgress(side.id)
+                            if loop.time() >= deadline:
+                                raise TimeoutError("Project deletion deadline elapsed")
+                            async with asyncio.timeout_at(min(deadline, loop.time() + _PROJECT_DELETE_STEP_SECONDS)):
+                                closed = await self.close_side_for_removal(side)
+                                if (
+                                    not closed.record.state.terminal
+                                    or (closed.outcome is not None and closed.outcome.error is not None)
+                                    or self.live_removal_side(side.id) is not None
+                                ):
+                                    raise SideCloseFailed("关联 Side 的关闭尚未确认。")
+                    failed_side_id = None
+                    if binding is None:
+                        continue
+                    if loop.time() >= deadline:
+                        raise TimeoutError("Project deletion deadline elapsed")
                     try:
-                        self._bindings.get(binding.id)
+                        async with asyncio.timeout_at(min(deadline, loop.time() + _PROJECT_DELETE_STEP_SECONDS)):
+                            await self.delete_exact_binding(
+                                target=ExactBindingTarget(binding.scope_key, binding.id, None),
+                                expected_native_thread_id=binding.native_thread_id,
+                            )
                     except BindingNotFound:
-                        pass
-                    else:
-                        raise
-                # Exact deletion has released Store/Binding/Scope locks. Keep
-                # the Project intent and frozen inventory across this yield.
-                if index + 1 < len(parent_ids):
-                    await asyncio.sleep(0)
-            failed_binding_id = None
-            worktree_reservations.close()
+                        # Another exact deletion may have completed since preview.
+                        # Only absence of this same local identity can be skipped.
+                        try:
+                            self._bindings.get(binding.id)
+                        except BindingNotFound:
+                            pass
+                        else:
+                            raise
+                    # Exact deletion has released Store/Binding/Scope locks. Keep
+                    # the Project intent and frozen inventory across this yield.
+                    if index + 1 < len(parent_ids):
+                        await asyncio.sleep(0)
+                failed_binding_id = None
             if self._project_side_ids(alias):
                 raise SideCloseFailed("Project 仍有未完成关闭的 Side。")
             if delete_worktrees and snapshot.worktrees:
@@ -1426,7 +1420,6 @@ class InstanceManagementService:
         finally:
             # Cancellation or process shutdown leaves a disabled Project.  A
             # new explicit confirmation reads fresh identities; no loop resumes.
-            worktree_reservations.close()
             self._projects.release_delete(
                 alias=alias, expected_revision=snapshot.project.revision,
             )

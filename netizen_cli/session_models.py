@@ -24,6 +24,7 @@ class SessionModelOptions:
     model: ModelField | None = None
     effort: ModelField | None = None
     speed: ModelField | None = None
+    unavailable_notice: str | None = None
 
     def fields(self, *, speed: bool) -> dict[str, ModelField]:
         return {name: field for name, field in (
@@ -46,6 +47,10 @@ def require_model_thread(binding: ThreadBinding, thread_id: str | None) -> None:
 
 class ModelWriteRejected(Exception):
     """The provider has positive evidence that this write had no effect."""
+
+
+class ModelWriteUnknown(Exception):
+    """A provider-supplied recovery notice for an ambiguous write."""
 
 
 class ModelWriter(Protocol):
@@ -75,6 +80,7 @@ class MaterializedModelSettings(Protocol):
 class SessionModelView:
     stamp: str
     fields: dict[str, ModelField]
+    unavailable_notice: str | None = None
 
     @classmethod
     def capture(cls, binding: ThreadBinding, options: SessionModelOptions, *, speed: bool) -> SessionModelView:
@@ -82,7 +88,7 @@ class SessionModelView:
         identity = (binding.id, binding.native_thread_id, binding.settings_revision,
                     binding.context_revision, binding.feedback_revision)
         encoded = json.dumps([identity, {k: asdict(v) for k, v in fields.items()}]).encode()
-        return cls(hashlib.sha256(encoded).hexdigest(), fields)
+        return cls(hashlib.sha256(encoded).hexdigest(), fields, options.unavailable_notice)
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,13 +96,14 @@ class ModelWriteReceipt:
     confirmed: tuple[str, ...]
     failed: str | None = None
     outcome: Literal["confirmed", "rejected", "unknown"] = "confirmed"
+    recovery: str | None = None
 
     @property
     def message(self) -> str:
         parts = ["已应用：" + "、".join(self.confirmed) + "。"] if self.confirmed else []
         if self.failed:
             status = "已被原生会话拒绝" if self.outcome == "rejected" else "的写入结果未知"
-            parts.append(f"{self.failed} {status}。请重新打开配置核对当前值。")
+            parts.append(f"{self.failed} {status}。" + (self.recovery or "请重新打开配置核对当前值。"))
         return "".join(parts) or "原生会话模型设置没有变化。"
 
 
@@ -132,6 +139,8 @@ async def apply_model_fields(
             updated = await writer.write(name, requested)
         except ModelWriteRejected:
             return ModelWriteReceipt(tuple(confirmed), name, "rejected")
+        except ModelWriteUnknown as error:
+            return ModelWriteReceipt(tuple(confirmed), name, "unknown", str(error))
         except Exception:
             return ModelWriteReceipt(tuple(confirmed), name, "unknown")
         confirmed.append(name)

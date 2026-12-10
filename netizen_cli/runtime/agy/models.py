@@ -9,12 +9,13 @@ from typing import TYPE_CHECKING
 
 from acp import RequestError, schema
 
-from ...session_models import ModelField, ModelWriteRejected, SessionModelOptions
+from ...session_models import ModelField, ModelWriteRejected, ModelWriteUnknown, SessionModelOptions
 
 if TYPE_CHECKING:
     from .execution import SessionStream
 
 
+_RECOVERY = "请等原生会话更新模型配置后再核对。也可以在任务结束后发送 /release 再发送 /config。关闭连接会停止后台工作。"
 _CONFIG_IDS = {"model": "model", "effort": "thought_level"}
 
 
@@ -51,10 +52,12 @@ class AgyModelWriter:
                 session_id=stream.session_id, config_id=_CONFIG_IDS[field], value=value)
         except RequestError as error:
             raise ModelWriteRejected() from error
-        except (Exception, asyncio.CancelledError):
+        except (Exception, asyncio.CancelledError) as error:
             # A model change can also change the available effort choices.
-            stream.model_options = (SessionModelOptions() if field == "model"
-                                    else replace(stream.model_options, effort=None))
-            raise
+            stream.model_options = (SessionModelOptions(unavailable_notice=_RECOVERY) if field == "model"
+                                    else replace(stream.model_options, effort=None, unavailable_notice=_RECOVERY))
+            if isinstance(error, asyncio.CancelledError):
+                raise
+            raise ModelWriteUnknown(_RECOVERY) from error
         stream.model_options = model_options(result.config_options)
         return stream.model_options

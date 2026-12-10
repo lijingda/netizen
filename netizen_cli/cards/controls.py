@@ -602,7 +602,9 @@ class MaterializedModelForm(BindingModelForm):
 
     def heading(self, builder: Any, reference: Callable[[str | None], str], catalog: ModelCatalog | None, turn_settings: BindingTurnSettings | None,
                 catalog_error: str | None) -> None:
-        if self.options is None or not self.options.fields:
+        if self.options is not None and self.options.unavailable_notice:
+            builder.markdown(self.options.unavailable_notice)
+        elif self.options is None or not self.options.fields:
             super().heading(builder, reference, catalog, turn_settings, catalog_error)
 
     def sections(self, model_fields: list[dict[str, Any]], model_notices: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1742,6 +1744,7 @@ def _session_row(
         controls.append(
             _callback_button(
                 label="停止",
+                confirm=("停止任务", policy.declaration.stop_scope.confirmation) if policy.declaration.stop_scope.confirmation else None,
                 value=_envelope(
                     scope,
                     CardControlName.STOP_EXACT_BINDING,

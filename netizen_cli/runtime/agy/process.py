@@ -41,14 +41,26 @@ class AgyUnavailable(RuntimeError):
     """Safe startup diagnostic suitable for display without ACP payloads."""
 
 
+_NUMBER = r"(0|[1-9][0-9]*)"
+_PRERELEASE_ID = r"(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][a-zA-Z0-9-]*)"
+_VERSION = re.compile(
+    rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}(?:-({_PRERELEASE_ID}(?:\.{_PRERELEASE_ID})*))?"
+    r"(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?"
+)
+
+
 def _check_handshake(response: InitializeResponse) -> None:
     if response.protocol_version != 1:
         raise AgyUnavailable("agy 未使用 ACP v1。")
     version = response.agent_info.version if response.agent_info else ""
-    numeric = re.match(r"([0-9]+)\.([0-9]+)\.([0-9]+)", version)
-    if numeric is None:
+    parsed = _VERSION.fullmatch(version)
+    if parsed is None:
         raise AgyUnavailable(f"无法识别 agy 版本：{version or '未提供'}。")
-    if tuple(map(int, numeric.groups())) < (1, 5, 26):
+    # Numeric identifiers have no leading zeros. Compare their length first so
+    # the gate also handles identifiers larger than Python's int conversion limit.
+    core = tuple((len(n), n) for n in parsed.group(1, 2, 3))
+    floor = ((1, "1"), (1, "5"), (2, "26"))
+    if core < floor or (core == floor and parsed[4] is not None):
         raise AgyUnavailable("需要 agy 1.5.26 或更高版本。")
     caps = response.agent_capabilities
     if caps is None or caps.session_capabilities is None:

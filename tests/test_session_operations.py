@@ -19,7 +19,7 @@ from netizen_cli.admin.users import AdminUsers
 from netizen_cli.admin.web import API_ROUTES, AdminWebApplication
 from netizen_cli.backends import (
     CORE_API_ROUTES, CORE_COMMANDS, OPERATIONS, BackendDeclaration, BackendPolicy, BackendUnsupported,
-    CapabilityItem, OperationId, Provider, SessionCloseOnRelease,
+    CapabilityItem, OperationId, Provider, SessionCloseOnRelease, SessionStopScope,
 )
 from netizen_cli.domain import ActiveState, CardControlName, ControlName, FeishuScope, NativeCapability, ScopeKind
 from netizen_cli.experience import COMMAND_SPECS, InvalidInteraction, parse_message
@@ -32,7 +32,7 @@ from netizen_cli.runtime.contracts import ActiveTurnSnapshot, NativeThreadMetada
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.session_deletion import DeleteReservation, SessionDeletion
 from netizen_cli.session_handoffs import SessionHandoffs, SessionRelease, ExactRelease
-from netizen_cli.runtime.contracts import (ReleaseDisposition, ThreadDeleteUnavailable, ThreadLifecycleError,
+from netizen_cli.runtime.contracts import (ReleaseDisposition, StopDisposition, ThreadDeleteUnavailable, ThreadLifecycleError,
     ThreadRunningConfiguration, ThreadStopping, TurnObservationUnavailable)
 from netizen_cli.session_providers import SessionNames
 from netizen_cli.session_settings import SessionFormView, SessionSettings, SessionSettingsError
@@ -670,6 +670,26 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         await self.fx.new()
         await self.fx.app.handle_card_action(event)
         self.assertEqual(port.writes, list(values.items()))
+
+    async def test_exact_stop_controls_confirm_scope_and_report_the_actual_disposition(self):
+        scope = SessionStopScope("正在停止任务和后台工作。", "任务和后台工作正在停止。", confirmation="停止任务和后台工作？")
+        declaration = replace(self.fx.management.policy.declaration, stop_scope=scope)
+        policy = BackendPolicy(declaration.id, declaration=declaration)
+        self.fx.runtime.active[self.binding.id] = ActiveTurnSnapshot(self.binding.id, "native", "turn", "owner", ActiveState.RUNNING)
+        with patch.object(self.admin, "_backend_policy", policy), patch.object(self.fx.app, "_policy", policy):
+            self.assertIn(f'data-stop-confirmation="{scope.confirmation}"', (await self.request("/")).body.decode())
+            for disposition in (StopDisposition.REQUESTED, StopDisposition.STOPPING, StopDisposition.SENT_UNCONFIRMED):
+                self.fx.runtime.stop_result = disposition
+                notice = disposition.unconfirmed_notice or (scope.already_stopping if disposition is StopDisposition.STOPPING else scope.acknowledgement)
+                card = await self.command("/sessions")
+                button = next(b for b in _elements(card.card, "button") if b["text"]["content"] == "停止")
+                self.assertEqual(button["confirm"]["text"]["content"], scope.confirmation)
+                direct_card_event(self.fx.channel, {})
+                await self.fx.app.handle_card_action(direct_button_event(button["behaviors"][0]["value"]))
+                self.assertIn(notice, str(self.fx.channel.updates[-1][1]))
+                grant = (await self.actions())["stop"]
+                result = await self.request("/api/v1/sessions/stop", self.payload(grant))
+                self.assertEqual((result.status, json.loads(result.body)["message"]), (200, notice))
 
     async def test_stored_model_port_is_shared_by_new_defaults_and_scheduled_topics(self):
         for stored in (True, False):

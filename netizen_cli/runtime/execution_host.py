@@ -66,8 +66,10 @@ class HostedExecutions:
     def resolve(self, execution: HostedExecution, write: PendingInput, proof: InputProof) -> bool:
         if not self.owns(execution) or write not in execution.writes:
             return False
-        write.resolve(proof)
-        execution.writes.remove(write)
+        try:
+            write.resolve(proof)
+        finally:
+            execution.writes.remove(write)
         return True
 
     def wait_for_end(self, execution: HostedExecution) -> asyncio.Future[None]:

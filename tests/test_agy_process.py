@@ -10,7 +10,9 @@ import unittest
 from unittest.mock import patch
 
 from netizen_cli.runtime.agy.session_resources import AgySessionResources
-from netizen_cli.runtime.agy.process import AgyProcess, AgyUnavailable
+from acp.schema import InitializeResponse
+
+from netizen_cli.runtime.agy.process import AgyProcess, AgyUnavailable, _check_handshake
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "agy"
@@ -142,6 +144,22 @@ class AgyProcessTests(ScriptedAcpTest):
         self.script(result=response)
         self.assertEqual((await owner.acquire()).generation, index + 1)
         self.assertEqual(len(self.starts()), index + 1)
+
+    def test_complete_semantic_version_and_stable_floor(self):
+        for version, reason in (
+            ("1.5.26-alpha.7+build", "需要 agy"), ("1.5.25+new", "需要 agy"),
+            ("1.5.26garbage", "无法识别"), ("01.5.26", "无法识别"), ("1.5.26-01", "无法识别"),
+            ("1.5.26+", "无法识别"), ("1.5.26-rc..a", "无法识别"), ("1.5.26+中文", "无法识别"),
+            ("1.5.26+001", None), ("1.5.27-0.01a+local.0", None), ("2.0.0-alpha", None)):
+            with self.subTest(version=version):
+                result = handshake()
+                result["agentInfo"]["version"] = version
+                response = InitializeResponse.model_validate(result)
+                if reason:
+                    with self.assertRaisesRegex(AgyUnavailable, reason):
+                        _check_handshake(response)
+                else:
+                    _check_handshake(response)
 
     async def test_newer_prerelease_and_build_versions_pass_the_gate(self):
         for version in ("1.6.0-rc.1", "1.6.0+build.7"):

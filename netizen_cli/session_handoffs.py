@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, Literal
 
 from .bindings import BindingStore, ThreadBinding
 from .domain import ActiveState
+from .worktrees.removal import WorktreeRemoval
 from .runtime.contracts import (
     ReleaseDisposition, ThreadRunningConfiguration, ThreadStopping, ThreadSubscriptionState,
     TurnObservationUnavailable,
@@ -93,7 +94,7 @@ class SessionHandoffs:
     forks: PersistentForkProvider | None = None
     pointer_changed: Callable[[str | None, str | None], Awaitable[None]] | None = None
     publication_in_progress: Callable[[str], bool] | None = None
-    require_idle_for_removal: bool = False
+    removal: Callable[[BindingStore, SessionWorkspace], WorktreeRemoval] = WorktreeRemoval
     live_sides: RemovalSides | None = None
 
     def has_publication(self, alias: str) -> bool:

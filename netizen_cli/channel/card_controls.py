@@ -897,12 +897,6 @@ class CardControlChannel(TurnFileChannel):
             ) from error
         notices = {
             StopDisposition.NOT_RUNNING: "✅ 该会话的任务刚刚已经结束。",
-            StopDisposition.REQUESTED: (
-                "已请求中断这一轮 Codex 任务；确认终态前会话仍显示为停止中。"
-            ),
-            StopDisposition.STOPPING: (
-                "该会话正在停止；已再次尝试完成中断与终端清理。"
-            ),
             StopDisposition.GOAL_REQUESTED: (
                 "已请求暂停 Goal 并中断当前物理 Turn。"
             ),
@@ -914,7 +908,7 @@ class CardControlChannel(TurnFileChannel):
                 "这是外部 active Goal，当前无法安全重挂并暂停。"
             ),
         }
-        notice = disposition.unconfirmed_notice or notices[disposition]
+        notice = self._policy.declaration.stop_scope.notice(disposition) or notices[disposition]
         try:
             card = await self._sessions_card(scope=intent.scope, page=intent.page,
                                              session_cursor=intent.session_cursor, notice=notice)

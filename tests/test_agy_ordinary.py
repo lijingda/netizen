@@ -62,10 +62,10 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         await self.runtime._delivery.drain()
         self.assertEqual(self.transport.replies[-1], ("next", "recovered"))
 
-    async def test_unobservable_steer_ends_the_segment_only_after_the_opening_prompt_settles(self):
+    async def test_unreadable_steer_does_not_override_the_final_valid_opening_reply(self):
         await self.channel(cards=True)
         self.script(*self.new_session(), expect_prompt("open"), expect_prompt("steer"),
-                    response("steer", "new-native-reason"), {"barrier": "release"}, response("open"))
+                    response("steer", "new-native-reason"), {"barrier": "release"}, text_update("final answer"), response("open"))
         owner = asyncio.create_task(self.message("opening"))
         await self.until(lambda: self.transport.reactions)
         try:
@@ -81,8 +81,8 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertIsNone(self.runtime.active_turn(self.binding.id))
         (mid, final), = self.transport.updates
         self.assertEqual(mid, "running-card")
-        self.assertIn("结果未知", str(final))
-        self.assertNotIn("进程已退出", str(final))
+        self.assertIn("final answer", str(final))
+        self.assertNotIn("结果未知", str(final))
 
     async def test_rejected_opening_removes_its_running_reaction_while_another_prompt_is_outstanding(self):
         await self.channel()
@@ -496,6 +496,26 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertEqual(anchor, "running-card")
         self.assertIn("结果未知", str(card))
         self.assertIn("work in progress", str(card))
+
+    async def test_exit_flushes_unpolled_background_text_to_its_open_card(self):
+        await self.channel(cards=True)
+        self.transport.send_results.append(sent_result("wake-card", chat_id="oc_direct"))
+        self.script(*self.new_session(), expect_prompt("one"), response("one"), text_update("wake"),
+                    {"barrier": "exit"}, text_update(" latest"), "exit")
+        await self.message("one")
+        await self.at_barrier()
+        await self.runtime._delivery.drain()
+        self.assertEqual(len(self.transport.send_calls), 1)
+        with patch.object(self.app, "_present_run_end") as run_end:
+            (self.directory / "exit").touch()
+            await self.until(lambda: any(mid == "wake-card" for mid, _ in self.transport.updates))
+            await self.runtime._delivery.drain()
+            run_end.assert_not_called()
+        final = dict(self.transport.updates)["wake-card"]
+        self.assertIn("结果未知", str(final))
+        self.assertIn("wake latest", str(final))
+        self.assertNotIn("<at", str(final))
+        self.assertEqual([mid for mid, _ in self.transport.reactions], ["one", "one"])
 
     async def test_delayed_preparation_cannot_start_another_turn_after_idle_aba(self):
         await self.channel()

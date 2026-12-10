@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from acp import RequestError
 
 from ...bindings import ThreadBinding
+from ...builtin_skills import BuiltinSkillError
 from ...session_deletion import DeleteReservation, SessionDeletion
 from ...session_handoffs import SessionHandoffs, SessionRelease, WorkspaceUsage, require_release_idle, subscription_releasable
 from ...session_providers import ForkPublications, PersistentFork
+from ...worktrees.removal import IdleWorktreeRemoval
 from .. import limits
 from ..codex_contracts import BindingRuntimeSnapshot
 from ..contracts import (
@@ -37,12 +41,29 @@ class AgyLifecycle(ForkPublications):
     def __init__(self, sessions: AgyOrdinarySessions) -> None:
         super().__init__(sessions._bindings, lambda: sessions._accepting)
         self.sessions = sessions
+        # A counted set lets concurrent forks from one cwd release only their own claim.
+        self._fork_claims: Counter[tuple[int, Path]] = Counter()
         self._deleting: dict[str, ThreadLifecycleSnapshot] = {}
         self._releases: dict[str, tuple[int, ThreadSubscriptionSnapshot]] = {}
         self.deletions = SessionDeletion(self.bindings, sessions.lock, self.require_open, self.guard,
                                         self._reserve_delete, lambda: self, "agy")
         self.handoffs = SessionHandoffs(self, SessionRelease(self.release_exact, subscription_releasable), self,
-                                        require_idle_for_removal=True)
+                                        removal=partial(IdleWorktreeRemoval, unbound_usage=self.unbound_usage))
+
+    def process_exited(self, generation: int) -> None:
+        for claim in tuple(self._fork_claims):
+            if claim[0] == generation:
+                del self._fork_claims[claim]
+
+    def _release_claim(self, claim: tuple[int, Path]) -> None:
+        if self._fork_claims[claim] > 1:
+            self._fork_claims[claim] -= 1
+        else:
+            self._fork_claims.pop(claim, None)
+
+    def unbound_usage(self, root: Path) -> bool:
+        return (any(cwd.is_relative_to(root) for _, cwd in self._fork_claims)
+                or any(cwd.is_relative_to(root) for cwd, _ in self.sessions.unadopted.values()))
 
     def require_open(self) -> None:
         if not self.accepting():
@@ -95,7 +116,9 @@ class AgyLifecycle(ForkPublications):
                 self.guard(binding_id)
             except Exception:
                 return {"cwd": None, "status": "unknown"}
-            if any(cwd == child_cwd for child_cwd, _ in self.sessions.unadopted.values()):
+            number = self.sessions.number
+            if ((number is not None and (number, cwd) in self._fork_claims)
+                    or any(child_cwd == cwd for child_cwd, _ in self.sessions.unadopted.values())):
                 return {"cwd": str(cwd), "status": "unknown"}
             return {"cwd": str(cwd), "status": "active" if self.project_has_fork_creation(project.alias) else "idle"}
 
@@ -222,9 +245,15 @@ class AgyLifecycle(ForkPublications):
             if self.sessions.number != handle.generation or str(cwd) != source.working_cwd:
                 raise SteerRace("来源会话或工作目录已变化，请重新发送 /fork。")
             self.bindings.worktrees.require_cwd_not_deleting(cwd)
+            claim_key = handle.generation, cwd
+            self._fork_claims[claim_key] += 1
             try:
                 response = await self.sessions.resources.fork(handle.client, session_id, cwd)
+            except BuiltinSkillError:
+                self._release_claim(claim_key)  # Session resource preparation precedes the native request.
+                raise
             except RequestError:
+                self._release_claim(claim_key)
                 raise ThreadLifecycleError("agy 未接受创建分支的请求。") from None
             except Exception:
                 raise ThreadLifecycleError("无法确认分支是否已经创建，请先核查会话。") from None
@@ -237,6 +266,7 @@ class AgyLifecycle(ForkPublications):
             raise ThreadLifecycleError("分支已创建，但执行进程已退出，无法接管会话。")
         claim = (cwd, handle)
         self.sessions.unadopted[child] = claim
+        self._release_claim(claim_key)
         closing_child = False
 
         async def release_unbound() -> bool:

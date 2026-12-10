@@ -14,6 +14,7 @@ from ..runtime.contracts import ScheduledTurnReadError
 
 if TYPE_CHECKING:
     from ..bindings import BindingStore, ThreadBinding
+    from ..domain import FeishuScope
     from ..runtime.admission import InputWrite
 
 
@@ -47,6 +48,10 @@ class RunHandoff:
 
     def project_creations(self, dispatches: dict[str, tuple[str, asyncio.Task[None]]], alias: str) -> set[asyncio.Task[None]]:
         return {task for project, task in dispatches.values() if project == alias and not task.done()}
+
+    def pending_route(self, bindings: BindingStore, scope: FeishuScope, root_message_id: str | None) -> Run | None:
+        return bindings.schedules.pending_route(app_id=scope.app_id, chat_id=scope.chat_id,
+                                               topic_id=scope.topic_id, root_message_id=root_message_id)
 
     def reservation(self, bindings: BindingStore, binding_id: str, execution_id: str | None) -> str | None:
         return bindings.scheduled_initial_reservation(binding_id)
