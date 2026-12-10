@@ -143,7 +143,7 @@ class AgyLifecycleTests(AgyChannelFixture, ScriptedAcpTest):
     async def delete(self, session_id=SOURCE, binding=None):
         return await self.life.deletions.delete_exact(binding or self.bid, expected_native_thread_id=session_id)
 
-    async def test_cli_delete_requires_valid_exact_id_and_confirmed_close_then_trusts_only_exit_code(self):
+    async def test_cli_delete_requires_exact_id_and_close_and_rejects_a_listed_target(self):
         self.store.assign_native_thread_id(self.bid, "--not-a-session")
         with self.assertRaisesRegex(ThreadLifecycleError, "标识无效"):
             await self.delete("--not-a-session")
@@ -154,6 +154,7 @@ class AgyLifecycleTests(AgyChannelFixture, ScriptedAcpTest):
             project_alias="test", creator_id="owner")
         self.store.assign_native_thread_id(target.id, SOURCE)
         self.script(*close(), {"reply": "session/close", "error": ERROR}, *close(), {"reply": "session/close", "result": {}},
+                    *page(following="second"), *page(self.row, cursor="second"),
                     *close(), {"barrier": "close-confirmed"}, {"reply": "session/close", "result": {}})
         calls = self.directory / "clean-calls"
         with self.assertRaises(ThreadLifecycleError):
@@ -177,6 +178,28 @@ class AgyLifecycleTests(AgyChannelFixture, ScriptedAcpTest):
             self.assertEqual(argv, [str(self.executable), "conversations", "clean", "--yes", SOURCE])
             self.assert_exited(pid)
         self.assertEqual(len(calls.read_text().splitlines()), 2)
+
+    async def test_nonzero_clean_with_absent_id_needs_complete_catalogue(self):
+        self.source()
+        row = {"sessionId": CHILD, "cwd": str(self.directory)}
+        self.script(*close(), {"reply": "session/close", "result": {}},
+                    *page(row, following="next"), *page(cursor="next"))
+        (self.directory / "clean-mode").write_text("failure")
+        self.assertEqual((await self.delete()).native_thread_id, SOURCE)
+        with self.assertRaises(BindingNotFound):
+            self.store.get(self.bid)
+        self.assertEqual(len((self.directory / "clean-calls").read_text().splitlines()), 1)
+
+    async def test_nonzero_clean_with_incomplete_catalogue_retains_unknown_without_retry(self):
+        self.source()
+        self.script(*close(), {"reply": "session/close", "result": {}}, *page(self.row, following="next"),
+                    *page(cursor="next", following="next"))
+        (self.directory / "clean-mode").write_text("failure")
+        for _ in range(2):
+            with self.assertRaises(ThreadLifecycleStateUnknown):
+                await self.delete()
+        self.assertEqual(self.store.get(self.bid).native_thread_id, SOURCE)
+        self.assertEqual(len((self.directory / "clean-calls").read_text().splitlines()), 1)
 
     async def test_signal_and_timeout_of_cleaner_fence_only_their_own_binding_and_never_retry(self):
         self.source()

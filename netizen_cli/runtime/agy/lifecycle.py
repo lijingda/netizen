@@ -20,10 +20,10 @@ from ..contracts import (
     ThreadLifecycleSnapshot, ThreadLifecycleState, ThreadLifecycleStateUnknown, ThreadReleaseError,
     ThreadReleaseStateUnknown, ThreadRunningConfiguration, ThreadSubscriptionSnapshot, ThreadSubscriptionState,
 )
-from .catalog import exact_workspace_row
+from .catalog import exact_workspace_row, find_session_row
 from .execution import SessionStream
 from .models import model_options
-from .process import AgyConnection, AgyUnavailable, valid_session_id
+from .process import AgyConnection, AgyUnavailable, CleanerNonzeroExit, valid_session_id
 
 if TYPE_CHECKING:
     from .ordinary import AgyOrdinarySessions
@@ -191,6 +191,9 @@ class AgyLifecycle(ForkPublications):
         self._releases.pop(binding.id, None)
         try:
             await self.sessions.process.clean(thread_id)
+        except CleanerNonzeroExit:
+            if await find_session_row(handle.client, thread_id, require_complete=True) is not None:
+                raise ThreadDeleteRejected() from None
         finally:
             if retired is not None:
                 await asyncio.gather(retired, return_exceptions=True)

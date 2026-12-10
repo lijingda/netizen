@@ -45,25 +45,37 @@ def session_directory(process: AgyProcess) -> SessionDirectory:
     return SessionDirectory(active_page=DirectoryPage(read))
 
 
-async def exact_workspace_row(client: ClientSideConnection, session_id: str) -> schema.SessionInfo:
-    """Only the matching active row proves cwd. An exhausted scan proves no lifecycle state."""
+async def find_session_row(client: ClientSideConnection, session_id: str, *, require_complete: bool) -> schema.SessionInfo | None:
+    """None proves absence only after exhausting the native cursor within the read limits."""
     cursor = None
     seen: set[str] = set()
     remaining = limits.THREAD_CATALOG_MAX_ITEMS
+    match = None
+    async with asyncio.timeout(limits.PREPARED_CWD_READ_TIMEOUT_SECONDS):
+        for _ in range(limits.THREAD_CATALOG_MAX_PAGES):
+            page = await client.list_sessions(cursor=cursor)
+            if match is None:
+                match = next((row for row in islice(page.sessions, remaining) if row.session_id == session_id), None)
+                if match is not None and not require_complete:
+                    return match
+            remaining -= len(page.sessions)
+            if remaining < 0:
+                break
+            cursor = page.next_cursor
+            if cursor is None:
+                return match
+            if not cursor or not remaining or cursor in seen:
+                break
+            seen.add(cursor)
+    raise ThreadCatalogError("无法完整读取会话列表。")
+
+
+async def exact_workspace_row(client: ClientSideConnection, session_id: str) -> schema.SessionInfo:
+    """Only the matching active row proves cwd. An exhausted scan proves no lifecycle state."""
     try:
-        async with asyncio.timeout(limits.PREPARED_CWD_READ_TIMEOUT_SECONDS):
-            for _ in range(limits.THREAD_CATALOG_MAX_PAGES):
-                page = await client.list_sessions(cursor=cursor)
-                row = next((item for item in islice(page.sessions, remaining) if item.session_id == session_id), None)
-                if row is not None:
-                    if Path(row.cwd).is_absolute():
-                        return row
-                    break
-                remaining -= len(page.sessions)
-                cursor = page.next_cursor
-                if remaining <= 0 or not cursor or cursor in seen:
-                    break
-                seen.add(cursor)
+        row = await find_session_row(client, session_id, require_complete=False)
+        if row is not None and Path(row.cwd).is_absolute():
+            return row
     except Exception:
         raise InputRejected("无法核实工作目录。") from None
     raise InputRejected("无法核实工作目录。")

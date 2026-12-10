@@ -33,6 +33,10 @@ def valid_session_id(session_id: str) -> bool:
         return False
 
 
+class CleanerNonzeroExit(ThreadDeleteRejected):
+    """The cleaner ran and returned an ordinary nonzero exit code."""
+
+
 class AgyUnavailable(RuntimeError):
     """Safe startup diagnostic suitable for display without ACP payloads."""
 
@@ -153,7 +157,7 @@ class AgyProcess:
         if code < 0:
             raise AgyUnavailable("删除进程已中断，无法确认结果。")
         if code != 0:
-            raise ThreadDeleteRejected()
+            raise CleanerNonzeroExit()
 
     @property
     def native_home(self) -> Path | None:
