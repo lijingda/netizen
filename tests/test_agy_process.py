@@ -33,7 +33,7 @@ class ScriptedAcpTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.directory = Path(temp.name)
+        self.directory = Path(temp.name).resolve()
         self.executable = self.directory / "agy"
         self.executable.write_text(f"#!{sys.executable}\n" + (FIXTURES / "agent.py").read_text())
         self.executable.chmod(0o700)

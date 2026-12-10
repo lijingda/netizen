@@ -31,7 +31,7 @@ class BuiltinSkillsTest(unittest.TestCase):
 
     def test_development_source_is_derived_from_module_not_cwd(self) -> None:
         with tempfile.TemporaryDirectory() as raw, patch("pathlib.Path.cwd", side_effect=AssertionError("do not read cwd")):
-            source = Path(raw)
+            source = Path(raw).resolve()
             (source / "pyproject.toml").touch()
             shutil.copytree(ROOT / "skills", source / "skills")
             self.assertEqual(builtin_skill_root(package_file=source / "netizen_cli/builtin_skills.py"), source / "skills")
@@ -49,7 +49,7 @@ class BuiltinSkillsTest(unittest.TestCase):
 
     def test_damaged_package_resources_do_not_fall_back_to_source(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
-            source = Path(raw)
+            source = Path(raw).resolve()
             shutil.copytree(ROOT / "skills", source / "skills")
             (source / "pyproject.toml").touch()
             package = source / "netizen_cli"
@@ -68,7 +68,7 @@ class BuiltinSkillsTest(unittest.TestCase):
     def test_missing_reference_entrypoint_and_symlink_fail_closed(self) -> None:
         for damage in ("reference", "entrypoint", "symlink", "external-reference", "empty"):
             with self.subTest(damage=damage), tempfile.TemporaryDirectory() as raw:
-                source = Path(raw)
+                source = Path(raw).resolve()
                 shutil.copytree(ROOT / "skills", source / "skills")
                 skill = source / "skills" / "netizen-user-guide"
                 guide = skill / "references" / "user-guide.md"
