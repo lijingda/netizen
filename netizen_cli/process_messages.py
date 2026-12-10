@@ -21,7 +21,7 @@ _RESOURCE = "/open-apis/im/v1/message_cot"
 PROCESS_OPERATION_TIMEOUT_SECONDS = 30.0
 CONTENT_LIMIT = 1_800
 ITEM_TEXT_LIMIT = 300
-ITEM_LIMIT = 60
+EVENT_LIMIT = 50  # Feishu rejects updates above 50 events with code 99992402.
 _logger = logging.getLogger(__name__)
 
 
@@ -124,16 +124,32 @@ def _bounded_item(item: ProcessItem) -> ProcessItem:
     return replace(item, text=item.text[:ITEM_TEXT_LIMIT - 1] + "…")
 
 
+def finished_event_cost(item: ProcessItem) -> int:
+    """Count the complete series, reserving an END even while the item is running."""
+    return 3 if isinstance(item, TextItem) else 2
+
+
+def admit_within(items: Sequence[ProcessItem], budget: int) -> tuple[ProcessItem, ...]:
+    """Admit the longest prefix that fits the event budget."""
+    admitted = []
+    for item in items:
+        cost = finished_event_cost(item)
+        if cost > budget:
+            break
+        admitted.append(item)
+        budget -= cost
+    return tuple(admitted)
+
+
 def build_items(items: Sequence[ProcessItem]) -> tuple[ProcessItem, ...]:
-    """Keep the oldest running items and fill remaining slots with the latest completions."""
+    """Keep the oldest running items and use remaining events for the latest completions."""
     if len({item.item_id for item in items}) != len(items):
         raise ValueError("duplicate Activity item identity")
     running = sorted((item for item in items if item.finished_at is None),
-                     key=lambda item: (item.started_at, item.item_id))[:ITEM_LIMIT]
-    slots = ITEM_LIMIT - len(running)
+                     key=lambda item: (item.started_at, item.item_id))
     finished = sorted((item for item in items if item.finished_at is not None),
                       key=lambda item: (item.finished_at or 0, item.started_at, item.item_id), reverse=True)
-    kept = sorted(running + finished[:slots], key=lambda item: (item.started_at, item.item_id))
+    kept = sorted(admit_within(running + finished, EVENT_LIMIT), key=lambda item: (item.started_at, item.item_id))
     return tuple(_bounded_item(item) for item in kept)
 
 

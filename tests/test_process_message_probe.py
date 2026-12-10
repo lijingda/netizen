@@ -6,7 +6,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call, patch
 
-from netizen_cli.process_messages import Created, Ok, ProcessMessages, Rejected, Unknown, item_events
+from netizen_cli.process_messages import (
+    EVENT_LIMIT, ITEM_TEXT_LIMIT, Created, Ok, ProcessMessages, Rejected, StepItem, Unknown, item_events,
+)
 from scripts import check_process_messages
 from scripts.check_process_messages import GateFailed, check_writes, exact
 
@@ -18,7 +20,7 @@ class LiveProbeContract(unittest.IsolatedAsyncioTestCase):
         stderr = io.StringIO()
         report = {"run_utc": stamp}
         port = AsyncMock(spec=ProcessMessages)
-        port.update.side_effect = [Ok()] * 3 + [Rejected(10001)] + [Ok()] * 6
+        port.update.side_effect = [Ok()] * 4 + [Rejected(10001)] + [Ok()] * 6
         port.complete.return_value = Ok()
         with (
             patch.object(check_process_messages, "load_lark_app",
@@ -56,11 +58,11 @@ class LiveProbeContract(unittest.IsolatedAsyncioTestCase):
 
     async def test_budget_reaches_the_boundary_then_challenges_confirmed_completion(self):
         port = AsyncMock(spec=ProcessMessages)
-        port.update.side_effect = [Ok(), Rejected(10001)]
+        port.update.side_effect = [Ok(), Ok(), Rejected(10001)]
         port.complete.return_value = Ok()
         report = {}
         await check_writes(port, Created("cB", "mB"), "B", report)
-        self.assertEqual([call[0] for call in port.mock_calls], ["update", "complete", "update"])
+        self.assertEqual([call[0] for call in port.mock_calls], ["update", "update", "complete", "update"])
         events = item_events(port.update.await_args_list[0].args[2])
         start = json.loads(events[0]["content"])
         self.assertEqual(start["type"], "TOOL_CALL_START")
@@ -68,6 +70,14 @@ class LiveProbeContract(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(c in ('"', "\\", "\n") for c in start["toolCallName"]))
         self.assertEqual(max(len(e["content"]) for e in events), 692)
         self.assertEqual(report["max_event_characters"], 692)
+        full_list = port.update.await_args_list[1].args[2]
+        self.assertEqual(len(full_list), 25)
+        self.assertTrue(all(isinstance(item, StepItem) and item.text == '"' * ITEM_TEXT_LIMIT for item in full_list))
+        events = item_events(full_list)
+        self.assertEqual(len(events), EVENT_LIMIT)
+        self.assertEqual(report["full_list_events"], len(events))
+        self.assertEqual(report["full_list_characters"], sum(len(event["content"]) for event in events))
+        self.assertEqual(report["full_list_code"], 0)
         self.assertEqual(report["post_complete_code"], 10001)
         port.complete.assert_awaited_once_with("cB", "mB", "done")
 
