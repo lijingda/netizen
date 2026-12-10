@@ -104,7 +104,7 @@ async def apply_model_fields(
         raise SessionSettingsError("原生模型配置字段不匹配，请重新打开配置。")
     for name, value in values.items():
         field = current.fields[name]
-        if value not in dict(field.choices):
+        if value != field.current and value not in dict(field.choices):
             raise SessionSettingsError("原生模型配置选项无效，请重新打开配置。")
     confirmed: list[str] = []
     latest = current.fields
