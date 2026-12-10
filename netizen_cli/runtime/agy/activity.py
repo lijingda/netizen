@@ -103,7 +103,7 @@ class SegmentActivity:
                 state = {"completed": TurnActivityStatus.COMPLETED, "failed": TurnActivityStatus.FAILED}.get(
                     event.status, TurnActivityStatus.IN_PROGRESS)
             self._tools[event.tool_call_id] = kind, state
-            if self.background and (isinstance(event, schema.ToolCallStart) or event.status is not None):
+            if isinstance(event, schema.ToolCallStart) or event.status is not None:
                 if state is TurnActivityStatus.IN_PROGRESS:
                     self.running_tools.add(event.tool_call_id)
                 else:

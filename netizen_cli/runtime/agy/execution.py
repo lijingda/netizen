@@ -244,9 +244,11 @@ class SessionStream:
                 # may yield to a terminal or withdrawal, which invalidates its token.
                 await self._requests.repost(segment.request_target, origin)
             return
-        answer = segment.activity.answer
-        if suffix:
-            answer = f"{answer}\n\n{suffix}" if answer else suffix
+        note = None
+        if status == "completed" and segment.activity.running_tools:
+            count = len(segment.activity.running_tools)
+            note = f"> 后台还有 {count} 项工作未结束，完成后 agy 的后续回复会单独发到这里。"
+        answer = "\n\n".join(part for part in (segment.activity.answer, suffix, note) if part) or None
         segment.activity.close(answer_as_result=status == "completed")
         conclusion = OrdinaryConclusion(self.binding_id, self.session_id, execution.target.turn_id,
                                         segment.owner_id, execution.origin, status, answer, error_detail=detail,

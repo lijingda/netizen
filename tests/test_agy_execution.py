@@ -33,6 +33,8 @@ def response(name, reason="end_turn"):
 
 
 ERROR = {"code": -32603, "message": "synthetic rejection"}
+DAEMON = {"update": {"sessionUpdate": "tool_call", "toolCallId": "daemon", "title": "tool", "status": "in_progress"}}
+UNFINISHED_NOTE = "> 后台还有 {} 项工作未结束，完成后 agy 的后续回复会单独发到这里。"
 USAGE = {"update": {"sessionUpdate": "usage_update", "used": 1, "size": 2}}
 
 
@@ -209,10 +211,14 @@ class ExecutionTests(ScriptedAcpTest):
     async def test_foreground_text_is_progress_at_a_boundary_or_an_unsuccessful_terminal(self):
         tool = {"update": {"sessionUpdate": "tool_call", "toolCallId": "tool", "title": "tool"}}
         tool_end = {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "tool", "status": "completed"}}
+        one = UNFINISHED_NOTE.format(1)
         cases = (
             ([tool], [tool_end], "cancelled", ["first"], ["first"], "first"),
-            ([tool], [text_update("final")], "end_turn", ["first"], ["first"], "final"),
-            ([tool], [], "end_turn", ["first"], ["first"], "first"),
+            ([tool], [text_update("final")], "end_turn", ["first"], ["first"], "final\n\n" + one),
+            ([tool], [], "end_turn", ["first"], ["first"], "first\n\n" + one),
+            ([tool], [tool_end], "end_turn", ["first"], ["first"], "first"),
+            ([tool], [], "cancelled", ["first"], ["first"], "first"),
+            ([tool], [], "error", ["first"], ["first"], "first"),
             ([], [], "end_turn", [], [], "first"),
             ([], [], "cancelled", [], ["first"], "first"),
             ([], [], "error", [], ["first"], "first"),
@@ -242,6 +248,25 @@ class ExecutionTests(ScriptedAcpTest):
                                  (final, answer))
                 self.assertEqual(result.activity.commentary[:len(observed)], observed)
                 self.assertEqual([row.text for row in result.activity.process_items if row.kind == "commentary"], final)
+
+    async def test_counts_distinct_unfinished_tools_after_activity_eviction_and_stop_suffix(self):
+        def start(tool_id, status):
+            return {"update": {"sessionUpdate": "tool_call", "toolCallId": tool_id, "title": "tool", "status": status}}
+
+        # The two unfinished tools leave the visible window. A title-only patch and a repeat
+        # status patch don't add work. A failed call is already finished.
+        steps = [start("one", "in_progress"), start("two", "in_progress"), start("failed", "in_progress"),
+                 {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "failed", "status": "failed"}},
+                 {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "one", "title": "updated"}},
+                 {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "two", "status": "in_progress"}},
+                 *(start(str(i), "completed") for i in range(MAX_OPERATION_ROWS))]
+        self.script(*self.new_session(), expect_prompt("run"), *steps, text_update("answer"), response("run", "max_tokens"))
+        stream = await self.attach()
+        write, task = await self.dispatch(stream, "owner")
+        (await write.wait_accepted()).release_receipt_attempt()
+        await task
+        result, _ = await self.next_outcome()
+        self.assertEqual(result.final_response, "answer\n\n已达到输出长度上限。\n\n" + UNFINISHED_NOTE.format(2))
 
     async def check_wake_order(self, *, split):
         usage = {"update": {"sessionUpdate": "usage_update", "used": 2, "size": 5}}
@@ -407,7 +432,7 @@ class ExecutionTests(ScriptedAcpTest):
                          ("one", "failed", "synthetic rejection"))
 
     async def test_live_eof_keeps_exact_occupancy_until_exit_then_resume_with_restart_safe_id(self):
-        self.script(*self.new_session(), expect_prompt("one"), "disconnect", {"barrier": "release"}, "exit")
+        self.script(*self.new_session(), expect_prompt("one"), DAEMON, "disconnect", {"barrier": "release"}, "exit")
         stream = await self.attach()
         write, task = await self.dispatch(stream, "first")
         with self.assertRaises(InputResultUnknown):
@@ -421,6 +446,7 @@ class ExecutionTests(ScriptedAcpTest):
         self.assertTrue(self.unknown.empty())
         (self.directory / "release").touch()
         self.assertEqual(await asyncio.wait_for(self.unknown.get(), 4), (old.target, "first"))
+        self.assertTrue(self.outcomes.empty())
         self.assertTrue(waiter.cancelled())
         self.assertIsNone(self.host.current(self.binding.id))
         await self.runtime.process.close()

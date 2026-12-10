@@ -272,6 +272,8 @@ class Probe:
             f"Only after the daemon finishes and wakes you, reply exactly {marker}.")
         await wait_for(lambda: (self.cwd / "daemon.started").exists())
         check(marker not in (end.final_response or ""), "wake-not-opening-answer")
+        check((end.final_response or "").split("\n\n")[-1] == "> 后台还有 1 项工作未结束，完成后 agy 的后续回复会单独发到这里。",
+              "unfinished-daemon-note")
         page = await self.records()
         check(page.turns and marker not in (page.turns[0].answer or ""), "transcript-before-wake")
         parent_record = page.turns[0].turn_id
@@ -290,7 +292,7 @@ class Probe:
         check(await self.runtime.stop_exact(self.binding.id) is StopDisposition.SENT_UNCONFIRMED, "no-prompt-stop")
         next_end = await self.prompt("Reply NEXT.")
         check(wake.turn_id not in self.superseded and next_end.turn_id not in {wake.turn_id, end.turn_id}, "next-open")
-        return {"daemon_wake": True, "inferred_wake_result": True, "transcript_wake": True,
+        return {"daemon_wake": True, "unfinished_daemon_note": True, "inferred_wake_result": True, "transcript_wake": True,
                 "unconfirmed_stop": True, "next_prompt_completed": True}
 
     async def idle_stop(self):
