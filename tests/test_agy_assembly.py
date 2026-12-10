@@ -200,7 +200,12 @@ class AgyAssemblyTests(ScriptedAcpTest):
 
         app, runtime = await self.assembled(
             *page({"sessionId": "card", "cwd": str(self.directory)}),  # /status reads cwd
-            *page(), *resume("card"), *page(), *resume("web"), *page(),
+            *page(), *resume("card"), *page(), *resume("web"),
+            {"expect": "session/list"}, {"batch": [
+                {"session": "card", "update": {"sessionUpdate": "config_option_update",
+                                               "configOptions": [configs("unlisted")[0]]}},
+                {"reply": "session/list", "result": {"sessions": []}},
+            ]},
             {"expect": "session/cancel"}, {"expect": "session/cancel"})
         def persisted(chat, session):
             binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", chat, ScopeKind.DIRECT),
@@ -210,8 +215,15 @@ class AgyAssemblyTests(ScriptedAcpTest):
 
         persisted("oc_direct", "card")
         web = persisted("other", "web")
-        await app.handle_message(FakeMessage("/status", message_id="status"))
-        self.assertIn("未观测", str(self.channel.replies[-1][1].card))
+
+        async def check_status(model, effort):
+            await app.handle_message(FakeMessage("/status", message_id="status"))
+            body = self.channel.replies[-1][1].card["body"]
+            lines = [item["content"] for item in elements(body, "plain_text")]
+            self.assertIn(f"Model：{model}", lines)
+            self.assertIn(f"Effort：{effort}", lines)
+
+        await check_status("未观测", "未观测")
         self.assertFalse(runtime.attached)
         await app.handle_message(FakeMessage("/config", message_id="config"))
         card = self.channel.replies[-1][1]
@@ -222,6 +234,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
             await app.handle_message(FakeMessage("/config", message_id="config"))
             fields = form_values(self.channel.replies[-1][1])
             self.assertEqual((fields["native_model"], fields["native_effort"]), ("b", "large"))
+        await check_status("Beta", "Large")
         admin = self.core._admin
         member, = admin._auth.users.list()
         token = admin._auth.issue_session(member.identity, source_ip="127.0.0.1", expected_add_revision=member.add_revision).token
@@ -242,6 +255,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertEqual(set(runtime.attached), {"card", "web"})
         # Fence the script: a second opening of either editor must not send a second resume.
         await runtime.attached["web"].connection.client.list_sessions()
+        await check_status("unlisted", "未观测")
 
     async def test_service_message_opens_and_delivers_and_closed_tools_cannot_write(self):
         app, runtime = await self.assembled({"expect": "session/new", "params": {"additionalDirectories": [str(self.skill_root)]}},
@@ -272,7 +286,9 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertEqual(runtime.turn_progress(binding.id).thread_id, "synthetic")
         materialized = self.store.get(binding.id)
         model = await self.core._management.status_source.model(materialized)
-        self.assertEqual((model.model.value, model.speed), ("a", None))
+        self.assertEqual((model.model.value, model.effort.value, model.speed), ("Alpha", "Small", None))
+        self.assertEqual(model.model.source, "会话配置")
+        self.assertEqual(model.effort.source, model.model.source)
         self.assertEqual(runtime.options(materialized).effort.current, "small")
         (self.directory / "answer").touch()
         await asyncio.wait_for(task, 5)

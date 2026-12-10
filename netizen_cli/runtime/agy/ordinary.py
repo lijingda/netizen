@@ -23,7 +23,9 @@ from ..contracts import (
     ScheduledInitialStartConflict, ThreadRunningConfiguration, TurnObservationUnavailable, TurnProgressSnapshot,
 )
 from ...session_views import Availability, ModelStatusFields, SessionField
-from ...session_models import ModelWriteRejected, SessionModelChanged, SessionModelOptions, SessionModelUnavailable, require_model_thread
+from ...session_models import (
+    ModelField, ModelWriteRejected, SessionModelChanged, SessionModelOptions, SessionModelUnavailable, require_model_thread,
+)
 from ..execution_host import HostedExecutions
 from ..turn_start import StartedTurn, StartFailure, TurnStartAttempt, acknowledge_stop
 from .delivery import AgyDelivery
@@ -103,9 +105,16 @@ class AgyOrdinarySessions(AgySessions):
             return updated
 
     async def model_status(self, binding: ThreadBinding) -> ModelStatusFields:
-        model = self.options(binding).model
-        return ModelStatusFields(SessionField(Availability.OBSERVED if model else Availability.UNOBSERVED,
-            "会话配置", model.current if model else None, time.time() if model else None))
+        options = self.options(binding)
+        sampled_at = time.time()
+
+        def status(field: ModelField | None) -> SessionField:
+            if field is None:
+                return SessionField(Availability.UNOBSERVED, "会话配置")
+            value = dict(field.choices).get(field.current) or field.current
+            return SessionField(Availability.OBSERVED, "会话配置", value, sampled_at)
+
+        return ModelStatusFields(model=status(options.model), effort=status(options.effort))
 
     def turn_progress(self, binding_id: str) -> TurnProgressSnapshot | None:
         stream = self._stream(binding_id)
