@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from lark_channel import OutboundCard, new_card
 
 if TYPE_CHECKING:
+    from ..ordinary_sessions import TerminalStatus
     from ..runtime.contracts import SideTurnActivitySnapshot, TurnActivitySnapshot
 
 from ..completion_mention import valid_completion_mention_user_id
@@ -647,18 +648,17 @@ def turn_progress_card(
 
 
 def background_activity_card(
-    snapshot: TurnActivitySnapshot | SideTurnActivitySnapshot, *, title: str = "后台活动", final_response: str | None = None,
+    snapshot: TurnActivitySnapshot | SideTurnActivitySnapshot, *, title: str = "后台活动",
+    terminal_status: TerminalStatus | None = None, final_response: str | None = None,
 ) -> OutboundCard:
     """Render the background Activity and, on inferred idle, its Result."""
     activity = ReplyCardActivityModule(
-        progress=_turn_progress_manifest(snapshot), hidden_steps=max(0, len(snapshot.steps) - _TURN_PROGRESS_MAX_STEPS),
+        progress=_turn_progress_manifest(snapshot), terminal_status=terminal_status,
+        hidden_steps=max(0, len(snapshot.steps) - _TURN_PROGRESS_MAX_STEPS),
     )
-    projection = ReplyCardProjection(activity=activity)
-    if final_response:
-        projection = _normalize_reply_projection(ReplyCardProjection(
-            activity=replace(activity, terminal_status="completed"), result=ReplyCardResultModule(final_response),
-        ))
-    return _render_reply_card_page(projection, activity_heading=title)
+    result = ReplyCardResultModule(final_response) if final_response else None
+    projection = ReplyCardProjection(activity=activity, result=result)
+    return _render_reply_card_page(_normalize_reply_projection(projection), title_override=title)
 
 
 def _turn_progress_manifest(
@@ -738,12 +738,10 @@ def _turn_progress_manifest(
     )
 
 
-def _render_reply_card_page(projection: ReplyCardProjection, *, activity_heading: str | None = None) -> OutboundCard:
+def _render_reply_card_page(projection: ReplyCardProjection, *, title_override: str | None = None) -> OutboundCard:
     """Pure single-page renderer; callers validate every page atomically."""
 
-    title, subtitle, template, summary = (
-        (activity_heading, None, "grey", activity_heading) if activity_heading else _reply_card_chrome(projection)
-    )
+    title, subtitle, template, summary = _reply_card_chrome(projection)
     builder = (
         new_card()
         .config(
@@ -752,7 +750,7 @@ def _render_reply_card_page(projection: ReplyCardProjection, *, activity_heading
             summary={"content": summary},
         )
         .header(
-            title,
+            title_override or title,
             subtitle=subtitle,
             template=template,
             icon={"tag": "standard_icon", "token": "todo_colorful"},
@@ -767,10 +765,7 @@ def _render_reply_card_page(projection: ReplyCardProjection, *, activity_heading
         )
     if projection.activity is not None:
         activity = projection.activity
-        if activity_heading:
-            for element in _turn_activity_elements(activity.progress, hidden_steps=activity.hidden_steps):
-                builder.raw(element)
-        elif _shows_process(activity):
+        if _shows_process(activity):
             builder.raw(
                 _turn_progress_panel(
                     activity.progress,

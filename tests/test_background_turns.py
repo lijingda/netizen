@@ -6,11 +6,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from netizen_cli.bindings import BindingTaskFeedback
+from netizen_cli.cards.reply import turn_progress_card
 from netizen_cli.channel.reply_events import PresentationKey, TurnSuperseded
 from netizen_cli.domain import FeishuScope, MessageContextAnchor, ScopeKind
 from netizen_cli.ordinary_sessions import BackgroundActivity, ExecutionHostGone
 from netizen_cli.process_activity import ObservedProcessItem
 from netizen_cli.process_messages import Created, Ok
+from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.runtime.admission import OrdinaryAdmission
 from netizen_cli.runtime.execution_host import HostedExecutions
 from netizen_cli.runtime.turn_start import StartedTurn
@@ -44,6 +46,42 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
         self.f.runtime.turn_activity_values[binding.id] = background_snapshot(target, "agent text " + execution)
         return target
 
+    async def test_only_the_header_title_differs_from_an_ordinary_card_in_each_state(self):
+        binding = self.binding(FeishuScope("cli_test", "group", ScopeKind.GROUP))
+        channel = self.f.channel
+        for settings in (ProgressCardSettings(), ProgressCardSettings().without_content()):
+            for status, title, answer in (
+                ("completed", "后台活动已完成", "the answer"),
+                ("completed", "后台活动已完成", None),
+                ("interrupted", "后台活动已停止更新", None),
+                ("failed", "执行进程已退出，结果未知", None),
+            ):
+                with self.subTest(status=status, answer=answer, process=settings.shows_content):
+                    turn = self.observe(binding, f"wake-{len(channel.send_calls)}")
+                    snapshot = replace(self.f.runtime.turn_activity_values[binding.id], progress_card_settings=settings)
+                    self.f.runtime.turn_activity_values[binding.id] = snapshot
+                    channel.send_results.append(sent_result("card", chat_id="group"))
+                    await self.app.open_background_turn(turn, replace(self.feedback, progress_card_settings=settings))
+                    running = channel.send_calls[-1][1].card
+                    if status == "completed":
+                        await self.app.finish_background_turn(turn, snapshot, answer)
+                    elif status == "interrupted":
+                        key = PresentationKey(binding.id, turn.thread_id, turn.turn_id)
+                        await self.app.handle_turn_superseded(TurnSuperseded(key, snapshot))
+                    else:
+                        await self.app.host_execution_unknown(turn, None, snapshot)
+                    mid, final = channel.updates[-1]
+                    self.assertEqual(mid, "card")
+                    for card, state, heading, result in (
+                        (running, None, "后台活动", None), (final, status, title, answer),
+                    ):
+                        ordinary = turn_progress_card(snapshot=snapshot, terminal_status=state,
+                            collapsed=state is not None, final_response=result, include_result=result is not None).card
+                        ordinary["header"]["title"]["content"] = heading
+                        panels = elements(card["body"], "collapsible_panel")
+                        self.assertEqual([p["expanded"] for p in panels], [state is None] if settings.shows_content else [])
+                        self.assertEqual(card, ordinary)
+
     async def test_closed_activity_or_disabled_process_never_reads_the_topic_or_opens_a_card(self):
         turn = self.observe(self.binding(FeishuScope("cli_test", "group", ScopeKind.TOPIC, "topic")), "open")
         lookup = self.f.message_history.resolve_topic_reply_anchor = AsyncMock()
@@ -71,7 +109,7 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
             text = json.dumps(card.card, ensure_ascii=False)
             self.assertIn("后台活动", text)
             self.assertIn("agent text spontaneous &lt;at", text)
-            for forbidden in ("正在执行", "任务进行中", "阶段性答案", "任务已完成", "ou_human", "<at "):
+            for forbidden in ("阶段性答案", "任务已完成", "ou_human", "<at "):
                 self.assertNotIn(forbidden, text)
             await self.app.handle_turn_superseded(TurnSuperseded(PresentationKey(binding.id, turn.thread_id, turn.turn_id)))
         self.assertEqual(self.f.channel.reactions, [])
