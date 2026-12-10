@@ -11,5 +11,7 @@ class ScheduleUiTest(unittest.TestCase):
         script = harness_source(
             "index.html", None, before, after,
         )
-        result = run_harness(self, script, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for case in ("full", "sparse"):
+            with self.subTest(case=case):
+                result = run_harness(self, script, timeout=60, args=("-", case))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

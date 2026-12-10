@@ -282,7 +282,7 @@
       <form id="session-filter" class="filter-bar session-filter-bar">
         <label>会话搜索<input id="session-search" name="searchTerm" type="search" placeholder="名称、标题或预览" aria-describedby="session-search-help"></label>
         <label>会话状态
-          <select id="session-inventory-state" name="inventoryState"><option value="active" selected>未归档</option><option value="archived">已归档</option><option value="lazy">未开始</option></select>
+          <select id="session-inventory-state" name="inventoryState"><option value="active" selected>未归档</option><option id="session-archived-option" value="archived">已归档</option><option value="lazy">未开始</option></select>
         </label>
         <fieldset class="multi-filter" data-session-multi="project"><legend>Project</legend></fieldset>
         <div id="session-chat-picker"></div>
@@ -302,7 +302,8 @@
         </div>
       </form>
       <div id="session-filter-chips" class="filter-chips" aria-label="已应用筛选"></div>
-      <p id="session-search-help" class="hint">搜索会话名称、标题和预览。</p><details class="panel-explanation"><summary>说明</summary><p>搜索名称、标题和预览中的连续文本，英文区分大小写；与当前时间、归档等筛选共同生效。未开始的会话不支持搜索。</p></details>
+      <p id="session-search-help" class="hint">搜索会话名称、标题和预览。</p><details id="session-search-explanation" class="panel-explanation"><summary>说明</summary><p>搜索名称、标题和预览中的连续文本，英文区分大小写；与当前时间、归档等筛选共同生效。未开始的会话不支持搜索。</p></details>
+      <p id="session-created-filter-notice" class="hint" hidden>当前目录不提供创建时间，已移除上次的创建时间筛选。</p>
       <div class="session-layout">
         <label>布局 <select id="session-layout" data-session-layout="session" aria-label="普通会话布局"><option value="compact">紧凑</option><option value="project">本页按项目分组</option><option value="chat">本页按聊天分组</option></select></label>
         <div id="session-group-actions" class="session-group-actions" role="group" aria-label="普通会话分组操作" hidden><button id="session-groups-expand" type="button" disabled>全部展开</button><button id="session-groups-collapse" type="button" disabled>全部折叠</button></div>
@@ -415,10 +416,9 @@
           <fieldset id="session-settings-native" hidden>
             <legend>原生会话模型配置</legend>
             <div id="session-settings-native-fields" class="schedule-form-grid"></div>
-            <button id="session-settings-apply" type="button">应用到当前原生会话</button>
           </fieldset>
           <fieldset id="session-settings-fields">
-            <h4>模型配置</h4>
+            <h4 id="session-settings-model-heading">模型配置</h4>
             <div class="schedule-form-grid">
               <label>模型<select id="session-settings-model"><option value="">继承 Codex</option></select></label>
               <label>推理强度<select id="session-settings-effort" disabled></select></label>
@@ -693,7 +693,7 @@
                     <div id="schedule-session-filters" class="schedule-section-fields">
                       <label>会话搜索<input id="schedule-session-search" type="search" maxlength="512" placeholder="搜索名称、标题或预览"></label>
                       <div class="schedule-form-grid">
-                        <label>会话状态<select id="schedule-session-state"><option value="active">未归档</option><option value="archived">已归档</option><option value="lazy">未开始</option></select></label>
+                        <label>会话状态<select id="schedule-session-state"><option value="active">未归档</option><option id="schedule-session-archived-option" value="archived">已归档</option><option value="lazy">未开始</option></select></label>
                         <label>Project<select id="schedule-session-project"><option value="">全部</option></select></label>
                       </div>
                       <div id="schedule-session-chat-picker"></div>
@@ -728,7 +728,7 @@
                 </div>
                 <div id="schedule-target-note" class="schedule-field-help" hidden>
                   <p>沿用原会话的上下文和配置继续任务。</p><details class="panel-explanation"><summary>说明</summary><p>沿用原会话的 Project、实际工作目录、模型、上下文和反馈；空闲时启动新一轮，忙碌时追加当前任务。</p></details>
-                  <p>删除原会话也会删除计划。</p><details class="panel-explanation"><summary>说明</summary><p>切走或归档后自动暂停，恢复后继续；删除原会话也会删除计划。目标创建后不可更换。</p></details>
+                  <p>删除原会话也会删除计划。</p><details class="panel-explanation"><summary>说明</summary><p><span id="schedule-target-inactive">切走或归档后自动暂停，恢复后继续；</span>删除原会话也会删除计划。目标创建后不可更换。</p></details>
                 </div>
               </div>
             </section>
@@ -950,7 +950,7 @@
             <div><dt>实例目录</dt><dd id="diagnostics-root">—</dd></div>
             <div><dt>绑定的 Python</dt><dd id="diagnostics-python">—</dd></div>
             <div><dt>Python 环境目录</dt><dd id="diagnostics-prefix">—</dd></div>
-            <div data-codex-only><dt>Codex 目录</dt><dd id="diagnostics-codex-home">—</dd></div>
+            <div id="diagnostics-codex-binding"><dt>Codex 目录</dt><dd id="diagnostics-codex-home">—</dd></div>
           </dl>
         </details>
       </section>

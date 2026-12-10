@@ -187,6 +187,7 @@ class DirectoryPage:
     read: CatalogRead
     max_page_size: int
     ordered_fields: frozenset[str]
+    timestamp_fields: frozenset[str] = frozenset({"created_at", "updated_at"})
 
     async def query(
         self, bindings: BindingStore, query: SessionQuery, cursor: NativeSessionCursor | None, limit: int, deadline: float, *,
@@ -212,6 +213,10 @@ class SessionDirectory:
     archived_page: DirectoryPage | None = None
     summary_exact: SummaryRead | None = None
 
+    def missing_creation_time(self) -> tuple[str, ...]:
+        return tuple(state for state, page in (("active", self.active_page), ("archived", self.archived_page))
+                     if page is not None and "created_at" not in page.timestamp_fields)
+
     def page_size_bound(self, state: str) -> int:
         page = self.archived_page if state == "archived" else self.active_page
         return page.max_page_size if page is not None else NATIVE_SESSION_PAGE_SIZE
@@ -226,8 +231,8 @@ class SessionDirectory:
                 **({"search_term": query.search_term} if query.search_term is not None else {}),
             )
         ordered = frozenset({"updated_at", "created_at"})
-        return cls(DirectoryPage(partial(fetch, False), NATIVE_SESSION_PAGE_SIZE, ordered),
-                   DirectoryPage(partial(fetch, True), NATIVE_SESSION_PAGE_SIZE, ordered), summary)
+        return cls(DirectoryPage(partial(fetch, False), NATIVE_SESSION_PAGE_SIZE, ordered, timestamp_fields=ordered),
+                   DirectoryPage(partial(fetch, True), NATIVE_SESSION_PAGE_SIZE, ordered, timestamp_fields=ordered), summary)
 
 
 class ConversationRecords(Protocol):

@@ -90,7 +90,9 @@ from .queries import (
 from .transport import AdminHttpState, AdminHttpTransport, Request, Response
 from .port_config import ConfigConflict, ConfigUnavailable, AdminPortConfigurationError, ConfigFileSnapshot, persist_admin_port
 from ..session_inventory import NATIVE_SESSION_PAGE_SIZE
+from ..bindings import ThreadBinding
 from ..session_providers import SessionDirectory
+from ..session_views import Availability
 from ..backends import BackendDeclaration, CapabilityItem, CODEX_DECLARATION, OperationId, OPERATIONS
 from ..backends import BackendUnsupported
 from ..instance import instance_digest
@@ -176,7 +178,7 @@ from ..project_files import FileBrowseError, file_language
 from ..schedules.models import AmbiguousLocalTime, ScheduleError, resolve_once_local
 from ..defaults import DefaultConfigurationError
 from ..session_settings import SessionSettings, SessionSettingsError
-from ..session_models import ModelWriteReceipt, SessionModelChanged, SessionModelUnavailable, model_values
+from ..session_models import SessionModelChanged, SessionModelUnavailable, model_values
 from ..group_access import GroupAccessRule, GroupAccessService
 from ..sessions.policy import SessionAccessPolicy, SessionPolicyService
 from ..worktrees.errors import WorktreeError
@@ -665,6 +667,11 @@ class AdminWebApplication:
             backend_name = html.escape(self._backend_policy.display_name)
             page = self._assets["index.html"].replace(b"__NETIZEN_BACKEND_NAME__", backend_name.encode())
             attributes = [f'data-backend-name="{backend_name}"']
+            directory = getattr(self._management, "directory", None)
+            if isinstance(directory, SessionDirectory) and (missing_dates := directory.missing_creation_time()):
+                attributes.append(f'data-no-creation-time="{" ".join(missing_dates)}"')
+            if "codexHome" not in self._backend_policy.declaration.binding_diagnostic_fields:
+                page = page.replace(b'<div id="diagnostics-codex-binding">', b'<div id="diagnostics-codex-binding" hidden>')
             stop_scope = self._backend_policy.declaration.stop_scope
             if stop_scope.confirmation:
                 attributes.append(f'data-stop-confirmation="{html.escape(stop_scope.confirmation)}"')
@@ -1794,6 +1801,9 @@ class AdminWebApplication:
         }
         fingerprint = _fingerprint("sessions", filter_values)
         directory = getattr(self._management, "directory", None)
+        if (isinstance(directory, SessionDirectory) and inventory_state.value in directory.missing_creation_time()
+                and (created_from or created_before)):
+            raise AdminWebError(400, "invalid_query", "该会话目录不提供创建时间，请移除创建时间筛选。")
         cursor = _decode_session_cursor(
             _optional_one(context.query, "cursor"), fingerprint,
             inventory_state=inventory_state,
@@ -1835,10 +1845,22 @@ class AdminWebApplication:
             snapshots_by_id.update(
                 (snapshot.binding_id, snapshot) for snapshot in snapshots
             )
-        items = [
-            self._session_item(grants, item, snapshots_by_id[item.record.binding.id])
-            for item in page.items
-        ]
+        items = []
+        for item in page.items:
+            binding = item.record.binding
+            row = self._session_item(grants, item, snapshots_by_id[binding.id])
+            if (binding.native_thread_id and not self._backend_policy.supports(CapabilityItem.MODEL_INTENT)
+                    and self._backend_policy.supports(CapabilityItem.MODEL_STATUS)):
+                read = self._management.status_source.model
+                if read is not None and asyncio.get_running_loop().time() < deadline:
+                    try:
+                        async with asyncio.timeout_at(deadline):
+                            field = (await read(binding)).model
+                        if field.availability is Availability.OBSERVED:
+                            row["observedModel"] = field.value
+                    except Exception as error:
+                        logger.warning("session model observation unavailable (%s)", type(error).__name__)
+            items.append(row)
         grants.issue()
         return _json_response(
             200,
@@ -2363,56 +2385,77 @@ class AdminWebApplication:
 
     async def _session_configure(self, context: _RequestContext) -> Response:
         payload = _parse_json(context.request)
-        field = "nativeModel" if "nativeModel" in payload else "sessionSettings"
-        _require_body_keys(payload, _ACTION_KEYS | {field})
-        if field == "nativeModel":
+        fields = payload.keys() & {"nativeModel", "sessionSettings"}
+        _require_body_keys(payload, _ACTION_KEYS | (fields or {"sessionSettings"}))
+        if "nativeModel" in fields:
             self._backend_policy.require(OperationId.MODEL, "api")
+            if self._management.session_models is None:
+                raise BackendUnsupported("原生会话模型设置")
         grant = self._redeem_parsed(context, payload, "sessions.configure", _action_target(payload),
                                     expected_resource="binding")
+        target = _binding_target(grant)
         preconditions = _grant_preconditions(grant)
-        if field == "nativeModel":
-            native = payload[field]
+        revisions = (_expected_value(preconditions.settings_revision, "Binding settings revision"),
+                     _expected_value(preconditions.context_revision, "Binding context revision"),
+                     _expected_value(preconditions.feedback_revision, "Binding feedback revision"))
+        settings = SessionSettings.from_dict(payload["sessionSettings"]) if "sessionSettings" in fields else None
+        if "nativeModel" in fields:
+            native = payload["nativeModel"]
             if not isinstance(native, dict) or set(native) != {"stamp", "values"}:
                 raise SessionSettingsError("原生会话模型配置请求无效。")
             thread = _expected_optional(preconditions.native_thread_id, "native session")
             if not thread:
                 raise SessionSettingsError("目标会话尚未物化。")
-            receipt = await self._mutation(context, "sessions.configure", grant.target.target_id,
-                self._management.apply_session_models(_binding_target(grant), thread_id=thread,
-                    revisions=(_expected_value(preconditions.settings_revision, "settings revision"),
-                               _expected_value(preconditions.context_revision, "context revision"),
-                               _expected_value(preconditions.feedback_revision, "feedback revision")),
-                    stamp=_required_text(native, "stamp", maximum=64), values=model_values(native["values"])))
-            return _json_response(200, {"requestId": context.request.request_id, "confirmed": receipt.confirmed,
-                                        "failed": receipt.failed, "outcome": receipt.outcome,
-                                        "recovery": receipt.recovery, "message": receipt.message})
-        settings = SessionSettings.from_dict(payload.get("sessionSettings"))
-        revision = _expected_value(
-            preconditions.settings_revision,
-            "Binding settings revision",
-        )
-        binding = await self._mutation(
-            context,
-            "sessions.configure",
-            grant.target.target_id,
-            self._management.configure_exact_binding(
-                target=_binding_target(grant),
-                expected_settings_revision=revision,
-                expected_context_revision=_expected_value(
-                    preconditions.context_revision, "Binding context revision",
-                ),
-                expected_feedback_revision=_expected_value(
-                    preconditions.feedback_revision, "Binding feedback revision",
-                ),
-                settings=settings.turn_settings,
-                task_feedback=settings.task_feedback,
-                message_context_mode=settings.message_context_mode,
-            ),
-        )
-        return _json_response(
-            200,
-            _binding_result(context.request.request_id, binding),
-        )
+            if settings is not None:
+                self._management.session_form.validate(settings.turn_settings is not None, settings.task_feedback, settings.message_context_mode)
+            result = await self._mutation(context, "sessions.configure", target.binding_id,
+                self._save_native_configuration(context, target, revisions, thread, _required_text(native, "stamp", maximum=64),
+                                                model_values(native["values"]), settings))
+            return _json_response(200, {"requestId": context.request.request_id, **result})
+        assert settings is not None
+        binding = await self._mutation(context, "sessions.configure", target.binding_id,
+                                       self._save_session_settings(target, revisions, settings))
+        return _json_response(200, _binding_result(context.request.request_id, binding))
+
+    async def _save_session_settings(self, target: ExactBindingTarget, revisions: tuple[int, int, int],
+                                     settings: SessionSettings) -> ThreadBinding:
+        return await self._management.configure_exact_binding(
+            target=target, expected_settings_revision=revisions[0], expected_context_revision=revisions[1],
+            expected_feedback_revision=revisions[2], settings=settings.turn_settings,
+            task_feedback=settings.task_feedback, message_context_mode=settings.message_context_mode)
+
+    async def _save_native_configuration(
+        self, context: _RequestContext, target: ExactBindingTarget, revisions: tuple[int, int, int],
+        thread: str, stamp: str, values: dict[str, str], settings: SessionSettings | None,
+    ) -> dict[str, object]:
+        try:
+            receipt = await self._management.apply_session_models(target, thread_id=thread, revisions=revisions,
+                                                                  stamp=stamp, values=values)
+            result: dict[str, object] = {"confirmed": receipt.confirmed, "failed": receipt.failed,
+                    "outcome": receipt.outcome, "recovery": receipt.recovery, "message": receipt.message}
+        except Exception as error:
+            if settings is None:
+                raise
+            outcome, message = self._configuration_error(error)
+            result = {"confirmed": (), "failed": "nativeModel", "outcome": outcome, "recovery": None, "message": message}
+        feedback_outcome, feedback_message = "unchanged", "没有改动。"
+        if settings is not None:
+            try:
+                self._authenticate(context)
+                await self._save_session_settings(target, revisions, settings)
+                feedback_outcome, feedback_message = "confirmed", "已保存。"
+            except Exception as error:
+                feedback_outcome, feedback_message = self._configuration_error(error)
+                result["failed"] = result["failed"] or "sessionSettings"
+        result["feedback"] = {"outcome": feedback_outcome, "message": feedback_message}
+        result["message"] = f"模型配置：{result['message']}\n消息与反馈：{feedback_message}"
+        return result
+
+    def _configuration_error(self, error: Exception) -> tuple[str, str]:
+        mapped = error if isinstance(error, AdminWebError) else _map_error(error, self._backend_policy.display_name)
+        if mapped is None or mapped.status >= 500:
+            return "unknown", "结果未确认，请刷新会话核对。"
+        return "rejected", mapped.message
 
     async def _session_generate_name(self, context: _RequestContext) -> Response:
         _payload, grant = self._redeem(
@@ -2901,9 +2944,9 @@ class AdminWebApplication:
                 if isinstance(result, ProjectDeletionResult) and not result.deleted:
                     terminal = "incomplete"
                     error_name = result.code
-                elif isinstance(result, ModelWriteReceipt) and result.failed:
+                elif action_kind == "sessions.configure" and isinstance(result, dict) and result.get("failed"):
                     terminal = "incomplete"
-                    error_name = result.outcome
+                    error_name = str(result["failed"])
                 elif action_kind == "worktrees.delete" and isinstance(result, Mapping) and not result.get("deleted"):
                     terminal = "incomplete"
                     error_name = str(result.get("code", "outcome_unknown"))

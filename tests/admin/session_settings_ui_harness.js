@@ -3,6 +3,7 @@ const sessionStorage = { getItem() {}, setItem() {}, removeItem() {} };
 if (process.argv[2] === "native_models") {
   document.body.dataset.unavailable = "stored_model";
   document.body.dataset.inheritedModel = "原生默认";
+  document.body.dataset.missingItems = "catch-up model-intent";
 }
 let statusError = false;
 document.querySelector("#status").classList.toggle = (_name, value) => { statusError = value; };
@@ -151,6 +152,10 @@ const cases = {
   async native_models() {
     serverSessions[0].sessionSettings.turn_settings = null;
     await loadSessions();
+    assert.match(rowByIdentity("#sessions-body", "bindingId", "binding-exact").textContent, /原生会话配置/);
+    serverSessions[0].observedModel = "Native A";
+    await loadSessions();
+    assert.match(rowByIdentity("#sessions-body", "bindingId", "binding-exact").textContent, /Native A/);
     await openFromList();
     const selects = field("native-fields").querySelectorAll("select");
     assert.equal(selects.length, 2);
@@ -161,12 +166,15 @@ const cases = {
     selects[0].dispatch("change");
     selects[1].value = "high";
     selects[1].dispatch("change");
-    assert(field("fields").disabled);
-    assert(field("save").disabled);
-    field("apply").click();
-    await flush();
+    assert(!field("fields").disabled);
+    assert(!field("save").disabled);
+    assert(field("context-field").hidden && field("context-note").hidden && field("model-heading").hidden);
+    change("reactions", !serverSessions[0].sessionSettings.reaction_pulse_enabled);
+    assert(!field("native").disabled);
+    await submit();
+    assert.equal(posts.length, 1);
     assert.deepEqual(posts[0].body.nativeModel, {stamp: "snapshot", values: {model: "b", effort: "high"}});
-    assert(!("sessionSettings" in posts[0].body));
+    assert.equal(posts[0].body.sessionSettings.reaction_pulse_enabled, !serverSessions[0].sessionSettings.reaction_pulse_enabled);
     assert(statusError);
     assert.match(document.querySelector("#status").textContent, /Native B/);
     serverSessions[0].nativeThreadId = null;

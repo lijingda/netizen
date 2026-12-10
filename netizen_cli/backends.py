@@ -166,6 +166,7 @@ class BackendDeclaration:
     close_on_release: SessionCloseOnRelease | None = None
     opening_only_assessment: bool = False
     stop_scope: SessionStopScope = SessionStopScope("正在停止当前任务。")
+    binding_diagnostic_fields: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "items", frozenset(self.items))
@@ -205,7 +206,7 @@ CODEX_DECLARATION = BackendDeclaration("codex", "Codex", frozenset({
     CapabilityItem.COLLABORATION_DISCOVERY, CapabilityItem.COLLABORATION_CREATE, CapabilityItem.COLLABORATION_SEND,
     CapabilityItem.WORK_ITEM_TOOLS, CapabilityItem.WORKTREES,
     CapabilityItem.PROJECT_DELETE,
-}), deletion=DeleteEffects(descendants=True, history_client="Codex App/CLI", stops_tasks=True,
+}), binding_diagnostic_fields=frozenset({"codexHome"}), deletion=DeleteEffects(descendants=True, history_client="Codex App/CLI", stops_tasks=True,
     activity_notice="Codex 会处理该 Thread 当前的活动。",
     unavailable_reason="当前 SDK/App Server 的 Thread Delete 兼容契约未通过"), stop_scope=SessionStopScope(
         "已请求中断这一轮 Codex 任务；确认终态前会话仍显示为停止中。",

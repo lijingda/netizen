@@ -567,6 +567,36 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(call["settings"] is None for call in self.fx.runtime.configure_settings_calls))
         self.assertEqual(self.fx.runtime.model_catalog_calls, 0)
 
+    async def test_admin_combined_model_and_feedback_handoff(self):
+        port = await self.native_model_editor()
+        self.fx.runtime.materialize(self.binding.id, "native", cwd=self.fx.project)
+        self.fx.runtime.thread_metadata_values["native"] = NativeThreadMetadata("native", None, "")
+        async def save(model, stamp=None):
+            page = json.loads((await self.request("/api/v1/sessions")).body)["items"][0]
+            options = json.loads((await self.request(f"/api/v1/sessions/options?bindingId={self.binding.id}&threadId=native")).body)
+            feedback = page["sessionSettings"]
+            feedback["reaction_pulse_enabled"] = not feedback["reaction_pulse_enabled"]
+            payload = self.payload(page["actions"]["configure"], sessionSettings=feedback,
+                nativeModel={"stamp": stamp or options["stamp"], "values": model})
+            route = "/api/v1/sessions/configure"
+            result = await self.request(route, payload)
+            self.assertEqual(result.status, 200, result.body)
+            self.assertEqual((await self.request(route, payload)).status, 409)
+            return json.loads(result.body)
+
+        port.fail = ("effort", ModelWriteRejected())
+        result = await save({"model": "b", "effort": "high"})
+        self.assertEqual((result["confirmed"], result["failed"], result["feedback"]["outcome"]), (["model"], "effort", "confirmed"))
+        self.assertEqual(port.writes, [("model", "b"), ("effort", "high")])
+        self.assertTrue(self.fx.store.get(self.binding.id).task_feedback.reaction_pulse_enabled)
+        result = await save({"model": "a"}, stamp="stale")
+        self.assertEqual((result["outcome"], result["feedback"]["outcome"]), ("rejected", "confirmed"))
+        self.assertFalse(self.fx.store.get(self.binding.id).task_feedback.reaction_pulse_enabled)
+        with patch.object(self.fx.management, "configure_exact_binding", side_effect=TimeoutError()):
+            result = await save({"model": "a"})
+        self.assertEqual((result["confirmed"], result["feedback"]["outcome"], result["failed"]),
+                         (["model"], "unknown", "sessionSettings"))
+
     async def test_feishu_and_admin_apply_only_submitted_native_selects(self):
         port = await self.native_model_editor()
         self.fx.runtime.materialize(self.binding.id, "native", cwd=self.fx.project)

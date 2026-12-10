@@ -147,6 +147,35 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertNotIn("Thread", str(delete["body"]))
         self.assertEqual(delete["header"]["template"], "red")
 
+    async def test_admin_list_uses_available_dates_and_observed_native_model(self):
+        row = {"sessionId": "s", "cwd": str(self.directory)}
+        app, runtime = await self.assembled(*page(row), *page(row),
+            {"expect": "session/resume"}, {"reply": "session/resume", "result": {"configOptions": configs("b", "large")}},
+            *page(row), {"expect": "session/cancel"})
+        binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user")
+        self.store.assign_native_thread_id(binding.id, "s")
+        admin = self.core._admin
+        member, = admin._auth.users.list()
+        token = admin._auth.issue_session(member.identity, source_ip="127.0.0.1", expected_add_revision=member.add_revision).token
+        address = admin.addresses[0]
+        headers = ((b"Host", f"127.0.0.1:{address[1]}".encode()), (b"Cookie", f"{admin.application._session_cookie}={token}".encode()))
+        async def get(path):
+            return await admin.application.handle(Request(b"GET", path.encode(), b"1.1", headers, b"", ("127.0.0.1", 1234), address, "list"))
+        page_html = await get("/sessions/ordinary")
+        self.assertIn(b'data-no-creation-time="active"', page_html.body)
+        self.assertIn(b'id="diagnostics-codex-binding" hidden', page_html.body)
+        self.assertEqual((await get("/api/v1/sessions?createdFrom=2020-01-01T00:00:00Z")).status, 400)
+        async def listed():
+            result = await get("/api/v1/sessions")
+            self.assertEqual(result.status, 200, result.body)
+            return json.loads(result.body)["items"][0]
+        self.assertNotIn("observedModel", await listed())
+        self.assertFalse(runtime.attached)
+        options = await get(f"/api/v1/sessions/options?bindingId={binding.id}&threadId=s")
+        self.assertEqual(options.status, 200, options.body)
+        self.assertEqual((await listed())["observedModel"], "Beta")
+
     async def test_one_config_submit_reports_native_and_feedback_outcomes(self):
         app, runtime = await self.assembled(
             {"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s", "configOptions": configs()}},

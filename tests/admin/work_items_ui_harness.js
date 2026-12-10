@@ -424,6 +424,7 @@ const typed = async text => { field("label-input").value = text; field("label-in
     await click(field("close")); assert.equal(document.activeElement, original);
     descriptionHtml = rendered;
     await click(original); gate.resolve(payload("T-7")); await flush();
+    assert(document.querySelector(".item-session-ids").textContent.includes(nativeIdLabel + "　thread"));
     assert.equal(field("detail-title").textContent, marker); assert.equal(field("detail-number").textContent, "T-1");
     assert.deepEqual(sinkCalls, [rendered]);
     assert.equal(field("description").querySelector(".markdown-preview").innerHTML, rendered);

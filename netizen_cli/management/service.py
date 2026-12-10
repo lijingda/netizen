@@ -748,7 +748,7 @@ class InstanceManagementService:
         self.conversation_records = conversation_records
         self.session_reads = SessionListReads(self._native_session_page, self._native_binding_metadata)
         self._scope_coordinator = scope_coordinator
-        self._updates = updates or UpdateService(root=root)
+        self._updates = updates or UpdateService(root=root, binding_diagnostic_fields=policy.declaration.binding_diagnostic_fields)
         self._progress_card_config = progress_card_config or ProgressCardConfigService()
         self._question_notification_config = (
             question_notification_config or QuestionNotificationConfigService()
