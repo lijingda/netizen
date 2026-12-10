@@ -112,16 +112,20 @@ class HostedTurnChannel(CompletionPresentationChannel):
     async def handle_turn_superseded(self, event: TurnSuperseded) -> None:
         await self._finish_background_activity(event.key, event.activity, "后台活动已停止更新")
 
-    async def _finish_background_activity(self, key: PresentationKey, activity: Activity | None, title: str) -> None:
+    async def _finish_background_activity(
+        self, key: PresentationKey, activity: Activity | None, title: str, *, final_response: str | None = None,
+    ) -> bool:
         self._progress_cards.process_result(key, "done", activity)
-        await self._progress_cards.finish(
-            key=key, activity=activity, render=partial(background_activity_card, title=title))
+        attempt = await self._progress_cards.finish(
+            key=key, activity=activity, render=partial(background_activity_card, title=title, final_response=final_response))
+        return attempt is not None and attempt.updated
 
     async def finish_background_turn(self, turn: StartedTurn, activity: Activity, answer: str | None) -> None:
         key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)
-        await self._finish_background_activity(key, activity, "后台活动已完成")
-        if answer and (dest := await self._binding_destination(turn)) is not None:
-            await self._send_to_binding(dest, FEISHU_AT_TAG_START.sub("‹", feishu_answer_text(answer)))
+        content = FEISHU_AT_TAG_START.sub("‹", feishu_answer_text(answer)) if answer else None
+        updated = await self._finish_background_activity(key, activity, "后台活动已完成", final_response=content)
+        if content and not updated and (dest := await self._binding_destination(turn)) is not None:
+            await self._send_to_binding(dest, content)
 
     async def host_execution_unknown(self, turn: StartedTurn, origin: object | None, activity: Activity | None = None) -> None:
         key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)

@@ -646,11 +646,18 @@ def turn_progress_card(
     ))
 
 
-def background_activity_card(snapshot: TurnActivitySnapshot | SideTurnActivitySnapshot, *, title: str = "后台活动") -> OutboundCard:
-    """Only the bounded Activity projection is public on a background Turn."""
-    projection = ReplyCardProjection(activity=ReplyCardActivityModule(
+def background_activity_card(
+    snapshot: TurnActivitySnapshot | SideTurnActivitySnapshot, *, title: str = "后台活动", final_response: str | None = None,
+) -> OutboundCard:
+    """Render the background Activity and, on inferred idle, its Result."""
+    activity = ReplyCardActivityModule(
         progress=_turn_progress_manifest(snapshot), hidden_steps=max(0, len(snapshot.steps) - _TURN_PROGRESS_MAX_STEPS),
-    ))
+    )
+    projection = ReplyCardProjection(activity=activity)
+    if final_response:
+        projection = _normalize_reply_projection(ReplyCardProjection(
+            activity=replace(activity, terminal_status="completed"), result=ReplyCardResultModule(final_response),
+        ))
     return _render_reply_card_page(projection, activity_heading=title)
 
 

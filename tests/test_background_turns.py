@@ -15,6 +15,7 @@ from netizen_cli.runtime.admission import OrdinaryAdmission
 from netizen_cli.runtime.execution_host import HostedExecutions
 from netizen_cli.runtime.turn_start import StartedTurn
 from netizen_cli.turn_activity import TurnActivityEntrySnapshot, TurnActivityKind, TurnActivityStatus
+from tests.support.channel_cards import elements
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_messages import FakeMessage
 from tests.support.channel_results import sent_result, turn_activity_snapshot
@@ -125,7 +126,7 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([mid for mid, _ in self.f.channel.updates], ["old-card"])
         self.assertIn("agent text old", str(self.f.channel.updates[0][1]))
 
-    async def test_background_result_uses_the_owned_topic_and_does_not_mention_anyone(self):
+    async def test_plain_background_result_uses_the_owned_topic_and_does_not_mention_anyone(self):
         scope = FeishuScope("cli_test", "group", ScopeKind.TOPIC, "topic")
         binding = self.binding(scope)
         turn = self.observe(binding, "wake")
@@ -134,6 +135,7 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
         self.f.channel.send_results.append(sent_result("result", chat_id="group", thread_id="topic",
                                                       parent_id="anchor", root_id="root"))
         with patch.object(self.app, "_present_run_end") as run_end:
+            await self.app.open_background_turn(turn, replace(self.feedback, progress_card_enabled=False))
             await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[binding.id],
                                                   "answer <at id=all></at>")
             run_end.assert_not_called()
@@ -142,6 +144,77 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("answer", body)
         self.assertNotIn("<at", body)
         self.assertEqual(self.f.channel.replies + self.f.channel.reactions, [])
+
+    async def test_only_exhausted_background_card_updates_fall_back_to_one_plain_result(self):
+        binding = self.binding(FeishuScope("cli_test", "group", ScopeKind.GROUP))
+        channel = self.f.channel
+        for recovers in (True, False):
+            with self.subTest(recovers=recovers):
+                turn = self.observe(binding, str(recovers))
+                snapshot = self.f.runtime.turn_activity_values[binding.id]
+                mid = "card-" + turn.turn_id
+                channel.send_results.append(sent_result(mid, chat_id="group"))
+                self.assertTrue(await self.app.open_background_turn(turn, self.feedback))
+                before = len(channel.send_calls)
+                channel.card_update_results.append(TimeoutError("first update unconfirmed"))
+                channel.fail_card_updates = not recovers
+                if not recovers:
+                    channel.send_results.append(sent_result("fallback", chat_id="group"))
+                with self.assertLogs("netizen_cli.channel.reply_presenter", level="ERROR"):
+                    await self.app.finish_background_turn(turn, snapshot, "final <at id=all></at>")
+                updates = [card for target, card in channel.updates if target == mid]
+                self.assertEqual(len(updates), 2 if recovers else 3)
+                self.assertEqual(updates, [updates[0]] * len(updates))
+                self.assertIn("final ‹at id=all>‹/at>", str(updates[0]))
+                sends = channel.send_calls[before:]
+                self.assertEqual([body for _, body, _ in sends], [] if recovers else ["final ‹at id=all>‹/at>"])
+                for chat, _, opts in sends:
+                    self.assertEqual((chat, opts.reply_to, opts.reply_in_thread), ("group", None, False))
+        self.assertEqual(channel.replies + channel.reactions, [])
+
+    async def test_empty_wake_closes_its_card_without_a_result_or_a_message(self):
+        binding = self.binding(FeishuScope("cli_test", "group", ScopeKind.GROUP))
+        turn = self.observe(binding, "wake")
+        self.f.channel.send_results.append(sent_result("card", chat_id="group"))
+        self.assertTrue(await self.app.open_background_turn(turn, self.feedback))
+        await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[binding.id], None)
+        (mid, card), = self.f.channel.updates
+        self.assertEqual((mid, card["header"]["title"]["content"]), ("card", "后台活动已完成"))
+        self.assertFalse(any(item.get("element_id") == "turnanswerv1" for item in elements(card["body"], "column_set")))
+        self.assertEqual(len(self.f.channel.send_calls), 1)
+
+    async def test_oversized_background_result_falls_back_with_its_full_text(self):
+        binding = self.binding(FeishuScope("cli_test", "group", ScopeKind.GROUP))
+        turn = self.observe(binding, "wake")
+        self.f.channel.send_results.extend([sent_result("card", chat_id="group"), sent_result("fallback", chat_id="group")])
+        self.assertTrue(await self.app.open_background_turn(turn, self.feedback))
+        answer = "答" * 25_000
+        with self.assertLogs("netizen_cli.channel.reply_presenter", level="ERROR"):
+            await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[binding.id], answer)
+        self.assertEqual(self.f.channel.updates, [])
+        self.assertEqual([body for _, body, _ in self.f.channel.send_calls[1:]], [answer])
+
+    async def test_idle_result_uses_the_card_id_from_an_inflight_publication(self):
+        binding = self.binding(FeishuScope("cli_test", "group", ScopeKind.GROUP))
+        turn = self.observe(binding, "wake")
+        posting, release = asyncio.Event(), asyncio.Event()
+
+        async def send(chat, card, opts):
+            posting.set()
+            await release.wait()
+            return sent_result("late-card", chat_id=chat)
+
+        with patch.object(self.f.channel, "send", side_effect=send) as sends:
+            async with asyncio.timeout(3), asyncio.TaskGroup() as group:
+                opening = group.create_task(self.app.open_background_turn(turn, self.feedback))
+                await posting.wait()
+                asyncio.get_running_loop().call_soon(release.set)
+                await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[binding.id], "late result")
+            self.assertFalse(opening.result())
+            sends.assert_awaited_once()
+        (mid, card), = self.f.channel.updates
+        self.assertEqual(mid, "late-card")
+        self.assertIn("late result", [row["content"] for row in elements(card["body"], "markdown")])
 
     async def test_superseding_process_activity_finishes_the_exact_message_once(self):
         await self.check_process_finish(idle=False)

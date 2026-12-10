@@ -267,14 +267,14 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertNotIn("second wake", str(final))
         self.assertIn("second wake", str(self.transport.send_calls[-1][1].card))
 
-    async def test_idle_wake_finishes_its_card_and_posts_the_full_last_run_once(self):
+    async def test_idle_wake_finishes_its_card_with_the_full_last_run_in_place(self):
         await self.channel(cards=True)
         answer = "final " * 100 + "end"
         self.script(*self.new_session(), expect_prompt("one"),
                     {"batch": [response("one"), text_update("earlier"),
                                text_update("private", kind="agent_thought_chunk"), text_update("\n " + answer + "\n")]},
                     *update_batch(USAGE), *update_batch(text_update("later")))
-        for mid in ("wake-card", "wake-result", "next-card"):
+        for mid in ("wake-card", "next-card"):
             self.transport.send_results.append(sent_result(mid, chat_id="oc_direct"))
         await self.message("one")
         stream = self.runtime.attached["s"]
@@ -289,11 +289,13 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
             run_end.assert_not_called()
         wake_finals = [card for mid, card in self.transport.updates if mid == "wake-card"]
         self.assertEqual([card["header"]["title"]["content"] for card in wake_finals], ["后台活动已完成"])
-        self.assertNotIn(answer, str(wake_finals[0]))  # The Activity preview stays bounded.
-        self.assertNotIn("private", str(wake_finals[0]))
-        self.assertEqual(len(self.transport.send_calls), 2)
-        chat, body, options = self.transport.send_calls[-1]
-        self.assertEqual((chat, body, options.reply_to, options.reply_in_thread), ("oc_direct", answer, None, False))
+        final, = wake_finals
+        result, = [block for block in elements(final["body"], "column_set") if block.get("element_id") == "turnanswerv1"]
+        self.assertEqual([row["content"] for row in elements(result, "markdown")], [answer])
+        self.assertEqual(str(final).count(answer), 1)  # Only Result carries the full text.
+        self.assertIn("earlier", str(final))
+        self.assertNotIn("private", str(final))
+        self.assertEqual(len(self.transport.send_calls), 1)
         self.assertTrue(all(anchor == "one" for anchor, _ in self.transport.replies + self.transport.reactions))
         await stream.connection.client.list_sessions()
         await self.runtime._delivery.drain()
