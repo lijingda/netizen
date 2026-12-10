@@ -1331,7 +1331,7 @@ rename/archive/unarchive 使用公开高层 API；名称、归档状态、plan �
 
 | 适配／用途 | 固定方法或观察面 | 本项门禁与限制 | 替代／移除触发器 |
 | --- | --- | --- | --- |
-| 飞书过程消息（[0107](adr/0107-present-process-in-feishu-process-messages.md)） | 通用回复展示层在普通消息模式下调用 `ProcessMessages`，借用实例的 `lark-oapi` 客户端，通过公开 `BaseRequest` / `arequest` 仅创建、更新和完成 `message_cot`。 | 更新发送安全 Activity 条目及其成对事件。每项文字最多 300 字符，每个内层事件 JSON 最多 1,800 个 Unicode 字符，每次最多 60 项，优先保留最早开始的运行中条目。创建只返回两个 ID，明确拒绝保留数值码，传输或回执未知由调用方处理。门禁包含形状测试、已安装客户端的回环测试和[飞书实测](deployment.md#代码门禁与按需实时兼容性验证)。 | 固定的 `lark-channel-sdk` 或 `lark-oapi` 提供 typed `message_cot` 接口并通过相同行为与实机门禁后切换，删除本适配层。 |
+| 飞书过程消息（[0107](adr/0107-present-process-in-feishu-process-messages.md)） | 通用回复展示层在普通消息模式下调用 `ProcessMessages`，借用实例的 `lark-oapi` 客户端，通过公开 `BaseRequest` / `arequest` 仅创建、更新和完成 `message_cot`。 | 更新发送安全 Activity 条目及其成对事件。每项文字最多 300 字符，每个内层事件 JSON 最多 1,800 个 Unicode 字符，每次最多 50 个事件（飞书对更多事件以 99992402 拒绝整次更新），优先保留最早开始的运行中条目。创建只返回两个 ID，明确拒绝保留数值码，传输或回执未知由调用方处理。门禁包含形状测试、已安装客户端的回环测试和[飞书实测](deployment.md#代码门禁与按需实时兼容性验证)。 | 固定的 `lark-channel-sdk` 或 `lark-oapi` 提供 typed `message_cot` 接口并通过相同行为与实机门禁后切换，删除本适配层。 |
 | Terminal cleanup（[0009](adr/0009-use-version-gated-experimental-terminal-cleanup.md)） | `thread/backgroundTerminals/clean`，exact `threadId`，空 object 响应 | **精确 SDK 版本、整个源码包指纹、内部持有类型、initialized client、`experimentalApi`**；失败拒绝服务启动。只清理官方登记的 background terminal，空响应不证明 foreground 退出。 | 公开等价 cleanup 通过同一 fake contract 与 Linux marker/resume 探针后，删除适配、指纹及运行时例外。 |
 | `GoalControl`（[0014](adr/0014-use-removable-sdk-gap-adapters.md)） | 固定 `thread/goal/get`、`thread/goal/set`、`thread/goal/clear` 及 SDK 原有 route/start/logical stream 编排 | 能力门禁；保留唯一 `next_notification` 消费链的受限 Tap，Goal 不读普通 event store。 | 公开等价 Goal facade，独立迁移。 |
 | `SkillCatalog`（0014） | 固定 `skills/list`；实际输入仍用公开 typed Skill input | 能力门禁。 | 公开等价 Skills facade，独立于 Goal 迁移。 |
@@ -1590,7 +1590,7 @@ Binding 的“回复消息类型”可选卡片或普通消息。“过程展示
 每条过程消息串行替换完整列表，保存上次确认的列表。未知回执、超时或并发码 10020 后，
 下次活动变化或生命周期事件重新写入，其他明确拒绝保留上次确认值。每个 END 与其 START
 同列。已提供的运行项在首次写入时固定文字与起始秒，结束后优先占用可用名额直至确认；
-每次最多 60 项，保留已提供 START 的运行项及其待确认 END。空位先给最早开始的新运行项，再给最近完成的条目。
+每次最多 50 个事件，这是飞书单次更新接受的上限。每项按完成后的事件数占用名额：工具操作和清单步骤 2 个，进展文字 3 个；运行项也按 2 个计，为 END 预留位置，所以收尾补齐 END 后不超限。保留已提供 START 的运行项及其待确认 END。空位先给最早开始的新运行项，再给最近完成的条目；放不下下一条时停止，不越过它补入更早的条目。
 展示器根据首次看到的结束证据固定清单步骤的 END，Activity 明确记录步骤结束时取其记录的结束时间，从可用清单中发现步骤已移除时取本次观察时间。
 即使 END 尚未写入，同一展示 Turn 内再次运行的同名步骤也沿用原 START 和 END。若步骤在两次观察之间被移除又重新运行，展示器未看到结束证据，就沿用原来的运行行。见 [`test_reappearing_steps_retain_original_start_and_stay_finished`](../tests/test_process_ordering.py)。
 运行结束或执行结果明确未知时，写入者在一次有界最终写入中为所有仍在运行的条目补齐 END，再尝试完成一次过程消息。见 [`test_observation_and_terminal_cuts_with_suspended_write`](../tests/test_process_ordering.py)。

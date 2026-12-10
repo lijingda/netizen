@@ -15,8 +15,8 @@ from ..external_calls import external_call
 from ..turn_activity import ACTIVITY_PLAN_LIMIT, TurnPlanStepState, sanitize_activity_text
 from ..process_activity import ObservedProcessItem, process_plan_steps
 from ..process_messages import (
-    ITEM_LIMIT, Created, Ok, ProcessItem, ProcessMessages, Rejected, RejectionCode,
-    StepItem, TextItem, ToolItem, build_items, finish_items,
+    EVENT_LIMIT, Created, Ok, ProcessItem, ProcessMessages, Rejected, RejectionCode,
+    StepItem, TextItem, ToolItem, admit_within, build_items, finish_items, finished_event_cost,
 )
 from .messages import _nonempty_field, _object_field
 from .ports import ReplyChannel
@@ -104,15 +104,16 @@ class ProcessList:
         self._select()
 
     def _select(self) -> None:
-        # All obligations fit because only free slots can admit a new START.
+        # Each offered START already reserves its END in the event budget.
         reserved = self.running_offers
         available = [item for key, item in self._window.items() if key not in reserved]
         running = sorted((item for item in available if item.finished_at is None),
                          key=lambda item: (item.started_at, item.item_id))
         finished = sorted((item for item in available if item.finished_at is not None),
                           key=lambda item: (item.finished_at or 0, item.started_at, item.item_id), reverse=True)
-        free = ITEM_LIMIT - len(reserved)
-        self.desired = build_items((*reserved.values(), *(running + finished)[:free]))
+        budget = EVENT_LIMIT - sum(finished_event_cost(item) for item in reserved.values())
+        admitted = admit_within(running + finished, budget)
+        self.desired = build_items((*reserved.values(), *admitted))
 
     def offered(self, payload: Payload) -> None:
         self.pinned = {item.item_id: item for item in payload}
