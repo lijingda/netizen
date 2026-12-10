@@ -41,7 +41,7 @@ from netizen_cli.domain import (
 from netizen_cli.runtime.contracts import (
     ActiveState,
     ActiveTurnSnapshot,
-    InputRejected,
+    InputRejected, InputRejectedWithResult,
     InputResultUnknown,
     ScheduledInitialStartConflict,
     Submission,
@@ -125,6 +125,19 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.replies, [
             ("om_root", "定时任务本次未执行：准备本条消息期间会话配置已变化。可通过 /cron 查看记录或立即运行。"),
         ])
+
+    async def test_new_topic_failure_with_a_terminal_leaves_its_notice_to_the_terminal(self):
+        claim = self.claim()
+        self.queue_topic()
+
+        async def reject_initial(*, run_id, **kwargs):
+            self.store.schedules.release(run_id, error_code="input_rejected")
+            raise InputRejectedWithResult("declined")
+
+        with patch.object(self.runtime, "submit_initial", reject_initial):
+            await self.app.dispatch_scheduled_run(claim)
+        self.assertEqual(self.store.schedules.get_run(claim.run.id).error_code, "input_rejected")
+        self.assertEqual(self.channel.replies, [])
 
     async def test_new_topic_dispatch_waits_for_first_write_proof(self):
         admission = OrdinaryAdmission(self.store, lambda: self.fail("unexpected admission closure"), "native")

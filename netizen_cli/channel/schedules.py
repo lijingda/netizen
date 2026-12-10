@@ -30,7 +30,6 @@ from ..cards import (
     scope_from_fetched_card,
 )
 from ..group_access import GroupAccessRule, GroupNotEnabled
-from ..error_messages import describe_error
 from .messages import public_chat_kind as _public_chat_kind
 from .topics import TopicPublishError, complete_fresh_topic, send_topic_message
 from ..cards.scheduled import (
@@ -45,7 +44,7 @@ from ..cards.scheduled import (
     schedule_trigger_instructions,
 )
 from ..runtime.contracts import (
-    InputRejected, InputRejectedWithResult,
+    InputRejected,
     GoalNotFound,
     GoalNotMaterialized,
     RuntimeClosed,
@@ -86,7 +85,6 @@ from .app_values import (
     _CardReplyTarget,
 )
 from .session_tools import SessionToolChannel
-from .replies import _scheduled_rejection_notice
 
 
 logger = logging.getLogger(CHANNEL_LOGGER_NAME)
@@ -255,32 +253,8 @@ class ScheduleChannel(SessionToolChannel):
             logger.warning("scheduled occurrence dispatch did not finish", extra={"run_id": run.id, "error_type": type(error).__name__})
             if isinstance(error, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
                 raise
-            if origin is not None and not isinstance(error, InputRejectedWithResult):
-                notice_stage = "receipt_read"
-                try:
-                    async with asyncio.timeout(5):
-                        receipt = store.get_run(run.id)
-                        resource_note = (f" 关联 worktree：{receipt.worktree_id}，请在 Admin 检查；不会自动删除或重建。"
-                                         if receipt.worktree_id else "")
-                        notice_stage = "notice_send"
-                        notice = (
-                            _scheduled_rejection_notice(describe_error(error, limit=400))
-                            if receipt.error_code in {"initial_start_rejected", "input_rejected"}
-                            else f"定时任务未完成启动：{str(error)[:400]}。请通过 /cron 查看本次记录。"
-                        )
-                        await self._reply(origin, notice + resource_note)
-                except Exception as diagnostic_error:
-                    logger.warning(
-                        "scheduled start notice read or delivery failed",
-                        extra={
-                            "stage": notice_stage,
-                            "run_id": run.id,
-                            "chat_id": run.chat_id,
-                            "binding_id": run.binding_id,
-                            "turn_id": run.initial_turn_id,
-                            "error_type": type(diagnostic_error).__name__,
-                        },
-                    )
+            if origin is not None:
+                await self._report_input_error(origin, error, topic_run=run)
 
     async def _dispatch_binding_input(self, claim: Claim, group_rule: GroupAccessRule) -> None:
         """Give a saved input a real anchor and use ordinary message consumption."""

@@ -62,6 +62,7 @@ from ..domain import (
     FeishuScope,
     GoalOperationState,
     ScheduledBindingOrigin,
+    ScheduledOrigin,
     ScopeKind,
 )
 from ..experience import (
@@ -90,7 +91,7 @@ from ..message_projection import (
 )
 from ..sdk_gap_adapter import SkillCatalogError
 from ..sdk_gap_adapter import GoalControlError
-from ..schedules.models import ScheduleError
+from ..schedules.models import Run, ScheduleError
 
 from .app_values import (
     _CardReplyConversation,
@@ -123,10 +124,13 @@ class ChannelReplies(ChannelState):
     """Replies, error reports and Goal management cards shared by every interaction."""
 
     async def _report_input_error(
-        self, message: Any, error: Exception, *, may_have_executed: bool = False,
+        self, message: Any, error: BaseException, *, may_have_executed: bool = False, topic_run: Run | None = None,
     ) -> None:
         """One user-visible failure policy for message, card and scheduled inputs."""
         if isinstance(error, InputRejectedWithResult):
+            return
+        if topic_run is not None:
+            await self._report_topic_dispatch_error(message, error, topic_run)
             return
         scheduled_rejection = isinstance(message, ScheduledBindingOrigin) and not may_have_executed
         if isinstance(error, UnknownProject):
@@ -198,6 +202,33 @@ class ChannelReplies(ChannelState):
         if scheduled_rejection:
             text = _scheduled_rejection_notice(text)
         await self._reply(message, text)
+
+    async def _report_topic_dispatch_error(self, origin: ScheduledOrigin, error: BaseException, run: Run) -> None:
+        notice_stage = "receipt_read"
+        try:
+            async with asyncio.timeout(5):
+                receipt = self._bindings.schedules.get_run(run.id)
+                resource_note = (f" 关联 worktree：{receipt.worktree_id}，请在 Admin 检查；不会自动删除或重建。"
+                                 if receipt.worktree_id else "")
+                notice_stage = "notice_send"
+                notice = (
+                    _scheduled_rejection_notice(describe_error(error, limit=400))
+                    if receipt.error_code in {"initial_start_rejected", "input_rejected"}
+                    else f"定时任务未完成启动：{str(error)[:400]}。请通过 /cron 查看本次记录。"
+                )
+                await self._reply(origin, notice + resource_note)
+        except Exception as diagnostic_error:
+            logger.warning(
+                "scheduled start notice read or delivery failed",
+                extra={
+                    "stage": notice_stage,
+                    "run_id": run.id,
+                    "chat_id": run.chat_id,
+                    "binding_id": run.binding_id,
+                    "turn_id": run.initial_turn_id,
+                    "error_type": type(diagnostic_error).__name__,
+                },
+            )
 
     async def _report_card_action_error(
         self,
