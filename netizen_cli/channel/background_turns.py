@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from functools import partial
 import logging
@@ -15,7 +16,8 @@ from ..domain import FeishuScope
 from ..ordinary_sessions import BackgroundActivity
 from ..runtime.turn_start import StartedTurn
 from .presentation import CompletionPresentationChannel
-from .reply_events import ActivityChanged, PresentationKey, ReplyTarget, TurnOpened, TurnSuperseded
+from .reply_presenter import _TurnProgressCardSession
+from .reply_events import Activity, ActivityChanged, PresentationKey, ReplyTarget, TurnOpened, TurnSuperseded
 from .topics import validate_topic_message
 
 
@@ -23,6 +25,34 @@ from .topics import validate_topic_message
 class BindingDestination:
     scope: FeishuScope
     anchor: str | None
+
+
+class _BackgroundCardSession(_TurnProgressCardSession):
+    """A host exit can arrive before this card has a confirmed Feishu message ID."""
+
+    _receipt: asyncio.Future[str | None] | None = None
+
+    @staticmethod
+    def running_card(snapshot: Activity) -> OutboundCard:
+        return background_activity_card(snapshot)
+
+    async def publish(self, event: TurnOpened, timeout: float) -> str | None:
+        receipt = self._receipt = asyncio.get_running_loop().create_future()
+        message_id = None
+        try:
+            message_id = await super().publish(event, timeout)
+            return message_id
+        finally:
+            receipt.set_result(message_id)
+            self._receipt = None
+
+    async def finish(self, timeout: float) -> str | None:
+        receipt = self._receipt
+        if receipt is not None:
+            done, _ = await asyncio.wait((receipt,), timeout=timeout)
+            if done:
+                self.message_id = receipt.result()
+        return await super().finish(timeout)
 
 
 class HostedTurnChannel(CompletionPresentationChannel):
@@ -73,7 +103,7 @@ class HostedTurnChannel(CompletionPresentationChannel):
         if blocked():
             return False
         event = TurnOpened(target, feedback, observe, blocked, partial(self._send_to_binding, dest), None)
-        return await self._progress_cards.open(event)
+        return await self._progress_cards.open(event, session_type=_BackgroundCardSession)
 
     async def handle_turn_superseded(self, event: TurnSuperseded) -> None:
         await self._progress_cards.supersede(event)

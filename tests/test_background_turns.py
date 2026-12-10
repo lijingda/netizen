@@ -81,16 +81,12 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
         scope = FeishuScope("cli_test", "group", ScopeKind.GROUP)
         a, b = self.binding(scope), self.binding(scope)
         old, other = self.observe(a, "old"), self.observe(b, "old")
-        publishing, cancelled, late = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        publishing, late = asyncio.Event(), asyncio.Event()
 
         async def send(chat, card, opts):
             if not publishing.is_set():
                 publishing.set()
-                try:
-                    await late.wait()
-                except asyncio.CancelledError:
-                    cancelled.set()
-                    await late.wait()  # Already posted; return its receipt late.
+                await late.wait()
                 mid = "old-card"
             else:
                 mid = "other-card"
@@ -104,12 +100,11 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
                 opening = group.create_task(self.app.open_background_turn(old, self.feedback))
                 await publishing.wait()
                 self.assertTrue(await self.app.open_background_turn(other, self.feedback))
-                revoke = group.create_task(self.app.handle_turn_superseded(TurnSuperseded(old_key)))
-                await cancelled.wait()
+                await self.app.handle_turn_superseded(TurnSuperseded(old_key))
+                self.assertFalse(opening.done())
                 new = self.observe(a, "next")
                 self.assertTrue(await self.app.open_background_turn(new, self.feedback))
                 late.set()
-                await revoke
                 self.assertFalse(await opening)
             await self.app.handle_turn_superseded(TurnSuperseded(old_key))
             self.assertTrue(presenter.has_card(other_key))
@@ -146,19 +141,22 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
         port.complete.assert_not_awaited()
         self.assertEqual(self.f.channel.send_calls + self.f.channel.reactions + self.f.channel.replies, [])
 
-    async def test_shutdown_cancels_inflight_background_card(self):
+    async def test_shutdown_discards_inflight_background_card_receipt(self):
         turn = self.observe(self.binding(FeishuScope("cli_test", "group", ScopeKind.GROUP)), "open")
-        publishing = asyncio.Event()
+        publishing, late = asyncio.Event(), asyncio.Event()
 
         async def send(*args):
             publishing.set()
-            await asyncio.Future()
+            await late.wait()
+            return sent_result("closed-card", chat_id="group")
 
         with patch.object(self.f.channel, "send", side_effect=send):
             async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
                 opening = tasks.create_task(self.app.open_background_turn(turn, self.feedback))
                 await publishing.wait()
                 await self.app._progress_cards.close()
+                self.assertFalse(opening.done())
+                late.set()
                 self.assertFalse(await opening)
         self.assertEqual(self.f.channel.updates + self.f.channel.replies + self.f.channel.reactions, [])
 
