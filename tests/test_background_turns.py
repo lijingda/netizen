@@ -125,7 +125,31 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([mid for mid, _ in self.f.channel.updates], ["old-card"])
         self.assertIn("agent text old", str(self.f.channel.updates[0][1]))
 
+    async def test_background_result_uses_the_owned_topic_and_does_not_mention_anyone(self):
+        scope = FeishuScope("cli_test", "group", ScopeKind.TOPIC, "topic")
+        binding = self.binding(scope)
+        turn = self.observe(binding, "wake")
+        self.binding(scope)  # The current pointer changed while the old Binding was active.
+        self.f.message_history.resolve_topic_reply_anchor = AsyncMock(return_value=MessageContextAnchor("anchor", 1))
+        self.f.channel.send_results.append(sent_result("result", chat_id="group", thread_id="topic",
+                                                      parent_id="anchor", root_id="root"))
+        with patch.object(self.app, "_present_run_end") as run_end:
+            await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[binding.id],
+                                                  "answer <at id=all></at>")
+            run_end.assert_not_called()
+        (chat, body, opts), = self.f.channel.send_calls
+        self.assertEqual((chat, opts.reply_to, opts.reply_in_thread), ("group", "anchor", True))
+        self.assertIn("answer", body)
+        self.assertNotIn("<at", body)
+        self.assertEqual(self.f.channel.replies + self.f.channel.reactions, [])
+
     async def test_superseding_process_activity_finishes_the_exact_message_once(self):
+        await self.check_process_finish(idle=False)
+
+    async def test_inferred_idle_without_an_answer_finishes_only_the_process_message(self):
+        await self.check_process_finish(idle=True)
+
+    async def check_process_finish(self, *, idle):
         turn = self.observe(self.binding(FeishuScope("cli_test", "group", ScopeKind.GROUP)), "background")
         key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)
         snapshot = self.f.runtime.turn_activity_values[turn.binding_id]
@@ -151,7 +175,10 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(3):
             self.assertTrue(await self.app.open_background_turn(turn, replace(self.feedback, progress_card_enabled=False)))
             await updating.wait()
-            await self.app.handle_turn_superseded(TurnSuperseded(key))
+            if idle:
+                await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[turn.binding_id], None)
+            else:
+                await self.app.handle_turn_superseded(TurnSuperseded(key))
             await self.app.handle_turn_superseded(TurnSuperseded(key))
             release.set()
             await completed.wait()

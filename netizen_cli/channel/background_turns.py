@@ -11,10 +11,11 @@ from lark_channel import OutboundCard, SendOpts, SendResult
 
 from ..backends import OperationId
 from ..bindings import BindingTaskFeedback
-from ..cards.reply import background_activity_card
+from ..cards.reply import background_activity_card, feishu_answer_text
 from ..domain import FeishuScope
 from ..ordinary_sessions import BackgroundActivity
 from ..runtime.turn_start import StartedTurn
+from .constants import FEISHU_AT_TAG_START
 from .presentation import CompletionPresentationChannel
 from .reply_presenter import _TurnProgressCardSession
 from .reply_events import Activity, ActivityChanged, PresentationKey, ReplyTarget, TurnOpened, TurnSuperseded
@@ -109,9 +110,18 @@ class HostedTurnChannel(CompletionPresentationChannel):
         return await self._progress_cards.open(event, session_type=_BackgroundCardSession)
 
     async def handle_turn_superseded(self, event: TurnSuperseded) -> None:
-        self._progress_cards.process_result(event.key, "done", event.activity)
+        await self._finish_background_activity(event.key, event.activity, "后台活动已停止更新")
+
+    async def _finish_background_activity(self, key: PresentationKey, activity: Activity | None, title: str) -> None:
+        self._progress_cards.process_result(key, "done", activity)
         await self._progress_cards.finish(
-            key=event.key, activity=event.activity, render=partial(background_activity_card, title="后台活动已停止更新"))
+            key=key, activity=activity, render=partial(background_activity_card, title=title))
+
+    async def finish_background_turn(self, turn: StartedTurn, activity: Activity, answer: str | None) -> None:
+        key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)
+        await self._finish_background_activity(key, activity, "后台活动已完成")
+        if answer and (dest := await self._binding_destination(turn)) is not None:
+            await self._send_to_binding(dest, FEISHU_AT_TAG_START.sub("‹", feishu_answer_text(answer)))
 
     async def host_execution_unknown(self, turn: StartedTurn, origin: object | None, activity: Activity | None = None) -> None:
         key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)

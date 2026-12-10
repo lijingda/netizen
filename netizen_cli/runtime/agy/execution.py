@@ -30,11 +30,15 @@ from .models import model_options
 from .process import AgyConnection, AgyProcess
 
 
+BACKGROUND_IDLE_GRACE_SECONDS = 3.0
+
+
 class SegmentDisplay(Protocol):
     """Schedule delivery outside ACP dispatch. Only the opening input owns its destination."""
 
     def opened(self, segment: Segment) -> None: ...
     def superseded(self, event: TurnSuperseded) -> None: ...
+    def background_idle(self, turn: StartedTurn, activity: TurnActivitySnapshot, answer: str | None) -> None: ...
     def completed(self, conclusion: OrdinaryConclusion, receipt_attempt: asyncio.Event) -> None: ...
 
 
@@ -52,6 +56,12 @@ class Segment:
     scheduled_opening: bool = False
     opening_accepted: bool = False
     request_target: RequestTarget | None = None
+    idle_check: asyncio.TimerHandle | None = None
+
+    def cancel_idle_check(self) -> None:
+        if self.idle_check is not None:
+            self.idle_check.cancel()
+            self.idle_check = None
 
     def snapshot(self) -> TurnActivitySnapshot:
         target = self.execution.target
@@ -104,6 +114,7 @@ class SessionStream:
         self._display = display
         self._feedback = feedback
         self.segment: Segment | None = None
+        self._cancelling: Segment | None = None
 
     def _open(self, origin: object | None, owner_id: str) -> Segment:
         turn = self._process.execution_id(self.binding_id, self.connection.generation)
@@ -116,9 +127,16 @@ class SessionStream:
     def update(self, event: object) -> None:
         if isinstance(event, schema.ConfigOptionUpdate):
             self.model_options = model_options(event.config_options)
+        elif isinstance(event, schema.UsageUpdate):
+            segment = self.segment
+            if (segment is not None and segment.execution.origin is None and segment is not self._cancelling
+                    and segment.idle_check is None and not segment.activity.running_tools):
+                segment.idle_check = asyncio.get_running_loop().call_later(
+                    BACKGROUND_IDLE_GRACE_SECONDS, self._end_background_display, segment, True)
         elif isinstance(event, ExecutionUpdate):
             opening = self.segment is None
             segment = self.segment or self._open(None, "")
+            segment.cancel_idle_check()
             segment.activity.update(event)
             segment.revision += 1
             if opening:
@@ -130,14 +148,24 @@ class SessionStream:
             return None
         return segment.snapshot()
 
-    def _end_background_display(self, segment: Segment) -> None:
+    def _end_background_display(self, segment: Segment, idle: bool = False) -> None:
+        if idle and segment.idle_check is None:
+            return
+        segment.cancel_idle_check()
         if not self._host.finish(segment.execution):
             return  # The captured segment was already retired, e.g. by process exit during cancel.
         self.segment = None
         target = segment.execution.target
         segment.activity.close(answer_as_result=False)
-        key = PresentationKey(target.binding_id, target.thread_id, target.turn_id)
-        self._display.superseded(TurnSuperseded(key, segment.snapshot()))
+        if idle:
+            self._display.background_idle(target, segment.snapshot(), segment.activity.answer)
+        else:
+            key = PresentationKey(target.binding_id, target.thread_id, target.turn_id)
+            self._display.superseded(TurnSuperseded(key, segment.snapshot()))
+
+    def end_background(self) -> None:
+        if self.segment is not None and self.segment.execution.origin is None:
+            self._end_background_display(self.segment)
 
     async def prompt(
         self, input: PreparedPrompt, owner_id: str, origin: object, dispatched: Callable[[PendingInput], None], *,
@@ -259,13 +287,17 @@ class SessionStream:
             return StopDisposition.STOPPING
         if segment.state is ActiveState.OBSERVATION_UNAVAILABLE:
             raise TurnObservationUnavailable("连接中断，无法确认当前任务的状态。")
-        input_owned = segment.execution.origin is not None
-        if input_owned:
+        if segment.execution.origin is not None:
             segment.state = ActiveState.STOPPING
             segment.revision += 1
-        await self.cancel_native_work()
-        if input_owned:
+            await self.cancel_native_work()
             return StopDisposition.REQUESTED
+        self._cancelling = segment
+        segment.cancel_idle_check()
+        try:
+            await self.cancel_native_work()
+        finally:
+            self._cancelling = None
         self._end_background_display(segment)
         return StopDisposition.SENT_UNCONFIRMED
 

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
+from functools import partial
 from typing import TYPE_CHECKING
 
 from ...channel.reply_events import PresentationKey, TurnSuperseded
 from ...ordinary_sessions import OrdinaryConclusion
-from ..contracts import ThreadActivityDiscardedOutcome
+from ..contracts import ThreadActivityDiscardedOutcome, TurnActivitySnapshot
 from ..turn_start import StartedTurn
 from .execution import Segment
 
@@ -53,19 +54,26 @@ class AgyDelivery:
         self._opening[key] = segment, self._schedule(open_activity())
 
     def superseded(self, event: TurnSuperseded) -> None:
-        _, opening = self._opening.pop(event.key)
+        self._retire_background(event.key, partial(self.channel.handle_turn_superseded, event))
+
+    def background_idle(self, turn: StartedTurn, activity: TurnActivitySnapshot, answer: str | None) -> None:
+        key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)
+        self._retire_background(key, partial(self.channel.finish_background_turn, turn, activity, answer))
+
+    def _retire_background(self, key: PresentationKey, finish: Callable[[], Coroutine[object, object, None]]) -> None:
+        _, opening = self._opening.pop(key)
 
         async def retire() -> None:
             try:
-                await self.channel.handle_turn_superseded(event)
+                await finish()
             finally:
                 # The binding destination read can still be ahead of presenter registration.
                 opening.cancel()
                 await asyncio.gather(opening, return_exceptions=True)
-                if self._superseding.get(event.key.owner_id) is asyncio.current_task():
-                    del self._superseding[event.key.owner_id]
+                if self._superseding.get(key.owner_id) is asyncio.current_task():
+                    del self._superseding[key.owner_id]
 
-        self._superseding[event.key.owner_id] = self._schedule(retire())
+        self._superseding[key.owner_id] = self._schedule(retire())
 
     def completed(self, conclusion: OrdinaryConclusion, receipt_attempt: asyncio.Event) -> None:
         key = PresentationKey(conclusion.binding_id, conclusion.thread_id, conclusion.turn_id)

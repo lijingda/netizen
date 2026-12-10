@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 from scripts import probe_agy_adapter as probe
 from tests.test_agy_blocking import FORM, PERMISSION, answer
-from tests.test_agy_execution import expect_prompt, response, text_update
+from tests.test_agy_execution import USAGE, expect_prompt, response, text_update
 from tests.test_agy_catalog import page
 from tests.test_agy_lifecycle import CHILD, SOURCE, close
 from tests.test_agy_process import ScriptedAcpTest
@@ -54,6 +54,24 @@ class ProbeWireTests(ScriptedAcpTest):
             driver = await self.driver(stack, "fork")
             self.assertEqual(await driver.fork(), {"distinct_child": True, "child_cwd_matches": True,
                                                   "child_closed": True, "child_deleted": True})
+
+    async def test_wake_probe_fails_reversed_or_out_of_grace_tool_starts(self):
+        tool = {"update": {"sessionUpdate": "tool_call", "toolCallId": "one", "title": "tool"}}
+        self.script({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+                    expect_prompt("reversed"), tool, USAGE, tool, response("reversed"),
+                    expect_prompt("slow"), USAGE, tool, response("slow"))
+        async with asyncio.timeout(8), AsyncExitStack() as stack:
+            driver = await self.driver(stack, "wake")
+
+            async def run_prompt():
+                await driver.prompt("fixture")
+                return {}
+
+            with patch.object(driver, "daemon_wake", run_prompt):
+                for grace in (3, 0):
+                    with (self.subTest(grace=grace), patch.object(probe, "BACKGROUND_IDLE_GRACE_SECONDS", grace),
+                          self.assertRaisesRegex(probe.CheckFailed, "usage-to-tool-start-within-grace")):
+                        await driver.wake()
 
     async def test_offline_card_driver_decodes_rendered_controls_and_returns_native_answers(self):
         self.script({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},

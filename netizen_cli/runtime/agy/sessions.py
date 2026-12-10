@@ -53,7 +53,7 @@ class _Client:
         return form_answer(decision)
 
     async def session_update(self, session_id: str, update: object, **kwargs: object) -> None:
-        if session := self._stream(session_id):
+        if (session := self._stream(session_id)) and (self.sessions._accepting or session.segment is not None):
             session.update(update)
 
 
@@ -65,6 +65,7 @@ class AgySessions:
     ) -> None:
         self.resources = resources
         self._blocked = blocked_by_lifecycle
+        self._accepting = True
         self.requests: BlockingRequests | None = None
         self._bindings = bindings
         self._admission = admission
@@ -114,8 +115,10 @@ class AgySessions:
         for session in self.attached.values():
             if session.segment is None:
                 self._admission.advance(session.binding_id)
-            elif not session.segment.opening_accepted:
-                session.segment.opening_receipt.set()
+            else:
+                session.segment.cancel_idle_check()
+                if not session.segment.opening_accepted:
+                    session.segment.opening_receipt.set()
         self.attached.clear()
         self.unadopted.clear()
         await self._host.host_gone(ExecutionHostGone(generation))

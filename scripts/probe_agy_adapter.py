@@ -15,7 +15,10 @@ import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from uuid import uuid4
+
+from acp import schema
 
 from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingStore
@@ -29,6 +32,7 @@ from netizen_cli.management.blocking_io import BoundedBlockingIOExecutor
 from netizen_cli.ordinary_sessions import PreparedPrompt
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.projects import ProjectRegistry
+from netizen_cli.runtime.agy.execution import BACKGROUND_IDLE_GRACE_SECONDS
 from netizen_cli.runtime.agy.history import AgyConversationRecords
 from netizen_cli.runtime.agy.ordinary import AgyOrdinarySessions
 from netizen_cli.runtime.agy.session_resources import AgySessionResources
@@ -86,6 +90,7 @@ class Probe:
         self.binding = self.store.create_channel_binding(scope=FeishuScope("probe", "chat", ScopeKind.DIRECT),
             project_alias="probe", creator_id="probe")
         self.ends, self.wakes = asyncio.Queue(), asyncio.Queue()
+        self.background_results = asyncio.Queue()
         self.superseded = []
         self.cards = []
         self.form_answers = {}
@@ -138,7 +143,10 @@ class Probe:
     async def handle_turn_superseded(self, event):
         self.superseded.append(event.key.turn_id)
 
-    async def host_execution_unknown(self, target, origin):
+    async def finish_background_turn(self, turn, activity, answer):
+        self.background_results.put_nowait((turn, answer))
+
+    async def host_execution_unknown(self, target, origin, activity=None):
         pass
 
     async def handle_discarded_activity(self, event):
@@ -230,6 +238,34 @@ class Probe:
         return {"workers_started": 2, "interrupted": True, "worker_finishes_after_stop": 0, "seconds": OBSERVE_SECONDS}
 
     async def wake(self):
+        async with self.runtime.lock(self.binding.id):
+            stream = await self.runtime.attach_locked(self.binding.id, self.cwd)
+        reduce_update = stream.update
+        clock = asyncio.get_running_loop().time
+        usage_at = None
+        starts_without_usage = 0
+        gaps = []
+
+        def observe(update):
+            nonlocal usage_at, starts_without_usage
+            if isinstance(update, schema.UsageUpdate):
+                usage_at = clock()
+            elif isinstance(update, (schema.AgentMessageChunk, schema.AgentThoughtChunk)):
+                usage_at = None
+            elif isinstance(update, schema.ToolCallStart):
+                if usage_at is None:
+                    starts_without_usage += 1
+                else:
+                    gaps.append(clock() - usage_at)
+            reduce_update(update)
+
+        with patch.object(stream, "update", observe):
+            facts = await self.daemon_wake()
+        check(not starts_without_usage and gaps and max(gaps) < BACKGROUND_IDLE_GRACE_SECONDS,
+              "usage-to-tool-start-within-grace")
+        return {**facts, "tool_starts_after_usage": len(gaps), "max_gap_ms": round(1000 * max(gaps), 1)}
+
+    async def daemon_wake(self):
         command = self.gate("daemon")
         marker = "WAKE-" + uuid4().hex
         end = await self.prompt(f"Launch {command} as a native daemon and end this prompt immediately. "
@@ -242,6 +278,9 @@ class Probe:
         (self.cwd / "go").touch()
         wake = await self.wakes.get()
         check(wake.thread_id == end.thread_id and wake.turn_id != end.turn_id, "distinct-runless-wake")
+        finished, answer = await self.background_results.get()
+        check(finished == wake and answer == marker, "inferred-wake-result")
+        check(self.runtime.active_turn(self.binding.id) is None and self.ends.empty(), "wake-released-without-run")
         while True:
             page = await self.records()
             if page.turns and marker in (page.turns[0].answer or ""):
@@ -250,8 +289,9 @@ class Probe:
             await asyncio.sleep(0.5)
         check(await self.runtime.stop_exact(self.binding.id) is StopDisposition.SENT_UNCONFIRMED, "no-prompt-stop")
         next_end = await self.prompt("Reply NEXT.")
-        check(wake.turn_id in self.superseded and next_end.turn_id not in {wake.turn_id, end.turn_id}, "next-open")
-        return {"daemon_wake": True, "transcript_wake": True, "unconfirmed_stop": True, "next_prompt_completed": True}
+        check(wake.turn_id not in self.superseded and next_end.turn_id not in {wake.turn_id, end.turn_id}, "next-open")
+        return {"daemon_wake": True, "inferred_wake_result": True, "transcript_wake": True,
+                "unconfirmed_stop": True, "next_prompt_completed": True}
 
     async def idle_stop(self):
         first = await self.prompt("Reply READY.")

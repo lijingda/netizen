@@ -33,10 +33,13 @@ class SegmentActivity:
         if not feedback.progress_card_enabled:
             self.window.process_window = ProcessActivityWindow(time)
         self._chunks: list[str] = []
+        self._preview = ""
         self._number = 0
         self._timestamp = 0
         self._text_open = False
         self._tools: dict[str, tuple[TurnActivityKind, TurnActivityStatus]] = {}
+        # An active tool may outlive the bounded window of displayed operations.
+        self.running_tools: set[str] = set()
 
     @property
     def answer(self) -> str | None:
@@ -45,7 +48,8 @@ class SegmentActivity:
     def _commentary(self, window: ActivityAccumulator) -> None:
         settings = self.feedback.progress_card_settings
         assert settings is not None
-        text = sanitize_activity_text(self.answer or "", limit=settings.commentary_max_chars)
+        text = sanitize_activity_text(self._preview.strip() if self.background else self.answer or "",
+                                      limit=settings.commentary_max_chars)
         if text:
             # Process messages pin published rows. A longer runless preview replaces
             # its old row in the snapshot, without mutating a published row's text.
@@ -54,7 +58,7 @@ class SegmentActivity:
                                               self._timestamp, text),), self.feedback)
 
     def snapshot_window(self) -> ActivityAccumulator:
-        if self.background and self._chunks:
+        if self.background and self._text_open:
             window = deepcopy(self.window)
             self._commentary(window)
             return window
@@ -64,8 +68,6 @@ class SegmentActivity:
         if self._text_open:
             self._commentary(self.window)
             self._text_open = False
-            if self.background:
-                self._chunks.clear()
 
     def close(self, *, answer_as_result: bool) -> None:
         if not answer_as_result:
@@ -79,17 +81,15 @@ class SegmentActivity:
                 return
             if not self._text_open:
                 self._chunks = []
+                self._preview = ""
                 self._number += 1
                 self._timestamp = now
                 self._text_open = True
+            self._chunks.append(event.content.text)
             if self.background:
-                # A runless segment needs only its bounded display prefix.
-                prefix = self._chunks[0] if self._chunks else ""
-                limit = ACTIVITY_TEXT_HARD_LIMIT + 1
-                chunk = event.content.text if prefix else event.content.text.lstrip()
-                self._chunks = [(prefix + chunk[:limit])[:limit]]
-            else:
-                self._chunks.append(event.content.text)
+                remaining = ACTIVITY_TEXT_HARD_LIMIT + 1 - len(self._preview)
+                chunk = event.content.text if self._preview else event.content.text.lstrip()
+                self._preview += chunk[:remaining]
             return
 
         self._end_text()
@@ -103,6 +103,11 @@ class SegmentActivity:
                 state = {"completed": TurnActivityStatus.COMPLETED, "failed": TurnActivityStatus.FAILED}.get(
                     event.status, TurnActivityStatus.IN_PROGRESS)
             self._tools[event.tool_call_id] = kind, state
+            if self.background and (isinstance(event, schema.ToolCallStart) or event.status is not None):
+                if state is TurnActivityStatus.IN_PROGRESS:
+                    self.running_tools.add(event.tool_call_id)
+                else:
+                    self.running_tools.discard(event.tool_call_id)
             if len(self._tools) > MAX_OPERATION_ROWS:
                 del self._tools[next(iter(self._tools))]
             self.window.observe((TurnActivityEvent("tool:" + event.tool_call_id, kind, state, now),), self.feedback)

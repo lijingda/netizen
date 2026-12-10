@@ -7,7 +7,7 @@ from acp import schema
 from netizen_cli.bindings import BindingConflict, BindingStore
 from netizen_cli.domain import ActiveState, FeishuScope, ScopeKind
 from netizen_cli.ordinary_sessions import BackgroundActivity
-from netizen_cli.progress_card_settings import ProgressCardSettings
+from netizen_cli.progress_card_settings import MAX_OPERATION_ROWS, ProgressCardSettings
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.prompt_inputs import PreparedPrompt, PromptImage
 from netizen_cli.runtime.admission import OrdinaryAdmission
@@ -33,6 +33,12 @@ def response(name, reason="end_turn"):
 
 
 ERROR = {"code": -32603, "message": "synthetic rejection"}
+USAGE = {"update": {"sessionUpdate": "usage_update", "used": 1, "size": 2}}
+
+
+def update_batch(*updates):
+    return ({"expect": "session/list"},
+            {"batch": [*updates, {"reply": "session/list", "result": {"sessions": []}}]})
 
 
 class ExecutionTests(ScriptedAcpTest):
@@ -67,6 +73,9 @@ class ExecutionTests(ScriptedAcpTest):
     def superseded(self, event):
         self.display_order.append(("supersede", event.key.turn_id))
 
+    def background_idle(self, turn, activity, answer):
+        self.display_order.append(("idle", turn.turn_id, answer))
+
     def completed(self, conclusion, receipt_attempt):
         self.display_order.append(("end", conclusion.turn_id))
         self.outcomes.put_nowait((conclusion, receipt_attempt))
@@ -96,6 +105,106 @@ class ExecutionTests(ScriptedAcpTest):
 
     async def test_last_response_and_split_wake(self):
         await self.check_wake_order(split=True)
+
+    async def test_only_usage_without_an_outstanding_tool_can_end_a_wake(self):
+        tool = {"update": {"sessionUpdate": "tool_call", "toolCallId": "long", "title": "tool",
+                           "status": "in_progress"}}
+        end_tool = {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "long", "status": "completed"}}
+        other_tools = [dict(update={**tool["update"], "toolCallId": str(i), "status": "completed"})
+                       for i in range(MAX_OPERATION_ROWS)]
+        old_patch = {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "0", "title": "updated"}}
+        metadata = {"update": {"sessionUpdate": "session_info_update", "title": "fixture"}}
+        self.script(*self.new_session(), expect_prompt("one"), *update_batch(USAGE), response("one"),
+                    *update_batch(text_update("wake"), USAGE), *update_batch(tool, *other_tools, USAGE),
+                    *update_batch(end_tool, old_patch), *update_batch(USAGE, metadata),
+                    *update_batch(text_update("next")))
+        stream = await self.attach()
+        with patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 60):
+            write, task = await self.dispatch(stream, "first")
+            await stream.connection.client.list_sessions()
+            (await write.wait_accepted()).release_receipt_attempt()
+            await task
+            outcome, _ = await self.next_outcome()
+            self.assertEqual(self.display_order, [("open", outcome.turn_id, "first"), ("end", outcome.turn_id)])
+            await stream.connection.client.list_sessions()
+            wake = stream.segment
+            check = wake.idle_check
+            self.assertIsNotNone(check)
+            await stream.connection.client.list_sessions()
+            self.assertTrue(check.cancelled())
+            self.assertIsNone(wake.idle_check)  # An active tool can outlive every visible operation.
+            await stream.connection.client.list_sessions()
+            self.assertIsNone(wake.idle_check)  # Finishing the tool alone cannot infer idle.
+            waiter = self.host.wait_for_end(wake.execution)
+        with patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 0):
+            await stream.connection.client.list_sessions()
+            await asyncio.wait_for(waiter, 4)
+        self.assertIsNone(stream.snapshot())
+        wake_id = wake.execution.target.turn_id
+        self.assertEqual(self.display_order[-2:], [("open", wake_id, None), ("idle", wake_id, "wake")])
+        self.assertTrue(self.outcomes.empty())
+        await stream.connection.client.list_sessions()
+        self.assertNotEqual(stream.snapshot().turn_id, wake_id)
+
+    async def test_late_idle_callback_after_supersede_stop_or_exit_cannot_finish_another_segment(self):
+        self.script(*self.new_session(), *update_batch(text_update("first"), USAGE),
+                    expect_prompt("input"), *update_batch(USAGE), response("input"),
+                    *update_batch(text_update("second"), USAGE), {"expect": "session/cancel"},
+                    *update_batch(text_update("third"), USAGE), *update_batch(), "exit")
+        stream = await self.attach()
+        loop = asyncio.get_running_loop()
+        with (patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 60),
+              patch.object(loop, "call_later", wraps=loop.call_later) as timers):
+            def late_fire():
+                (_, callback, *args), = [c.args for c in timers.call_args_list if c.args[0] == 60]
+                timers.reset_mock()
+                return lambda: callback(*args)
+
+            await stream.connection.client.list_sessions()
+            fire_first = late_fire()
+            first = stream.snapshot().turn_id
+            write, task = await self.dispatch(stream, "owner")
+            fire_first()
+            await stream.connection.client.list_sessions()
+            (await write.wait_accepted()).release_receipt_attempt()
+            await task
+            outcome, _ = await self.next_outcome()
+            self.assertFalse(any(c.args[0] == 60 for c in timers.call_args_list))  # input-owned usage
+            await stream.connection.client.list_sessions()
+            fire_second = late_fire()
+            second = stream.snapshot().turn_id
+            self.assertEqual(await stream.stop(), StopDisposition.SENT_UNCONFIRMED)
+            await stream.connection.client.list_sessions()
+            third = stream.snapshot().turn_id
+            fire_second()
+            self.assertEqual(stream.snapshot().turn_id, third)
+            fire_third = late_fire()
+            await stream.connection.client.list_sessions()
+            target, origin = await asyncio.wait_for(self.unknown.get(), 4)
+            fire_third()
+        self.assertEqual((target.turn_id, origin), (third, None))
+        self.assertEqual(self.display_order, [("open", first, None), ("supersede", first),
+                         ("open", outcome.turn_id, "owner"), ("end", outcome.turn_id),
+                         ("open", second, None), ("supersede", second), ("open", third, None)])
+
+    async def test_text_thought_tool_and_plan_each_cancel_an_armed_check(self):
+        changes = [text_update("more"), text_update("thought", kind="agent_thought_chunk"),
+                   {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "one", "status": "failed"}},
+                   {"update": {"sessionUpdate": "plan", "entries": []}}]
+        steps = [step for change in changes for step in (*update_batch(USAGE), *update_batch(change))]
+        self.script(*self.new_session(), *update_batch(text_update("wake")), *steps)
+        stream = await self.attach()
+        await stream.connection.client.list_sessions()
+        with patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 60):
+            for change in changes:
+                with self.subTest(change=change):
+                    await stream.connection.client.list_sessions()
+                    check = stream.segment.idle_check
+                    self.assertIsNotNone(check)
+                    await stream.connection.client.list_sessions()
+                    self.assertTrue(check.cancelled())
+                    self.assertIsNone(stream.segment.idle_check)
+        self.assertEqual(self.display_order, [("open", stream.snapshot().turn_id, None)])
 
     async def test_foreground_text_is_progress_at_a_boundary_or_an_unsuccessful_terminal(self):
         tool = {"update": {"sessionUpdate": "tool_call", "toolCallId": "tool", "title": "tool"}}

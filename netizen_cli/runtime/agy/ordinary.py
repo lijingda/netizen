@@ -49,7 +49,6 @@ class AgyOrdinarySessions(AgySessions):
         super().__init__(bindings, admission, HostedExecutions(admission, self._delivery.host_gone, handoff=self.run_handoff),
                          self._delivery, defaults, resources,
                          lambda bid: self.lifecycle.blocked(bid) or blocked_by_lifecycle(bid))
-        self._accepting = True
         self.lifecycle = AgyLifecycle(self)
         self._starting: dict[str, TurnStartAttempt] = {}
         self._feeds: set[asyncio.Task[None]] = set()
@@ -60,6 +59,8 @@ class AgyOrdinarySessions(AgySessions):
 
     def close_admission(self) -> None:
         self._accepting = False
+        for stream in self.attached.values():
+            stream.end_background()
 
     async def activate_exact(self, binding_id: str, *, context_anchor: MessageContextAnchor | None = None) -> ThreadBinding:
         async with self.lock(binding_id):
