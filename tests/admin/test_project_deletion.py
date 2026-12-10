@@ -56,7 +56,7 @@ class AdminProjectDeletionTest(unittest.IsolatedAsyncioTestCase):
         self.management = InstanceManagementService(
             bindings=self.store,
             projects=self.registry,
-            runtime=self.runtime,  # type: ignore[arg-type]
+            runtime=self.runtime, **self.runtime.read_providers(),  # type: ignore[arg-type]
             scope_coordinator=ScopeCoordinator(),
         )
         self.runner.application._management = self.management

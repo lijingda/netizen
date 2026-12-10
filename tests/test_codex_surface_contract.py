@@ -12,6 +12,7 @@ from unittest.mock import patch
 from uuid import UUID
 
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.admin.auth import AdminAuth
 from netizen_cli.admin.transport import Request
 from netizen_cli.admin.users import AdminUsers
@@ -170,6 +171,7 @@ async def sdk_requests(fx):
     runtime = CodexRuntime(codex=codex, bindings=fx.store, terminal_cleanup=FakeTerminalCleanup(codex.events),
                            thread_subscription_control=FakeThreadSubscriptionControl())
     management = InstanceManagementService(bindings=fx.store, projects=fx.projects,
+        **codex_read_providers(runtime),
         runtime=ManagementRuntimePort(runtime, ordinary=CodexOrdinarySessions(runtime)),
         scope_coordinator=fx.management.scope_coordinator)
     binding = fx.store.create_channel_binding(scope=DIRECT, project_alias="test", creator_id="ou_user")

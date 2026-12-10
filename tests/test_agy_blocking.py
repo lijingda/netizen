@@ -114,6 +114,19 @@ class NativeBlockingTests(AgyChannelFixture, ScriptedAcpTest):
         (self.directory / "done").touch()
         self.assertIsNone(self.app.blocking_requests.lookup(tokens[0]))
 
+    async def test_native_request_can_be_answered_from_the_card_of_a_superseded_display(self):
+        owner = self.start(response("open"), text_update("wake"), PERMISSION, expect_prompt("next"),
+                           {"receive": [answer(PERMISSION, {"outcome": {"outcome": "selected", "optionId": "once"}})]},
+                           response("next"))
+        await owner
+        card = await self.posted()
+        wake = self.runtime.attached["s"].segment
+        async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+            tasks.create_task(self.message("next"))
+            await self.until(lambda: self.runtime.attached["s"].segment is not wake)
+            await self.click(card)
+        self.assertEqual([mid for mid, _ in self.transport.updates if mid == card[0]], [card[0]])
+
     async def test_process_exit_expires_pending_background_form_after_display_supersession(self):
         owner = self.start(response("open"), text_update("wake"), FORM, expect_prompt("next"),
                            {"reply": "next", "error": ERROR}, {"barrier": "exit"}, "exit")

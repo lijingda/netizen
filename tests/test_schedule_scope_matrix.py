@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 from lark_channel import OutboundCard, SendResult
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.bindings import BindingStore
 from tests.support.codex_channel import CodexTestChannel
@@ -88,6 +89,7 @@ class ScheduleScopeMatrixTest(unittest.IsolatedAsyncioTestCase):
             channel.get_chat_info = get_chat_info
             ordinary = CodexOrdinarySessions(runtime)
             management = InstanceManagementService(bindings=store, projects=projects,
+                **codex_read_providers(runtime),
                 runtime=ManagementRuntimePort(runtime, ordinary=ordinary), scope_coordinator=ScopeCoordinator(),
                 chat_directory=FakeChatTargetDirectory(channel))
             app = CodexTestChannel(app_id="app", channel=channel, runtime=runtime, ordinary=ordinary,

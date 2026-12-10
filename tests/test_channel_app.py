@@ -34,6 +34,7 @@ from openai_codex import ImageInput, TextInput
 from openai_codex.errors import InternalRpcError
 from openai_codex.types import ThreadItem, TurnError
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from tests.support.binding_inventory import scope_bindings
 from netizen_cli import channel_app
 from netizen_cli.channel.reply_events import PresentationKey
@@ -548,6 +549,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         projects = ProjectRegistry(store=store, project_root=self.project_root, projects={})
         ordinary = CodexOrdinarySessions(runtime)
         management = InstanceManagementService(
+            **codex_read_providers(runtime),
             bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
             scope_coordinator=ScopeCoordinator(),
         )
@@ -2357,6 +2359,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         restarted_runtime.binding_store = self.store
         ordinary = CodexOrdinarySessions(restarted_runtime)
         restarted_management = InstanceManagementService(
+            **codex_read_providers(restarted_runtime),
             bindings=self.store,
             projects=self.projects,
             runtime=ManagementRuntimePort(restarted_runtime, ordinary=ordinary),  # type: ignore[arg-type]
@@ -2422,6 +2425,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         restarted_runtime.binding_store = self.store
         ordinary = CodexOrdinarySessions(restarted_runtime)
         restarted_management = InstanceManagementService(
+            **codex_read_providers(restarted_runtime),
             bindings=self.store,
             projects=self.projects,
             runtime=ManagementRuntimePort(restarted_runtime, ordinary=ordinary),  # type: ignore[arg-type]

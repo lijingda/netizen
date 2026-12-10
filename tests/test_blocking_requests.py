@@ -10,9 +10,6 @@ from netizen_cli.backends import BackendDeclaration, BackendPolicy, CapabilityIt
 from netizen_cli.blocking_requests import Approval, Decision, PermissionOption, RequestForm, RequestTarget
 from netizen_cli.cards.reply import TURN_FILE_CARD_JSON_LIMIT_BYTES
 from netizen_cli.domain import FeishuScope, ScopeKind
-from netizen_cli.ordinary_sessions import ExecutionHostGone
-from netizen_cli.runtime.admission import OrdinaryAdmission
-from netizen_cli.runtime.execution_host import HostedExecutions
 from netizen_cli.runtime.turn_start import StartedTurn
 from tests.support.channel_cards import elements
 from tests.support.channel_fixtures import channel_fixture
@@ -38,8 +35,7 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
         self.scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
         self.source = FakeMessage("task", message_id="om_original")
         self.f.channel.chat_types["oc_direct"] = "p2p"
-        self.host = HostedExecutions(OrdinaryAdmission(self.f.store, self.fail, "Example"), AsyncMock())
-        self.generation = self.host.start_generation()
+        self.generation = object()
         self.target = self.new_target(self.scope)
         self.posts = asyncio.Queue()
         self.send_error = None
@@ -61,8 +57,7 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
             binding = self.f.store.create_channel_binding(scope=scope, creator_id="ou_owner", project_alias="test")
             self.f.runtime.materialize(binding.id, binding.id, cwd=self.f.project)
         turn = StartedTurn(binding.id, binding.id, execution)
-        owned = self.host.open(self.generation, turn, origin=self.source)
-        return RequestTarget(scope, turn, self.generation, self.host.wait_for_end(owned))
+        return RequestTarget(scope, turn, self.generation, asyncio.get_running_loop().create_future())
 
     async def ask(self, request=APPROVAL, *, target=None, origin="human"):
         origin = self.source if origin == "human" else origin
@@ -88,9 +83,9 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(opts.reply_to, "om_original")
             self.send_error = None
             rejected = FakeMessage("another input", message_id="om_rejected", sender_id="ou_someone")
-            await self.module.repost(replace(self.target, generation=object()), rejected)
+            await self.module.repost(asyncio.get_running_loop().create_future(), rejected)
             self.assertTrue(self.posts.empty())
-            await self.module.repost(self.target, rejected)
+            await self.module.repost(self.target.ended, rejected)
             copy_id, repost, opts = self.posts.get_nowait()
             self.assertEqual(opts.reply_to, "om_rejected")
         self.assertIn("/stop", str(repost.card))
@@ -157,6 +152,19 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
             await self.f.app.handle_card_action(self.event(mid, card))
             self.assertEqual(await task, Decision("selected", option_id="native-yes"))
 
+    async def test_open_id_alone_can_submit_an_approval_or_form(self):
+        self.f.channel.get_chat_members = AsyncMock(return_value=[])
+        for request, form, expected in (
+            (APPROVAL, None, Decision("selected", option_id="native-yes")),
+            (RequestForm.from_schema("问题", SCHEMA), {"choice1": "0"}, Decision("accept", answers={"second": "red"})),
+        ):
+            task, mid, card, _ = await self.ask(request)
+            event = self.event(mid, card, form=form)
+            event.operator = SimpleNamespace(open_id="ou_clicker")
+            await self.f.app.handle_card_action(event)
+            self.assertEqual(await asyncio.wait_for(task, 2), expected)
+        self.f.channel.get_chat_members.assert_not_awaited()
+
     async def test_location_operator_pointer_and_cancellation_after_lookup(self):
         task, mid, card, _ = await self.ask()
         event = self.event(mid, card)
@@ -170,12 +178,14 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
             await self.f.app.handle_card_action(event)
         self.assertFalse(task.done())
         checked, proceed = asyncio.Event(), asyncio.Event()
-        async def members(*args, **kwargs):
+        get_chat_info = self.f.channel.get_chat_info
+
+        async def chat_info(chat):
             checked.set()
             await proceed.wait()
-            return [SimpleNamespace(id="ou_clicker", name="Clicker")]
+            return await get_chat_info(chat)
         event.operator = SimpleNamespace(open_id="ou_clicker")
-        self.f.channel.get_chat_members = members
+        self.f.channel.get_chat_info = chat_info
         async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
             click = tasks.create_task(self.f.app.handle_card_action(event))
             await checked.wait()
@@ -184,7 +194,7 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
             await click
         self.assertFalse(task.done())
         self.assertIn("切回", str(self.f.channel.replies[-1]))
-        self.module.cancel(self.target)
+        self.module.cancel(self.target.ended)
         self.assertEqual(await task, Decision("cancelled"))
 
     async def test_stop_during_topic_click_invalidates_every_request_for_that_execution(self):
@@ -198,15 +208,17 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
         entered, release = asyncio.Event(), asyncio.Event()
         event = self.event(mid, card, chat=scope.chat_id)
         event.operator = SimpleNamespace(open_id="ou_clicker")
-        async def members(*args, **kwargs):
+        get_chat_info = self.f.channel.get_chat_info
+
+        async def chat_info(chat):
             entered.set()
             await release.wait()
-            return [SimpleNamespace(id="ou_clicker", name="Clicker")]
-        self.f.channel.get_chat_members = members
+            return await get_chat_info(chat)
+        self.f.channel.get_chat_info = chat_info
         async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
             click = tasks.create_task(self.f.app.handle_card_action(event))
             await entered.wait()
-            self.module.cancel(target)
+            self.module.cancel(target.ended)
             self.assertEqual(await task, Decision("cancelled"))
             self.assertEqual(await other, Decision("cancelled"))
             release.set()
@@ -214,48 +226,24 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.f.channel.updates)
         self.assertIn("已失效", str(self.f.channel.replies[-1]))
 
-    async def test_generation_death_native_withdrawal_and_exact_session_cancel(self):
-        other_scope = FeishuScope("cli_test", "oc_other", ScopeKind.GROUP)
-        other = self.new_target(other_scope)
-        for cause in ("stop", "close", "delete", "withdraw", "terminal", "host gone"):
-            with self.subTest(cause=cause):
-                task, mid, card, _ = await self.ask()
-                sibling, _, _, _ = await self.ask(target=other, origin=None)
-                event = self.event(mid, card)
-                if cause == "withdraw":
-                    task.cancel()
-                    with self.assertRaises(asyncio.CancelledError):
-                        await task
-                else:
-                    if cause == "host gone":
-                        await self.host.host_gone(ExecutionHostGone(self.generation))
-                    elif cause == "terminal":
-                        self.host.finish(self.host.current(self.target.execution.binding_id))
-                    else:
-                        self.module.cancel(self.target)
-                    self.assertEqual(await task, Decision("cancelled"))
-                await self.f.app.handle_card_action(event)
-                self.assertIn("已失效", str(self.f.channel.replies[-1]))
-                if cause != "host gone":
-                    self.assertFalse(sibling.done())
-                    self.module.cancel(other)
-                self.assertEqual(await sibling, Decision("cancelled"))
-                if cause == "terminal":
-                    self.target = self.new_target(self.scope, binding=self.f.store.get(self.target.execution.binding_id), execution="next")
-        self.generation = self.host.start_generation()
-        self.target = self.new_target(self.scope, binding=self.f.store.get(self.target.execution.binding_id), execution="new")
-        new, _, _, _ = await self.ask()
-        await self.f.app.handle_card_action(event)
-        self.assertFalse(new.done())
+    async def test_cancel_only_ends_requests_for_the_matching_session(self):
+        other = self.new_target(FeishuScope("cli_test", "oc_other", ScopeKind.GROUP))
+        task, mid, card, _ = await self.ask()
+        sibling, _, _, _ = await self.ask(target=other, origin=None)
+        self.module.cancel(self.target.ended)
+        self.assertEqual(await task, Decision("cancelled"))
+        await self.f.app.handle_card_action(self.event(mid, card))
+        self.assertIn("已失效", str(self.f.channel.replies[-1]))
+        self.assertFalse(sibling.done())
         self.module.close()
-        self.assertEqual(await new, Decision("cancelled"))
+        self.assertEqual(await sibling, Decision("cancelled"))
 
     async def test_runless_and_nonhuman_openers_and_sparse_declaration(self):
         with patch.object(type(self.f.management), "question_mention_enabled", True):
             for origin in (None, FakeMessage("bot", message_id="bot", sender_type="app")):
                 task, _, card, _ = await self.ask(origin=origin)
                 self.assertNotIn("<at id=ou_", str(card.card))
-                self.module.cancel(self.target)
+                self.module.cancel(self.target.ended)
                 await task
         settings = self.f.app._policy.bind(lambda p: p is Provider.HOST)
         self.assertTrue(settings.allows(OperationId.QUESTIONS, "api"))

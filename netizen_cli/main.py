@@ -82,6 +82,7 @@ from .channel_app import ChannelApplication
 from .attachments import AttachmentStore
 from .chat_avatars import CHAT_AVATAR_HOSTS
 from .codex_runtime import CodexRuntime
+from .runtime.codex_status import codex_read_providers
 from .instance import resolve_instance_root
 from .management import (
     InstanceManagementService,
@@ -121,7 +122,7 @@ from .session_deletion import SessionDeletion
 from .session_handoffs import SessionHandoffs
 from .management.service import codex_session_handoffs
 from .session_models import MaterializedModelSettings
-from .session_providers import ConversationRecords, ExactThreadRecords, SessionDirectory, StatusSource
+from .session_providers import ConversationRecords, SessionDirectory, StatusSource
 from .runtime.codex_session_reads import CodexSessionReads
 from .thread_history import AppServerThreadHistory
 from .terminal_cleanup import PinnedExperimentalTerminalCleanup
@@ -215,14 +216,14 @@ class BackendAssembly:
     management: ManagementRuntimePort
     policy: BackendPolicy
     modules: ChannelModules
+    directory: SessionDirectory
+    status_source: StatusSource
     transport: NativeTransport | None = None
     stored_models: StoredModelSettings | None = None
     session_models: MaterializedModelSettings | None = None
     deletions: SessionDeletion | None = None
     handoffs: SessionHandoffs | None = None
-    directory: SessionDirectory | None = None
     conversation_records: ConversationRecords | None = None
-    status_source: StatusSource | None = None
     attach: Callable[[ChannelApplication, InstanceManagementService], None] | None = None
     expired_sides: tuple[SideTopicRecord, ...] = ()
     recovery_started_at: float | None = None
@@ -457,9 +458,7 @@ class ServiceCore:
         self._runtime = runtime
         ordinary = CodexOrdinarySessions(runtime)
         management_port = ManagementRuntimePort(runtime, ordinary=ordinary)
-        directory = SessionDirectory.ordered_catalog(
-            lambda **kw: runtime.thread_catalog_page(**kw), lambda thread: runtime.thread_summary(thread),
-        )
+        reads = codex_read_providers(runtime, policy)
 
         def attach(application: ChannelApplication, management: InstanceManagementService) -> None:
             attach_codex_channel(runtime, application)
@@ -471,15 +470,14 @@ class ServiceCore:
                 create_thread=application.create_session_thread,
                 send_message=application.send_session_message,
                 suppress_reply=application.suppress_reply,
-                reads=CodexSessionReads(client, AppServerThreadHistory(client)), directory=directory,
+                reads=CodexSessionReads(client, AppServerThreadHistory(client)), directory=reads["directory"],
                 worktrees=management.worktrees, workspace=management.handoffs.workspace,
             )
             self._attach_mcp(application, management, self._session_service, schedule_mcp, session_mcp, outcome_mcp, item_mcp)
 
         return BackendAssembly(
-            ordinary=ordinary, management=management_port, handoffs=codex_session_handoffs(management_port), deletions=runtime.session_deletion, directory=directory, stored_models=runtime,
-            conversation_records=ExactThreadRecords(lambda thread, **kw: runtime.thread_conversation_exact(thread, **kw)),
-            status_source=management_port.status_source(policy),
+            ordinary=ordinary, management=management_port, handoffs=codex_session_handoffs(management_port), deletions=runtime.session_deletion, stored_models=runtime,
+            **reads,
             modules=codex_channel_modules(runtime), policy=policy, shutdown=runtime, transport=client,
             attach=attach, expired_sides=expired_sides, recovery_started_at=recovery_started_at,
         )

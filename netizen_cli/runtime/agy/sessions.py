@@ -122,7 +122,7 @@ class AgySessions:
                     session.segment.opening_receipt.set()
         self.attached.clear()
         self.unadopted.clear()
-        await self._host.host_gone(ExecutionHostGone(generation))
+        self._host.host_gone(ExecutionHostGone(generation))
 
     async def attach_locked(
         self, binding_id: str, chosen_cwd: Path | None, *, before_attach: Callable[[], None] | None = None,

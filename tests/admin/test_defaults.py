@@ -8,6 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from netizen_cli.session_providers import SessionDirectory, StatusSource
 from netizen_cli.bindings import BindingStore
 from netizen_cli.defaults import DefaultConfigurationError
 from netizen_cli.defaults.service import SessionDefaultsService
@@ -216,7 +217,7 @@ class AdminDefaultsTest(unittest.IsolatedAsyncioTestCase):
         provider.members["oc_direct"] = [FakeChatMember("ou_alice", "Alice")]
         management = InstanceManagementService(
             bindings=store, projects=ProjectRegistry(store=store, project_root=self.root, projects={"test": self.root}),
-            runtime=SimpleNamespace(), scope_coordinator=ScopeCoordinator(), chat_labels=provider,
+            runtime=SimpleNamespace(), directory=SessionDirectory(), status_source=StatusSource(self.fail), scope_coordinator=ScopeCoordinator(), chat_labels=provider,
         )
         self.addAsyncCleanup(management.close)
         management.defaults = self.defaults
@@ -258,7 +259,7 @@ class AdminDefaultsTest(unittest.IsolatedAsyncioTestCase):
         )
         management = InstanceManagementService(
             bindings=store, projects=projects, runtime=SimpleNamespace(),
-            scope_coordinator=ScopeCoordinator(), root=self.root,
+            directory=SessionDirectory(), status_source=StatusSource(self.fail), scope_coordinator=ScopeCoordinator(), root=self.root,
         )
         management.enable_defaults(app_id="cli_test")
         self.runner.application._management = management

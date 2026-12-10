@@ -328,8 +328,7 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
             self.storage.link_session("cli_test", self.binding.id, item, binding.id, link=True,
                                       read_send=SessionAccessRule("all"))
         uri = "/detail?itemId=" + item
-        port = self.management._runtime
-        with patch.object(type(port), "thread_summary_exact", wraps=port.thread_summary_exact) as summaries, patch.object(
+        with patch.object(self.env.runtime, "thread_summary", wraps=self.env.runtime.thread_summary) as summaries, patch.object(
             self.management, "binding_statuses_exact", wraps=self.management.binding_statuses_exact
         ) as statuses:
             status, first = await self.request(uri)
@@ -374,22 +373,22 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
             return None
 
         # Only these three native reads are available to the management port during enrichment.
-        port = Mock(spec_set=["thread_summary_exact", "goal_snapshot_exact", "runtime_snapshot_exact"])
-        port.thread_summary_exact = AsyncMock(side_effect=summary)
+        port = Mock(spec_set=["goal_snapshot_exact", "runtime_snapshot_exact"])
+        summaries = AsyncMock(side_effect=summary)
         port.goal_snapshot_exact = AsyncMock(side_effect=goal)
         self.env.runtime.compacting.add(failed)
         port.runtime_snapshot_exact = self.env.runtime.binding_runtime_snapshot
         loop = asyncio.get_running_loop()
         with (patch.object(self.management, "_runtime", port),
-              patch.object(self.management, "directory", SessionDirectory(summary_exact=port.thread_summary_exact)),
+              patch.object(self.management, "directory", SessionDirectory(summary_exact=summaries)),
               patch.object(self.management, "status_source", StatusSource(port.runtime_snapshot_exact))):
             end = loop.time() + 0.8
             async with asyncio.timeout_at(end + 1):
                 result = await self.management.work_item_detail(item, relation_cursor=None, session_cursor=None, deadline=end)
             never.set()
             await asyncio.sleep(0)
-            self.assertEqual(port.thread_summary_exact.await_count, 20)
-            self.assertEqual({call.args[0] for call in port.thread_summary_exact.await_args_list}, {r["id"] for r in initial["sessions"]})
+            self.assertEqual(summaries.await_count, 20)
+            self.assertEqual({call.args[0] for call in summaries.await_args_list}, {r["id"] for r in initial["sessions"]})
         by_id = {r["netizen"]["bindingId"]: r for r in result["sessions"]}
         self.assertEqual(set(ids), set(by_id))
         for key, expected in [(slow, (None, None, "idle")), (failed, (None, None, "compacting")),

@@ -9,17 +9,16 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
-from typing import Any, Literal, NoReturn, Protocol, TypeVar
+from typing import Any, NoReturn, Protocol, TypeVar
 
 from ..work_items.errors import WorkItemError
 from ..work_items.service import WorkItemService
 from ..backends import CapabilityItem, BackendPolicy, BackendUnsupported as BackendUnsupported, OperationId, Provider
 from ..session_providers import (
-    CodexPersistentForks, ConversationRecords, ExactThreadRecords, ManualTitleWriter, PersistentForkProvider,
+    CodexPersistentForks, ConversationRecords, ManualTitleWriter, PersistentForkProvider,
     SessionDirectory, SessionListReads, SessionNames, StatusSource,
 )
 from ..session_handoffs import SessionHandoffs, SessionRelease, WorkspaceUsage, subscription_releasable
-from ..runtime.codex_status import codex_status_source
 from ..session_views import (
     NativeThreadView as NativeThreadView, ScopeSessionPage as ScopeSessionPage,
     SessionInventoryItem as SessionInventoryItem, SessionInventoryPage as SessionInventoryPage,
@@ -71,7 +70,6 @@ from ..runtime.contracts import (
     ActiveTurnSnapshot,
     NativeConversationPage,
     RuntimeClosed,
-    NativeThreadCatalogPage,
     NativeThreadCatalogState,
     NativeThreadMetadata,
     ReleaseDisposition,
@@ -499,9 +497,6 @@ class ManagementRuntimePort:
             raise BackendUnsupported("原生会话操作")
         return self.__codex
 
-    def status_source(self, policy: BackendPolicy) -> StatusSource:
-        return codex_status_source(self.__runtime, policy)
-
     def fork_provider(self) -> PersistentForkProvider:
         return CodexPersistentForks(self.__runtime)
 
@@ -694,35 +689,6 @@ class ManagementRuntimePort:
     async def resolve_binding_cwd(self, binding_id: str, *, default_cwd: Path) -> Path:
         return await self.__runtime.resolve_binding_cwd(binding_id, default_cwd=default_cwd)
 
-    async def thread_conversation_exact(
-        self, thread_id: str, *, cursor: str | None = None, limit: int = 10,
-        previous_page: NativeConversationPage | None = None, deadline: float | None = None,
-    ) -> NativeConversationPage:
-        return await self.__runtime.thread_conversation_exact(
-            thread_id, cursor=cursor, limit=limit, previous_page=previous_page, deadline=deadline,
-        )
-
-    async def thread_summary_exact(
-        self, thread_id: str,
-    ) -> NativeThreadMetadata:
-        return await self.__runtime.thread_summary(thread_id)
-
-    async def thread_catalog_page_exact(
-        self,
-        *,
-        archived: bool,
-        cursor: str | None = None,
-        limit: int = 20,
-        sort_key: Literal["created_at", "updated_at"] = "updated_at",
-        sort_direction: Literal["asc", "desc"] = "desc",
-        deadline: float,
-        search_term: str | None = None,
-    ) -> NativeThreadCatalogPage:
-        return await self.__runtime.thread_catalog_page(
-            archived=archived, cursor=cursor, limit=limit,
-            sort_key=sort_key, sort_direction=sort_direction, deadline=deadline,
-            **({"search_term": search_term} if search_term is not None else {}),
-        )
 
 
 def codex_session_handoffs(runtime: ManagementRuntimePort) -> SessionHandoffs:
@@ -746,6 +712,8 @@ class InstanceManagementService:
         projects: ProjectRegistry,
         runtime: ManagementRuntimePort,
         scope_coordinator: ScopeCoordinator,
+        directory: SessionDirectory,
+        status_source: StatusSource,
         blocking_io: BoundedBlockingIOExecutor | None = None,
         chat_labels: ChatLabelProvider | None = None,
         chat_directory: ChatDirectory | None = None,
@@ -755,9 +723,7 @@ class InstanceManagementService:
         attachment_store: AttachmentStore | None = None,
         question_notification_config: QuestionNotificationConfigService | None = None,
         policy: BackendPolicy = BackendPolicy("codex"),
-        directory: SessionDirectory | None = None,
         conversation_records: ConversationRecords | None = None,
-        status_source: StatusSource | None = None,
         stored_models: StoredModelSettings | None = None,
         session_models: MaterializedModelSettings | None = None,
         deletions: BindingDeletion | None = None,
@@ -777,17 +743,9 @@ class InstanceManagementService:
         self.stored_models = stored_models
         if self.stored_models is None and isinstance(runtime, ManagementRuntimePort) and policy.supports(CapabilityItem.MODEL_INTENT):
             self.stored_models = runtime.stored_model_settings()
-        self.status_source: StatusSource
-        self.status_source = status_source or (
-            runtime.status_source(policy) if isinstance(runtime, ManagementRuntimePort)
-            else StatusSource(lambda binding_id: runtime.runtime_snapshot_exact(binding_id))
-        )
-        self.directory = directory or SessionDirectory.ordered_catalog(
-            lambda **kw: runtime.thread_catalog_page_exact(**kw), lambda thread: runtime.thread_summary_exact(thread),
-        )
+        self.status_source = status_source
+        self.directory = directory
         self.conversation_records = conversation_records
-        if self.conversation_records is None and self.policy.supports(CapabilityItem.CONVERSATION_RECORDS):
-            self.conversation_records = ExactThreadRecords(lambda thread, **kw: runtime.thread_conversation_exact(thread, **kw))
         self.session_reads = SessionListReads(self._native_session_page, self._native_binding_metadata)
         self._scope_coordinator = scope_coordinator
         self._updates = updates or UpdateService(root=root)

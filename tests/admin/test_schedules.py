@@ -492,9 +492,11 @@ class AdminSchedulesTest(unittest.IsolatedAsyncioTestCase):
             "oc_unshown": FakeChatInfo("Outside this page", "group"),
         }
         provider.members["oc_direct"] = [FakeChatMember("ou_alice", "Alice")]
+        runtime = FakeManagementRuntime(store)
         management = InstanceManagementService(
+            **runtime.read_providers(),
             bindings=store, projects=ProjectRegistry(store=store, project_root=self.root, projects={"test": self.root}),
-            runtime=FakeManagementRuntime(store), scope_coordinator=ScopeCoordinator(), chat_labels=provider,
+            runtime=runtime, scope_coordinator=ScopeCoordinator(), chat_labels=provider,
         )
         self.addAsyncCleanup(management.close)
         management.schedules = self.schedules

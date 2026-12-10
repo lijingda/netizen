@@ -22,6 +22,7 @@ from lark_channel import DedupStore, FeishuChannelError, FeishuChannelErrorCode,
 from openai_codex import CodexConfig
 
 
+from netizen_cli.session_providers import SessionDirectory, StatusSource
 from netizen_cli.admin.port_config import ConfigFileSnapshot
 from netizen_cli.admin.users import AdminUsers
 from netizen_cli.bindings import BindingStore, SideTopicState
@@ -936,7 +937,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
         shutdown.wait_idle.return_value = True
         policy = BackendPolicy("sample", declaration=BackendDeclaration("sample", "Sample", frozenset()))
         assembly = BackendAssembly(ordinary=ordinary, shutdown=shutdown, management=SimpleNamespace(),
-                                   modules=ChannelModules(), policy=policy)
+                                   modules=ChannelModules(), policy=policy, directory=SessionDirectory(), status_source=StatusSource(self.fail))
         with tempfile.TemporaryDirectory() as raw:
             core = self._make_core(Path(raw))
             core._channel.reply = AsyncMock(return_value=SendResult(success=True))
@@ -987,6 +988,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                     await core._bind_mcp("schedule", listener)
                 return BackendAssembly(
                     ordinary=Mock(spec_set=OrdinarySessionPort), shutdown=Mock(spec_set=SessionShutdownPort),
+                    directory=SessionDirectory(), status_source=StatusSource(self.fail),
                     transport=transport, management=SimpleNamespace(), modules=ChannelModules(scheduling=scheduling),
                     policy=policy, attach=lambda app, management: listener.attach(management.schedules.manage),
                 )

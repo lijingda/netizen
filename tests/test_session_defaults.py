@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from netizen_cli.session_providers import SessionDirectory, StatusSource
 from netizen_cli.bindings import BindingStore, validate_channel_database
 from netizen_cli.chat_targets import ChatTargetError
 from netizen_cli.defaults import DefaultConfigurationError
@@ -63,7 +64,7 @@ class SessionDefaultsTest(unittest.IsolatedAsyncioTestCase):
             self.git("add", "tracked.txt")
             self.git("commit", "-m", "initial")
         self.worktree_management = InstanceManagementService(
-            bindings=self.bindings, projects=self.projects, runtime=self.runtime, scope_coordinator=ScopeCoordinator(),
+            bindings=self.bindings, projects=self.projects, runtime=self.runtime, directory=SessionDirectory(), status_source=StatusSource(self.fail), scope_coordinator=ScopeCoordinator(),
         )
         worktrees = self.worktree_management.enable_worktrees(
             settings=WorktreeSettingsService(default_root=self.root / "managed"),

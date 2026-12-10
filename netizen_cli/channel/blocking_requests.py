@@ -14,7 +14,7 @@ from ..cards import CardActionError, scope_from_fetched_card
 from ..cards.blocking_requests import read_decision, request_card, submitted_card
 from .app_values import _CardReplyConversation, _CardReplyTarget, _message_id, _message_turn_owner_id
 from .messages import public_chat_kind
-from .question_inputs import CardAnswerOrigin, card_answer_sender, fetch_exact_card
+from .question_inputs import CardAnswerOrigin, card_operator_identity, fetch_exact_card
 from .questions import QuestionChannel
 from .topics import validate_topic_message
 
@@ -105,7 +105,7 @@ class BlockingRequestChannel(QuestionChannel):
                 if (scope != item.target.scope or kind not in {"group", "p2p"}
                         or getattr(event, "app_id", self._app_id) != self._app_id):
                     raise CardActionError("请回到原会话，从请求卡片提交。")
-                await card_answer_sender(self._channel, chat, event.operator)
+                card_operator_identity(event.operator)
                 if (registry.lookup(item.token) is not item or not self._owns_request(item)
                         or not self._group_access.snapshot()[0].allows(chat, kind)):
                     raise CardActionError(_EXPIRED)

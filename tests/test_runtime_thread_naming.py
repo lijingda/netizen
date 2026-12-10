@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 from openai_codex import ExternalMessage
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from tests.support.binding_inventory import scope_bindings
 from netizen_cli.bindings import BindingStore, BindingTurnSettings
 from netizen_cli.codex_runtime import (
@@ -625,6 +626,7 @@ class RuntimeThreadNamingTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.codex.write_entered.wait(), 2)
         coordinator = ScopeCoordinator()
         service = InstanceManagementService(
+            **codex_read_providers(self.runtime),
             bindings=self.store,
             projects=ProjectRegistry(store=self.store, project_root=self.cwd, projects={}),
             runtime=ManagementRuntimePort(self.runtime, ordinary=CodexOrdinarySessions(self.runtime)), scope_coordinator=coordinator,

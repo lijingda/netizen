@@ -13,6 +13,7 @@ from uuid import UUID
 
 from lark_channel import Identity, Mention, OutboundPost, TextContent
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback, BindingTurnSettings
 from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.codex_runtime import CodexRuntime
@@ -78,6 +79,7 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         )
         ordinary = CodexOrdinarySessions(self.runtime)
         self.management = InstanceManagementService(
+            **codex_read_providers(self.runtime),
             bindings=self.store, projects=self.projects,
             runtime=ManagementRuntimePort(self.runtime, ordinary=ordinary), scope_coordinator=ScopeCoordinator(),
         )

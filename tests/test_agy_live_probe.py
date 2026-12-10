@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import AsyncExitStack, redirect_stderr
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import sys
@@ -32,7 +33,9 @@ class ProbeGuardTests(unittest.TestCase):
         with patch.object(probe, "run_phase", side_effect=OSError("private-input /private/path")):
             output = StringIO()
             self.assertFalse(asyncio.run(probe.record("form", output)))
-            self.assertEqual(output.getvalue(), '{"phase": "form", "result": "error", "type": "OSError"}\n')
+            self.assertTrue(output.getvalue().endswith("\n"))
+            record, = output.getvalue().splitlines()
+            self.assertEqual(json.loads(record), {"phase": "form", "result": "error", "type": "OSError"})
 
 
 

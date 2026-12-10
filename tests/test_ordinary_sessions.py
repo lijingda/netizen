@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingStore, ThreadBinding
 from netizen_cli.codex_runtime import CodexRuntime
@@ -357,7 +358,6 @@ class OrdinaryPortContract(OrdinaryInputContract):
 
 class CodexOrdinaryPortContractTests(CatchUpContract, OrdinaryPortContract, unittest.IsolatedAsyncioTestCase):
     backend = "codex"
-    management_options = {}
 
     async def start_backend(self):
         self.codex = FakeCodex()
@@ -368,6 +368,7 @@ class CodexOrdinaryPortContractTests(CatchUpContract, OrdinaryPortContract, unit
         )
         self.ordinary = CodexOrdinarySessions(self.runtime)
         self.port = ManagementRuntimePort(self.runtime, ordinary=self.ordinary)
+        self.management_options = codex_read_providers(self.runtime)
 
         self.addAsyncCleanup(self.runtime.cancel_tasks)
         self.addCleanup(self.runtime.close_admission)
@@ -450,7 +451,8 @@ class AgyOrdinaryPortContractTests(OrdinaryPortContract, ScriptedAcpTest):
         self.addAsyncCleanup(self.runtime.close)
         self.port = ManagementRuntimePort(None, ordinary=self.ordinary, controls=self.runtime)
         self.snapshot = self.runtime.lifecycle.snapshot
-        self.management_options = dict(handoffs=self.runtime.lifecycle.handoffs, status_source=StatusSource(self.snapshot))
+        self.management_options = dict(handoffs=self.runtime.lifecycle.handoffs, directory=self.runtime.directory,
+                                       status_source=StatusSource(self.snapshot))
 
     async def peer(self, **command):
         client = (await self.runtime.acquire_generation()).client

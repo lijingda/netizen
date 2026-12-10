@@ -21,6 +21,7 @@ from lark_channel import (
     flatten_content,
 )
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.channel import input_preparation
 from netizen_cli.bindings import BindingStore, SideTopicState
 from tests.support.codex_channel import CodexTestChannel
@@ -126,6 +127,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
         )
         ordinary = CodexOrdinarySessions(self.runtime)
         self.management = InstanceManagementService(
+            **codex_read_providers(self.runtime),
             bindings=self.store,
             projects=self.projects,
             runtime=ManagementRuntimePort(self.runtime, ordinary=ordinary),

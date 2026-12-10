@@ -44,6 +44,7 @@ from lark_channel import SendResult
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.worktrees.settings import WorktreeSettingsService
 from netizen_cli.bindings import BindingNotFound, BindingStore
@@ -657,6 +658,7 @@ async def _dispatch_phase(codex: AsyncCodex, cwd: Path, store: BindingStore, own
                            thread_subscription_control=AppServerThreadSubscriptionControl(codex), thread_delete_control=owned)
     ordinary = CodexOrdinarySessions(runtime)
     management = InstanceManagementService(
+        **codex_read_providers(runtime),
         bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
         scope_coordinator=ScopeCoordinator(), chat_directory=channel,
     )
@@ -767,6 +769,7 @@ async def _manual_phase(
                            thread_subscription_control=AppServerThreadSubscriptionControl(codex), thread_delete_control=owned)
     ordinary = CodexOrdinarySessions(runtime)
     management = InstanceManagementService(
+        **codex_read_providers(runtime),
         bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
         scope_coordinator=ScopeCoordinator(), chat_directory=channel,
     )
@@ -879,6 +882,7 @@ async def _binding_phase(
     )
     ordinary = CodexOrdinarySessions(runtime)
     management = InstanceManagementService(
+        **codex_read_providers(runtime),
         bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
         scope_coordinator=ScopeCoordinator(), chat_directory=channel,
     )
@@ -1055,6 +1059,7 @@ async def _worktree_phase(root: Path) -> dict[str, object]:
                 )
                 ordinary = CodexOrdinarySessions(runtime)
                 management = InstanceManagementService(
+                    **codex_read_providers(runtime),
                     bindings=store, projects=projects,
                     runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
                     scope_coordinator=ScopeCoordinator(), chat_directory=channel,

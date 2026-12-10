@@ -405,7 +405,7 @@ class Probe:
         management = InstanceManagementService(bindings=self.store, projects=self.projects,
             runtime=ManagementRuntimePort(None, ordinary=self.runtime, controls=self.runtime), scope_coordinator=ScopeCoordinator(),
             policy=BackendPolicy("agy"), handoffs=self.runtime.lifecycle.handoffs, session_models=self.runtime,
-            status_source=StatusSource(self.runtime.lifecycle.snapshot, model=self.runtime.model_status))
+            directory=self.runtime.directory, status_source=StatusSource(self.runtime.lifecycle.snapshot, model=self.runtime.model_status))
         self.stack.push_async_callback(management.close)
         for submission in ("full", "model_only"):
             target = await self.submit_model_card(management, binding, submission)

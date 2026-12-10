@@ -88,7 +88,7 @@ class AgyDelivery:
 
         self._schedule(end())
 
-    async def host_gone(self, target: StartedTurn, origin: object | None) -> None:
+    def host_gone(self, target: StartedTurn, origin: object | None) -> None:
         self._end_unknown(target, origin, "执行进程已退出")
 
     def unobserved(self, segment: Segment) -> None:

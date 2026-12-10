@@ -28,6 +28,7 @@ from openai_codex import AsyncCodex, AsyncThread, CodexConfig
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.bindings import BindingStore
 from netizen_cli.runtime.codex_channel import attach_codex_channel, codex_channel_modules
 from netizen_cli.channel_app import ChannelApplication
@@ -133,6 +134,7 @@ async def _case(root: Path, name: str, *, manual: bool, auto_archive: bool,
                 )
                 ordinary = CodexOrdinarySessions(runtime)
                 management = InstanceManagementService(
+                    **codex_read_providers(runtime),
                     bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
                     scope_coordinator=ScopeCoordinator(), chat_directory=channel,
                 )

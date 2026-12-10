@@ -31,7 +31,7 @@ from netizen_cli.management import CurrentBindingTarget, ExactBindingTarget
 from netizen_cli.runtime.contracts import ActiveTurnSnapshot, NativeThreadMetadata
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.session_deletion import DeleteReservation, SessionDeletion
-from netizen_cli.session_handoffs import SessionHandoffs, SessionRelease, ExactRelease
+from netizen_cli.session_handoffs import SessionHandoffs, SessionRelease, require_release_idle
 from netizen_cli.runtime.contracts import (ReleaseDisposition, StopDisposition, ThreadDeleteUnavailable, ThreadLifecycleError,
     ThreadRunningConfiguration, ThreadStopping, TurnObservationUnavailable)
 from netizen_cli.session_providers import SessionNames
@@ -411,23 +411,23 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         closed = []
         started = asyncio.Event()
 
-        async def close_idle(binding):
-            self.assertTrue(lock.locked())
-            if binding.id not in attached:
-                return ReleaseDisposition.NOT_SUBSCRIBED
-            attached.remove(binding.id)
-            closed.append(binding.native_thread_id)
-            return ReleaseDisposition.RELEASED
-
         async def release(binding_id):
             started.set()
-            return await writer.release_exact(binding_id)
+            async with lock:
+                binding = self.fx.store.get(binding_id)
+                if binding.native_thread_id is None:
+                    return ReleaseDisposition.NOT_MATERIALIZED
+                require_release_idle(state)
+                if binding.id not in attached:
+                    return ReleaseDisposition.NOT_SUBSCRIBED
+                attached.remove(binding.id)
+                closed.append(binding.native_thread_id)
+                return ReleaseDisposition.RELEASED
 
         handoffs = SessionHandoffs(workspace=Mock(), release=SessionRelease(release, lambda snapshot: snapshot.binding_id in attached))
         declaration = BackendDeclaration("sample", "Sample", frozenset({CapabilityItem.RELEASE, CapabilityItem.ACTIVE_DIRECTORY}),
                                          close_on_release=SessionCloseOnRelease())
         self.fx = await self.enterAsyncContext(channel_fixture(handoffs=handoffs, policy=BackendPolicy("sample", declaration=declaration)))
-        writer = ExactRelease(self.fx.store, lambda _: lock, lambda: None, lambda: None, lambda _: None, lambda _: state, close_idle)
         self.fx.runtime.available_capabilities = frozenset({NativeCapability.RELEASE})
         first = (await self.fx.management.create_current_binding(scope=self.scope, creator_id="owner", project_alias="test")).binding
         self.fx.runtime.materialize(first.id, "first", cwd=self.fx.project)

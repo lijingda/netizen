@@ -2,7 +2,8 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from netizen_cli.backends import BackendDeclaration, BackendPolicy, BackendUnsupported, CapabilityItem as Item
+from netizen_cli.management import InstanceManagementService
+from netizen_cli.backends import BackendDeclaration, BackendPolicy, BackendUnsupported, CapabilityItem as Item, Provider
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.runtime.contracts import NativeConversationPage, NativeThreadCatalogPage, NativeThreadMetadata
 from netizen_cli.session_inventory import NativeSessionCursor
@@ -27,6 +28,23 @@ class SessionReadPortsTest(unittest.IsolatedAsyncioTestCase):
             self.fx.runtime.materialize(binding.id, name, cwd=self.fx.project)
             self.bindings.append(self.fx.store.get(binding.id))
         self.deadline = asyncio.get_running_loop().time() + 5
+
+    async def test_conversation_provider_is_available_only_after_installation(self):
+        service = InstanceManagementService(
+            bindings=self.fx.store, projects=self.fx.projects, runtime=self.service._runtime,
+            scope_coordinator=self.service.scope_coordinator, policy=declaration(Item.CONVERSATION_RECORDS),
+            directory=SessionDirectory(), status_source=self.service.status_source,
+        )
+        self.addAsyncCleanup(service.close)
+        self.assertFalse(service.has_provider(Provider.CONVERSATION_RECORDS))
+        with self.assertRaises(BackendUnsupported):
+            await service.binding_conversation(self.bindings[-1].id, thread_id="current", deadline=self.deadline)
+        records = AsyncMock()
+        records.read_page.return_value = NativeConversationPage("current")
+        service.conversation_records = records
+        self.assertTrue(service.has_provider(Provider.CONVERSATION_RECORDS))
+        await service.binding_conversation(self.bindings[-1].id, thread_id="current", deadline=self.deadline)
+        records.read_page.assert_awaited_once()
 
     async def test_native_scan_keeps_order_and_exact_current_across_filtered_pages(self):
         # More candidates than a SQLite join batch. The oldest row comes first.

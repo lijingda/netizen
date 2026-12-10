@@ -221,8 +221,8 @@ class SessionDirectory:
         """The native catalog accepts a requested size, search and ordering."""
         async def fetch(archived: bool, query: SessionQuery, *, cursor: str | None, deadline: float) -> NativeThreadCatalogPage:
             return await read(
-                archived=archived, cursor=cursor, limit=NATIVE_SESSION_PAGE_SIZE, deadline=deadline,
-                sort_key=query.sort_by, sort_direction=query.sort_direction,
+                archived=archived, cursor=cursor, limit=NATIVE_SESSION_PAGE_SIZE,
+                sort_key=query.sort_by, sort_direction=query.sort_direction, deadline=deadline,
                 **({"search_term": query.search_term} if query.search_term is not None else {}),
             )
         ordered = frozenset({"updated_at", "created_at"})

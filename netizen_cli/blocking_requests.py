@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -140,10 +140,11 @@ class BlockingRequests:
         item = self._pending.get(token) if isinstance(token, str) else None
         return item if item and item.waiting else None
 
-    def pending_targets(self, lifetime: asyncio.Future[None]) -> tuple[RequestTarget, ...]:
-        """A native session can still be waiting on a request from an earlier display."""
-        return tuple(dict.fromkeys(item.target for item in self._pending.values()
-                                   if item.target.ended is lifetime and item.waiting))
+    def _waiting(self, lifetime: asyncio.Future[None]) -> Iterator[PendingRequest]:
+        return (item for item in self._pending.values() if item.target.ended is lifetime and item.waiting)
+
+    def has_pending(self, lifetime: asyncio.Future[None]) -> bool:
+        return any(self._waiting(lifetime))
 
     async def ask(self, target: RequestTarget, request: Approval | RequestForm | None, *,
                   origin: object | None, owner_id: str | None = None) -> Decision:
@@ -177,16 +178,13 @@ class BlockingRequests:
                 # The native request is still pending. Raw approval data stays out of logs.
                 logging.getLogger(__name__).warning("request card unavailable (%s)", type(error).__name__)
 
-    async def repost(self, target: RequestTarget, rejected_origin: object) -> None:
-        for item in tuple(self._pending.values()):
-            if item.target == target:
-                await self._publish(item, rejected_origin, True)
+    async def repost(self, lifetime: asyncio.Future[None], rejected_origin: object) -> None:
+        for item in tuple(self._waiting(lifetime)):
+            await self._publish(item, rejected_origin, True)
 
-    def cancel(self, target: RequestTarget) -> None:
-        """The adapter settles requests when it stops, closes or deletes this exact session execution."""
-        for item in self._pending.values():
-            if item.target == target and item.waiting:
-                item.decision.set_result(Decision("cancelled"))
+    def cancel(self, lifetime: asyncio.Future[None]) -> None:
+        for item in self._waiting(lifetime):
+            item.decision.set_result(Decision("cancelled"))
 
     def close(self) -> None:
         self._closed = True

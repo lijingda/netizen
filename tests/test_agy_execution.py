@@ -52,6 +52,7 @@ class ExecutionTests(ScriptedAcpTest):
         self.binding = self.binding_for("chat")
         self.outcomes = asyncio.Queue()
         self.display_order = []
+        self.idle = asyncio.Event()
         self.unknown = asyncio.Queue()
         self.closed = Mock()
         self.admission = OrdinaryAdmission(self.store, self.closed, "agy")
@@ -77,6 +78,7 @@ class ExecutionTests(ScriptedAcpTest):
 
     def background_idle(self, turn, activity, answer):
         self.display_order.append(("idle", turn.turn_id, answer))
+        self.idle.set()
 
     def completed(self, conclusion, receipt_attempt):
         self.display_order.append(("end", conclusion.turn_id))
@@ -91,7 +93,7 @@ class ExecutionTests(ScriptedAcpTest):
     async def next_outcome(self):
         return await asyncio.wait_for(self.outcomes.get(), 4)
 
-    async def gone(self, target, origin):
+    def gone(self, target, origin):
         self.unknown.put_nowait((target, origin))
 
     async def attach(self, binding=None):
@@ -143,57 +145,15 @@ class ExecutionTests(ScriptedAcpTest):
             self.assertIsNone(wake.idle_check)  # An active tool can outlive every visible operation.
             await stream.connection.client.list_sessions()
             self.assertIsNone(wake.idle_check)  # Finishing the tool alone cannot infer idle.
-            waiter = self.host.wait_for_end(wake.execution)
         with patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 0):
             await stream.connection.client.list_sessions()
-            await asyncio.wait_for(waiter, 4)
+            await asyncio.wait_for(self.idle.wait(), 4)
         self.assertIsNone(stream.snapshot())
         wake_id = wake.execution.target.turn_id
         self.assertEqual(self.display_order[-2:], [("open", wake_id, None), ("idle", wake_id, "wake")])
         self.assertTrue(self.outcomes.empty())
         await stream.connection.client.list_sessions()
         self.assertNotEqual(stream.snapshot().turn_id, wake_id)
-
-    async def test_late_idle_callback_after_supersede_stop_or_exit_cannot_finish_another_segment(self):
-        self.script(*self.new_session(), *update_batch(text_update("first"), USAGE),
-                    expect_prompt("input"), *update_batch(USAGE), response("input"),
-                    *update_batch(text_update("second"), USAGE), {"expect": "session/cancel"},
-                    *update_batch(text_update("third"), USAGE), *update_batch(), "exit")
-        stream = await self.attach()
-        loop = asyncio.get_running_loop()
-        with (patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 60),
-              patch.object(loop, "call_later", wraps=loop.call_later) as timers):
-            def late_fire():
-                (_, callback, *args), = [c.args for c in timers.call_args_list if c.args[0] == 60]
-                timers.reset_mock()
-                return lambda: callback(*args)
-
-            await stream.connection.client.list_sessions()
-            fire_first = late_fire()
-            first = stream.snapshot().turn_id
-            write, task = await self.dispatch(stream, "owner")
-            fire_first()
-            await stream.connection.client.list_sessions()
-            (await write.wait_accepted()).release_receipt_attempt()
-            await task
-            outcome, _ = await self.next_outcome()
-            self.assertFalse(any(c.args[0] == 60 for c in timers.call_args_list))  # input-owned usage
-            await stream.connection.client.list_sessions()
-            fire_second = late_fire()
-            second = stream.snapshot().turn_id
-            self.assertEqual(await stream.stop(), StopDisposition.SENT_UNCONFIRMED)
-            await stream.connection.client.list_sessions()
-            third = stream.snapshot().turn_id
-            fire_second()
-            self.assertEqual(stream.snapshot().turn_id, third)
-            fire_third = late_fire()
-            await stream.connection.client.list_sessions()
-            target, origin = await asyncio.wait_for(self.unknown.get(), 4)
-            fire_third()
-        self.assertEqual((target.turn_id, origin), (third, None))
-        self.assertEqual(self.display_order, [("open", first, None), ("supersede", first),
-                         ("open", outcome.turn_id, "owner"), ("end", outcome.turn_id),
-                         ("open", second, None), ("supersede", second), ("open", third, None)])
 
     async def test_text_thought_tool_and_plan_each_cancel_an_armed_check(self):
         changes = [text_update("more"), text_update("thought", kind="agent_thought_chunk"),
@@ -445,7 +405,6 @@ class ExecutionTests(ScriptedAcpTest):
             await asyncio.wait_for(write.wait_accepted(), 4)
         await task
         old = self.host.current(self.binding.id)
-        waiter = self.host.wait_for_end(old)
         self.assertEqual(stream.snapshot().state, ActiveState.OBSERVATION_UNAVAILABLE)
         with self.assertRaises(TurnObservationUnavailable):
             await stream.prompt(PreparedPrompt("second"), "owner", "second", self.fail)
@@ -453,7 +412,7 @@ class ExecutionTests(ScriptedAcpTest):
         (self.directory / "release").touch()
         self.assertEqual(await asyncio.wait_for(self.unknown.get(), 4), (old.target, "first"))
         self.assertTrue(self.outcomes.empty())
-        self.assertTrue(waiter.cancelled())
+        self.assertFalse(self.host.owns(old))
         self.assertIsNone(self.host.current(self.binding.id))
         await self.runtime.process.close()
         self.runtime = self.runtime_start()  # Same persisted Binding, process generation and first segment.

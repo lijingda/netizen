@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 
+from netizen_cli.session_providers import SessionDirectory, StatusSource
 from netizen_cli.admin.port_config import ConfigFileSnapshot
 from netizen_cli.bindings import BindingNotFound, BindingStore, SideTopicState
 from netizen_cli.backends import BackendPolicy, BackendDeclaration, CapabilityItem
@@ -81,7 +82,7 @@ class WorktreeServiceTest(unittest.IsolatedAsyncioTestCase):
         self.projects = ProjectRegistry(store=self.store, project_root=self.root, projects={"repo": self.repo})
         self.runtime = WorktreeRuntime(self.store)
         self.management = InstanceManagementService(bindings=self.store, projects=self.projects,
-            runtime=self.runtime, scope_coordinator=ScopeCoordinator())
+            runtime=self.runtime, directory=SessionDirectory(), status_source=StatusSource(self.fail), scope_coordinator=ScopeCoordinator())
         self.service = self.management.enable_worktrees(settings=WorktreeSettingsService(default_root=self.root / "managed"))
         self.scope = FeishuScope("app", "chat", ScopeKind.DIRECT)
 
@@ -344,7 +345,7 @@ class WorktreeServiceTest(unittest.IsolatedAsyncioTestCase):
                                     removal=partial(IdleWorktreeRemoval, unbound_usage=unbound.__contains__))
         declaration = BackendDeclaration("sample", "Sample", frozenset({CapabilityItem.WORKTREES, CapabilityItem.PROJECT_DELETE, CapabilityItem.DELETE}))
         self.management = InstanceManagementService(bindings=self.store, projects=self.projects, runtime=self.runtime,
-            scope_coordinator=ScopeCoordinator(), handoffs=handoffs, policy=BackendPolicy("sample", declaration=declaration))
+            directory=SessionDirectory(), status_source=StatusSource(self.fail), scope_coordinator=ScopeCoordinator(), handoffs=handoffs, policy=BackendPolicy("sample", declaration=declaration))
         self.service = self.management.enable_worktrees(settings=WorktreeSettingsService(default_root=self.root / "managed"))
         creator = self.store.create_channel_binding(scope=self.scope, creator_id="user", project_alias="repo")
         first = await self.resource()

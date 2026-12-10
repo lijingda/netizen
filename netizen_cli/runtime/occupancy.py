@@ -9,7 +9,6 @@ from ..bindings import (
     ThreadBinding,
 )
 from ..domain import (
-    ActiveState,
     GoalOperationState,
     GoalStatus,
 )
@@ -30,7 +29,7 @@ from ..sdk_gap_adapter import (
     GoalSnapshot,
 )
 
-from ..session_handoffs import ExactRelease
+from ..session_handoffs import require_release_idle
 from . import limits
 from .native_values import (
     _enum_value,
@@ -45,35 +44,32 @@ from .subscriptions import ThreadSubscriptionRuntime
 class BindingOccupancyRuntime(ThreadSubscriptionRuntime):
     """Per-Binding Goal slot guards and the exact subscription release that depends on them."""
 
-    _explicit_release: ExactRelease
-
     async def release_exact(
         self,
         binding_id: str,
     ) -> ReleaseDisposition:
         """Release only this process's subscription to one exact Binding."""
 
-        return await self._explicit_release.release_exact(binding_id)
-
-    def _build_explicit_release(self) -> ExactRelease:
         def require_open() -> None:
             if not self._accepting:
                 raise RuntimeClosed("服务正在停止，暂不能释放会话订阅。")
 
-        def require_available() -> None:
-            if self._thread_subscription_control is None or self._background_terminal_inspector is None:
-                raise ThreadReleaseError("当前 Thread 订阅释放能力不可用。")
-
-        def turn_state(binding_id: str) -> ActiveState | None:
+        require_open()
+        if self._thread_subscription_control is None or self._background_terminal_inspector is None:
+            raise ThreadReleaseError("当前 Thread 订阅释放能力不可用。")
+        async with self._lock(binding_id):
+            require_open()
+            self._guard_no_lifecycle_locked(binding_id)
+            binding = self._bindings.get(binding_id)
+            if binding.native_thread_id is None:
+                return ReleaseDisposition.NOT_MATERIALIZED
             if binding_id in self._compacting:
                 raise ThreadCompacting("当前会话正在压缩上下文，不能释放订阅。")
             if binding_id in self._goals:
                 raise self._goal_slot_error(self._goals[binding_id])
             active = self._active.get(binding_id)
-            return active.state if active is not None else None
-
-        return ExactRelease(self._bindings, self._lock, require_open, require_available,
-                            self._guard_no_lifecycle_locked, turn_state, self._release_idle_locked)
+            require_release_idle(active.state if active is not None else None)
+            return await self._release_idle_locked(binding)
 
     async def _release_idle_locked(self, binding: ThreadBinding) -> ReleaseDisposition:
         await self._guard_no_goal_locked(binding)

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from lark_channel import OutboundCard
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback
@@ -181,6 +182,7 @@ async def _assembled_channel(
         ordinary = CodexOrdinarySessions(runtime)
     projects = ProjectRegistry(store=store, project_root=root, projects={project_alias: project})
     management = InstanceManagementService(
+        **codex_read_providers(runtime, policy),
         bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
         scope_coordinator=ScopeCoordinator(), policy=policy, stored_models=stored_models, session_models=session_models,
         handoffs=handoffs, deletions=deletion_factory(store) if deletion_factory else None, chat_directory=FakeChatTargetDirectory(channel),

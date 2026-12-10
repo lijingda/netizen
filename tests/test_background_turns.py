@@ -319,20 +319,25 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_host_exit_notifies_an_input_owner_and_keeps_a_runless_turn_silent_without_a_card(self):
         binding = self.binding(FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT))
-        host = HostedExecutions(OrdinaryAdmission(self.f.store, self.fail, "sample"), self.app.host_execution_unknown)
+        tasks = asyncio.TaskGroup()
+        host = HostedExecutions(OrdinaryAdmission(self.f.store, self.fail, "sample"),
+                                lambda *args: tasks.create_task(self.app.host_execution_unknown(*args)))
         origin = FakeMessage("work", message_id="om_work")
-        for opener, execution in ((origin, "input"), (None, "background")):
-            generation = host.start_generation()
-            target = StartedTurn(binding.id, binding.native_thread_id, execution)
-            host.open(generation, target, origin=opener)
-            await host.host_gone(ExecutionHostGone(generation))
+        async with tasks:
+            for opener, execution in ((origin, "input"), (None, "background")):
+                generation = host.start_generation()
+                target = StartedTurn(binding.id, binding.native_thread_id, execution)
+                host.open(generation, target, origin=opener)
+                host.host_gone(ExecutionHostGone(generation))
         self.assertEqual(self.f.channel.replies, [("om_work", "执行进程已退出，本次执行的结果未知。")])
         self.assertEqual(self.f.channel.send_calls + self.f.channel.reactions + self.f.channel.updates, [])
 
     async def test_positive_host_exit_ends_background_card_unknown_without_a_run_end(self):
         scope = FeishuScope("cli_test", "group", ScopeKind.GROUP)
         turn = self.observe(self.binding(scope), "first")
-        host = HostedExecutions(OrdinaryAdmission(self.f.store, self.fail, "sample"), self.app.host_execution_unknown)
+        tasks = asyncio.TaskGroup()
+        host = HostedExecutions(OrdinaryAdmission(self.f.store, self.fail, "sample"),
+                                lambda *args: tasks.create_task(self.app.host_execution_unknown(*args)))
         generation = host.start_generation()
         host.open(generation, turn, origin=None)
         publishing, exiting = asyncio.Event(), asyncio.Event()
@@ -349,10 +354,10 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
         with (patch.object(self.f.channel, "send", side_effect=send),
               patch.object(self.app._progress_cards, "finish", side_effect=finish_on_exit),
               patch.object(self.app, "_present_run_end") as ended):
-            async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
+            async with asyncio.timeout(3), tasks:
                 opening = tasks.create_task(self.app.open_background_turn(turn, self.feedback))
                 await publishing.wait()
-                await host.host_gone(ExecutionHostGone(generation))
+                host.host_gone(ExecutionHostGone(generation))
                 self.assertFalse(await opening)
             ended.assert_not_called()
         mid, card = self.f.channel.updates[0]

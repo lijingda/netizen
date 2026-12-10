@@ -1,15 +1,15 @@
-"""Project Codex observations and Binding model intent for status displays."""
+"""Assemble Codex management reads and project native observations for status displays."""
 
 from __future__ import annotations
 
 import logging
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from ..backends import BackendPolicy, CapabilityItem
 from ..bindings import ThreadBinding
 from ..model_settings import ModelCatalogError
-from ..session_providers import StatusSource
+from ..session_providers import ExactThreadRecords, SessionDirectory, StatusSource
 from ..session_views import Availability, ContextUsageField, ModelStatusFields, SessionField
 from .codex_contracts import BindingRuntimeSnapshot
 
@@ -18,6 +18,20 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger("netizen_cli.channel_app")
+
+
+class CodexReadProviders(TypedDict):
+    directory: SessionDirectory
+    status_source: StatusSource
+    conversation_records: ExactThreadRecords
+
+
+def codex_read_providers(runtime: CodexRuntime, policy: BackendPolicy = BackendPolicy("codex")) -> CodexReadProviders:
+    return CodexReadProviders(
+        directory=SessionDirectory.ordered_catalog(lambda **kw: runtime.thread_catalog_page(**kw), lambda thread: runtime.thread_summary(thread)),
+        status_source=codex_status_source(runtime, policy),
+        conversation_records=ExactThreadRecords(lambda thread, **kw: runtime.thread_conversation_exact(thread, **kw)),
+    )
 
 
 def codex_status_source(runtime: CodexRuntime, policy: BackendPolicy) -> StatusSource:

@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..ordinary_sessions import ExecutionHostGone
@@ -19,14 +18,13 @@ class HostedExecution:
     target: StartedTurn
     origin: object | None
     writes: set[PendingInput] = field(default_factory=set)
-    waiters: set[asyncio.Future[None]] = field(default_factory=set)
 
 
 class HostedExecutions:
     """One live generation. Its callbacks retain the exact execution they observed."""
 
     def __init__(self, admission: OrdinaryAdmission,
-                 display_unknown: Callable[[StartedTurn, object | None], Awaitable[None]], *,
+                 display_unknown: Callable[[StartedTurn, object | None], None], *,
                  handoff: DeferredRunHandoff | None = None) -> None:
         self._handoff = handoff
         self._admission = admission
@@ -72,14 +70,6 @@ class HostedExecutions:
             execution.writes.remove(write)
         return True
 
-    def wait_for_end(self, execution: HostedExecution) -> asyncio.Future[None]:
-        if not self.owns(execution):
-            raise RuntimeError("execution is no longer current")
-        waiter: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        execution.waiters.add(waiter)
-        waiter.add_done_callback(execution.waiters.discard)
-        return waiter
-
     def finish(self, execution: HostedExecution) -> bool:
         if not self.owns(execution):
             return False
@@ -87,19 +77,19 @@ class HostedExecutions:
             raise RuntimeError("execution ended without settling its inputs")
         del self._active[execution.target.binding_id]
         self._admission.advance(execution.target.binding_id)
-        for waiter in execution.waiters:
-            if not waiter.done():
-                waiter.set_result(None)
         return True
 
-    async def host_gone(self, fact: ExecutionHostGone) -> None:
+    def host_gone(self, fact: ExecutionHostGone) -> None:
         if self._generation is None or fact.generation is not self._generation:
             return
         executions = tuple(self._active.values())
         self._generation = None
-        # Revoke every owner and waiter before display I/O can yield to a successor.
         self._discard(executions, "执行进程已退出，无法确认本条消息是否已被处理。")
-        await asyncio.gather(*(self._end_display(execution) for execution in executions))
+        for execution in executions:
+            try:
+                self._display_unknown(execution.target, execution.origin)
+            except Exception:
+                logging.getLogger(__name__).exception("could not display unknown execution outcome")
 
     def discard(self, execution: HostedExecution, notice: str) -> None:
         """Close this exact observation without interpreting a missing prompt response."""
@@ -110,8 +100,6 @@ class HostedExecutions:
         for execution in executions:
             del self._active[execution.target.binding_id]
             self._admission.advance(execution.target.binding_id)
-            for waiter in execution.waiters:
-                waiter.cancel()
         for execution in executions:
             for write in execution.writes:
                 try:
@@ -124,9 +112,3 @@ class HostedExecutions:
                     self._admission.mark_execution_unknown(execution.target)
                 except Exception:
                     logging.getLogger(__name__).exception("could not mark scheduled execution unavailable")
-
-    async def _end_display(self, execution: HostedExecution) -> None:
-        try:
-            await self._display_unknown(execution.target, execution.origin)
-        except Exception:
-            logging.getLogger(__name__).exception("could not display unknown execution outcome")

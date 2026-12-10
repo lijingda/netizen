@@ -25,6 +25,7 @@ from openai_codex import ApprovalMode, AsyncCodex, AsyncThread, CodexConfig, Ext
 from openai_codex.errors import InvalidRequestError, JsonRpcError, MethodNotFoundError
 from openai_codex.generated.v2_all import ThreadStartResponse
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.bindings import BindingStore
 from netizen_cli.codex_runtime import CodexRuntime
 from netizen_cli.delegation_envelope import delegated_prompt
@@ -392,6 +393,7 @@ async def sparse_search_case(root: Path) -> dict:
             async with AsyncCodex(CodexConfig(cwd=str(cwd), env=env)) as codex:
                 runtime = runtime_for(codex, store)
                 management = InstanceManagementService(
+                    **codex_read_providers(runtime),
                     bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=CodexOrdinarySessions(runtime)),
                     scope_coordinator=ScopeCoordinator(), root=root,
                 )

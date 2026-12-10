@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, Literal
 
-from .bindings import BindingStore, ThreadBinding
+from .bindings import BindingStore
 from .domain import ActiveState
 from .worktrees.removal import WorktreeRemoval
 from .runtime.contracts import (
@@ -31,31 +30,6 @@ class WorkspaceUsage(TypedDict):
 class SessionWorkspace(Protocol):
     async def resolve_binding_cwd(self, binding_id: str, *, default_cwd: Path) -> Path: ...
     async def worktree_usage(self, binding_id: str) -> WorkspaceUsage: ...
-
-
-@dataclass(frozen=True, slots=True)
-class ExactRelease:
-    """Wait for in-flight starts under the same Binding lock as ordinary admission."""
-
-    bindings: BindingStore
-    lock: Callable[[str], asyncio.Lock]
-    require_open: Callable[[], None]
-    require_available: Callable[[], None]
-    guard_lifecycle: Callable[[str], None]
-    turn_state: Callable[[str], ActiveState | None]
-    release_idle: Callable[[ThreadBinding], Awaitable[ReleaseDisposition]]
-
-    async def release_exact(self, binding_id: str) -> ReleaseDisposition:
-        self.require_open()
-        self.require_available()
-        async with self.lock(binding_id):
-            self.require_open()
-            self.guard_lifecycle(binding_id)
-            binding = self.bindings.get(binding_id)
-            if binding.native_thread_id is None:
-                return ReleaseDisposition.NOT_MATERIALIZED
-            require_release_idle(self.turn_state(binding.id))
-            return await self.release_idle(binding)
 
 
 def require_release_idle(state: ActiveState | None) -> None:

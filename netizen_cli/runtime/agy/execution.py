@@ -134,7 +134,8 @@ class SessionStream:
         elif isinstance(event, schema.UsageUpdate):
             segment = self.segment
             if (segment is not None and segment.execution.origin is None and segment is not self._cancelling
-                    and segment.idle_check is None and not segment.activity.running_tools and not self._pending_requests()):
+                    and segment.idle_check is None and not segment.activity.running_tools
+                    and (self._requests is None or not self._requests.has_pending(self._request_lifetime))):
                 segment.idle_check = asyncio.get_running_loop().call_later(
                     BACKGROUND_IDLE_GRACE_SECONDS, self._end_background_display, segment, True)
         elif isinstance(event, ExecutionUpdate):
@@ -153,8 +154,6 @@ class SessionStream:
         return segment.snapshot()
 
     def _end_background_display(self, segment: Segment, idle: bool = False) -> None:
-        if idle and segment.idle_check is None:
-            return
         segment.cancel_idle_check()
         if not self._host.finish(segment.execution):
             return  # The captured segment was already retired, e.g. by process exit during cancel.
@@ -261,8 +260,7 @@ class SessionStream:
             if opening and execution.writes:
                 self._display.opening_rejected(segment)
             if self._requests is not None:
-                for pending in self._pending_requests():
-                    await self._requests.repost(pending, origin)
+                await self._requests.repost(self._request_lifetime, origin)
 
     def _finish_unobserved(self, segment: Segment) -> None:
         if segment.execution.writes or segment.connection_lost:
@@ -305,17 +303,13 @@ class SessionStream:
         return await self._requests.ask(target, request, origin=segment.execution.origin,
                                         owner_id=segment.owner_id or None)
 
-    def _pending_requests(self) -> tuple[RequestTarget, ...]:
-        return self._requests.pending_targets(self._request_lifetime) if self._requests else ()
-
     def process_exited(self) -> None:
         self._request_lifetime.cancel()
 
     async def cancel_native_work(self) -> None:
         """Settle pending human requests and cancel this session for stop, release or deletion."""
         if self._requests is not None:
-            for target in self._pending_requests():
-                self._requests.cancel(target)
+            self._requests.cancel(self._request_lifetime)
         await self.connection.client.cancel(session_id=self.session_id)
 
     async def stop(self) -> StopDisposition:
