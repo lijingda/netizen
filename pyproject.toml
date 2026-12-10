@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "netizen-cli"
 version = "0.23.1"
-description = "Use native Codex threads through a Feishu Channel."
+description = "Use your coding agent through a Feishu Channel. Supports Codex and Antigravity."
 requires-python = ">=3.11,<3.15"
 dependencies = [
   "agent-client-protocol==1.1.0",

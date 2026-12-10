@@ -2,7 +2,7 @@
 
 ## 工程概览
 
-Netizen 把飞书单聊、群聊和话题接成原生 Agent 的消息 Channel。每个实例在 setup 时选定一个后端，
+Netizen 把飞书单聊、群聊和话题接成原生编程 Agent 的消息 Channel。每个实例在 setup 时选定一个后端，
 可选 Codex（默认）或 [Antigravity](#antigravity-适配器)。缺少后端标识的历史实例继续使用 Codex。仓库唯一的生产实现是
 `netizen_cli/` 下的 Python 包，由 `pyproject.toml` 构建和安装；没有 Node.js/TypeScript
 运行时、构建面或 fallback。Node.js 仅用于 Admin JavaScript 行为测试，开发步骤见
@@ -12,7 +12,7 @@ Netizen 把飞书单聊、群聊和话题接成原生 Agent 的消息 Channel。
 
 每个独立实例是一个常驻 Python 服务，内含一个 `FeishuChannel`、Channel 数据库和所选后端的 Runtime。
 Channel SDK 负责飞书消息与卡片，Netizen 负责 Scope/Binding 路由、项目登记、展示和管理。
-Codex 实例共享一个官方 `AsyncCodex`，由 App Server 管理 Thread、Turn、历史、工具与权限，并接入 Scheduler。
+Codex 实例共享一个官方 `AsyncCodex`，由 App Server 管理 Thread、Turn、历史、工具与权限，并接入 Scheduler。Antigravity 实例共享一个 agy ACP 进程，按原生会话 ID 收发输入和更新。
 Admin Web 是同一应用边界上的管理入口，不能提交即时 Prompt 或浏览完整工具历史；后端通过独立的只读端口提供按轮分页的对话记录。环境更新协调器与实例重启的一次性进程是限定例外，见[架构](#架构)与
 [系统维护 API](#系统维护-api)。
 同账号可部署多个 root，各自管理自己的机器人和 Channel 状态，原生用户状态仍属所选 Agent；
@@ -84,7 +84,8 @@ ServiceCore 按实例后端静态装配普通会话、停服和管理接口。�
 
 | 所有者 | 负责的状态 |
 | --- | --- |
-| Codex 原生状态 | 登录、Thread/Turn 历史、Goal、工具、Skills、MCP 与原生配置；复用 effective user 的标准 `$CODEX_HOME`。 |
+| 原生后端 | 登录、会话历史、工具、Skills 与原生配置由选定的后端管理。 |
+| Codex 专有状态 | Thread、Turn 与 Goal 状态由 App Server 管理，复用 effective user 的标准 `$CODEX_HOME`。 |
 | Channel SQLite | 仅[数据契约](#channel-数据库与结构校验)列出的元数据、显式意图及定时任务窄例外，不复制原生历史。 |
 | 当前进程内存 | 活动执行、锁与准入、订阅、Activity/usage 展示、Admin session 与一次性凭据；重启不重建执行/展示状态。 |
 | 实例文件 | [部署状态](#部署事务与操作状态)、维护锁、初始化/ready 证据与迁移备份；不进入 Channel SQLite。 |

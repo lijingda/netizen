@@ -79,7 +79,7 @@ schema 没变化不会重复迁移或无条件备份。status/help/version 不�
 ## 实例、程序与服务绑定
 
 一份 CLI 安装可以服务多个 root。实例保留配置、凭据、SQLite、日志和恢复材料，程序
-与内置 Skills 属于 Python 安装。Project 工作目录不搬动，Codex 登录和用户状态保持
+与内置 Skills 属于 Python 安装。Project 工作目录不搬动，所选后端的登录和用户状态保持
 原生共享；默认不为每个实例配置独立 CODEX_HOME。
 
 服务定义固定绝对 Python 入口、环境身份和 canonical root。终端换 venv 不改已有
@@ -192,7 +192,7 @@ netizen remove --root /absolute/path/to/.netizen --purge -y
 
 两者都先展示准确目录、服务和删除／保留范围，再停止并确认退出、移除服务及自启。
 默认保留配置、凭据、数据库和日志；--purge 只删除经过校验的精确实例文件，不递归
-删除整个 root／home，不删未知文件、Project 或共享 Codex 数据，也不删云端飞书应用。
+删除整个 root／home，不删未知文件、Project 或共享的原生会话数据，也不删云端飞书应用。
 清理不可自动恢复，应预先备份。非交互未给 -y 时不默认同意；-y 不能绕过归属与停服
 检查。中断后按剩余状态报告，不承诺跨文件删除事务。
 若中断已删除数据库或配置，后续清理可能因无法核实 Project 保护范围而拒绝继续；
@@ -218,7 +218,7 @@ netizen remove --root /absolute/path/to/.netizen --purge -y
 
 卸载程序交给原包管理器。先处理该环境全部关联服务（包括停止的），remove 或按上述
 方式转移，再从准确环境卸载 netizen-cli。原生 pip／uv 卸载不会替 Netizen 停服或清理
-服务；程序卸载不删除保留的实例数据、用户 Python 或共享 Codex 状态。
+服务；程序卸载不删除保留的实例数据、用户 Python 或共享的后端用户状态。
 
 ## Admin 管理
 

@@ -10,6 +10,8 @@
 
 ## Codex Skills
 
+两个后端都能使用随包 Skill，用户可直接用自然语言提问。下述用 `$skill-name` 显式选择 Skill 的方式仅 Codex 提供。
+
 - 可以直接用自然语言询问 Netizen 的使用方式；本 `netizen-user-guide` Skill 设计为在相关问题上自动匹配。
 - 要显式调用其他 Skill，可在普通消息开头写 `$skill-name ...`；同一消息开头可以连续引用多个 Skill。
 - 每次提交任务或补充消息前，都会重新查找并校验 Skill。名称不存在、已禁用或路径失效时，本条消息不会执行。
@@ -21,6 +23,8 @@
   包卸载也不删除共享的用户 Skills。各实例仍复用服务账号的原生 Codex 登录和配置。
 
 ## MCP 登录
+
+以下终端登录步骤仅适用于 Codex。
 
 需要 OAuth 的 MCP 提示未登录或授权过期时，可请部署者在运行 Netizen 的主机上，
 使用服务的同一系统账号和 Codex 环境，在终端执行 `codex mcp login <服务名>`，
