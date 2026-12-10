@@ -129,8 +129,11 @@ class AgyProcessTests(ScriptedAcpTest):
                 else:
                     obj[key] = value
                 self.script(result=response)
-                with self.assertRaises(AgyUnavailable):
+                with self.assertRaises(AgyUnavailable) as denied:
                     await owner.acquire()
+                if key == "version":
+                    self.assertIn("无法识别 agy 版本：1.5.invalid" if value == "1.5.invalid" else "需要 agy 1.5.26",
+                                  str(denied.exception))
                 self.assert_exited(self.starts()[-1])
                 self.assertEqual(await self.next_exit(), index)
         response = handshake()
@@ -139,6 +142,16 @@ class AgyProcessTests(ScriptedAcpTest):
         self.script(result=response)
         self.assertEqual((await owner.acquire()).generation, index + 1)
         self.assertEqual(len(self.starts()), index + 1)
+
+    async def test_newer_prerelease_and_build_versions_pass_the_gate(self):
+        for version in ("1.6.0-rc.1", "1.6.0+build.7"):
+            with self.subTest(version=version):
+                result = handshake()
+                result["agentInfo"]["version"] = version
+                self.script(result=result)
+                owner = self.owner()
+                await owner.acquire()
+                await owner.close()
 
     async def test_missing_executable_and_exit_before_handshake(self):
         self.executable.rename(self.directory / "hidden")

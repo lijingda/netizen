@@ -20,7 +20,8 @@ from ...prompt_inputs import PreparedPrompt
 from ...turn_activity import sanitize_activity_text
 from ..admission import PendingInput
 from ..contracts import (
-    ContextCursorCommit, InputRejected, InputRejectedWithResult, InputResultUnknown, ScheduledInitialStartConflict, StopDisposition, Submission,
+    ContextCursorCommit, InputRejected, InputRejectedWithResult, InputResultUnknown, InputResultUnknownWithResult,
+    ScheduledInitialStartConflict, StopDisposition, Submission,
     SubmitDisposition, ThreadStopping, TurnActivitySnapshot, TurnObservationUnavailable,
 )
 from ..execution_host import HostedExecution, HostedExecutions
@@ -40,6 +41,8 @@ class SegmentDisplay(Protocol):
     def superseded(self, event: TurnSuperseded) -> None: ...
     def background_idle(self, turn: StartedTurn, activity: TurnActivitySnapshot, answer: str | None) -> None: ...
     def completed(self, conclusion: OrdinaryConclusion, receipt_attempt: asyncio.Event) -> None: ...
+    def unobserved(self, segment: Segment) -> None: ...
+    def opening_rejected(self, segment: Segment) -> None: ...
 
 
 @dataclass(slots=True)
@@ -55,7 +58,7 @@ class Segment:
     stop_receipts: set[asyncio.Event] = field(default_factory=set)
     scheduled_opening: bool = False
     opening_accepted: bool = False
-    request_target: RequestTarget | None = None
+    connection_lost: bool = False
     idle_check: asyncio.TimerHandle | None = None
 
     def cancel_idle_check(self) -> None:
@@ -102,6 +105,7 @@ class SessionStream:
         self._scope = scope
         self._blocked = blocked_by_lifecycle
         self._requests = requests
+        self._request_lifetime: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self._release_opening = release_opening
         self.model_options = options
         self.binding_id = binding_id
@@ -130,7 +134,7 @@ class SessionStream:
         elif isinstance(event, schema.UsageUpdate):
             segment = self.segment
             if (segment is not None and segment.execution.origin is None and segment is not self._cancelling
-                    and segment.idle_check is None and not segment.activity.running_tools):
+                    and segment.idle_check is None and not segment.activity.running_tools and not self._pending_requests()):
                 segment.idle_check = asyncio.get_running_loop().call_later(
                     BACKGROUND_IDLE_GRACE_SECONDS, self._end_background_display, segment, True)
         elif isinstance(event, ExecutionUpdate):
@@ -156,9 +160,10 @@ class SessionStream:
             return  # The captured segment was already retired, e.g. by process exit during cancel.
         self.segment = None
         target = segment.execution.target
-        segment.activity.close(answer_as_result=False)
+        segment.activity.close(answer_as_result=idle)
         if idle:
-            self._display.background_idle(target, segment.snapshot(), segment.activity.answer)
+            activity = segment.activity.background_result_activity(segment.snapshot())
+            self._display.background_idle(target, activity, segment.activity.answer)
         else:
             key = PresentationKey(target.binding_id, target.thread_id, target.turn_id)
             self._display.superseded(TurnSuperseded(key, segment.snapshot()))
@@ -214,9 +219,15 @@ class SessionStream:
             if self._host.owns(execution):
                 segment.state = ActiveState.OBSERVATION_UNAVAILABLE
                 segment.revision += 1
-                self._host.resolve(execution, write, InputResultUnknown("连接中断，无法确认这条消息的处理结果。"))
+                if isinstance(error, (ConnectionError, EOFError)):
+                    # A lost transport retains occupancy until confirmed process exit.
+                    segment.connection_lost = True
+                unknown = InputResultUnknownWithResult if opening and not segment.connection_lost else InputResultUnknown
+                notice = "连接中断，无法确认这条消息的处理结果。" if segment.connection_lost else "无法确认这条消息的处理结果。"
+                self._host.resolve(execution, write, unknown(notice))
                 if opening:
                     segment.opening_receipt.set()
+                self._finish_unobserved(segment)
             if isinstance(error, asyncio.CancelledError):
                 raise
             return
@@ -238,12 +249,26 @@ class SessionStream:
                 segment.revision += 1
         if not self._host.resolve(execution, write, proof):
             return
-        if execution.writes or segment.state is ActiveState.OBSERVATION_UNAVAILABLE:
-            if isinstance(proof, InputRejected) and self._requests is not None and segment.request_target is not None:
-                # The write is already settled. Publishing the same pending request
-                # may yield to a terminal or withdrawal, which invalidates its token.
-                await self._requests.repost(segment.request_target, origin)
+        if segment.state is ActiveState.OBSERVATION_UNAVAILABLE:
+            self._finish_unobserved(segment)
+        elif not execution.writes:
+            self._complete(segment, status, suffix, detail)
+        if isinstance(proof, InputRejected):
+            if opening and execution.writes:
+                self._display.opening_rejected(segment)
+            if self._requests is not None:
+                for pending in self._pending_requests():
+                    await self._requests.repost(pending, origin)
+
+    def _finish_unobserved(self, segment: Segment) -> None:
+        if segment.execution.writes or segment.connection_lost:
             return
+        self._host.discard(segment.execution, "无法确认这条消息的处理结果。")
+        self.segment = None
+        self._display.unobserved(segment)
+
+    def _complete(self, segment: Segment, status: str, suffix: str | None, detail: str | None) -> None:
+        execution = segment.execution
         note = None
         if status == "completed" and segment.activity.running_tools:
             count = len(segment.activity.running_tools)
@@ -267,16 +292,24 @@ class SessionStream:
         if (self._requests is None or segment is None or segment.state is not ActiveState.RUNNING
                 or self._blocked(self.binding_id) or not self._host.owns(segment.execution)):
             return Decision("cancelled")
-        if segment.request_target is None:
-            segment.request_target = RequestTarget(self._scope, segment.execution.target, self._generation,
-                                                   self._host.wait_for_end(segment.execution))
-        return await self._requests.ask(segment.request_target, request, origin=segment.execution.origin,
+        if segment is self._cancelling:
+            return Decision("cancelled")
+        segment.cancel_idle_check()
+        target = RequestTarget(self._scope, segment.execution.target, self._generation, self._request_lifetime)
+        return await self._requests.ask(target, request, origin=segment.execution.origin,
                                         owner_id=segment.owner_id or None)
+
+    def _pending_requests(self) -> tuple[RequestTarget, ...]:
+        return self._requests.pending_targets(self._request_lifetime) if self._requests else ()
+
+    def process_exited(self) -> None:
+        self._request_lifetime.cancel()
 
     async def cancel_native_work(self) -> None:
         """Settle pending human requests and cancel this session for stop, release or deletion."""
-        if self._requests is not None and self.segment is not None and self.segment.request_target is not None:
-            self._requests.cancel(self.segment.request_target)
+        if self._requests is not None:
+            for target in self._pending_requests():
+                self._requests.cancel(target)
         await self.connection.client.cancel(session_id=self.session_id)
 
     async def stop(self) -> StopDisposition:

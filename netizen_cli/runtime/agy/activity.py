@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 from time import time
 
 from acp import schema
@@ -15,6 +16,7 @@ from ...turn_activity import (
     ACTIVITY_PLAN_LIMIT, ACTIVITY_TEXT_HARD_LIMIT, TurnActivityEvent, TurnActivityKind, TurnActivityStatus,
     TurnPlanStepSnapshot, TurnPlanStepState, sanitize_activity_text,
 )
+from ..contracts import TurnActivitySnapshot
 
 
 ExecutionUpdate = (schema.AgentMessageChunk | schema.AgentThoughtChunk | schema.ToolCallStart
@@ -37,6 +39,7 @@ class SegmentActivity:
         self._number = 0
         self._timestamp = 0
         self._text_open = False
+        self._last_text_in_window = False
         self._tools: dict[str, tuple[TurnActivityKind, TurnActivityStatus]] = {}
         # An active tool may outlive the bounded window of displayed operations.
         self.running_tools: set[str] = set()
@@ -45,7 +48,7 @@ class SegmentActivity:
     def answer(self) -> str | None:
         return "".join(self._chunks).strip() or None
 
-    def _commentary(self, window: ActivityAccumulator) -> None:
+    def _commentary(self, window: ActivityAccumulator) -> bool:
         settings = self.feedback.progress_card_settings
         assert settings is not None
         text = sanitize_activity_text(self._preview.strip() if self.background else self.answer or "",
@@ -56,6 +59,7 @@ class SegmentActivity:
             key = f"text:{self._number}:{hash(text)}"
             window.observe((TurnActivityEvent(key, TurnActivityKind.COMMENTARY, TurnActivityStatus.COMPLETED,
                                               self._timestamp, text),), self.feedback)
+        return bool(text)
 
     def snapshot_window(self) -> ActivityAccumulator:
         if self.background and self._text_open:
@@ -66,11 +70,24 @@ class SegmentActivity:
 
     def _end_text(self) -> None:
         if self._text_open:
-            self._commentary(self.window)
+            self._last_text_in_window = self._commentary(self.window)
             self._text_open = False
 
+    def background_result_activity(self, snapshot: TurnActivitySnapshot) -> TurnActivitySnapshot:
+        # A trailing tool or thought can have already published the last text as progress.
+        # This producer appends each text run once in both windows, in observation order.
+        if not self._last_text_in_window:
+            return snapshot
+        rows = snapshot.process_items
+        if rows:
+            last = next((row for row in reversed(rows) if row.kind == "commentary"), None)
+            rows = tuple(row for row in rows if row is not last)
+        return replace(snapshot, commentary=snapshot.commentary[:-1], process_items=rows)
+
     def close(self, *, answer_as_result: bool) -> None:
-        if not answer_as_result:
+        if answer_as_result:
+            self._text_open = False
+        else:
             self._end_text()
         self.window.close()
 
@@ -82,6 +99,7 @@ class SegmentActivity:
             if not self._text_open:
                 self._chunks = []
                 self._preview = ""
+                self._last_text_in_window = False
                 self._number += 1
                 self._timestamp = now
                 self._text_open = True

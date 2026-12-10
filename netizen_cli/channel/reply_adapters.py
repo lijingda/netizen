@@ -277,17 +277,28 @@ class NativeReplyChannel(HostedTurnChannel):
         release = submission.release_receipt_attempt
         assert release is not None
         try:
+            if isinstance(submission, Submission) and submission.activity_on_dispatch:
+                return
             reaction = self._reactions.start(key.turn_id, _message_id(origin),
                                              pulse_enabled=submission.task_feedback.reaction_pulse_enabled)
-            if isinstance(submission, Submission) and submission.activity_on_dispatch:
-                await reaction
-            else:
-                await asyncio.gather(reaction, self._open_running_card(key, submission, origin))
+            await asyncio.gather(reaction, self._open_running_card(key, submission, origin))
         except Exception as error:
             logger.warning("accepted %s prompt presentation failed", kind,
                            extra={**key.log_context, "error_type": type(error).__name__})
         finally:
             release()
+
+    async def open_dispatched_turn(self, key: PresentationKey, origin: object, feedback: BindingTaskFeedback) -> None:
+        # Discard can revoke Activity while an already-started reaction write still owes its ID for cleanup.
+        reaction = asyncio.create_task(self._reactions.start(
+            key.turn_id, _message_id(origin), pulse_enabled=feedback.reaction_pulse_enabled))
+        try:
+            await asyncio.gather(asyncio.shield(reaction), self.open_turn_activity(key, origin, feedback))
+        finally:
+            await reaction
+
+    async def stop_dispatched_reaction(self, turn_id: str) -> None:
+        await self._reactions.stop(turn_id)
 
     async def _open_running_card(
         self, key: PresentationKey, submission: Submission | SideSubmission | GoalSubmission, origin: object,

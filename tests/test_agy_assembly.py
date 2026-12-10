@@ -156,9 +156,14 @@ class AgyAssemblyTests(ScriptedAcpTest):
         try:
             await self.at_barrier()
             (self.directory / "started").touch()
-            running = await submit(native_effort="small", config_task_reactions="task-feedback:v2:on")
-            self.assertIn("已应用：effort", running)
-            self.assertIn("当前任务正在执行", running)
+            with patch.object(runtime, "configure_context_exact", wraps=runtime.configure_context_exact) as save:
+                running = await submit(native_effort="small")
+                self.assertIn("已应用：effort", running)
+                self.assertIn("消息与反馈：未修改", running)
+                save.assert_not_awaited()
+                refused = await submit(config_task_reactions="task-feedback:v2:on")
+                self.assertIn("当前任务正在执行", refused)
+                save.assert_awaited_once()
             self.assertFalse(self.store.get(binding.id).task_feedback.reaction_pulse_enabled)
         finally:
             (self.directory / "release").touch()

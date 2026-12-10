@@ -493,8 +493,17 @@ class CardControlChannel(TurnFileChannel):
             model = describe_error(error)
 
         try:
-            await self._save_card_binding_settings(intent, None)
-            feedback = "会话设置已保存。"
+            binding = self._bindings.get(intent.binding_id)
+            current = binding.task_feedback
+            if (binding.message_context_mode == intent.message_context_mode
+                    and current.reaction_pulse_enabled == intent.reaction_pulse_enabled
+                    and current.progress_card_enabled == intent.progress_card_enabled
+                    and current.process_enabled == intent.process_enabled
+                    and current.completion_mention_enabled == intent.completion_mention_enabled):
+                feedback = "未修改。"
+            else:
+                await self._save_card_binding_settings(intent, None)
+                feedback = "会话设置已保存。"
         except (NoCurrentBinding, CurrentBindingChanged, BindingNotFound,
                 BindingSettingsRevisionConflict, BindingContextRevisionConflict, BindingFeedbackRevisionConflict):
             feedback = "会话或设置已变化，请重新打开配置。"

@@ -49,7 +49,7 @@ class AgyDelivery:
             if origin is None:
                 await self.channel.open_background_turn(target, feedback)
             else:
-                await self.channel.open_turn_activity(key, origin, feedback)
+                await self.channel.open_dispatched_turn(key, origin, feedback)
 
         self._opening[key] = segment, self._schedule(open_activity())
 
@@ -89,6 +89,22 @@ class AgyDelivery:
         self._schedule(end())
 
     async def host_gone(self, target: StartedTurn, origin: object | None) -> None:
+        self._end_unknown(target, origin, "执行进程已退出")
+
+    def unobserved(self, segment: Segment) -> None:
+        self._end_unknown(segment.execution.target, segment.execution.origin, "无法读取执行结果")
+
+    def opening_rejected(self, segment: Segment) -> None:
+        target = segment.execution.target
+        _, opening = self._opening[PresentationKey(target.binding_id, target.thread_id, target.turn_id)]
+
+        async def stop_reaction() -> None:
+            await asyncio.gather(opening, return_exceptions=True)
+            await self.channel.stop_dispatched_reaction(target.turn_id)
+
+        self._schedule(stop_reaction())
+
+    def _end_unknown(self, target: StartedTurn, origin: object | None, reason: str) -> None:
         key = PresentationKey(target.binding_id, target.thread_id, target.turn_id)
         segment, opening = self._opening.pop(key)
 
@@ -99,7 +115,7 @@ class AgyDelivery:
                 activity = segment.snapshot()
                 await asyncio.gather(opening, return_exceptions=True)
                 await segment.opening_receipt.wait()
-            await self.channel.host_execution_unknown(target, origin, activity)
+            await self.channel.host_execution_unknown(target, origin, activity, reason=reason)
             if origin is None:
                 opening.cancel()
                 await asyncio.gather(opening, return_exceptions=True)

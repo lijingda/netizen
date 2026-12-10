@@ -113,6 +113,7 @@ class AgySessions:
         generation, self._generation = self._generation, None
         self.number = None
         for session in self.attached.values():
+            session.process_exited()
             if session.segment is None:
                 self._admission.advance(session.binding_id)
             else:

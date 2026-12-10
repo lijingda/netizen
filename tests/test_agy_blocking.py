@@ -1,10 +1,11 @@
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from netizen_cli.backends import BackendDeclaration, BackendPolicy, CapabilityItem
 from tests.support.channel_cards import elements
 from tests.support.channel_results import sent_result
-from tests.test_agy_execution import ERROR, expect_prompt, response
+from tests.test_agy_execution import ERROR, USAGE, expect_prompt, response, text_update, update_batch
 from tests.support.agy_channel import AgyChannelFixture
 from tests.test_agy_process import ScriptedAcpTest
 from tests.test_blocking_requests import SCHEMA
@@ -84,6 +85,52 @@ class NativeBlockingTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertTrue(self.posts.empty())
         self.assertIn(("opener", "Typing"), self.transport.reactions)
 
+    async def test_wake_request_survives_idle_check_and_rejected_opener_then_stops(self):
+        cancelled = {"outcome": {"outcome": "cancelled"}}
+        owner = self.start(response("open"), *update_batch(text_update("wake"), USAGE),
+            *update_batch(PERMISSION, USAGE), expect_prompt("next"), {"reply": "next", "error": ERROR},
+            {"receive": [answer(PERMISSION, cancelled), {"method": "session/cancel", "params": {"sessionId": "s"}}]},
+            {"barrier": "done"})
+        await owner
+        stream = self.runtime.attached["s"]
+        with patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 60):
+            await stream.connection.client.list_sessions()
+            timer = stream.segment.idle_check
+            await stream.connection.client.list_sessions()
+            first = await self.posted()
+            self.assertTrue(timer.cancelled())
+            self.assertIsNone(stream.segment.idle_check)
+        self.assertIsNone(first[2])
+        await self.message("next")
+        again = await self.posted()
+        self.assertEqual(again[2], "next")
+        tokens = [elements(post[1].card, "button")[0]["behaviors"][0]["value"]["token"] for post in (first, again)]
+        self.assertEqual(tokens[0], tokens[1])
+        self.assertIsNotNone(self.app.blocking_requests.lookup(tokens[0]))
+        await self.runtime._delivery.drain()
+        self.assertEqual(len([text for mid, text in self.transport.replies if mid == "next" and "synthetic rejection" in str(text)]), 1)
+        await self.message("stop", "/stop")
+        await self.at_barrier()  # Peer received both the exact cancel and the native answer.
+        (self.directory / "done").touch()
+        self.assertIsNone(self.app.blocking_requests.lookup(tokens[0]))
+
+    async def test_process_exit_expires_pending_background_form_after_display_supersession(self):
+        owner = self.start(response("open"), text_update("wake"), FORM, expect_prompt("next"),
+                           {"reply": "next", "error": ERROR}, {"barrier": "exit"}, "exit")
+        await owner
+        await self.posted()
+        await self.message("next")
+        again = await self.posted()
+        token = elements(again[1].card, "button")[0]["behaviors"][0]["value"]["token"]
+        item = self.app.blocking_requests.lookup(token)
+        self.assertIsNotNone(item)
+        (self.directory / "exit").touch()
+        await self.until(lambda: not self.runtime.attached)
+        self.assertTrue(item.target.ended.done())
+        self.assertIsNone(self.app.blocking_requests.lookup(token))
+        await self.click(again)
+        self.assertIn("失效", str(self.transport.replies[-1]))
+
     async def test_native_withdrawal_invalidates_click_and_stop_answers_both_pending_requests(self):
         withdrawn = dict(FORM, id=72)
         owner = self.start(withdrawn, {"barrier": "withdraw"}, {"request": "$/cancel_request", "params": {"requestId": 72}},
@@ -129,5 +176,6 @@ class NativeBlockingTests(AgyChannelFixture, ScriptedAcpTest):
         (self.directory / "done").touch()
         await self.click(old)
         self.assertIn("失效", str(self.transport.replies[-1]))
-        self.assertNotIn(("opener", "Typing"), self.transport.reactions)
+        self.assertIn(("opener", "Typing"), self.transport.reactions)
+        self.assertEqual([mid for mid, _ in self.transport.reaction_removals], ["opener"])
         self.assertTrue(self.posts.empty())

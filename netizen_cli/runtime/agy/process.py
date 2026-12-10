@@ -45,8 +45,10 @@ def _check_handshake(response: InitializeResponse) -> None:
     if response.protocol_version != 1:
         raise AgyUnavailable("agy 未使用 ACP v1。")
     version = response.agent_info.version if response.agent_info else ""
-    if (not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
-            or tuple(map(int, version.split("."))) < (1, 5, 26)):
+    numeric = re.match(r"([0-9]+)\.([0-9]+)\.([0-9]+)", version)
+    if numeric is None:
+        raise AgyUnavailable(f"无法识别 agy 版本：{version or '未提供'}。")
+    if tuple(map(int, numeric.groups())) < (1, 5, 26):
         raise AgyUnavailable("需要 agy 1.5.26 或更高版本。")
     caps = response.agent_capabilities
     if caps is None or caps.session_capabilities is None:

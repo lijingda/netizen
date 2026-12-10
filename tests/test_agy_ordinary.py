@@ -1,10 +1,12 @@
 import asyncio
 import json
 from contextlib import ExitStack
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from lark_channel import OutboundPost, OutboundSender
 
+from netizen_cli.process_messages import Created, Ok
 from netizen_cli.runtime.contracts import ThreadActivityChanged
 from tests.support.agy_channel import AgyChannelFixture
 from tests.support.channel_cards import elements
@@ -22,7 +24,9 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         if cards:
             await self.until(lambda: self.transport.replies)
             self.assertEqual([anchor for anchor, _ in self.transport.replies], ["opener"])
-        self.assertEqual(self.transport.reactions, [])
+        await self.until(lambda: self.transport.reactions)
+        self.assertEqual(self.transport.reactions, [("opener", "Typing")])
+        self.assertEqual(self.transport.reaction_removals, [])
         (self.directory / "release").touch()
         await asyncio.wait_for(owner, 4)
         await self.runtime._delivery.drain()
@@ -32,7 +36,8 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertEqual(anchor, "running-card" if cards else "opener")
         self.assertIn("任务未完成：synthetic rejection", notice)
         self.assertNotIn("Codex", notice)
-        self.assertEqual(self.transport.reactions, [("opener", "ERROR")])
+        self.assertEqual(self.transport.reactions, [("opener", "Typing"), ("opener", "ERROR")])
+        self.assertEqual([anchor for anchor, _ in self.transport.reaction_removals], ["opener"])
         self.assertIsNone(self.runtime.active_turn(self.binding.id))
 
     async def test_rejected_opener_has_one_plain_failure(self):
@@ -40,6 +45,61 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
 
     async def test_rejected_opener_finishes_the_open_card_once(self):
         await self.rejected_opener(True)
+
+    async def test_unrecognized_stop_reason_reports_unknown_once_and_allows_a_new_segment(self):
+        await self.channel()
+        self.script(*self.new_session(), expect_prompt("open"), response("open", "new-native-reason"),
+                    expect_prompt("next"), text_update("recovered"), response("next"))
+        await self.message("opening")
+        await self.runtime._delivery.drain()
+        self.assertIsNone(self.runtime.active_turn(self.binding.id))
+        (mid, notice), = self.transport.replies
+        self.assertEqual(mid, "opening")
+        self.assertIn("结果未知", notice)
+        self.assertNotIn("进程已退出", notice)
+        self.assertEqual([mid for mid, _ in self.transport.reaction_removals], ["opening"])
+        await self.message("next")
+        await self.runtime._delivery.drain()
+        self.assertEqual(self.transport.replies[-1], ("next", "recovered"))
+
+    async def test_unobservable_steer_ends_the_segment_only_after_the_opening_prompt_settles(self):
+        await self.channel(cards=True)
+        self.script(*self.new_session(), expect_prompt("open"), expect_prompt("steer"),
+                    response("steer", "new-native-reason"), {"barrier": "release"}, response("open"))
+        owner = asyncio.create_task(self.message("opening"))
+        await self.until(lambda: self.transport.reactions)
+        try:
+            await self.message("steer")
+            await self.at_barrier()
+            self.assertIsNotNone(self.runtime.active_turn(self.binding.id))
+            self.assertEqual(self.transport.updates, [])
+            self.assertIn("无法确认", [text for mid, text in self.transport.replies if mid == "steer"][0])
+        finally:
+            (self.directory / "release").touch()
+            await asyncio.wait_for(owner, 4)
+        await self.runtime._delivery.drain()
+        self.assertIsNone(self.runtime.active_turn(self.binding.id))
+        (mid, final), = self.transport.updates
+        self.assertEqual(mid, "running-card")
+        self.assertIn("结果未知", str(final))
+        self.assertNotIn("进程已退出", str(final))
+
+    async def test_rejected_opening_removes_its_running_reaction_while_another_prompt_is_outstanding(self):
+        await self.channel()
+        self.script(*self.new_session(), expect_prompt("open"), expect_prompt("steer"),
+                    {"reply": "open", "error": ERROR}, {"barrier": "release"}, response("steer"))
+        owner = asyncio.create_task(self.message("opening"))
+        await self.until(lambda: self.transport.reactions)
+        joined = asyncio.create_task(self.message("steer"))
+        try:
+            await owner
+            await self.until(lambda: self.transport.reaction_removals)
+            self.assertIsNotNone(self.runtime.active_turn(self.binding.id))
+        finally:
+            (self.directory / "release").touch()
+            await joined
+        await self.runtime._delivery.drain()
+        self.assertEqual([mid for mid, _ in self.transport.reaction_removals], ["opening"])
 
     async def test_stop_during_a_tool_keeps_the_preceding_text_once_on_the_card(self):
         await self.channel(cards=True)
@@ -98,7 +158,7 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         await self.until(lambda: self.runtime.active_turn(self.binding.id))
         await asyncio.wait_for(self.message("steer"), 4)
         self.assertEqual(self.transport.replies, [("steer", "synthetic rejection")])
-        self.assertEqual(self.transport.reactions, [])
+        self.assertEqual(self.transport.reactions, [("opener", "Typing")])
         self.assertIsNotNone(self.runtime.active_turn(self.binding.id))
         (self.directory / "release").touch()
         await asyncio.wait_for(owner, 4)
@@ -140,7 +200,7 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
             await owner
         (self.directory / "release").touch()
         await self.until(lambda: ("opener", "observed final") in self.transport.replies)
-        self.assertEqual(self.transport.reactions, [("opener", "DONE")])
+        self.assertEqual(self.transport.reactions, [("opener", "Typing"), ("opener", "DONE")])
 
     async def test_gates_rechecked_after_native_attachment_before_first_prompt(self):
         await self.channel()
@@ -171,9 +231,10 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
             owner = asyncio.create_task(self.message("opener"))
             await self.at_barrier()
             await self.until(lambda: self.transport.replies)
-            (self.directory / "release").touch()
             await asyncio.wait_for(typing.wait(), 4)
-            self.assertIsNone(self.runtime.active_turn(self.binding.id))
+            self.assertIsNotNone(self.runtime.active_turn(self.binding.id))
+            (self.directory / "release").touch()
+            await self.until(lambda: self.runtime.active_turn(self.binding.id) is None)
             self.assertEqual(len(self.transport.replies), 1)
             self.assertEqual(self.transport.updates, [])
             release.set()
@@ -181,6 +242,7 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
             await self.runtime._delivery.drain()
         self.assertEqual(self.transport.reactions, [("opener", "Typing"), ("opener", "DONE")])
         self.assertEqual([anchor for anchor, _ in self.transport.updates], ["running-card"])
+        self.assertEqual([anchor for anchor, _ in self.transport.reaction_removals], ["opener"])
         self.assertEqual(len(self.transport.replies), 1)
 
     async def supersede_background(self, *, during_post):
@@ -222,7 +284,7 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
                 if not during_post:
                     self.assertTrue(lookup_cancelled.is_set())
                     send.assert_not_awaited()
-                self.assertNotIn(("next", "Typing"), self.transport.reactions)
+                self.assertIn(("next", "Typing"), self.transport.reactions)
             finally:
                 late.set()
                 (self.directory / "release").touch()
@@ -293,6 +355,7 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         result, = [block for block in elements(final["body"], "column_set") if block.get("element_id") == "turnanswerv1"]
         self.assertEqual([row["content"] for row in elements(result, "markdown")], [answer])
         self.assertEqual(str(final).count(answer), 1)  # Only Result carries the full text.
+        self.assertEqual(str(final).count("final "), answer.count("final "))
         self.assertIn("earlier", str(final))
         self.assertNotIn("private", str(final))
         self.assertEqual(len(self.transport.send_calls), 1)
@@ -301,6 +364,31 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         await self.runtime._delivery.drain()
         self.assertNotEqual(stream.snapshot().turn_id, first)
         self.assertIn("later", str(self.transport.send_calls[-1][1].card))
+
+    async def test_idle_wake_finishes_process_message_with_only_earlier_progress_and_sends_answer_once(self):
+        await self.channel()
+        boundary = text_update("private", kind="agent_thought_chunk")
+        self.script(*self.new_session(), expect_prompt("open"), response("open"),
+                    *update_batch(text_update("first row"), boundary, text_update("wake answer"), boundary),
+                    *update_batch(USAGE))
+        await self.message("open")
+        await self.runtime._delivery.drain()
+        stream = self.runtime.attached["s"]
+        port = SimpleNamespace(create=AsyncMock(return_value=Created("cot", "process")),
+                               update=AsyncMock(return_value=Ok()), complete=AsyncMock(return_value=Ok()))
+        self.app._progress_cards._process_port = port
+        self.transport.send_results.append(sent_result("answer", chat_id="oc_direct"))
+        await stream.connection.client.list_sessions()
+        await self.until(lambda: port.update.await_count)
+        self.assertIn("wake answer", str(port.update.await_args.args[-1]))
+        with patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 0):
+            await stream.connection.client.list_sessions()
+            await self.until(lambda: port.complete.await_count)
+        await self.runtime._delivery.drain()
+        self.assertIn("first row", str(port.update.await_args.args[-1]))
+        self.assertNotIn("wake answer", str(port.update.await_args.args[-1]))
+        port.complete.assert_awaited_once_with("cot", "process", "done")
+        self.assertEqual([body for _, body, _ in self.transport.send_calls], ["wake answer"])
 
     async def test_service_stop_retires_a_wake_and_late_output_cannot_reopen_it(self):
         await self.channel(cards=True)
@@ -449,7 +537,8 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
             with self.assertRaises(asyncio.CancelledError):
                 await asyncio.wait_for(owner, 4)
         await self.at_barrier()
-        self.assertEqual(self.transport.reactions, [])
+        await self.until(lambda: self.transport.reactions)
+        self.assertEqual(self.transport.reactions, [("opener", "Typing")])
         (self.directory / "release").touch()
         await self.until(lambda: ("opener", "settled") in self.transport.replies)
-        self.assertEqual(self.transport.reactions, [("opener", "DONE")])
+        self.assertEqual(self.transport.reactions, [("opener", "Typing"), ("opener", "DONE")])

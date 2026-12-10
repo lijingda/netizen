@@ -82,6 +82,12 @@ class ExecutionTests(ScriptedAcpTest):
         self.display_order.append(("end", conclusion.turn_id))
         self.outcomes.put_nowait((conclusion, receipt_attempt))
 
+    def unobserved(self, segment):
+        self.unknown.put_nowait((segment.execution.target, segment.execution.origin))
+
+    def opening_rejected(self, segment):
+        self.display_order.append(("rejected", segment.execution.target.turn_id))
+
     async def next_outcome(self):
         return await asyncio.wait_for(self.outcomes.get(), 4)
 
@@ -464,6 +470,27 @@ class ExecutionTests(ScriptedAcpTest):
         self.assertEqual(resumed.connection.generation, stream.connection.generation)
         self.assertNotEqual(proof.turn_id, old.target.turn_id)
         await task
+
+    async def test_cancelled_prompt_propagates_and_settles_only_its_segment_as_unknown(self):
+        self.script(*self.new_session(), expect_prompt("one"), {"barrier": "release"},
+                    {"expect": "$/cancel_request"}, response("one"),
+                    expect_prompt("next"), response("next"))
+        stream = await self.attach()
+        first, feeding = await self.dispatch(stream, "first")
+        target = stream.segment.execution.target
+        await self.at_barrier()
+        feeding.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await feeding
+        with self.assertRaises(InputResultUnknown):
+            await first.wait_accepted()
+        self.assertEqual(await asyncio.wait_for(self.unknown.get(), 4), (target, "first"))
+        self.assertIsNone(stream.segment)
+        (self.directory / "release").touch()
+        next_write, feed = await self.dispatch(stream, "next")
+        (await next_write.wait_accepted()).release_receipt_attempt()
+        await feed
+        self.assertTrue(self.unknown.empty())
 
     async def test_late_callback_and_exit_from_previous_child_cannot_touch_resumed_execution(self):
         process = self.runtime.process

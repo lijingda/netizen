@@ -131,7 +131,10 @@ class Probe:
         self.callers.append(caller)
         return {"error": {"code": "child_denied"}} if caller.is_child else {"labels": []}
 
-    async def open_turn_activity(self, key, origin, feedback):
+    async def open_dispatched_turn(self, key, origin, feedback):
+        pass
+
+    async def stop_dispatched_reaction(self, turn_id):
         pass
 
     async def open_background_turn(self, target, feedback):
@@ -146,7 +149,7 @@ class Probe:
     async def finish_background_turn(self, turn, activity, answer):
         self.background_results.put_nowait((turn, answer))
 
-    async def host_execution_unknown(self, target, origin, activity=None):
+    async def host_execution_unknown(self, target, origin, activity=None, *, reason="执行进程已退出"):
         pass
 
     async def handle_discarded_activity(self, event):

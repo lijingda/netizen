@@ -140,6 +140,11 @@ class BlockingRequests:
         item = self._pending.get(token) if isinstance(token, str) else None
         return item if item and item.waiting else None
 
+    def pending_targets(self, lifetime: asyncio.Future[None]) -> tuple[RequestTarget, ...]:
+        """A native session can still be waiting on a request from an earlier display."""
+        return tuple(dict.fromkeys(item.target for item in self._pending.values()
+                                   if item.target.ended is lifetime and item.waiting))
+
     async def ask(self, target: RequestTarget, request: Approval | RequestForm | None, *,
                   origin: object | None, owner_id: str | None = None) -> Decision:
         if self._closed or target.ended.done():

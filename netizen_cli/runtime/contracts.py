@@ -104,6 +104,10 @@ class InputResultUnknown(RuntimeError):
     """This write may have taken effect."""
 
 
+class InputResultUnknownWithResult(InputResultUnknown):
+    """The execution's unknown end owns the notice at the opening input's destination."""
+
+
 class SteerRace(InputRejected):
     pass
 

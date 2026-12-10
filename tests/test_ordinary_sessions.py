@@ -1,6 +1,7 @@
 import asyncio
 import json
 import unittest
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -280,6 +281,7 @@ class OrdinaryPortContract(OrdinaryInputContract):
         write = await self.submit(self.binding, origin=message)
         target = self.ordinary.active_turn(self.binding.id)
         started = asyncio.Event()
+        presenting = asyncio.Event()
 
         async def held_reaction(*args, **kwargs):
             started.set()
@@ -289,21 +291,20 @@ class OrdinaryPortContract(OrdinaryInputContract):
             with (patch.object(fixture.app, "_policy", BackendPolicy(self.backend)),
                   patch.object(fixture.app._reactions, "start", side_effect=held_reaction)):
                 async def present():
+                    presenting.set()
                     await fixture.app._present_receipt(await write.wait_accepted(), message)
 
                 delivery = asyncio.create_task(present())
                 try:
-                    await self.before_terminal_receipt(started)
-                    await self.terminal(target, "answer", "completed")
-                    await asyncio.wait_for(started.wait(), 5)
-                    async with asyncio.timeout(2):
-                        while self.runtime.active_turn(self.binding.id) is not None:
-                            await asyncio.sleep(0)
-                    self.assertTrue(self.outcomes.empty())
+                    await asyncio.wait_for(presenting.wait(), 5)
+                    async with self.cancel_at_receipt(target, started):
+                        self.assertTrue(self.outcomes.empty())
+                        delivery.cancel()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await delivery
                 finally:
                     delivery.cancel()
-                    with self.assertRaises(asyncio.CancelledError):
-                        await delivery
+                    await asyncio.gather(delivery, return_exceptions=True)
         self.assertTrue(await self.runtime.wait_idle(2))
         event = await self.conclusion()
         self.assertEqual((event.origin, event.turn_id, event.final_response), (message, target.turn_id, "answer"))
@@ -384,8 +385,14 @@ class CodexOrdinaryPortContractTests(CatchUpContract, OrdinaryPortContract, unit
         return (len(self.codex.handles), sum(len(h.steers) for h in self.codex.handles),
                 sum(h.interrupt_count for h in self.codex.handles))
 
-    async def before_terminal_receipt(self, started):
+    @asynccontextmanager
+    async def cancel_at_receipt(self, target, started):
         await asyncio.wait_for(started.wait(), 5)
+        await self.terminal(target, "answer", "completed")
+        async with asyncio.timeout(2):
+            while self.runtime.active_turn(self.binding.id) is not None:
+                await asyncio.sleep(0)
+        yield
 
     def defer_stop_confirmation(self):
         self.codex.handles[0].complete_on_interrupt = False
@@ -438,7 +445,7 @@ class AgyOrdinaryPortContractTests(OrdinaryPortContract, ScriptedAcpTest):
         self.script("ordinary-contract")
         with self.environment():
             self.runtime = self.ordinary = AgyOrdinarySessions(self.store, defaults=ProgressCardSettings, resources=self.resources)
-        sink = Mock(blocking_requests=None, open_turn_activity=AsyncMock(), handle_ordinary_completion=self.outcomes.put)
+        sink = Mock(blocking_requests=None, open_dispatched_turn=AsyncMock(), handle_ordinary_completion=self.outcomes.put)
         self.ordinary.attach_channel(sink)
         self.addAsyncCleanup(self.runtime.close)
         self.port = ManagementRuntimePort(None, ordinary=self.ordinary, controls=self.runtime)
@@ -457,8 +464,12 @@ class AgyOrdinaryPortContractTests(OrdinaryPortContract, ScriptedAcpTest):
     async def native_counts(self):
         return tuple(await self.peer())
 
-    async def before_terminal_receipt(self, started):
+    @asynccontextmanager
+    async def cancel_at_receipt(self, target, started):
+        # Dispatch already owns the running display. The Feishu submitter is waiting on the native proof.
         self.assertFalse(started.is_set())
+        yield
+        await self.terminal(target, "answer", "completed")
 
     def defer_stop_confirmation(self):
         # The ACP peer leaves prompts outstanding until its terminal command.
