@@ -2451,9 +2451,15 @@ class ModelCardIntent(CardControlIntent):
     stamp: str
     values: dict[str, str]
 
-    def result_card(self, message: str) -> OutboundCard:
+    def result_card(self, message: str, *, applied: bool, failed: bool) -> OutboundCard:
         assert self.binding_id is not None
-        builder = _builder("会话配置结果", f"Netizen 会话编号：{self.binding_id[:8]}")
+        title, template = {
+            (True, False): ("会话配置已更新", "green"),
+            (True, True): ("会话配置部分未生效", "orange"),
+            (False, True): ("会话配置未生效", "red"),
+            (False, False): ("会话配置没有变化", "blue"),
+        }[applied, failed]
+        builder = _builder(title, f"Netizen 会话编号：{self.binding_id[:8]}", template=template)
         builder.raw(_plain(message))
         return OutboundCard(card=builder.to_dict())
 

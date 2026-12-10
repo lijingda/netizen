@@ -2383,7 +2383,9 @@ class AdminWebApplication:
                                _expected_value(preconditions.context_revision, "context revision"),
                                _expected_value(preconditions.feedback_revision, "feedback revision")),
                     stamp=_required_text(native, "stamp", maximum=64), values=model_values(native["values"])))
-            return _json_response(200, {"requestId": context.request.request_id, **asdict(receipt), "message": receipt.message})
+            return _json_response(200, {"requestId": context.request.request_id, "confirmed": receipt.confirmed,
+                                        "failed": receipt.failed, "outcome": receipt.outcome,
+                                        "recovery": receipt.recovery, "message": receipt.message})
         settings = SessionSettings.from_dict(payload.get("sessionSettings"))
         revision = _expected_value(
             preconditions.settings_revision,

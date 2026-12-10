@@ -119,8 +119,9 @@ class AgyAssemblyTests(ScriptedAcpTest):
             config_write("model", "b"), {"reply": "session/set_config_option", "result": {"configOptions": configs("b", "large")}},
             expect_prompt("run"), {"barrier": "started"}, config_write("thought_level", "small"),
             {"reply": "session/set_config_option", "result": {"configOptions": configs("b", "small")}},
+            config_write("model", "a"), {"reply": "session/set_config_option", "result": {"configOptions": configs("a", "small")}},
             {"barrier": "release"}, response("run"),
-            config_write("model", "a"), {"reply": "session/set_config_option", "result": {}},
+            config_write("model", "b"), {"reply": "session/set_config_option", "result": {}},
             {"expect": "session/list"}, {"batch": [{"update": {"sessionUpdate": "config_option_update", "configOptions": configs()}},
                 {"reply": "session/list", "result": {"sessions": []}}]}, {"expect": "session/cancel"})
         binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
@@ -128,7 +129,9 @@ class AgyAssemblyTests(ScriptedAcpTest):
         await app.handle_message(FakeMessage("first", message_id="first"))
         await runtime._delivery.drain()
 
-        async def submit(*, update_succeeds=True, **changes):
+        titles = {}
+
+        async def submit(template, *, update_succeeds=True, **changes):
             await app.handle_message(FakeMessage("/config", message_id="config"))
             _, card = self.channel.replies[-1]
             self.assertEqual(len(elements(card.card, "form")), 1)
@@ -142,39 +145,42 @@ class AgyAssemblyTests(ScriptedAcpTest):
             self.assertEqual([target for target, _ in self.channel.updates[updates:]], [event.message_id])
             result = self.channel.updates[-1][1]
             self.assertFalse(elements(result, "form"))
+            self.assertEqual(result["header"]["template"], template)
+            title = result["header"]["title"]["content"]
+            self.assertEqual(titles.setdefault(template, title), title)
             text = "\n".join(item["content"] for item in elements(result["body"], "plain_text"))
             self.assertEqual(self.channel.replies[replies:], [] if update_succeeds else [(event.message_id, text)])
             return text
 
-        changed = await submit(native_model="b", config_task_reactions="task-feedback:v2:on")
-        self.assertIn("已应用：model", changed)
-        self.assertIn("会话设置已保存", changed)
+        changed = await submit("green", native_model="b", config_task_reactions="task-feedback:v2:on")
+        self.assertIn("Beta", changed)
         self.assertTrue(self.store.get(binding.id).task_feedback.reaction_pulse_enabled)
-        unchanged = await submit(update_succeeds=False, config_task_reactions="task-feedback:v2:off")
-        self.assertIn("模型设置没有变化", unchanged)
-        self.assertIn("会话设置已保存", unchanged)
+        await submit("green", update_succeeds=False, config_task_reactions="task-feedback:v2:off")
         self.assertFalse(self.store.get(binding.id).task_feedback.reaction_pulse_enabled)
+        await submit("blue")
 
         owner = asyncio.create_task(app.handle_message(FakeMessage("run", message_id="run")))
         try:
             await self.at_barrier()
             (self.directory / "started").touch()
             with patch.object(runtime, "configure_context_exact", wraps=runtime.configure_context_exact) as save:
-                running = await submit(native_effort="small")
-                self.assertIn("已应用：effort", running)
-                self.assertIn("消息与反馈：未修改", running)
+                running = await submit("green", native_effort="small")
+                self.assertIn("Small", running)
                 save.assert_not_awaited()
-                refused = await submit(config_task_reactions="task-feedback:v2:on")
-                self.assertIn("当前任务正在执行", refused)
+                partial = await submit("orange", native_model="a", config_task_reactions="task-feedback:v2:on")
+                self.assertIn("Alpha", partial)
                 save.assert_awaited_once()
+                await submit("red", config_task_reactions="task-feedback:v2:on")
+                self.assertEqual(save.await_count, 2)
             self.assertFalse(self.store.get(binding.id).task_feedback.reaction_pulse_enabled)
         finally:
             (self.directory / "release").touch()
             await asyncio.wait_for(owner, 4)
 
         await runtime._delivery.drain()
-        failed = await submit(native_model="a")
+        failed = await submit("red", native_model="b")
         self.assertIn("/release 再发送 /config", failed)
+        self.assertEqual(len(set(titles.values())), 4)
         await app.handle_message(FakeMessage("/config", message_id="after-unknown"))
         _, unavailable = self.channel.replies[-1]
         self.assertIn("关闭连接会停止后台工作", str(unavailable.card))

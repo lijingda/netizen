@@ -73,7 +73,7 @@ async function fixtureResponse(path, options = {}) {
     assert.equal(options.headers["Content-Type"], "application/json");
     const body = JSON.parse(options.body);
     posts.push({ path, body });
-    if (body.nativeModel) return { message: "已应用：model。effort 的写入结果未知。", failed: "effort" };
+    if (body.nativeModel) return { message: "Native B · 测试回执", failed: "effort" };
     if (postGate) return paused(postGate, { message: "已保存 exact 会话配置" });
     if (postFailure) throw new Error("配置已变化");
     serverSessions.find((session) => session.bindingId === body.target.targetId).sessionSettings =
@@ -168,7 +168,7 @@ const cases = {
     assert.deepEqual(posts[0].body.nativeModel, {stamp: "snapshot", values: {model: "b", effort: "high"}});
     assert(!("sessionSettings" in posts[0].body));
     assert(statusError);
-    assert.match(document.querySelector("#status").textContent, /effort 的写入结果未知/);
+    assert.match(document.querySelector("#status").textContent, /Native B/);
     serverSessions[0].nativeThreadId = null;
     await loadSessions();
     await openFromList();

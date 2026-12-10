@@ -93,18 +93,26 @@ class SessionModelView:
 
 @dataclass(frozen=True, slots=True)
 class ModelWriteReceipt:
-    confirmed: tuple[str, ...]
+    applied: tuple[tuple[str, str], ...]  # (field, selected display value)
     failed: str | None = None
     outcome: Literal["confirmed", "rejected", "unknown"] = "confirmed"
     recovery: str | None = None
 
     @property
+    def confirmed(self) -> tuple[str, ...]:
+        return tuple(name for name, _ in self.applied)
+
+    @property
     def message(self) -> str:
-        parts = ["已应用：" + "、".join(self.confirmed) + "。"] if self.confirmed else []
+        labels = {"model": "模型", "effort": "思考强度", "speed": "速度"}
+        parts = [f"{labels[name]}已改为 {value}。" for name, value in self.applied]
         if self.failed:
-            status = "已被原生会话拒绝" if self.outcome == "rejected" else "的写入结果未知"
-            parts.append(f"{self.failed} {status}。" + (self.recovery or "请重新打开配置核对当前值。"))
-        return "".join(parts) or "原生会话模型设置没有变化。"
+            label = labels[self.failed]
+            if self.outcome == "rejected":
+                parts.append(f"{label}未修改：原生会话拒绝了这个值。")
+            else:
+                parts.append(f"{label}的写入结果未知。" + (self.recovery or "请重新打开配置核对当前值。"))
+        return "".join(parts) or "没有改动。"
 
 
 def model_values(raw: object) -> dict[str, str]:
@@ -126,7 +134,7 @@ async def apply_model_fields(
         field = current.fields[name]
         if value != field.current and value not in dict(field.choices):
             raise SessionSettingsError("原生模型配置选项无效，请重新打开配置。")
-    confirmed: list[str] = []
+    applied: list[tuple[str, str]] = []
     latest = current.fields
     for name, field in current.fields.items():
         requested = values.get(name)
@@ -138,11 +146,11 @@ async def apply_model_fields(
         try:
             updated = await writer.write(name, requested)
         except ModelWriteRejected:
-            return ModelWriteReceipt(tuple(confirmed), name, "rejected")
+            return ModelWriteReceipt(tuple(applied), name, "rejected")
         except ModelWriteUnknown as error:
-            return ModelWriteReceipt(tuple(confirmed), name, "unknown", str(error))
+            return ModelWriteReceipt(tuple(applied), name, "unknown", str(error))
         except Exception:
-            return ModelWriteReceipt(tuple(confirmed), name, "unknown")
-        confirmed.append(name)
+            return ModelWriteReceipt(tuple(applied), name, "unknown")
+        applied.append((name, dict(field.choices).get(requested) or requested))
         latest = updated.fields(speed="speed" in current.fields)
-    return ModelWriteReceipt(tuple(confirmed))
+    return ModelWriteReceipt(tuple(applied))

@@ -536,8 +536,9 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(port.writes, [("model", "b"), ("effort", "high")])
         message_id, result = self.fx.channel.updates[-1]
         self.assertEqual(message_id, event.message_id)
-        self.assertIn("已应用：model。effort 已被原生会话拒绝", str(result))
-        self.assertIn("会话设置已保存", str(result))
+        self.assertEqual(result["header"]["template"], "orange")
+        self.assertIn("Model B", str(result))
+        self.assertIn("思考强度", str(result))
         self.assertTrue(self.fx.store.get(self.binding.id).task_feedback.reaction_pulse_enabled)
         await self.fx.app.handle_card_action(event)
         self.assertEqual(len(port.writes), 2)
@@ -558,6 +559,8 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200, response.body)
         receipt = json.loads(response.body)
         self.assertEqual([receipt[k] for k in ("confirmed", "failed", "outcome")], [["model"], "effort", "unknown"])
+        self.assertIn("Model A", receipt["message"])
+        self.assertIn("思考强度", receipt["message"])
         self.assertEqual((await self.request(route, payload)).status, 409)
         self.assertEqual(port.writes[2:], [("model", "a"), ("effort", "high")])
         self.assertIsNone(self.fx.store.get(self.binding.id).turn_settings)
@@ -575,7 +578,9 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
             event = direct_card_event(self.fx.channel, fields | {"native_" + k: v for k, v in values.items()})
             event.action.value = _card_button_value(card, "保存会话配置")
             await self.fx.app.handle_card_action(event)
-            return str(self.fx.channel.updates[-1][1])
+            result = self.fx.channel.updates[-1][1]
+            self.assertEqual(result["header"]["template"], "green" if values else "blue")
+            return str(result["body"])
 
         async def admin(values):
             view = await self.request(f"/api/v1/sessions/options?bindingId={self.binding.id}&threadId=native")
@@ -583,13 +588,17 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
             response = await self.request("/api/v1/sessions/configure",
                 self.payload((await self.actions())["configure"], nativeModel=native))
             self.assertEqual(response.status, 200, response.body)
-            return json.loads(response.body)["message"]
+            result = json.loads(response.body)
+            self.assertEqual(result["confirmed"], list(values))
+            self.assertIsNone(result["failed"])
+            return result["message"]
 
         for submit, model in ((feishu, "b"), (admin, "a")):
             with self.subTest(entry=submit.__name__):
                 port.writes.clear()
-                self.assertIn("已应用：model", await submit({"model": model}))
-                self.assertIn("没有变化", await submit({}))
+                label = dict(port.config.model.choices)[model]
+                self.assertIn(label, await submit({"model": model}))
+                self.assertNotIn(label, await submit({}))
                 self.assertEqual(port.writes, [("model", model)])
                 self.assertEqual(port.config.effort.current, "low")
 
@@ -638,7 +647,8 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         async def write(name, value):
             await original_write(name, value)
             if name == "model":
-                port.config = replace(port.config, effort=replace(port.config.effort, current="high"))
+                port.config = replace(port.config, model=ModelField(value, ((value, "Updated label"),)),
+                                      effort=replace(port.config.effort, current="high"))
             return port.config
         with patch.object(port, "write", write):
             view = await self.request(f"/api/v1/sessions/options?bindingId={self.binding.id}&threadId=native")
@@ -646,13 +656,15 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
             receipt = await self.request("/api/v1/sessions/configure",
                 self.payload((await self.actions())["configure"], nativeModel=native))
         self.assertEqual(receipt.status, 200, receipt.body)
-        self.assertEqual(json.loads(receipt.body)["confirmed"], ["model"])
+        saved = json.loads(receipt.body)
+        self.assertEqual(saved["confirmed"], ["model"])
+        self.assertIn("Model B", saved["message"])
         self.assertEqual(port.writes, [("model", "b")])
         self.assertEqual(port.config.effort.current, "high")
 
     async def test_native_editor_validates_identity_revision_and_independent_dimensions(self):
         port = await self.native_model_editor(CapabilityItem.SPEED)
-        port.config = replace(port.config, model=None)
+        port.config = replace(port.config, model=None, speed=ModelField("slow", (("slow", "Slow"), ("fast", ""))))
         self.fx.runtime.materialize(self.binding.id, "native", cwd=self.fx.project)
         config = await self.command("/model")
         self.assertEqual({k: v for k, v in form_values(config).items() if k.startswith("native_")},
@@ -671,7 +683,10 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
                 await apply()
         del self.fx.runtime.active[self.binding.id]
         self.assertEqual(port.writes, [])
-        self.assertEqual((await apply()).confirmed, ("effort", "speed"))
+        receipt = await apply()
+        self.assertEqual(receipt.confirmed, ("effort", "speed"))
+        for label in ("思考强度", "High", "速度", "fast"):
+            self.assertIn(label, receipt.message)
         self.assertEqual(port.writes, list(values.items()))
         config = await self.command("/model")
         event = direct_card_event(self.fx.channel, form_values(config) | {"native_effort": "low", "native_speed": "slow"})

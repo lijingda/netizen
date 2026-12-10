@@ -41,6 +41,7 @@ from ..runtime.contracts import (
     StopDisposition,
     ThreadDeleteUnavailable,
     ThreadDeleteTargetChanged,
+    ThreadRunningConfiguration,
 )
 from ..domain import (
     CardControlIntent,
@@ -481,6 +482,7 @@ class CardControlChannel(TurnFileChannel):
         assert intent.binding_id is not None and intent.expected_native_thread_id is not None
         assert intent.expected_settings_revision is not None and intent.expected_context_revision is not None
         assert intent.feedback_revision is not None
+        receipt = None
         try:
             receipt = await self._management.apply_session_models(
                 CurrentBindingTarget(intent.scope.key, intent.binding_id), thread_id=intent.expected_native_thread_id,
@@ -492,6 +494,8 @@ class CardControlChannel(TurnFileChannel):
         except Exception as error:
             model = describe_error(error)
 
+        applied = receipt is not None and bool(receipt.applied)
+        failed = receipt is None or receipt.failed is not None
         try:
             binding = self._bindings.get(intent.binding_id)
             current = binding.task_feedback
@@ -500,17 +504,23 @@ class CardControlChannel(TurnFileChannel):
                     and current.progress_card_enabled == intent.progress_card_enabled
                     and current.process_enabled == intent.process_enabled
                     and current.completion_mention_enabled == intent.completion_mention_enabled):
-                feedback = "未修改。"
+                feedback = "没有改动。"
             else:
                 await self._save_card_binding_settings(intent, None)
-                feedback = "会话设置已保存。"
+                applied = True
+                feedback = "已保存。"
+        except ThreadRunningConfiguration:
+            failed = True
+            feedback = "任务运行中不能修改消息与反馈设置，请在结束后再改。"
         except (NoCurrentBinding, CurrentBindingChanged, BindingNotFound,
                 BindingSettingsRevisionConflict, BindingContextRevisionConflict, BindingFeedbackRevisionConflict):
+            failed = True
             feedback = "会话或设置已变化，请重新打开配置。"
         except Exception as error:
+            failed = True
             feedback = describe_error(error)
         message = f"模型配置：{model}\n消息与反馈：{feedback}"
-        if not await self._safe_update_card(intent.source_id, intent.result_card(message)):
+        if not await self._safe_update_card(intent.source_id, intent.result_card(message, applied=applied, failed=failed)):
             await self._safe_reply_to_card(intent, message)
 
     async def _save_card_binding_settings(self, intent: CardControlIntent, settings: TurnModelSettings | None) -> ThreadBinding:
