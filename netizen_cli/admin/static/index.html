@@ -260,7 +260,7 @@
       <form id="worktree-settings" class="card-form drawer-form workspace-form" hidden>
         <div class="drawer-head"><div><h3 id="worktree-settings-title">worktree 创建配置</h3></div><button id="worktree-settings-close" class="drawer-close" type="button" aria-label="关闭 worktree 创建配置">×</button></div>
         <div class="drawer-body">
-          <p class="hint">修改本实例后续新建 worktree 的配置。</p><details class="panel-explanation"><summary>说明</summary><p>用于本实例后续创建，包括 Admin、飞书和 Agent 入口。已有 worktree 仍按原路径管理；不修改 Codex App 配置。</p></details>
+          <p class="hint">修改本实例后续新建 worktree 的配置。</p><details class="panel-explanation"><summary>说明</summary><p>用于本实例后续创建，包括 Admin、飞书和 Agent 入口。已有 worktree 仍按原路径管理；不修改原生客户端配置。</p></details>
           <div class="workspace-fields">
             <label>新建根目录（留空使用实例默认目录）<input id="worktree-root" maxlength="4096" aria-describedby="worktree-effective-root"></label>
             <p id="worktree-effective-root" class="hint"></p>
@@ -308,7 +308,7 @@
         <div id="session-group-actions" class="session-group-actions" role="group" aria-label="普通会话分组操作" hidden><button id="session-groups-expand" type="button" disabled>全部展开</button><button id="session-groups-collapse" type="button" disabled>全部折叠</button></div>
         <span id="session-group-note" class="hint" data-session-group-note="session" hidden>仅分组当前页，保留组内排序。</span>
       </div>
-      <div id="sessions-lazy-notice" hidden><p class="hint">未开始的会话按登记时间排序。</p><details class="panel-explanation"><summary>说明</summary><p>未开始的会话尚未在 Codex 创建，按 Netizen 登记时间排序；创建时间和更新时间筛选不适用。</p></details></div>
+      <div id="sessions-lazy-notice" hidden><p class="hint">未开始的会话按登记时间排序。</p><details class="panel-explanation"><summary>说明</summary><p>未开始的会话尚未在 __NETIZEN_BACKEND_NAME__ 创建，按 Netizen 登记时间排序；创建时间和更新时间筛选不适用。</p></details></div>
       <div id="session-batch" class="session-batch" role="group" aria-label="当前页会话批量操作" hidden>
         <label class="session-select-hit"><input id="session-select-page" type="checkbox">全选本页</label>
         <span id="session-batch-count" aria-live="polite">已选 0 项</span>
@@ -323,8 +323,8 @@
       <div id="sessions-error" class="list-error" role="status" aria-live="polite" hidden></div>
       <div class="table-wrap card-table"><table><thead><tr>
         <th>选择</th><th>位置</th><th data-card-title="">会话</th><th data-card-status="">状态</th><th>Project</th><th>配置</th>
-        <th aria-sort="none"><button type="button" class="session-sort" data-session-sort="session" data-sort-by="createdAt" aria-label="按创建时间由近及远排序" title="Codex 会话创建时间，与创建时间筛选口径一致；按浏览器本地时区显示"><span class="sort-label">创建时间</span><span class="sort-indicator" aria-hidden="true">↕</span></button></th>
-        <th aria-sort="descending"><button type="button" class="session-sort" data-session-sort="session" data-sort-by="updatedAt" aria-label="按最近更新由远及近排序（当前由近及远）" title="Codex 会话最近更新时间；按浏览器本地时区显示">最近更新<span class="sort-indicator" aria-hidden="true">↓</span></button></th><th>操作</th>
+        <th aria-sort="none"><button type="button" class="session-sort" data-session-sort="session" data-sort-by="createdAt" aria-label="按创建时间由近及远排序" title="__NETIZEN_BACKEND_NAME__ 会话创建时间，与创建时间筛选口径一致；按浏览器本地时区显示"><span class="sort-label">创建时间</span><span class="sort-indicator" aria-hidden="true">↕</span></button></th>
+        <th aria-sort="descending"><button type="button" class="session-sort" data-session-sort="session" data-sort-by="updatedAt" aria-label="按最近更新由远及近排序（当前由近及远）" title="__NETIZEN_BACKEND_NAME__ 会话最近更新时间；按浏览器本地时区显示">最近更新<span class="sort-indicator" aria-hidden="true">↓</span></button></th><th>操作</th>
       </tr></thead><tbody id="sessions-body"></tbody></table></div>
       <nav class="pagination" aria-label="会话分页">
         <button id="sessions-previous" class="next" disabled>上一页</button>
@@ -769,7 +769,7 @@
               <p id="schedule-auto-archive-help" class="schedule-field-help">首轮正常结束且结果送达后归档，恢复使用 /sessions archived。</p>
             </section>
             <details id="schedule-session-settings" class="schedule-editor-section schedule-session-settings" open>
-              <summary>会话配置<span id="schedule-session-summary">当前消息 · 继承 Codex</span></summary>
+              <summary>会话配置<span id="schedule-session-summary">当前消息 · 继承 __NETIZEN_BACKEND_NAME__</span></summary>
               <div class="schedule-section-fields">
                 <p id="schedule-session-note" role="status" aria-live="polite"></p>
                 <div class="schedule-form-grid">
@@ -855,7 +855,7 @@
                   <div id="session-access-readSend-picker"></div>
                   <label>聊天 ID，每行一个<textarea id="session-access-readSend-chats" rows="5" maxlength="257000" placeholder="oc_…" aria-describedby="session-access-chat-help"></textarea></label>
                 </div>
-                <p class="session-access-rule-note">在当前聊天创建话题并启动任务，也受此范围限制。关闭发现后仍可凭完整 Codex 会话 ID 操作。</p>
+                <p id="session-collaboration-access-note" class="session-access-rule-note">在当前聊天创建话题并启动任务，也受此范围限制。关闭发现后仍可凭完整 __NETIZEN_BACKEND_NAME__ 会话 ID 操作。</p>
               </section>
             </div>
             <details id="session-access-chat-help" class="session-access-help panel-explanation">
@@ -960,7 +960,7 @@
       </div>
       <section class="service-restart" aria-labelledby="restart-heading">
         <h3 id="restart-heading">服务重启</h3>
-        <p>重启本实例的 Netizen 与 Codex 运行环境。</p><details class="panel-explanation"><summary>说明</summary><p>使用本实例绑定的 Python 环境中当前安装的程序，重新启动 Netizen 及其 Codex 运行环境。不更新软件包、不切换环境，也不重启其他实例。</p></details>
+        <p>重启本实例的 Netizen 与 __NETIZEN_BACKEND_NAME__ 运行环境。</p><details class="panel-explanation"><summary>说明</summary><p>使用本实例绑定的 Python 环境中当前安装的程序，重新启动 Netizen 及其 __NETIZEN_BACKEND_NAME__ 运行环境。不更新软件包、不切换环境，也不重启其他实例。</p></details>
         <p id="restart-warning" class="update-warning">重启会中断正在执行的任务、暂停 Goal，并结束临时 Side 会话。重启后不会自动续跑，管理页需要重新登录。</p>
         <button id="service-restart" class="refresh" aria-describedby="restart-warning restart-message" disabled>重启服务</button>
         <p id="restart-message" class="update-warning"></p>

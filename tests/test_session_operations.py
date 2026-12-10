@@ -283,6 +283,15 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.fx.runtime.thread_metadata_values["native"] = NativeThreadMetadata("native", "Before", "")
         self.open_admin(self.fx.project_root, self.fx.management, "ou_admin")
         self.fx.runtime.available_capabilities = frozenset(NativeCapability)
+        for command in ("/projects", "/sessions", "/status"):
+            with self.subTest(command=command):
+                card = await self.command(command)
+                text = str(card.card)
+                self.assertIn(declaration.display_name, text)
+                self.assertNotIn("Codex", text)
+        page = await self.request("/")
+        self.assertEqual(page.status, 200)
+        self.assertIn(f'title="{declaration.display_name} '.encode(), page.body)
         help_text = await self.command("/help")
         self.assertNotIn("/goal", str(help_text))
         self.assertIn("不支持", str(await self.command("/archive")))

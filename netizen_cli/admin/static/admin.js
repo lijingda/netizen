@@ -2,6 +2,7 @@
 
 const unavailableOperations = new Set((document.body.dataset.unavailable || "").split(" "));
 const missingItems = new Set((document.body.dataset.missingItems || "").split(" "));
+const backendName = document.body.dataset.backendName || "Codex";
 const inheritedModel = unavailableOperations.has("stored_model");
 const replyCardUnavailable = unavailableOperations.has("reply_card");
 const progressUnavailable = unavailableOperations.has("progress");
@@ -21,6 +22,7 @@ for (const [item, selector] of [
   ["schedule-binding", "#schedule-target-kind input[value=binding]"],
   ["schedule-topic", "#schedule-target-kind input[value=new_topic]"],
   ["archive", "#schedule-auto-archive-field"],
+  ["collaboration-create", "#session-collaboration-access-note"],
 ]) {
   if (missingItems.has(item)) for (const node of document.querySelectorAll(selector)) {
     node.disabled = true;
@@ -1516,7 +1518,7 @@ function catalogStateLabel(value) {
     archived: "已归档",
     lazy: "未开始",
     unknown: "状态未确认",
-    missing: "Codex 会话缺失",
+    missing: `${backendName} 会话缺失`,
   }, value);
 }
 
@@ -1652,8 +1654,8 @@ function sessionIdentityCell(row, session) {
   const summary = document.createElement("summary");
   summary.textContent = "会话标识";
   details.append(summary);
-  const nativeIdLabel = `${document.body.dataset.backendName || "Codex"} 会话 ID`;
-  const collaboration = !unavailableOperations.has("collaboration");
+  const nativeIdLabel = `${backendName} 会话 ID`;
+  const collaboration = !missingItems.has("collaboration-read");
   for (const [label, value] of [["飞书聊天 ID（位置）", session.chatId], ["飞书话题 ID（位置）", session.topicId],
     ["Netizen 会话编号（管理与切换）", session.bindingId],
     [collaboration ? `${nativeIdLabel}（Thread ID，跨会话工具）` : nativeIdLabel, session.nativeThreadId]]) {
@@ -3081,7 +3083,7 @@ function scheduleInheritedWorkspace(plan) {
     : "工作目录尚未登记"];
   if (workspace.worktree_id) labels.push(`worktree：${workspace.worktree_id}`);
   labels.push(workspace.native_cwd_unresolved
-    ? "实际目录由原会话确定，本次未查询 Codex 中的工作目录。" : "执行时沿用原会话的工作目录。");
+    ? `实际目录由原会话确定，本次未查询 ${backendName} 中的工作目录。` : "执行时沿用原会话的工作目录。");
   return labels.join(" · ");
 }
 

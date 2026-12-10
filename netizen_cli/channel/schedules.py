@@ -431,7 +431,7 @@ class ScheduleChannel(SessionToolChannel):
                  **({"cursor": runs_cursor} if runs_cursor else {})}, scope_key=scope.key, source="card",
             ))
         binding = self._bindings.active_binding(scope.key)
-        return schedule_manager_card(scope, listed, navigation=navigation, selected=selected,
+        return schedule_manager_card(scope, listed, navigation=navigation, selected=selected, backend_name=self._policy.display_name,
                                      runs=runs, notice=notice,
                                      allow_new_topic=self._policy.supports(CapabilityItem.SCHEDULE_TOPIC),
                                      current_binding_id=binding.id if binding and self._policy.supports(CapabilityItem.SCHEDULE_BINDING) else None)

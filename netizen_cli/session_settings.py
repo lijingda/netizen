@@ -92,7 +92,7 @@ class SessionSettings:
         turn = None
         if raw_turn is not None:
             if not isinstance(raw_turn, dict) or set(raw_turn) != _TURN_FIELDS:
-                raise SessionSettingsError("模型设置需要 model_id、effort_id、service_tier_id，或用 null 继承 Codex。")
+                raise SessionSettingsError("模型设置需要 model_id、effort_id、service_tier_id，或用 null 表示未指定模型。")
             try:
                 turn = BindingTurnSettings(**raw_turn)
             except ValueError as error:

@@ -93,6 +93,13 @@ class ScheduleCardsTest(unittest.TestCase):
                 if kind == "once":
                     self.assertEqual(action.payload["schedule"]["at"], "2030-09-10T09:00+08:00")
 
+    def test_selected_plan_identifies_its_native_backend_for_both_target_kinds(self):
+        binding_plan = dict(self.plan, target_kind="binding", effective_workspace={"native_cwd_unresolved": True})
+        for plan in (self.plan, binding_plan):
+            card = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan}, backend_name="Sample")
+            self.assertIn("Sample", str(card.card))
+            self.assertNotIn("Codex", str(card.card))
+
     def test_session_only_model_fields_are_absent_from_topic_plan_and_redraw(self):
         view = SessionFormView(model_editable=False, session_model_only=True)
         card = schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC", plan=self.plan,

@@ -9,6 +9,7 @@ from typing import Any
 
 from lark_channel import OutboundCard
 
+from ..backends import BackendDeclaration, CODEX_DECLARATION
 from ..domain import ControlIntent, ControlName, FeishuScope
 from .callbacks import (
     CardActionError, _builder, _button_row, _repeatable_callback_button, _plain,
@@ -41,11 +42,11 @@ class StatusCommandAction:
     command: ControlIntent
     snapshot: dict[str, Any]
 
-    def card(self) -> OutboundCard:
+    def card(self, backend: BackendDeclaration = CODEX_DECLARATION) -> OutboundCard:
         """Renew transport nonces while preserving the original display snapshot."""
         if self.target_kind == "side":
             return side_status_card(scope=self.command.scope, side_id=self.target_id, **self.snapshot)
-        return session_status_card(scope=self.command.scope, binding_id=self.target_id, **self.snapshot)
+        return session_status_card(scope=self.command.scope, binding_id=self.target_id, backend=backend, **self.snapshot)
 
 
 def is_status_command(value: Any) -> bool:
@@ -138,6 +139,7 @@ def _status_card(card: dict[str, Any]) -> OutboundCard:
 
 def session_status_card(
     *,
+    backend: BackendDeclaration = CODEX_DECLARATION,
     scope: FeishuScope,
     binding_id: str,
     short_id: str,
@@ -161,7 +163,7 @@ def session_status_card(
         project_alias=project_alias, state=state, state_label=state, metadata_lines=metadata_lines,
         workspace_lines=git_branch_lines, model_rows=tuple(tuple(line for line in row if line) for row in (model_lines[:1], model_lines[1:3], model_lines[3:]) if any(row)),
         context_lines=tuple(line for line in (context_window_line, *context_mode_lines) if line), progress_lines=progress_lines,
-        identity_lines=session_identity_lines(short_id=short_id, native_thread_id=native_thread_id),
+        identity_lines=session_identity_lines(short_id=short_id, native_thread_id=native_thread_id, backend=backend),
         subscription_lines=(subscription_line,) if subscription_line else (),
     )
     return render_session_status(view, (_command_buttons(scope, "binding", binding_id, snapshot),))

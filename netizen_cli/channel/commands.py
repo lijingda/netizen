@@ -131,12 +131,12 @@ class CommandChannel(CardControlChannel):
                     raise CardActionError("这个 Side 尚未就绪，本次未执行。")
                 if not await self._side_session_available(origin, side):
                     return
-                renewed_card = decoded.card()
+                renewed_card = decoded.card(self._policy.declaration)
                 await self._side_control(origin, decoded.command, side)
             else:
                 if side is not None:
                     raise CardActionError("状态卡与当前 Side 话题不一致，本次未执行。")
-                renewed_card = decoded.card()
+                renewed_card = decoded.card(self._policy.declaration)
                 await self._control(origin, decoded.command, expected_binding_id=decoded.target_id)
         except CardActionError as error:
             await self._report_input_error(origin, InvalidInteraction(str(error)))
@@ -650,7 +650,7 @@ class CommandChannel(CardControlChannel):
         await self._reply(
             message,
             session_status_card(
-                scope=intent.scope, binding_id=binding.id, short_id=binding.short_id, project_alias=binding.project_alias,
+                backend=self._policy.declaration, scope=intent.scope, binding_id=binding.id, short_id=binding.short_id, project_alias=binding.project_alias,
                 native_thread_id=binding.native_thread_id, state=state, metadata_lines=thread_metadata_lines,
                 git_branch_lines=git_branch_lines, context_window_line=context_line,
                 context_mode_lines=(*context_mode_lines, f"回复消息类型：{binding.task_feedback.reply_type_label}",

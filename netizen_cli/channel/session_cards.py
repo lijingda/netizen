@@ -110,7 +110,7 @@ class SessionCardChannel(BlockingRequestChannel):
         except Exception as error:
             if strict:
                 raise ThreadLifecycleError(
-                    "无法读取指定 Codex 会话的信息，请稍后重试。"
+                    f"无法读取指定 {self._policy.display_name} 会话的信息，请稍后重试。"
                 ) from error
             # Titles are useful display metadata, never an admission or
             # correctness signal. Keep read-only controls available if the

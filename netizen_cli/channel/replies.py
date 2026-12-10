@@ -194,7 +194,7 @@ class ChannelReplies(ChannelState):
                 extra={"error_type": type(error).__name__},
             )
             text = (
-                f"Codex 请求处理未完成：{describe_error(error)}。"
+                f"{self._policy.display_name} 请求处理未完成：{describe_error(error)}。"
                 "请用 /status 或 /sessions 查看当前状态，再决定是否重试；"
                 "本提示不代表正在执行的任务已结束。"
             )
@@ -345,7 +345,7 @@ class ChannelReplies(ChannelState):
             )
         else:
             lines.append(
-                "新建会话需要一个已启用的项目（Codex 工作的目录）。"
+                f"新建会话需要一个已启用的项目（{self._policy.display_name} 工作的目录）。"
                 "发送 /projects 创建、登记或启用项目，再发送 /new 创建会话。"
             )
         if task_not_executed:

@@ -241,9 +241,7 @@ COMMAND_SPECS = (
         CommandOwner.NATIVE_THREAD,
         "/plan [prompt]",
         "切换 Codex Plan 模式",
-        unavailable_reason=(
-            "当前锁定的 openai-codex 高层 SDK 缺少 collaboration mode / plan 控制"
-        ),
+        unavailable_reason="飞书中不提供 Plan 模式切换",
     ),
     CommandSpec(
         "apps",
@@ -251,9 +249,7 @@ COMMAND_SPECS = (
         CommandOwner.NATIVE_THREAD,
         "/apps",
         "发现并选择 Codex App",
-        unavailable_reason=(
-            "当前锁定的 openai-codex 高层 SDK 缺少 Apps discovery 的公开能力"
-        ),
+        unavailable_reason="飞书中不提供 App 选择器",
     ),
     CommandSpec(
         "copy",
@@ -261,7 +257,7 @@ COMMAND_SPECS = (
         CommandOwner.HOST,
         "/copy",
         "复制宿主界面的最新输出",
-        unavailable_reason="这是 Codex CLI/App 宿主界面命令，飞书中不适用",
+        unavailable_reason="请使用飞书的复制功能",
     ),
     CommandSpec(
         "vim",
@@ -269,7 +265,7 @@ COMMAND_SPECS = (
         CommandOwner.HOST,
         "/vim",
         "切换 CLI 输入模式",
-        unavailable_reason="这是 Codex CLI 宿主界面命令，飞书中不适用",
+        unavailable_reason="飞书中不提供终端输入模式",
     ),
     CommandSpec(
         "theme",
@@ -277,7 +273,7 @@ COMMAND_SPECS = (
         CommandOwner.HOST,
         "/theme",
         "设置宿主界面主题",
-        unavailable_reason="这是 Codex CLI/App 宿主界面命令，飞书中不适用",
+        unavailable_reason="飞书中不提供终端主题设置",
     ),
     CommandSpec(
         "exit",
@@ -286,7 +282,7 @@ COMMAND_SPECS = (
         "/exit",
         "退出宿主应用",
         aliases=("quit",),
-        unavailable_reason="这是 Codex CLI/App 宿主生命周期命令，飞书中不适用",
+        unavailable_reason="飞书命令不能退出宿主应用",
     ),
 )
 

@@ -204,10 +204,7 @@ class ExperienceTest(unittest.TestCase):
             ):
                 self.parse(command)
         for command in ("/plan ship it", "/apps"):
-            with self.subTest(command=command), self.assertRaisesRegex(
-                InvalidInteraction,
-                "高层 SDK 缺少",
-            ):
+            with self.subTest(command=command), self.assertRaises(InvalidInteraction):
                 self.parse(command)
 
     def test_compact_is_a_native_control(self) -> None:
@@ -372,11 +369,9 @@ class ExperienceTest(unittest.TestCase):
 
     def test_host_only_commands_are_explicitly_rejected_and_hidden(self) -> None:
         for command in ("/copy", "/vim", "/theme", "/exit", "/quit"):
-            with self.subTest(command=command), self.assertRaisesRegex(
-                InvalidInteraction,
-                "宿主",
-            ):
+            with self.subTest(command=command), self.assertRaises(InvalidInteraction) as rejected:
                 self.parse(command)
+            self.assertIn("/exit" if command == "/quit" else command, str(rejected.exception))
         help_text = command_help()
         self.assertNotIn("/copy", help_text)
         self.assertNotIn("/exit", help_text)

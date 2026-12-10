@@ -417,7 +417,7 @@ class CardControlChannel(TurnFileChannel):
                 f"✅ 会话创建成功：已选择项目 `{project.alias}`，"
                 f"并创建、切换到会话 `{binding.short_id}`。"
                 f"{workspace_summary}"
-                f"Model 来源：{'继承 Codex' if settings is None else '显式配置'}；"
+                f"Model 来源：{self._session_form.inherited_source if settings is None else '显式配置'}；"
                 f"@ 时读取的消息范围："
                 f"{context_mode_display(binding.message_context_mode)}。"
                 f"执行中表情闪烁："
@@ -467,7 +467,7 @@ class CardControlChannel(TurnFileChannel):
             await self._safe_reply_to_card(
                 intent,
                 f"✅ 会话 `{binding.short_id}` 配置已保存："
-                f"Model 来源：{'继承 Codex' if settings is None else '显式配置'}；"
+                f"Model 来源：{self._session_form.inherited_source if settings is None else '显式配置'}；"
                 f"@ 时读取的消息范围："
                 f"{context_mode_display(binding.message_context_mode)}。"
                 f"执行中表情闪烁："

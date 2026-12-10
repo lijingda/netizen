@@ -1966,7 +1966,7 @@ class InstanceManagementService:
                 )
             except ThreadResumeNotFound as error:
                 raise NativeThreadMissing(
-                    "Codex 未找到该会话的可恢复记录；已保留会话，本次未切换。"
+                    f"{self.policy.display_name} 未找到该会话的可恢复记录；已保留会话，本次未切换。"
                 ) from error
             await self.binding_pointer_changed(previous_id, activated.id)
             return activated
@@ -2146,7 +2146,7 @@ class InstanceManagementService:
                 activated = await self._runtime.activate_exact(binding.id)
             except ThreadResumeNotFound as error:
                 raise NativeThreadMissing(
-                    "Codex 未找到该会话的可恢复记录；已保留会话，本次未切换。"
+                    f"{self.policy.display_name} 未找到该会话的可恢复记录；已保留会话，本次未切换。"
                 ) from error
             await self.binding_pointer_changed(previous_id, activated.id)
             return activated

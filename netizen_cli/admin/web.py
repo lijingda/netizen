@@ -91,7 +91,7 @@ from .transport import AdminHttpState, AdminHttpTransport, Request, Response
 from .port_config import ConfigConflict, ConfigUnavailable, AdminPortConfigurationError, ConfigFileSnapshot, persist_admin_port
 from ..session_inventory import NATIVE_SESSION_PAGE_SIZE
 from ..session_providers import SessionDirectory
-from ..backends import BackendDeclaration, CapabilityItem, OperationId, OPERATIONS
+from ..backends import BackendDeclaration, CapabilityItem, CODEX_DECLARATION, OperationId, OPERATIONS
 from ..backends import BackendUnsupported
 from ..instance import instance_digest
 from ..error_messages import describe_error
@@ -347,7 +347,9 @@ class _ActionGrantPlan:
 
 def render_delete_notices(page: bytes, backend: BackendDeclaration) -> bytes:
     warning = html.escape(backend.delete_warning())
-    attributes = f'data-delete-warning="{warning}"'
+    history = f"及 {backend.display_name} 派生历史" if backend.deletion.descendants else ""
+    worktree_warning = html.escape(f"同时永久删除关联会话{history}，无法恢复。")
+    attributes = f'data-delete-warning="{warning}" data-worktree-delete-warning="{worktree_warning}"'
     if backend.deletion.stops_tasks:
         attributes += f' data-delete-running="{html.escape(backend.display_name)} 会关闭正在运行的任务"'
     return page.replace(b"<body", f"<body {attributes}".encode(), 1).replace(
@@ -451,7 +453,7 @@ class AdminWebApplication:
                 error.message,
             )
         except Exception as error:
-            mapped = _map_error(error)
+            mapped = _map_error(error, self._backend_policy.display_name)
             if mapped is None:
                 # Exception text can originate in filesystem/native adapters
                 # and may contain cwd, title, preview, or request-derived data.
@@ -660,8 +662,9 @@ class AdminWebApplication:
             mime = b"text/css; charset=utf-8" if name.endswith(".css") else b"text/javascript; charset=utf-8"
             return Response(200, ((b"Content-Type", mime),), self._assets[name])
         if context.method == "GET" and context.path in _ADMIN_PAGE_PATHS:
-            page = self._assets["index.html"]
-            attributes = [f'data-backend-name="{html.escape(self._backend_policy.display_name)}"']
+            backend_name = html.escape(self._backend_policy.display_name)
+            page = self._assets["index.html"].replace(b"__NETIZEN_BACKEND_NAME__", backend_name.encode())
+            attributes = [f'data-backend-name="{backend_name}"']
             stop_scope = self._backend_policy.declaration.stop_scope
             if stop_scope.confirmation:
                 attributes.append(f'data-stop-confirmation="{html.escape(stop_scope.confirmation)}"')
@@ -3801,7 +3804,7 @@ _UPDATE_HTTP_ERRORS = {
 }
 
 
-def _map_error(error: BaseException) -> AdminWebError | None:
+def _map_error(error: BaseException, backend_name: str = CODEX_DECLARATION.display_name) -> AdminWebError | None:
     if isinstance(error, FileBrowseError):
         status = {"invalid_path": 400, "unsafe_path": 403, "permission_denied": 403,
             "not_found": 404, "root_changed": 409, "file_changed": 409,
@@ -3896,9 +3899,9 @@ def _map_error(error: BaseException) -> AdminWebError | None:
     if isinstance(error, BindingQueryTimeout):
         return AdminWebError(504, "query_timeout", "查询超时，请缩小筛选范围。")
     if isinstance(error, ThreadCatalogDeadlineExceeded):
-        return AdminWebError(504, "query_timeout", "Codex 会话查询超时。")
+        return AdminWebError(504, "query_timeout", f"{backend_name} 会话查询超时。")
     if isinstance(error, ThreadCatalogError):
-        return AdminWebError(503, "catalog_unavailable", "Codex 会话目录读取失败，请稍后刷新。")
+        return AdminWebError(503, "catalog_unavailable", f"{backend_name} 会话目录读取失败，请稍后刷新。")
     if isinstance(error, TimeoutError):
         return AdminWebError(504, "deadline_exceeded", "操作等待超时，请刷新对账。")
     if isinstance(

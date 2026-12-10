@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from lark_channel import OutboundCard
 
+from ..backends import CODEX_DECLARATION
 from ..domain import FeishuScope, MentionContextMode, ScopeKind
 from ..model_settings import ModelCatalog
 from ..management.chat_directory import AvailableChat
@@ -338,7 +339,7 @@ def _navigation_form(scope: FeishuScope, *, kind: str, label: str, options: Sequ
 def schedule_manager_card(scope: FeishuScope, result: dict[str, Any], *, navigation: Any = None,
                           selected: dict[str, Any] | None = None, runs: dict[str, Any] | None = None,
                           notice: str | None = None, current_binding_id: str | None = None,
-                          allow_new_topic: bool = True) -> OutboundCard:
+                          allow_new_topic: bool = True, backend_name: str = CODEX_DECLARATION.display_name) -> OutboundCard:
     state = schedule_navigation(navigation)
     plan = selected.get("plan") if selected else None
     if plan is not None:
@@ -369,7 +370,7 @@ def schedule_manager_card(scope: FeishuScope, result: dict[str, Any], *, navigat
     if pages:
         builder.raw(_row(*pages))
     if plan is not None:
-        _render_selected_plan(builder, scope, selected, navigation=state)
+        _render_selected_plan(builder, scope, selected, navigation=state, backend_name=backend_name)
         if runs is not None:
             builder.raw(_runs_panel(scope, runs, plan_id=plan["id"], navigation=state))
     elif plans:
@@ -419,7 +420,7 @@ def _plan_summary(plan: Mapping[str, Any]) -> str:
     )
 
 
-def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, Any], *, navigation: dict[str, Any]) -> None:
+def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, Any], *, navigation: dict[str, Any], backend_name: str) -> None:
     plan = result["plan"]
     builder.raw(_section(_plain(_plan_summary(plan))))
     if plan.get("workspace_error"):
@@ -431,10 +432,11 @@ def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, An
         builder.raw(_plain("执行指令（内容节选）\n" + instructions[:2000] + "…"))
         builder.raw(_notice("完整指令较长，请通过 Admin 或自然语言查看、编辑。计划原文完整保留，仍可在此启停或删除。"))
     if plan.get("target_kind") == "binding":
-        builder.raw(_plain(_binding_workspace_summary(plan.get("effective_workspace"))))
+        builder.raw(_plain(_binding_workspace_summary(plan.get("effective_workspace"), backend_name)))
         builder.raw(_plain("Project、模型、上下文和反馈随目标 Agent 会话当前配置；系统触发不新增 @ 通知。"))
     else:
-        builder.raw(_fold("Agent 会话配置", _plain(session_settings_summary(_session_settings(plan.get("session_settings", SessionSettings()))))))
+        settings = _session_settings(plan.get("session_settings", SessionSettings()))
+        builder.raw(_fold("Agent 会话配置", _plain(session_settings_summary(settings, backend_name=backend_name))))
     inflight = result.get("inflight") or plan.get("inflight")
     if inflight:
         builder.raw(_notice("本次已触发，修改、暂停或删除从后续触发生效；本次交接可以继续。"))
@@ -461,7 +463,7 @@ def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, An
         _button(scope, "刷新任务", "view", {"plan_id": plan["id"]}, navigation=navigation), delete))
 
 
-def _binding_workspace_summary(workspace: Mapping[str, Any] | None) -> str:
+def _binding_workspace_summary(workspace: Mapping[str, Any] | None, backend_name: str) -> str:
     lines = ["工作目录：沿用目标 Agent 会话的实际工作目录，无需另选 worktree 使用方式。"]
     if workspace:
         if workspace.get("worktree_id"):
@@ -469,7 +471,7 @@ def _binding_workspace_summary(workspace: Mapping[str, Any] | None) -> str:
         if workspace.get("working_cwd"):
             lines.append("登记工作目录：" + str(workspace["working_cwd"]))
         if workspace.get("native_cwd_unresolved"):
-            lines.append("实际工作目录以 Codex 会话为准；此处未重新读取。")
+            lines.append(f"实际工作目录以 {backend_name} 会话为准；此处未重新读取。")
     return "\n".join(lines)
 
 
@@ -551,13 +553,13 @@ def schedule_form_card(scope: FeishuScope, *, projects: Sequence[Project], defau
         raise CardActionError("私聊不能自动读取群聊讨论，请先将消息范围设为仅当前消息。")
     if len(str(existing.get("instructions", ""))) > _MAX_FORM_INSTRUCTIONS:
         if plan:
-            return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation,
+            return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation, backend_name=form_view.backend_name,
                 notice="这项计划的完整指令超过卡片编辑容量，请通过 Admin 或自然语言修改。")
         raise CardActionError("执行指令超过卡片编辑容量，请通过 Admin 或自然语言维护。")
     if not projects and not binding_target:
         notice = "没有可用的 Project，请先通过 /projects 登记并启用 Project 后再编辑。"
         if plan:
-            return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation, notice=notice)
+            return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation, backend_name=form_view.backend_name, notice=notice)
         builder.raw(_plain(notice))
         builder.raw(_button(scope, "取消", "list", navigation=navigation))
         return _card(builder)
@@ -599,7 +601,7 @@ def schedule_form_card(scope: FeishuScope, *, projects: Sequence[Project], defau
             target_chat_id=target_chat_id, target_label=raw_label,
             target_chat_label=target_chat_label or "", target_topic_id=target_topic_id or "")
         meta["target_workspace_description"] = _binding_workspace_summary(
-            existing.get("effective_workspace") or effective_workspace)
+            existing.get("effective_workspace") or effective_workspace, form_view.backend_name)
     else:
         fields["cron_auto_archive"] = "true" if existing.get("auto_archive", False) else "false"
         meta["project"] = existing.get("project_alias") or initial_project or projects[0].alias
@@ -703,7 +705,7 @@ def _render_schedule_draft_card(draft: ScheduleFormDraft, *, projects: Sequence[
                 [(target_value, "Agent 会话 · " + (meta.get("target_label") or meta["target_binding_id"]))], target_value)))))
         elements.append(_plain("所属飞书聊天：" + (target_chat_label + " · " if target_chat_label else "") + target_chat_id
             + (f"\n所属飞书话题：{target_topic_id}" if target_topic_id else "")))
-        elements.append(_plain(meta.get("target_workspace_description") or _binding_workspace_summary(None)))
+        elements.append(_plain(meta.get("target_workspace_description") or _binding_workspace_summary(None, draft.form_view.backend_name)))
         elements.append(_plain("沿用目标 Agent 会话的 Project、模型、上下文和反馈。到点提交一条输入，空闲时启动新一轮，忙碌时追加当前任务。切换或归档后自动暂停，恢复后继续；删除目标 Agent 会话也会删除计划。"))
     else:
         elements.extend(_new_topic_form_fields(draft, projects=projects, project_meta=project_meta,

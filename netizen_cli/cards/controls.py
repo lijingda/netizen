@@ -143,6 +143,7 @@ def settings_card(
     scope: FeishuScope,
     projects: tuple[Project, ...],
     project_root: str,
+    backend_name: str = CODEX_DECLARATION.display_name,
     section: SettingsSection = SettingsSection.PROJECTS,
     notice: str | None = None,
     notice_is_error: bool = False,
@@ -160,7 +161,7 @@ def settings_card(
             builder,
             scope=scope,
             projects=projects,
-            project_root=project_root,
+            project_root=project_root, backend_name=backend_name,
         )
     else:  # pragma: no cover - enum and renderer must evolve together
         raise ValueError(f"unsupported settings section: {section}")
@@ -174,10 +175,11 @@ def _render_projects_settings(
     scope: FeishuScope,
     projects: tuple[Project, ...],
     project_root: str,
+    backend_name: str,
 ) -> None:
     builder.markdown(
         "**项目工作目录**\n"
-        "项目是 Codex 实际工作的目录，使用这个机器人的会话共享这些项目。"
+        f"项目是 {backend_name} 实际工作的目录，使用这个机器人的会话共享这些项目。"
         "可创建空目录，或登记机器人所在机器上的已有目录。"
     )
     builder.markdown("**管理项目**")
@@ -1068,12 +1070,12 @@ def session_settings_form_elements(
     return [*model_form(form_view).flat_fields(model_fields, model_notices), *context, *feedback]
 
 
-def session_settings_summary(settings: SessionSettings, *, allow_context_mode: bool = True) -> str:
+def session_settings_summary(settings: SessionSettings, *, backend_name: str, allow_context_mode: bool = True) -> str:
     turn = settings.turn_settings
-    model = "Model：继承 Codex" if turn is None else (
+    model = f"Model：继承 {backend_name}" if turn is None else (
         f"Model：{turn.model_id}\nEffort：{turn.effort_id}\nSpeed：{turn.service_tier_id}"
     )
-    context = "\n" + _context_mode_summary(settings.message_context_mode) if allow_context_mode else ""
+    context = "\n" + _context_mode_summary(settings.message_context_mode, backend_name) if allow_context_mode else ""
     return model + context + "\n" + _task_feedback_summary(settings.task_feedback)
 
 
@@ -1506,7 +1508,7 @@ def archived_sessions_card(
         builder.raw(
             _archived_session_row(
                 scope=scope,
-                session=session, allow_restore=allow_restore,
+                session=session, allow_restore=allow_restore, backend=backend,
                 native_delete_available=native_delete_available,
                 session_cursor=session_cursor,
             )
@@ -1676,7 +1678,7 @@ def _session_row(
     if session.catalog_unconfirmed:
         text += " · 归档状态：未确认"
     text += "\n" + "\n".join(session_identity_lines(
-        short_id=session.short_id, native_thread_id=session.native_thread_id,
+        short_id=session.short_id, native_thread_id=session.native_thread_id, backend=policy.declaration,
     ))
     controls: list[dict[str, Any]] = []
     if not session.active and policy.allows(OperationId.ACTIVATE):
@@ -2831,6 +2833,7 @@ def _archived_session_row(
     *,
     scope: FeishuScope,
     session: ArchivedSessionCardItem,
+    backend: BackendDeclaration,
     native_delete_available: bool, allow_restore: bool = True,
     session_cursor: str | None = None,
 ) -> dict[str, Any]:
@@ -2878,7 +2881,7 @@ def _archived_session_row(
                         f"Project：{session.project_alias}\n"
                         + "\n".join(session_identity_lines(
                             short_id=session.short_id,
-                            native_thread_id=session.native_thread_id,
+                            native_thread_id=session.native_thread_id, backend=backend,
                         ))
                     )
                 ],

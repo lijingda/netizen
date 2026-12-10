@@ -833,7 +833,7 @@ class ChannelState:
         notice_is_error: bool = False,
     ):
         return settings_card(
-            scope=scope,
+            scope=scope, backend_name=self._policy.display_name,
             projects=self._projects.list(),
             project_root=str(self._projects.project_root),
             section=section,

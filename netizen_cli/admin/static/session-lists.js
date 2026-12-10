@@ -130,7 +130,8 @@ window.NetizenSessionLists = (() => {
         const labelNode = button.querySelector(".sort-label");
         if (labelNode) {
           labelNode.textContent = label;
-          button.title = lazy ? "Netizen 登记时间；此时尚无 Codex 创建时间" : "Codex 会话创建时间，与创建时间筛选口径一致；按浏览器本地时区显示";
+          const name = document.body.dataset.backendName || "Codex";
+          button.title = lazy ? `Netizen 登记时间；此时尚无 ${name} 创建时间` : `${name} 会话创建时间，与创建时间筛选口径一致；按浏览器本地时区显示`;
         }
         button.parentElement.setAttribute("aria-sort", selected ? descending ? "descending" : "ascending" : "none");
         button.setAttribute("aria-label", `按${label}${descending ? "由远及近" : "由近及远"}排序`

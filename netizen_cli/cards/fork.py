@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from lark_channel import OutboundCard
 
+from ..backends import CODEX_DECLARATION
 from ..domain import FeishuScope
 from .callbacks import (
     CardActionError,
@@ -310,6 +311,7 @@ def fork_confirmation_card(scope: FeishuScope, intent: ForkCardAction, *,
 
 def fork_form_card(scope: FeishuScope, source: ForkSource, *, source_title: str,
                    project_alias: str, chats: Sequence[AvailableChat] = (),
+                   backend_name: str = CODEX_DECLARATION.display_name,
                    allow_name: bool = True, allow_archive: bool = True,
                    avatar_keys: Mapping[str, str] | None = None,
                    name: str | None = None, target_chat_id: str | None = None,
@@ -361,7 +363,7 @@ def fork_form_card(scope: FeishuScope, source: ForkSource, *, source_title: str,
         )
         builder = _builder("创建会话分支", _label(project_alias, 120))
         builder.raw(_plain(f"来源：{_label(source_title, 120)}\n"
-                           "新会话继承当前 Codex 上下文。两个会话共享项目文件，修改会相互可见。"))
+                           f"新会话继承当前 {backend_name} 上下文。两个会话共享项目文件，修改会相互可见。"))
         builder.raw(_notice(target_notice))
         fields = [
             *([{"tag": "input", "name": _NAME_FIELD, "width": "fill",
@@ -403,6 +405,7 @@ def fork_form_card(scope: FeishuScope, source: ForkSource, *, source_title: str,
 
 
 def fork_status_card(*, name: str | None, source_title: str, project_alias: str,
+                     backend_name: str = CODEX_DECLARATION.display_name,
                      status: Literal["creating", "success", "failed"],
                      topic_url: str | None = None, detail: str | None = None,
                      native_thread_id: str | None = None,
@@ -428,11 +431,11 @@ def fork_status_card(*, name: str | None, source_title: str, project_alias: str,
                 "behaviors": [{"type": "open_url", "default_url": topic_url}]})
     elif native_thread_id is not None:
         builder.raw(_notice(
-            "Codex 分支和本地会话已保存，但创建交接未完成。请先核查，不要重新创建。"
-            if binding_saved else f"Codex 分支已创建，但{'主线' if landing == 'main' else '新话题'}会话绑定未完成或结果未确认。请先人工核查，不要直接重试。",
+            f"{backend_name} 分支和本地会话已保存，但创建交接未完成。请先核查，不要重新创建。"
+            if binding_saved else f"{backend_name} 分支已创建，但{'主线' if landing == 'main' else '新话题'}会话绑定未完成或结果未确认。请先人工核查，不要直接重试。",
             error=True,
         ))
-        builder.raw(_plain(f"Codex 会话：{native_thread_id}"))
+        builder.raw(_plain(f"{backend_name} 会话：{native_thread_id}"))
     if landing == "main" and replaced_session and (status == "success" or binding_saved):
         builder.raw(_plain(f"已替换当前会话：{replaced_session}。\n原会话保留，可通过 /sessions 切回。"))
     if detail:

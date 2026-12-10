@@ -117,6 +117,7 @@ class ForkChannel(SideChannel):
             selected = await self._card_display_group(selected_id)
             chats[selected_id] = selected or AvailableChat(selected_id, selected_id, None, None)
         display = dict(
+            backend_name=self._policy.display_name,
             allow_name=self._policy.supports(CapabilityItem.RENAME), allow_archive=self._policy.allows(OperationId.ARCHIVE),
             source_title=title, project_alias=binding.project_alias,
             avatar_keys=(await self._chat_avatars.prepare(tuple(chats.values()))
@@ -263,7 +264,7 @@ class ForkChannel(SideChannel):
             raise ProjectConflict("Project 已停用，不能创建分支。")
         if project.revision != intent.source.project_revision:
             raise CardActionError("来源 Project 已变化，请重新发送 /fork。")
-        common = {"name": intent.name, "source_title": source_title, "project_alias": project.alias,
+        common = {"backend_name": self._policy.display_name, "name": intent.name, "source_title": source_title, "project_alias": project.alias,
                   "landing": intent.landing, "source_action": intent.source_action}
         fork = root = binding = None
         child_id = None
