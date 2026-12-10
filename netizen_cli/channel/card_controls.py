@@ -500,7 +500,9 @@ class CardControlChannel(TurnFileChannel):
             feedback = "会话或设置已变化，请重新打开配置。"
         except Exception as error:
             feedback = describe_error(error)
-        await self._safe_reply_to_card(intent, f"模型配置：{model}\n消息与反馈：{feedback}")
+        message = f"模型配置：{model}\n消息与反馈：{feedback}"
+        if not await self._safe_update_card(intent.source_id, intent.result_card(message)):
+            await self._safe_reply_to_card(intent, message)
 
     async def _save_card_binding_settings(self, intent: CardControlIntent, settings: TurnModelSettings | None) -> ThreadBinding:
         assert intent.binding_id is not None

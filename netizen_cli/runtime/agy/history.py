@@ -45,6 +45,7 @@ class _Step:
     kind: str
     timestamp: int
     content: str
+    has_tool_calls: bool
 
 
 def _decode(line: bytes) -> _Step | None:
@@ -60,7 +61,9 @@ def _decode(line: bytes) -> _Step | None:
             or not isinstance(kind, str) or timestamp is None):
         return None
     content = row.get("content")
-    return _Step(index, kind, timestamp, content if isinstance(content, str) else "")
+    calls = row.get("tool_calls")
+    return _Step(index, kind, timestamp, content if isinstance(content, str) else "",
+                 isinstance(calls, list) and bool(calls))
 
 
 def _request(content: str) -> str | None:
@@ -120,8 +123,11 @@ def _read_page(home: Path, session_id: str, cursor: str | None, limit: int) -> N
                     inputs = () if body is None else (project_conversation_input(body),)
                     window.append(NativeConversationTurn(turn_id, None, inputs, started_at=step.timestamp))
                     turns_seen += 1
-                elif step.kind == "PLANNER_RESPONSE" and window and step.content.strip():
-                    window[-1] = replace(window[-1], answer=step.content)
+                elif step.kind == "PLANNER_RESPONSE" and window:
+                    if step.has_tool_calls:
+                        window[-1] = replace(window[-1], answer=None)
+                    elif step.content.strip():
+                        window[-1] = replace(window[-1], answer=step.content)
     except FileNotFoundError:
         raise ConversationReadError("unavailable", message="没有找到记录文件") from None
     except OSError:

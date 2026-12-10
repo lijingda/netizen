@@ -525,8 +525,10 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         port.fail = ("effort", ModelWriteRejected())
         await self.fx.app.handle_card_action(event)
         self.assertEqual(port.writes, [("model", "b"), ("effort", "high")])
-        self.assertIn("已应用：model。effort 已被原生会话拒绝", self.fx.channel.replies[-1][1])
-        self.assertIn("会话设置已保存", self.fx.channel.replies[-1][1])
+        message_id, result = self.fx.channel.updates[-1]
+        self.assertEqual(message_id, event.message_id)
+        self.assertIn("已应用：model。effort 已被原生会话拒绝", str(result))
+        self.assertIn("会话设置已保存", str(result))
         self.assertTrue(self.fx.store.get(self.binding.id).task_feedback.reaction_pulse_enabled)
         await self.fx.app.handle_card_action(event)
         self.assertEqual(len(port.writes), 2)
@@ -564,7 +566,7 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
             event = direct_card_event(self.fx.channel, fields | {"native_" + k: v for k, v in values.items()})
             event.action.value = _card_button_value(card, "保存会话配置")
             await self.fx.app.handle_card_action(event)
-            return self.fx.channel.replies[-1][1]
+            return str(self.fx.channel.updates[-1][1])
 
         async def admin(values):
             view = await self.request(f"/api/v1/sessions/options?bindingId={self.binding.id}&threadId=native")

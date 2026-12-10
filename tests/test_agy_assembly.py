@@ -125,22 +125,29 @@ class AgyAssemblyTests(ScriptedAcpTest):
         await app.handle_message(FakeMessage("first", message_id="first"))
         await runtime._delivery.drain()
 
-        async def submit(**changes):
+        async def submit(*, update_succeeds=True, **changes):
             await app.handle_message(FakeMessage("/config", message_id="config"))
             _, card = self.channel.replies[-1]
             self.assertEqual(len(elements(card.card, "form")), 1)
             self.assertEqual(len(elements(card.card, "button")), 1)
             fields = form_values(card)
-            event = direct_card_event(self.channel, fields | changes)
+            event = direct_card_event(self.channel, fields | changes, message_id="om_settings")
             event.action.value = callback(card, "保存会话配置")
+            updates, replies = len(self.channel.updates), len(self.channel.replies)
+            self.channel.card_update_success = update_succeeds
             await app.handle_card_action(event)
-            return self.channel.replies[-1][1]
+            self.assertEqual([target for target, _ in self.channel.updates[updates:]], [event.message_id])
+            result = self.channel.updates[-1][1]
+            self.assertFalse(elements(result, "form"))
+            text = "\n".join(item["content"] for item in elements(result["body"], "plain_text"))
+            self.assertEqual(self.channel.replies[replies:], [] if update_succeeds else [(event.message_id, text)])
+            return text
 
         changed = await submit(native_model="b", config_task_reactions="task-feedback:v2:on")
         self.assertIn("已应用：model", changed)
         self.assertIn("会话设置已保存", changed)
         self.assertTrue(self.store.get(binding.id).task_feedback.reaction_pulse_enabled)
-        unchanged = await submit(config_task_reactions="task-feedback:v2:off")
+        unchanged = await submit(update_succeeds=False, config_task_reactions="task-feedback:v2:off")
         self.assertIn("模型设置没有变化", unchanged)
         self.assertIn("会话设置已保存", unchanged)
         self.assertFalse(self.store.get(binding.id).task_feedback.reaction_pulse_enabled)

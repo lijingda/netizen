@@ -37,23 +37,49 @@ class TranscriptTests(AgyChannelFixture, ScriptedAcpTest):
             deadline=asyncio.get_running_loop().time() + 5, **kwargs)
 
     async def test_open_segment_steer_and_background_answer_use_the_exact_file(self):
-        self.path.write_bytes((FIXTURES / "transcript.jsonl").read_bytes() + b'{"step_index":')
+        lines = (FIXTURES / "transcript.jsonl").read_bytes().splitlines(keepends=True)
+        self.path.write_bytes(b"".join(lines[:3]))
         self.script({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": self.session_id}},
                     expect_prompt("owner", self.session_id), {"barrier": "release"}, response("owner"))
         owner = asyncio.create_task(self.message("anchor"))
         try:
             await self.at_barrier()
+            running, = (await self.read()).turns
+            self.assertEqual((running.status, running.answer), ("inProgress", None))
+            with self.path.open("ab") as stream:
+                stream.write(b"".join(lines[3:]) + b'{"step_index":')
             page = await self.read()
             self.assertEqual([(t.turn_id, t.inputs[0].text, t.answer, t.status, t.started_at) for t in page.turns],
                 [("3", "steer", "latest response", "inProgress", 1735689603),
-                 ("0", "first request", "preliminary", None, 1735689600)])
+                 ("0", "first request", None, None, 1735689600)])
             encoded = json.dumps(render_conversation_page(page), ensure_ascii=False)
-            for private in ("hidden-", "private-metadata", "first response"):
+            for private in ("hidden-", "private-metadata", "preliminary", "first response"):
                 self.assertNotIn(private, encoded)
         finally:
             (self.directory / "release").touch()
             await asyncio.wait_for(owner, 5)
         self.assertIsNone((await self.read()).turns[0].status)
+
+    async def test_tool_calls_clear_earlier_answers_until_a_text_reply(self):
+        self.store.assign_native_thread_id(self.binding.id, self.session_id)
+
+        def planner(index, content, **extra):
+            return record(index, "", type="PLANNER_RESPONSE", source="MODEL", content=content, **extra)
+
+        def generic(index, status):
+            return record(index, "", type="GENERIC", source="SYSTEM", content="tool output", status=status)
+
+        calls = [{"name": "fixture"}]
+        for progress_text in ("next step", ""):
+            with self.subTest(progress_text=progress_text):
+                self.path.write_bytes(b"".join((
+                    record(0, "interrupted"), planner(1, "earlier answer"), planner(2, progress_text, tool_calls=calls),
+                    generic(3, "DONE"), generic(4, "CANCELED"),
+                    record(5, "completed"), planner(6, "next step", tool_calls=calls),
+                    planner(7, "final text", tool_calls=[]), generic(8, "DONE"),
+                )))
+                page = render_conversation_page(await self.read())
+                self.assertEqual([(t["turnId"], t["answer"]) for t in page["turns"]], [("5", "final text"), ("0", None)])
 
     async def test_cursor_pages_reset_to_latest_after_rewrite_and_retry_at_single_turn(self):
         self.store.assign_native_thread_id(self.binding.id, self.session_id)

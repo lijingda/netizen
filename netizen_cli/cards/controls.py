@@ -2446,6 +2446,12 @@ class ModelCardIntent(CardControlIntent):
     stamp: str
     values: dict[str, str]
 
+    def result_card(self, message: str) -> OutboundCard:
+        assert self.binding_id is not None
+        builder = _builder("会话配置结果", f"Netizen 会话编号：{self.binding_id[:8]}")
+        builder.raw(_plain(message))
+        return OutboundCard(card=builder.to_dict())
+
 
 def decode_card_form(
     *,
