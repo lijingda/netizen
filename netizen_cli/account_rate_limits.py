@@ -111,6 +111,7 @@ class AppServerAccountRateLimits:
             {
                 "exclude_reset_credit_details": "excludeResetCreditDetails",
                 "supports_luna_reserve": "supportsLunaReserve",
+                "thread_id": "threadId",
             },
         )
         self._response_model = _model(
@@ -162,6 +163,7 @@ class AppServerAccountRateLimits:
                 "used": "used",
                 "remaining_percent": "remainingPercent",
                 "resets_at": "resetsAt",
+                "unit": "unit",
             },
         )
         self._response_model = _strict_response_model(
@@ -176,7 +178,7 @@ class AppServerAccountRateLimits:
             async with asyncio.timeout(_READ_TIMEOUT_SECONDS):
                 response = await self._client.request(
                     _READ_METHOD,
-                    params.model_dump(by_alias=True),
+                    params.model_dump(by_alias=True, exclude_none=True),
                     response_model=self._response_model,
                 )
         except ValidationError as error:

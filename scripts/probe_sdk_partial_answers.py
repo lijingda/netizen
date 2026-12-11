@@ -357,7 +357,7 @@ async def goal_rollover_case(root: Path) -> dict[str, Any]:
     from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
 
     complete_tool = {"type": "response.output_item.done", "item": {
-        "type": "function_call", "call_id": "complete-goal", "name": "update_goal",
+        "type": "function_call", "call_id": "complete-goal", "namespace": "goals", "name": "update_goal",
         "arguments": json.dumps({"status": "complete"}),
     }}
     replies = [
@@ -418,7 +418,7 @@ async def goal_rollover_case(root: Path) -> dict[str, Any]:
                     assert all(answer.thread_id == thread_id for answer in partials), partials
                     assert submission.logical_turn_id == turn_ids[0], submission
                     assert not completed.is_set(), "physical rollover prematurely completed logical Goal"
-                    # The third model request proves the native update_goal tool executed.
+                    # The third model request proves the native goals.update_goal tool executed.
                     tool_outputs = [item for item in provider.requests[2]["body"]["input"]
                                     if item.get("type") == "function_call_output" and item.get("call_id") == "complete-goal"]
                     assert len(tool_outputs) == 1 and "complete" in str(tool_outputs[0]["output"]), tool_outputs
