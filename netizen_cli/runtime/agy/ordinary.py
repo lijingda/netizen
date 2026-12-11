@@ -159,14 +159,13 @@ class AgyOrdinarySessions(AgySessions):
                 error = CompactionFailed(f"agy 以 {result.stop_reason} 结束。")
         except RequestError as rejected:
             error = CompactionFailed(sanitize_activity_text(str(rejected)) or "agy 未接受压缩请求。")
+        except (ConnectionError, EOFError):
+            await self.process.wait_for_exit(stream.connection.generation)
+            error = CompactionStateUnknown("执行进程已退出，压缩结果未知。")
         except Exception:
-            # The request can have taken effect. Retain the reservation and close
-            # service admission, as for any unconfirmed compaction terminal.
-            self.close_admission()
-            error = CompactionStateUnknown("agy 压缩终态未确认；服务已停止接收新任务，请重启服务后再继续。")
-        if not isinstance(error, CompactionStateUnknown):
-            self._compacting.remove(stream.binding_id)
-            self._admission.advance(stream.binding_id)
+            error = CompactionStateUnknown("无法确认压缩结果。")
+        self._compacting.remove(stream.binding_id)
+        self._admission.advance(stream.binding_id)
         await receipt.wait()
         await self._delivery.channel.handle_compaction_completion(
             CompactionOutcome(stream.binding_id, stream.session_id, owner_id, origin, status=status, error=error))

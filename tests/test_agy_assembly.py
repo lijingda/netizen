@@ -16,7 +16,7 @@ from netizen_cli.domain import FeishuScope, ScheduledConversation, ScheduledOrig
 from netizen_cli.main import ServiceCore
 from netizen_cli.ordinary_sessions import PreparedPrompt
 from netizen_cli.projects import ProjectRegistry
-from netizen_cli.runtime.contracts import ScheduledInitialStartConflict, ScheduledTurnReadError, TurnStartFailed
+from netizen_cli.runtime.contracts import ScheduledInitialStartConflict, ScheduledTurnReadError, ThreadCompacting, TurnStartFailed
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.session_settings import SessionSettings
 from netizen_cli.settings import Settings
@@ -236,27 +236,82 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertIn("当前不支持压缩", str(self.channel.replies[-1]))
         self.assertFalse(runtime.is_compacting(binding.id))
 
-    async def test_compaction_reports_native_failure_and_fences_an_unanswered_request(self):
+    async def assembled_compaction(self, *steps):
         row = {"sessionId": "s", "cwd": str(self.directory / "project")}
         commands = {"update": {"sessionUpdate": "available_commands_update",
                                "availableCommands": [{"name": "compact", "description": "Compact"}]}}
         app, runtime = await self.assembled(*page(row), {"expect": "session/resume"},
-            {"batch": [{"reply": "session/resume", "result": {}}, commands]},
-            expect_prompt("cancelled"), response("cancelled", "cancelled"),
-            expect_prompt("rejected"), {"reply": "rejected", "error": {"code": -32603, "message": "quota exhausted",
-                                                                       "data": {"private": "never expose"}}},
-            expect_prompt("unanswered"), "exit")
+            {"batch": [{"reply": "session/resume", "result": {}}, commands]}, *steps)
         binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
             project_alias="test", creator_id="ou_user")
         self.store.assign_native_thread_id(binding.id, "s")
-        for reason, retained in (("agy 以 cancelled 结束", False), ("quota exhausted", False), ("压缩终态未确认", True)):
+        return app, runtime, binding
+
+    async def test_compaction_errors_release_the_binding_while_the_process_is_alive(self):
+        app, runtime, binding = await self.assembled_compaction(
+            expect_prompt("cancelled"), response("cancelled", "cancelled"),
+            expect_prompt("rejected"), {"reply": "rejected", "error": {"code": -32603, "message": "quota exhausted",
+                                                                       "data": {"private": "never expose"}}},
+            expect_prompt("malformed"), {"reply": "malformed", "result": {}},
+            expect_prompt("next"), text_update("still running"), response("next"), {"expect": "session/cancel"})
+        for reason in ("agy 以 cancelled 结束", "quota exhausted", "无法确认压缩结果。"):
             await app.handle_message(FakeMessage("/compact", message_id=reason))
             self.assertTrue(await runtime.wait_idle(5))
             self.assertIn(reason, self.channel.replies[-1][1])
             self.assertNotIn("never expose", self.channel.replies[-1][1])
-            self.assertEqual(runtime.is_compacting(binding.id), retained)
-        await app.handle_message(FakeMessage("work", message_id="after-exit"))
-        self.assertIn("服务正在停止", str(self.channel.replies[-1]))
+            self.assertFalse(runtime.is_compacting(binding.id))
+        await app.handle_message(FakeMessage("work", message_id="next"))
+        await runtime._delivery.drain()
+        self.assertEqual(dict(self.channel.replies)["next"].markdown, "still running")
+        self.assertEqual(len(self.starts()), 1)
+
+    async def test_compaction_transport_loss_holds_only_its_binding_until_confirmed_exit(self):
+        app, runtime, binding = await self.assembled_compaction(
+            expect_prompt("compact"), {"barrier": "parallel"},
+            {"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "other"}},
+            expect_prompt("parallel", "other"), text_update("parallel answer", "other"), response("parallel"),
+            {"barrier": "disconnect"}, "disconnect", {"barrier": "exit"}, "exit")
+        other = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_other", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user")
+        client = (await runtime.acquire_generation()).client
+        prompt = client.prompt
+        disconnected = asyncio.Event()
+
+        async def observe_loss(**params):
+            try:
+                return await prompt(**params)
+            except (ConnectionError, EOFError):
+                disconnected.set()
+                raise
+
+        with patch.object(client, "prompt", side_effect=observe_loss):
+            await app.handle_message(FakeMessage("/compact", message_id="compact"))
+            await self.at_barrier()
+            (self.directory / "parallel").touch()
+            await app.handle_message(FakeMessage("work", message_id="parallel", chat_id="oc_other"))
+            await runtime._delivery.drain()
+            (self.directory / "disconnect").touch()
+            await asyncio.wait_for(disconnected.wait(), 5)
+        self.assertEqual(dict(self.channel.replies)["parallel"].markdown, "parallel answer")
+        self.assertTrue(runtime.is_compacting(binding.id))
+        with self.assertRaises(ThreadCompacting):
+            await runtime.capture_submission_admission(binding.id)
+        await runtime.capture_submission_admission(other.id)
+        notices = [body for anchor, body in self.channel.replies if anchor == "compact"]
+        self.assertEqual(len(notices), 1)
+        self.assertIn("已开始压缩", notices[0])
+
+        self.script(*page({"sessionId": "s", "cwd": str(self.directory / "project")}),
+            {"expect": "session/resume"}, {"reply": "session/resume", "result": {}},
+            expect_prompt("resumed"), text_update("resumed answer"), response("resumed"), {"expect": "session/cancel"})
+        (self.directory / "exit").touch()
+        self.assertTrue(await runtime.wait_idle(5))
+        self.assertEqual(self.channel.replies[-1], ("compact", "会话上下文压缩未完成：执行进程已退出，压缩结果未知。"))
+        self.assertFalse(runtime.is_compacting(binding.id))
+        await runtime.capture_submission_admission(other.id)
+        await app.handle_message(FakeMessage("continue", message_id="resumed"))
+        await runtime._delivery.drain()
+        self.assertEqual(dict(self.channel.replies)["resumed"].markdown, "resumed answer")
 
     async def test_usage_reads_one_bounded_native_snapshot_each_time(self):
         app, _ = await self.assembled()

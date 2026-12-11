@@ -186,6 +186,13 @@ class AgyProcess:
         path = Path(self._environment.get("HOME", ""))
         return path if path.is_absolute() else None
 
+    async def wait_for_exit(self, generation: int) -> None:
+        """Wait for this child's confirmed exit and its session handoff."""
+        current = self._current
+        if current is not None and current.number == generation:
+            assert current.owner is not None
+            await asyncio.shield(current.owner)
+
     async def acquire(self) -> AgyConnection:
         """Start on demand. Concurrent callers share startup, never a request lock."""
         while not self._closed:
@@ -197,8 +204,7 @@ class AgyProcess:
                 current.owner = asyncio.create_task(self._run(current))
             elif current.child is not None and current.child.returncode is not None:
                 # The exit handoff completes before another generation can be admitted.
-                assert current.owner is not None
-                await asyncio.shield(current.owner)
+                await self.wait_for_exit(current.number)
                 continue
             result = await asyncio.shield(current.ready)
             if isinstance(result, AgyUnavailable):

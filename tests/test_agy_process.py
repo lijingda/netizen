@@ -219,6 +219,8 @@ class AgyProcessTests(ScriptedAcpTest):
         self.assertFalse(next_use.done())
         finish_exit.set()
         self.assertEqual((await asyncio.wait_for(next_use, 5)).generation, 2)
+        # A late transport error from the first connection must not wait on the new child.
+        await asyncio.wait_for(owner.wait_for_exit(handle.generation), 1)
         self.assertEqual(len(self.starts()), 2)
 
     async def test_close_during_initialize_reaps_child_that_ignores_terminate(self):
