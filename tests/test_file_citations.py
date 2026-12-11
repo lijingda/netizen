@@ -1,12 +1,37 @@
 import unittest
 
+from netizen_cli.cards.reply import feishu_answer_text
 from netizen_cli.file_citations import citation_code, citation_label, rewrite_file_citations
+from netizen_cli.markdown_images import parse_markdown
 
 
 CITATION = ':codex-file-citation{path="/tmp/report.pdf"}'
 
 
 class FileCitationsTest(unittest.TestCase):
+    def test_feishu_web_citation_text_and_destination(self):
+        for url, label in (
+            ("http://example.org/sheet/?a=1&b=2#gid=0", None),
+            ("https://example.org/a)b?q=%20&amp;#part", "来源 [表格] **一**"),
+        ):
+            with self.subTest(url=url):
+                attrs = f' label="{label}"' if label else ""
+                markdown = feishu_answer_text(f':codex-file-citation{{path="{url}"{attrs}}}')
+                tokens, _ = parse_markdown(markdown)
+                children = tokens[1].children
+                self.assertEqual([t.type for t in children], ["link_open", "text", "link_close"])
+                self.assertEqual(children[0].attrGet("href"), url)
+                self.assertEqual(children[1].content, label or url)
+
+    def test_feishu_non_web_citations_use_file_labels(self):
+        for path, label in (
+            ("javascript:alert(1)", "javascript:alert(1)"), ("file:///tmp/a", "a"),
+            ("data:text/plain,hi", "plain,hi"), ("http:///missing", "missing"),
+            ("https://:80/name", "name"), ("https://[invalid/name", "name"), ("/tmp/local", "local"),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(feishu_answer_text(f':codex-file-citation{{path="{path}"}}'), f"`{label}`")
+
     def test_grammar_and_attribute_values(self):
         for colons in (":", "::", ":::"):
             raw = colons + """codex-file-citation{ \tpath \t= "/a}b" key-2='c d' _3 =e=f\t}"""

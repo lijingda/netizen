@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from ..runtime.contracts import SideTurnActivitySnapshot, TurnActivitySnapshot
 
 from ..completion_mention import valid_completion_mention_user_id
-from ..file_citations import citation_code, rewrite_file_citations
+from ..file_citations import citation_markdown, rewrite_file_citations
 from ..progress_card_settings import ProgressCardSettings
 from ..domain import (
     ACTIVE_STATE_VALUES,
@@ -354,7 +354,7 @@ def _normalize_partial_answer_module(
 
 def feishu_answer_text(text: str) -> str:
     try:
-        return rewrite_file_citations(text, citation_code)
+        return rewrite_file_citations(text, citation_markdown)
     except Exception:
         logging.getLogger(__name__).exception("could not prepare file citations; preserving answer")
         return text

@@ -1,11 +1,13 @@
 """Recognize Codex client file citations in answer prose, preserving Markdown source."""
 
 import re
+import string
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from unicodedata import category
+from urllib.parse import urlsplit
 
 from markdown_it.rules_core import StateCore
 from markdown_it.rules_inline import StateInline
@@ -19,6 +21,11 @@ _PREFIX = re.compile(r"(?<!:):{1,3}codex-file-citation\{")
 _END = re.compile(r"[ \t]*+}")
 _MAX_DIRECTIVE = 4096
 _MAX_LABEL = 200
+_ESCAPE_LINK_TEXT = str.maketrans({char: "\\" + char for char in string.punctuation})
+_ESCAPE_WEB_DESTINATION = str.maketrans({
+    "(": r"\(", ")": r"\)", "&": "&amp;", " ": "%20", "\\": "%5C",
+    "<": "%3C", ">": "%3E", "|": "%7C",
+})
 
 
 def _attribute_pattern(double: str, single: str) -> re.Pattern[str]:
@@ -155,6 +162,23 @@ def _label(name: str, attributes: Mapping[str, str]) -> str:
 
 def citation_label(citation: FileCitation) -> str:
     return _label(citation.path.rsplit("/", 1)[-1] or citation.path, citation.attributes)
+
+
+def markdown_link(label: str, destination: str) -> str:
+    return f"[{label.translate(_ESCAPE_LINK_TEXT)}]({destination})"
+
+
+def citation_markdown(citation: FileCitation) -> str:
+    path = citation.path
+    if not path.lower().startswith(("http://", "https://")):
+        return citation_code(citation)
+    try:
+        host = urlsplit(path).hostname
+    except ValueError:
+        host = None
+    if not host or any(c.isspace() for c in host) or any(category(c) == "Cc" for c in path):
+        return citation_code(citation)
+    return markdown_link(citation.attributes.get("label", path), path.translate(_ESCAPE_WEB_DESTINATION))
 
 
 def citation_code(citation: FileCitation) -> str:
