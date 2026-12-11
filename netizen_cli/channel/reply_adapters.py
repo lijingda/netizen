@@ -31,6 +31,7 @@ from ..ordinary_sessions import (
     OrdinaryEvent,
 )
 from ..runtime.contracts import (
+    CompactionOutcome,
     GoalSubmission,
     SideSubmission,
     Submission,
@@ -209,6 +210,9 @@ class NativeReplyChannel(HostedTurnChannel):
         if isinstance(outcome, SideLifecycleOutcome):
             await self._complete_side_lifecycle(outcome)
             return
+        await self.handle_compaction_completion(outcome)
+
+    async def handle_compaction_completion(self, outcome: CompactionOutcome) -> None:
         if outcome.error is not None:
             detail = describe_error(outcome.error)
             await self._reply(

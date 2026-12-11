@@ -9,7 +9,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from acp import RequestError, schema
+
 from ...backends import AGY_STOP
+from ...turn_activity import sanitize_activity_text
 from ...schedules.deferred import DeferredRunHandoff
 from ...bindings import BindingStore, BindingTaskFeedback, BindingTurnSettings, ThreadBinding
 from ...domain import ActiveState, MentionContextMode, MessageContextAnchor
@@ -17,6 +20,7 @@ from ...ordinary_sessions import PreparedPrompt, StopPreview
 from ...progress_card_settings import ProgressCardSettings
 from ..admission import OrdinaryAdmission, PendingInput, require_unchanged_revisions, revisions
 from ..contracts import (
+    CompactSubmission, CompactionFailed, CompactionOutcome, CompactionStateUnknown, ThreadCompacting, ThreadNotMaterialized,
     ActiveTurnSnapshot, ContextCursorCommit, InputRejected, RuntimeClosed, SteerRace, StopAcknowledger,
     StopDisposition, SubmissionAdmission, ThreadActivityChanged, ThreadStopping, TurnActivitySnapshot,
     ScheduledInitialStartConflict, ThreadRunningConfiguration, TurnObservationUnavailable, TurnProgressSnapshot,
@@ -35,6 +39,9 @@ from .sessions import AgySessions
 
 if TYPE_CHECKING:
     from ...channel.reply_adapters import NativeReplyChannel
+
+
+COMMAND_LIST_TIMEOUT = 2.0
 
 
 class AgyOrdinarySessions(AgySessions):
@@ -91,6 +98,8 @@ class AgyOrdinarySessions(AgySessions):
             self.lifecycle.guard(binding_id)
             if message_context_mode is not MentionContextMode.CURRENT_ONLY or context_anchor is not None:
                 raise InputRejected("当前会话不支持补齐群聊消息。")
+            if self.is_compacting(binding_id):
+                raise ThreadCompacting("当前会话正在压缩上下文，完成前不能修改会话配置。")
             if self.active_turn(binding_id) is not None:
                 raise ThreadRunningConfiguration("当前任务正在执行，请在完成后修改会话设置。")
             updated = self._bindings.set_configuration(binding_id=binding_id, expected_settings_revision=expected_settings_revision,
@@ -100,14 +109,76 @@ class AgyOrdinarySessions(AgySessions):
                 self._admission.advance(binding_id)
             return updated
 
+    async def compact(self, *, binding: ThreadBinding, owner_id: str, origin: object) -> CompactSubmission:
+        bid = binding.id
+
+        def require_idle() -> None:
+            self.lifecycle.require_open()
+            self._require_available(bid)
+            current = self._bindings.get(bid)
+            if not current.active or current.native_thread_id != binding.native_thread_id:
+                raise SteerRace("当前会话已变化，本次未执行压缩。")
+            self._admission.require_scheduled_access(bid)
+            if self.is_compacting(bid):
+                raise ThreadCompacting("当前会话已经在压缩上下文。")
+            if self.active_turn(bid) is not None:
+                raise ThreadRunningConfiguration("当前 Turn 正在执行，不能压缩上下文；请等待完成或先发送 /stop。")
+            if current.native_thread_id is None:
+                raise ThreadNotMaterialized("当前会话尚未在 Antigravity 中创建；请先发送一条真实任务，再使用 /compact。")
+
+        async with self.lock(bid):
+            require_idle()
+            stream = await self.attach_locked(bid, None, before_attach=require_idle)
+            try:
+                async with asyncio.timeout(COMMAND_LIST_TIMEOUT):
+                    await stream.metadata.commands_reported.wait()
+            except TimeoutError:
+                raise InputRejected("agy 尚未报告可用命令，请稍后重试。") from None
+            require_idle()
+            if self.attached.get(stream.session_id) is not stream:
+                raise InputRejected("执行进程已退出，本次未执行压缩。")
+            if "compact" not in stream.metadata.commands:
+                raise InputRejected("agy 当前不支持压缩，本次未执行。")
+            receipt = asyncio.Event()
+            self._compacting.add(bid)
+            self._admission.advance(bid)
+            task = asyncio.create_task(self._run_compaction(stream, owner_id, origin, receipt))
+            self._feeds.add(task)
+            task.add_done_callback(self._feeds.discard)
+            return CompactSubmission(bid, stream.session_id, receipt.set)
+
+    async def _run_compaction(self, stream: SessionStream, owner_id: str, origin: object, receipt: asyncio.Event) -> None:
+        error: Exception | None = None
+        status = None
+        try:
+            result = await stream.connection.client.prompt(session_id=stream.session_id,
+                prompt=[schema.TextContentBlock(text="/compact")])
+            if result.stop_reason == "end_turn":
+                status = "completed"
+            else:
+                error = CompactionFailed(f"agy 以 {result.stop_reason} 结束。")
+        except RequestError as rejected:
+            error = CompactionFailed(sanitize_activity_text(str(rejected)) or "agy 未接受压缩请求。")
+        except Exception:
+            # The request can have taken effect. Retain the reservation and close
+            # service admission, as for any unconfirmed compaction terminal.
+            self.close_admission()
+            error = CompactionStateUnknown("agy 压缩终态未确认；服务已停止接收新任务，请重启服务后再继续。")
+        if not isinstance(error, CompactionStateUnknown):
+            self._compacting.remove(stream.binding_id)
+            self._admission.advance(stream.binding_id)
+        await receipt.wait()
+        await self._delivery.channel.handle_compaction_completion(
+            CompactionOutcome(stream.binding_id, stream.session_id, owner_id, origin, status=status, error=error))
+
     def context_usage(self, binding: ThreadBinding, active_turn: bool) -> ContextUsageField:
         source = "agy usage_update"
         if binding.native_thread_id is None:
             return ContextUsageField(Availability.NOT_APPLICABLE, source, None)
         stream = self.attached.get(binding.native_thread_id)
-        if stream is None or stream.binding_id != binding.id or stream.context_usage is None:
+        if stream is None or stream.binding_id != binding.id or stream.metadata.context_usage is None:
             return ContextUsageField(Availability.UNOBSERVED, source, None)
-        usage = stream.context_usage
+        usage = stream.metadata.context_usage
         return ContextUsageField(Availability.OBSERVED, source, usage.observed_at, usage)
 
     async def model_status(self, binding: ThreadBinding) -> ModelStatusFields:
@@ -186,6 +257,8 @@ class AgyOrdinarySessions(AgySessions):
         binding = self._bindings.get(binding_id)
         if not binding.active:
             raise SteerRace("当前会话已切换，请重新发送。")
+        if self.is_compacting(binding_id):
+            raise ThreadCompacting("当前会话正在压缩上下文，完成前暂不接受新消息。")
         if binding.message_context_mode is MentionContextMode.CATCH_UP:
             raise InputRejected("当前会话不支持群聊消息补齐。")
         active = self.active_turn(binding_id)
@@ -348,6 +421,8 @@ class AgyOrdinarySessions(AgySessions):
                     current=target.turn_id if target else None, revision=expected_activity_revision)
             if start is not None and not self._admission.stop_target_matches(binding_id, captured=start, current=target):
                 return StopDisposition.NOT_RUNNING
+            if self.is_compacting(binding_id):
+                return StopDisposition.COMPACTING
             self._admission.advance(binding_id)
             if stream is None:
                 return StopDisposition.NOT_RUNNING

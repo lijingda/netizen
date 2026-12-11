@@ -22,7 +22,7 @@ from .blocking import approval, form, form_answer, permission_answer
 from .catalog import exact_workspace_row, session_directory
 from .models import NativeModelOptions, model_options
 from .session_resources import AgySessionResources, decode_caller
-from .execution import SegmentDisplay, SessionStream
+from .execution import SegmentDisplay, SessionMetadata, SessionStream
 from .process import AgyConnection, AgyProcess
 
 
@@ -54,7 +54,9 @@ class _Client:
 
     async def session_update(self, session_id: str, update: object, **kwargs: object) -> None:
         if (session := self._stream(session_id)) and (self.sessions._accepting or session.segment is not None):
-            session.update(update)
+            session.update(update, compacting=self.sessions.is_compacting(session.binding_id))
+        elif self.number == self.sessions.number and (metadata := self.sessions.pending_metadata.get(session_id)):
+            metadata.update(update)
 
 
 class AgySessions:
@@ -66,6 +68,7 @@ class AgySessions:
         self.resources = resources
         self._blocked = blocked_by_lifecycle
         self._accepting = True
+        self._compacting: set[str] = set()
         self.requests: BlockingRequests | None = None
         self._bindings = bindings
         self._admission = admission
@@ -76,6 +79,7 @@ class AgySessions:
         self._generation: object | None = None
         self.attached: dict[str, SessionStream] = {}
         # A successful fork is attached before Feishu publishes its Binding.
+        self.pending_metadata: dict[str, SessionMetadata] = {}
         self.unadopted: dict[str, tuple[Path, AgyConnection]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         # An unknown new session may persist. An unknown attachment ends with its process.
@@ -84,6 +88,9 @@ class AgySessions:
         # returning method-not-found for omitted callbacks.
         self.process = AgyProcess(lambda n: cast(Client, _Client(self, n)), self._exited)
         self.directory = session_directory(self.process)
+
+    def is_compacting(self, binding_id: str) -> bool:
+        return binding_id in self._compacting
 
     def lock(self, binding_id: str) -> asyncio.Lock:
         return self._locks.setdefault(binding_id, asyncio.Lock())
@@ -122,6 +129,7 @@ class AgySessions:
                     session.segment.opening_receipt.set()
         self.attached.clear()
         self.unadopted.clear()
+        self.pending_metadata.clear()
         self._host.host_gone(ExecutionHostGone(generation))
 
     async def attach_locked(
@@ -172,7 +180,11 @@ class AgySessions:
             if prepare_new is not None:
                 try:
                     stream = self.new_stream(binding, session_id, cwd, handle, decoded)
-                    await prepare_new(stream)
+                    self.pending_metadata[session_id] = stream.metadata
+                    try:
+                        await prepare_new(stream)
+                    finally:
+                        self.pending_metadata.pop(session_id, None)
                 except (Exception, asyncio.CancelledError):
                     # No prompt was sent. This empty session cannot be found by the cold cwd lookup.
                     try:

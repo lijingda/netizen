@@ -338,7 +338,7 @@ class ServiceCore:
 
         return BackendAssembly(ordinary=runtime, shutdown=runtime,
             management=ManagementRuntimePort(None, ordinary=runtime, controls=runtime),
-            policy=policy, modules=ChannelModules(scheduling=SchedulingPort(initial=runtime, handoff=runtime.run_handoff), activity=runtime,
+            policy=policy, modules=ChannelModules(scheduling=SchedulingPort(initial=runtime, handoff=runtime.run_handoff), activity=runtime, compaction=runtime,
                 probes=lambda: frozenset({NativeCapability.DELETE, NativeCapability.RELEASE})),
             stored_models=AgyStoredModels(runtime.process, self._instance_root / "model-catalog"), status_source=StatusSource(lifecycle.snapshot, model=runtime.model_status, context=runtime.context_usage),
             handoffs=lifecycle.handoffs, deletions=lifecycle.deletions, directory=runtime.directory, attach=attach)

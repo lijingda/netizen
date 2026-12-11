@@ -361,7 +361,7 @@ class CommandChannel(CardControlChannel):
         try:
             await self._reply(
                 message,
-                "已开始压缩当前 Codex 会话；"
+                f"已开始压缩当前 {self._policy.display_name} 会话；"
                 "完成前该会话暂不接受新任务。",
             )
         finally:
