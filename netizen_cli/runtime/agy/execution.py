@@ -220,8 +220,8 @@ class SessionStream:
                     segment.revision += 1
                     # A lost transport retains occupancy until confirmed process exit.
                     segment.connection_lost = True
-                unknown = (InputResultUnknownWithResult if opening and execution.writes == {write}
-                           and not segment.connection_lost else InputResultUnknown)
+                end_owns_notice = opening and (segment.connection_lost or execution.writes == {write})
+                unknown = InputResultUnknownWithResult if end_owns_notice else InputResultUnknown
                 notice = "连接中断，无法确认这条消息的处理结果。" if segment.connection_lost else "无法确认这条消息的处理结果。"
                 try:
                     self._host.resolve(execution, write, unknown(notice))

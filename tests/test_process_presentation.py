@@ -132,7 +132,7 @@ def process_port():
 
 
 class ProcessDisplayDeliveryTest(unittest.IsolatedAsyncioTestCase):
-    async def trace(self, kind, card, enabled):
+    async def trace(self, kind, card, enabled, *, shutdown=False):
         async with channel_fixture() as fx, asyncio.timeout(5):
             origin = await fx.new()
             binding = fx.store.active_binding(fx.app._scope(origin).key)
@@ -197,6 +197,18 @@ class ProcessDisplayDeliveryTest(unittest.IsolatedAsyncioTestCase):
                 if not card and enabled:
                     await writer.ready.wait()
                     self.assertTrue(wire.created)
+                if shutdown:
+                    await fx.app.close()
+                    await fx.app.close()
+                    notice = "服务正在停止，本次执行的结果未知。"
+                    self.assertEqual([message for message in fx.channel.replies if message[1] == notice], [(origin.id, notice)])
+                    if card:
+                        self.assertEqual(fx.channel.updates[-1][1]["header"]["title"]["content"], "服务正在停止，结果未知")
+                    else:
+                        process_events = [e for e in events if e[0].startswith("process.")]
+                        wire.events = process_events
+                        wire.assert_retained_completion(self, "timeout")
+                    return
                 if goal:
                     physical = "physical-final"
                     parts += (PartialAnswer(key.thread_id, physical, "partial", "换轮后的答案"),)
@@ -233,6 +245,11 @@ class ProcessDisplayDeliveryTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("阶段正文", trace)
                 return json.loads(trace)
 
+    async def test_shutdown_delivers_unknown_once_to_each_open_display(self):
+        for kind, card in itertools.product(("ordinary", "side", "goal"), (False, True)):
+            with self.subTest(kind=kind, card=card):
+                await self.trace(kind, card, True, shutdown=True)
+
     async def test_only_activity_differs_between_on_and_off(self):
         def content(value):
             if isinstance(value, list):
@@ -251,6 +268,40 @@ class ProcessDisplayDeliveryTest(unittest.IsolatedAsyncioTestCase):
 
 
 class OrdinaryProcessTest(unittest.IsolatedAsyncioTestCase):
+    async def test_shutdown_removes_reactions_while_process_completion_is_stalled(self):
+        async with channel_fixture() as fx, asyncio.timeout(5):
+            origin = await fx.new()
+            binding = fx.store.active_binding(fx.app._scope(origin).key)
+            activity = process_snapshot(1, binding=binding.id)
+            fx.runtime.turn_activity_values[binding.id] = activity
+            feedback = BindingTaskFeedback(reaction_pulse_enabled=True, progress_card_enabled=False)
+            fx.runtime.submission = Submission(SubmitDisposition.STARTED, binding.id, activity.thread_id,
+                                               activity.turn_id, Mock(), task_feedback=feedback)
+            port = process_port()
+            fx.app._progress_cards._process_port = port
+            entered, release = asyncio.Event(), asyncio.Event()
+
+            async def complete(cot, message, reason):
+                entered.set()
+                await release.wait()
+                return Ok()
+
+            port.complete.side_effect = complete
+            await fx.app.handle_message(FakeMessage("work", message_id="source"))
+            while not port.update.await_count:
+                await asyncio.sleep(0)
+            self.assertEqual(fx.channel.reactions, [("source", "Typing"), ("source", "THINKING")])
+            closing = asyncio.create_task(fx.app.close())
+            try:
+                await entered.wait()
+                await asyncio.wait_for(fx.channel.reaction_remove_attempted.wait(), 1)
+                self.assertCountEqual(fx.channel.reaction_removals, [("source", "reaction-1"), ("source", "reaction-2")])
+                self.assertFalse(closing.done())
+            finally:
+                release.set()
+                await closing
+            port.complete.assert_awaited_once_with("cot", "process-mid", "timeout")
+
     async def test_ordinary_receipt_publishes_partial_and_permitted_process_activity(self):
         for available, card, process_writes in ((False, False, 0), (False, True, 0), (True, False, 1)):
             with self.subTest(available=available, card=card):

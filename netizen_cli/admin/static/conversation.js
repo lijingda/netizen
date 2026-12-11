@@ -143,13 +143,15 @@ window.NetizenConversation = (() => {
     const answer = document.createElement("section");
     answer.className = "conversation-answer";
     const label = document.createElement("p");
-    label.textContent = result.status === "inProgress" ? "本轮运行中" : "最终回答";
+    const endedEarly = { interrupted: "本轮已中断", failed: "本轮失败" }[result.status];
+    label.textContent = endedEarly || (result.status === "inProgress" ? "本轮运行中" : "最终回答");
     answer.append(label);
     const preview = document.createElement("div");
     preview.className = "markdown-preview";
     const source = document.createElement("pre");
     source.className = "session-answer-source";
-    source.textContent = result.answer || (result.oversized ? "该轮内容过大，Admin 不显示" : "暂无最终回答。");
+    const emptyAnswer = endedEarly ? "这一轮没有回答。" : "暂无最终回答。";
+    source.textContent = result.answer || (result.oversized ? "该轮内容过大，Admin 不显示" : emptyAnswer);
     const hasPreview = typeof result.markdownHtml === "string";
     window.NetizenContentPreview.renderMarkdown(preview, hasPreview ? result.markdownHtml : null);
     installConversationImages(view, preview, result.turnId, result.images, imageUrls);

@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from ..ordinary_sessions import ExecutionHostGone
 from ..schedules.deferred import DeferredRunHandoff
 from .admission import OrdinaryAdmission, PendingInput
-from .contracts import ContextCursorCommit, InputProof, InputResultUnknown
+from .contracts import ContextCursorCommit, InputProof, InputResultUnknown, InputResultUnknownWithResult
 from .turn_start import StartedTurn
 
 
@@ -18,6 +18,7 @@ class HostedExecution:
     target: StartedTurn
     origin: object | None
     writes: set[PendingInput] = field(default_factory=set)
+    opening_write: PendingInput | None = None
 
 
 class HostedExecutions:
@@ -58,6 +59,8 @@ class HostedExecutions:
             raise RuntimeError("input requires its current input-owned execution")
         write = PendingInput(self._admission, execution.target, cursor=cursor, initial_run_id=initial_run_id,
                              handoff=self._handoff, scheduled_run_id=scheduled_run_id)
+        if execution.opening_write is None:
+            execution.opening_write = write
         execution.writes.add(write)
         return write
 
@@ -84,7 +87,7 @@ class HostedExecutions:
             return
         executions = tuple(self._active.values())
         self._generation = None
-        self._discard(executions, "执行进程已退出，无法确认本条消息是否已被处理。")
+        self._discard(executions, "执行进程已退出，无法确认本条消息是否已被处理。", opening_error=InputResultUnknownWithResult)
         for execution in executions:
             try:
                 self._display_unknown(execution.target, execution.origin)
@@ -96,14 +99,16 @@ class HostedExecutions:
         if self.owns(execution):
             self._discard((execution,), notice)
 
-    def _discard(self, executions: tuple[HostedExecution, ...], notice: str) -> None:
+    def _discard(self, executions: tuple[HostedExecution, ...], notice: str, *,
+                 opening_error: type[InputResultUnknown] = InputResultUnknown) -> None:
         for execution in executions:
             del self._active[execution.target.binding_id]
             self._admission.advance(execution.target.binding_id)
         for execution in executions:
             for write in execution.writes:
                 try:
-                    write.resolve(InputResultUnknown(notice))
+                    error = opening_error if write is execution.opening_write else InputResultUnknown
+                    write.resolve(error(notice))
                 except Exception:
                     logging.getLogger(__name__).exception("could not persist unknown input proof")
             execution.writes.clear()

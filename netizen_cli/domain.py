@@ -191,10 +191,10 @@ SESSION_STOP_ACTION_STATES: frozenset[str] = frozenset(
 )
 
 
-def session_stop_available(primary_status: str | None) -> bool:
+def session_stop_available(primary_status: str | None, idle_stop_label: str | None = None) -> bool:
     """Return whether a Session status exposes the shared exact Stop control."""
 
-    return primary_status in SESSION_STOP_ACTION_STATES
+    return primary_status in SESSION_STOP_ACTION_STATES or idle_stop_label is not None
 
 
 class ControlName(str, Enum):

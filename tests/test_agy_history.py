@@ -79,7 +79,8 @@ class TranscriptTests(AgyChannelFixture, ScriptedAcpTest):
                     planner(7, "final text", tool_calls=[]), generic(8, "DONE"),
                 )))
                 page = render_conversation_page(await self.read())
-                self.assertEqual([(t["turnId"], t["answer"]) for t in page["turns"]], [("5", "final text"), ("0", None)])
+                self.assertEqual([(t["turnId"], t["answer"], t["status"]) for t in page["turns"]],
+                                 [("5", "final text", None), ("0", None, "interrupted")])
 
     async def test_cursor_pages_reset_to_latest_after_rewrite_and_retry_at_single_turn(self):
         self.store.assign_native_thread_id(self.binding.id, self.session_id)

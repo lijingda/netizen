@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 
 
 NATIVE_DEFAULT_EFFORT = "原生默认"
+# A cold read starts the process and pays its first session/new (measured 2.9-4.2 s on 1.5.27).
+_CATALOG_READ_SECONDS = 15
 
 
 @dataclass(frozen=True)
@@ -54,7 +56,7 @@ class AgyStoredModels:
         self._creation: asyncio.Task[schema.NewSessionResponse] | None = None
 
     async def model_catalog(self) -> ModelCatalog:
-        async with asyncio.timeout(5), self._lock:
+        async with asyncio.timeout(_CATALOG_READ_SECONDS), self._lock:
             conn = await self._process.acquire()
             if self._creation is None or conn.generation != self._generation:
                 self._cwd.mkdir(mode=0o700, parents=True, exist_ok=True)

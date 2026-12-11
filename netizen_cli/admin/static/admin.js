@@ -1827,7 +1827,7 @@ function wireSessionActions(actions, session) {
     const button = actionButton("配置", () => openSessionSettingsEditor(session, button));
     actions.append(button);
   }
-  if (a.stop) actions.append(actionButton("停止", async () => await window.NetizenConfirm.ask({ body: document.body.dataset.stopConfirmation || "停止这个会话的当前运行？", danger: false }) && mutate("/api/v1/sessions/stop", a.stop)));
+  if (a.stop) actions.append(actionButton(session.idleStopLabel || "停止", async () => await window.NetizenConfirm.ask({ body: document.body.dataset.stopConfirmation || "停止这个会话的当前运行？", danger: false }) && mutate("/api/v1/sessions/stop", a.stop)));
   if (a.activate) {
     actions.append(actionButton("设为当前", () => mutate("/api/v1/sessions/activate", a.activate)));
   }

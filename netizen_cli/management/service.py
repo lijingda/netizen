@@ -289,7 +289,7 @@ def _project_binding_status(
         subscription_state=subscription_state,
         pointer_state="current" if binding.active else "inactive",
         catalog_state=catalog_state,
-        can_stop=session_stop_available(primary_status),
+        can_stop=session_stop_available(primary_status, snapshot.idle_stop_label),
         can_release=can_release,
     )
 

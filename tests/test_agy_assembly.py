@@ -150,9 +150,12 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertNotIn("Thread", str(delete["body"]))
         self.assertEqual(delete["header"]["template"], "red")
 
-    async def test_admin_list_uses_available_dates_and_saved_settings(self):
-        row = {"sessionId": "s", "cwd": str(self.directory)}
-        app, runtime = await self.assembled(*page(row))
+    async def test_session_lists_offer_idle_stop_only_while_attached(self):
+        row = {"sessionId": "s", "cwd": str(self.directory / "project")}
+        cancel = {"expect": "session/cancel", "params": {"sessionId": "s"}}
+        app, runtime = await self.assembled(*page(row), *page(row), *page(row), {"expect": "session/resume"},
+            {"reply": "session/resume", "result": {}}, expect_prompt("opening"), response("opening"),
+            *page(row), *page(row), cancel, {"barrier": "canceled"}, cancel)
         binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
             project_alias="test", creator_id="ou_user")
         self.store.assign_native_thread_id(binding.id, "s")
@@ -171,11 +174,54 @@ class AgyAssemblyTests(ScriptedAcpTest):
             result = await get("/api/v1/sessions")
             self.assertEqual(result.status, 200, result.body)
             return json.loads(result.body)["items"][0]
-        self.assertNotIn("observedModel", await listed())
+        async def stop_buttons():
+            await app.handle_message(FakeMessage("/sessions", message_id="list"))
+            return [button for button in elements(self.channel.replies[-1][1].card, "button")
+                    if button["text"]["content"].startswith("停止")]
+
+        cold = await listed()
+        self.assertNotIn("observedModel", cold)
+        self.assertNotIn("stop", cold["actions"])
+        self.assertEqual(await stop_buttons(), [])
         self.assertFalse(runtime.attached)
         options = await get(f"/api/v1/sessions/options?bindingId={binding.id}&threadId=s")
         self.assertEqual(options.status, 400)
         self.assertFalse(runtime.attached)
+
+        await app.handle_message(FakeMessage("work", message_id="opening"))
+        await runtime._delivery.drain()
+        button, = await stop_buttons()
+        self.assertEqual(button["text"]["content"], "停止后台工作")
+        self.assertEqual(button["confirm"]["text"]["content"], self.core._management.policy.declaration.stop_scope.confirmation)
+        attached = await listed()
+        self.assertEqual(attached["idleStopLabel"], button["text"]["content"])
+        grant = attached["actions"]["stop"]
+        payload = {k: grant[k] for k in ("target", "csrfToken", "actionToken")}
+        post_headers = headers + ((b"Origin", f"http://127.0.0.1:{address[1]}".encode()), (b"Content-Type", b"application/json"))
+        result = await admin.application.handle(Request(b"POST", b"/api/v1/sessions/stop", b"1.1", post_headers,
+            json.dumps(payload).encode(), ("127.0.0.1", 1234), address, "stop"))
+        self.assertEqual(result.status, 200, result.body)
+        self.assertEqual(json.loads(result.body)["disposition"], "sent-unconfirmed")
+        await self.at_barrier()
+        (self.directory / "canceled").touch()
+
+    async def test_terminal_during_shutdown_keeps_its_normal_card(self):
+        app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+            expect_prompt("opening"), {"expect": "session/cancel", "params": {"sessionId": "s"}}, response("opening", "cancelled"))
+        self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user",
+            task_feedback=BindingTaskFeedback(progress_card_enabled=True, completion_mention_enabled=False))
+        self.channel.reply_results.append(sent_result("running-card", chat_id="oc_direct"))
+        async with asyncio.timeout(8):
+            owner = asyncio.create_task(app.handle_message(FakeMessage("work", message_id="opening")))
+            while not self.channel.replies:
+                await asyncio.sleep(0.01)
+            await self.core.close()
+            await owner
+        (mid, card), = self.channel.updates
+        self.assertEqual(mid, "running-card")
+        self.assertIn("任务已中断", str(card))
+        self.assertNotIn("结果未知", str((self.channel.updates, self.channel.replies)))
 
     async def test_service_message_opens_and_delivers_and_closed_tools_cannot_write(self):
         app, runtime = await self.assembled({"expect": "session/new", "params": {"additionalDirectories": [str(self.skill_root)]}},
@@ -269,6 +315,27 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertIsNone(self.store.get(binding.id).native_thread_id)
         await app.handle_message(FakeMessage("human input", message_id="human", chat_id="chat", chat_type="group", thread_id="topic"))
         self.assertEqual(self.store.get(binding.id).native_thread_id, "fresh")
+
+    async def test_unanswered_scheduled_opening_keeps_unknown_receipt_through_exit(self):
+        app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+            expect_prompt("scheduled"), "disconnect", {"barrier": "exit"}, "exit")
+        self.channel.send_results.append(sent_result("root", chat_id="chat", root_id="root", thread_id="topic"))
+        plan = self.store.schedules.create(workspace=WorkspacePolicy(), name="plan", instructions="work", project_alias="test",
+            app_id="cli_test", chat_id="chat", schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
+            request_id="scheduled", now=100)
+        claim = self.store.schedules.claim_due(plan.plan_id, app_id="cli_test", now=160)
+        async with asyncio.timeout(5):
+            await app.dispatch_scheduled_run(claim)
+            run = self.store.schedules.get_run(claim.run.id)
+            self.assertEqual((run.phase, run.barrier, run.error_code), ("starting_turn", "unknown", "initial_start_unknown"))
+            self.assertEqual((run.initial_turn_id, run.self_reported_outcome), (None, None))
+            self.assertEqual(self.channel.replies, [])
+            (self.directory / "exit").touch()
+            while runtime.number is not None:
+                await asyncio.sleep(0.01)
+            await runtime._delivery.drain()
+        self.assertEqual(self.store.schedules.get_run(run.id), run)
+        self.assertEqual(self.channel.replies, [("root", "执行进程已退出，本次执行的结果未知。")])
 
     async def test_scheduled_initial_owns_exact_segment_and_has_no_historical_reader(self):
         app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "native"}},

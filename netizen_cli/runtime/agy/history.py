@@ -46,6 +46,7 @@ class _Step:
     timestamp: int
     content: str
     has_tool_calls: bool
+    canceled: bool
 
 
 def _decode(line: bytes) -> _Step | None:
@@ -63,7 +64,7 @@ def _decode(line: bytes) -> _Step | None:
     content = row.get("content")
     calls = row.get("tool_calls")
     return _Step(index, kind, timestamp, content if isinstance(content, str) else "",
-                 isinstance(calls, list) and bool(calls))
+                 isinstance(calls, list) and bool(calls), row.get("status") == "CANCELED")
 
 
 def _request(content: str) -> str | None:
@@ -128,6 +129,8 @@ def _read_page(home: Path, session_id: str, cursor: str | None, limit: int) -> N
                         window[-1] = replace(window[-1], answer=None)
                     elif step.content.strip():
                         window[-1] = replace(window[-1], answer=step.content)
+                if step.canceled and window:
+                    window[-1] = replace(window[-1], status="interrupted")
     except FileNotFoundError:
         raise ConversationReadError("unavailable", message="没有找到记录文件") from None
     except OSError:
@@ -158,7 +161,7 @@ class AgyConversationRecords:
         if not 1 <= limit <= 10:
             raise ValueError("conversation page size must be between 1 and 10")
         page = await self.file_reads.submit(_read_page, home, thread_id, cursor, limit, deadline=deadline)
-        if page.turns and page.turns[0].latest:
+        if page.turns and page.turns[0].latest and page.turns[0].status is None:
             active = self.active_turn(binding.id)
             if active is not None and active.thread_id == thread_id:
                 page = replace(page, turns=(replace(page.turns[0], status="inProgress"), *page.turns[1:]))

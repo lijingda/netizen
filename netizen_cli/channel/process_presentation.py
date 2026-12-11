@@ -299,12 +299,13 @@ class ProcessPresentation:
                 self.wake.clear()
                 if self.closing is not None:
                     final = finish_items(self.items.desired, int(self.clock()))
-                    await self._write(final)
+                    if await self._write(final) != "confirmed":
+                        logger.warning("final process message list unconfirmed")
                     if self._can_write():
                         assert self.created
                         async with asyncio.timeout(self.timeout):
                             result = await external_call(self.port.complete(self.created.cot_id, self.created.message_id, self.closing))
-                            if not isinstance(result, (Ok, Rejected)):
+                            if not isinstance(result, Ok):
                                 logger.warning("process message completion unconfirmed")
                     return
                 if self.generation == self.sampled:
