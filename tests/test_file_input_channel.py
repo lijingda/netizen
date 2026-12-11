@@ -12,6 +12,8 @@ from lark_channel import FileContent, InboundConfig, InboundPipeline, PostConten
 from lark_channel.channel.normalize.pipeline import PipelineConfig, PipelineDeps
 from openai_codex import ImageInput, TextInput
 
+from tests.support.prompt_wrappers import decode_context_prompt
+
 from netizen_cli.runtime.native_inputs import to_codex_input
 from netizen_cli.attachments import AttachmentInput, AttachmentStore
 from netizen_cli.channel.input_preparation import MessageInputPreparer
@@ -305,7 +307,7 @@ class FileInputChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.runtime.submit_calls), 1)
         submitted = self.runtime.submit_calls[0]
         prefix, metadata = split_attachments(submitted["input"])
-        envelope = json.loads(prefix)
+        envelope = decode_context_prompt(prefix)
         self.assertIn("history.pdf", json.dumps(envelope["supplemental_messages"]))
         self.assertEqual(self.channel.download_resource_calls, [("file_report", "file", current.id)])
         self.assertEqual(submitted["context_commit"].anchor, upper)

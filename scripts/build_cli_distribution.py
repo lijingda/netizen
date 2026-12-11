@@ -31,7 +31,6 @@ REQUIRED_WHEEL_FILES = frozenset({
     "netizen_cli/resources/config.example.yaml",
     "netizen_cli/resources/skill-root/.agents/skills/netizen-lark/SKILL.md",
     "netizen_cli/resources/skill-root/.agents/skills/netizen-user-guide/SKILL.md",
-    "netizen_cli/resources/skill-root/.agents/skills/netizen-runtime-guidance/SKILL.md",
     "netizen_cli/admin/static/index.html",
     "netizen_cli/admin/static/netizen.svg",
     "netizen_cli/admin/static/project-files.js",

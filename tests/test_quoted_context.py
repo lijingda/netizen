@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import unittest
 
 from lark_channel import (
@@ -33,6 +32,8 @@ from lark_channel import (
     VideoChatContent,
     VoteContent,
 )
+
+from tests.support.prompt_wrappers import decode_context_prompt
 
 from netizen_cli.card_content import PreparedCardContent, extract_card_content
 from netizen_cli.quoted_context import (
@@ -199,7 +200,7 @@ class QuotedValidationTest(unittest.TestCase):
 
 class QuotedProjectionTest(unittest.TestCase):
     def render(self, message: InboundMessage, **kwargs: object) -> dict[str, object]:
-        return json.loads(compose_quoted_prompt(message, "current request", **kwargs))
+        return decode_context_prompt(compose_quoted_prompt(message, "current request", **kwargs))
 
     def test_text_and_post_include_public_metadata_but_not_raw_payload(self) -> None:
         messages = [
@@ -223,7 +224,7 @@ class QuotedProjectionTest(unittest.TestCase):
             }
             with self.subTest(kind=message.content.kind):
                 encoded = compose_quoted_prompt(message, "current request")
-                envelope = json.loads(encoded)
+                envelope = decode_context_prompt(encoded)
                 quoted = envelope["quoted_message"]
                 self.assertEqual(envelope["version"], 4)
                 self.assertEqual(
@@ -265,7 +266,7 @@ class QuotedProjectionTest(unittest.TestCase):
         self.assertNotIn("$old-skill", quoted_prefix)
         self.assertIn(r"\u0024old-skill", quoted_prefix)
         self.assertIn("$new-skill", current_suffix)
-        decoded = json.loads(encoded)
+        decoded = decode_context_prompt(encoded)
         self.assertEqual(
             decoded["quoted_message"]["text"],
             "$old-skill historical text",
@@ -287,7 +288,7 @@ class QuotedProjectionTest(unittest.TestCase):
             ),
         )
 
-        envelope = json.loads(encoded)
+        envelope = decode_context_prompt(encoded)
         self.assertEqual(
             envelope["quoted_message"]["sender"],
             {
@@ -337,7 +338,7 @@ class QuotedProjectionTest(unittest.TestCase):
         )
         with self.assertRaises(QuotedMessageUnavailable):
             compose_quoted_prompt(message, "current")
-        envelope = json.loads(compose_quoted_prompt(
+        envelope = decode_context_prompt(compose_quoted_prompt(
             message, "current", prepared_card=PreparedCardContent("Card title\nCard body"),
         ))
         self.assertEqual(envelope["quoted_message"]["text"], "Card title\nCard body")
@@ -416,7 +417,7 @@ class QuotedProjectionTest(unittest.TestCase):
             "tag": "div", "text": {"tag": "plain_text", "content": "$example /stop Legacy body"},
         }]}, card_version="v1"), content_text="Only a stale title")
         prompt = compose_quoted_prompt(message, "Summarize it")
-        envelope = json.loads(prompt)
+        envelope = decode_context_prompt(prompt)
         quoted = envelope["quoted_message"]
         self.assertIn("Legacy body", quoted["text"])
         self.assertIn("1.0", quoted["text"])
@@ -487,7 +488,7 @@ class QuotedProjectionTest(unittest.TestCase):
                     inbound(content, content_text="opaque", resources=resources),
                     "current request",
                 )
-                quoted = json.loads(encoded)["quoted_message"]
+                quoted = decode_context_prompt(encoded)["quoted_message"]
                 self.assertNotIn("content_fidelity", quoted)
                 self.assertNotIn("content_read", quoted)
                 self.assertNotIn("resources", quoted)
@@ -518,7 +519,7 @@ class QuotedProjectionTest(unittest.TestCase):
             ),
             "current request",
         )
-        attachments = json.loads(encoded)["quoted_message"]["attachments"]
+        attachments = decode_context_prompt(encoded)["quoted_message"]["attachments"]
 
         self.assertEqual(
             attachments,
@@ -679,7 +680,7 @@ class QuotedProjectionTest(unittest.TestCase):
         )
 
         encoded = compose_quoted_prompt(message, "current request")
-        quoted = json.loads(encoded)["quoted_message"]
+        quoted = decode_context_prompt(encoded)["quoted_message"]
         self.assertEqual(
             quoted["text"],
             "ou_sender @_user_1 om_message img_asset file_asset omt_topic",
@@ -745,7 +746,7 @@ class QuotedProjectionTest(unittest.TestCase):
             "current request must remain complete",
             text_limit=5,
         )
-        envelope = json.loads(encoded)
+        envelope = decode_context_prompt(encoded)
 
         self.assertEqual(envelope["quoted_message"]["text"], "abcde")
         self.assertTrue(envelope["quoted_message"]["truncated"])
@@ -838,7 +839,7 @@ class SupplementalProjectionTest(unittest.TestCase):
             quoted_message=None,
             current=current("now"),
         )
-        envelope = json.loads(result.text)
+        envelope = decode_context_prompt(result.text)
 
         self.assertEqual(envelope["version"], 2)
         self.assertEqual(envelope["supplemental_messages"], [])
@@ -868,7 +869,7 @@ class SupplementalProjectionTest(unittest.TestCase):
             quoted_message=None,
             current=current("now"),
         )
-        envelope = json.loads(result.text)
+        envelope = decode_context_prompt(result.text)
         historical = envelope["supplemental_messages"][0]
 
         self.assertNotIn("mentions", historical)
@@ -963,7 +964,7 @@ class SupplementalProjectionTest(unittest.TestCase):
         self.assertNotIn("$old-skill", current_prefix)
         self.assertIn(r"\u0024old-skill", current_prefix)
         self.assertIn("$live-skill answer this", current_json)
-        envelope = json.loads(result.text)
+        envelope = decode_context_prompt(result.text)
         self.assertEqual(envelope["kind"], "feishu_message_context_prompt")
         self.assertEqual(envelope["version"], 2)
         self.assertEqual(
@@ -1020,7 +1021,7 @@ class SupplementalProjectionTest(unittest.TestCase):
             quoted_message=None,
             current=current("now"),
         )
-        envelope = json.loads(result.text)
+        envelope = decode_context_prompt(result.text)
 
         self.assertEqual(
             [item["ref"] for item in envelope["supplemental_messages"]],
@@ -1074,7 +1075,7 @@ class SupplementalProjectionTest(unittest.TestCase):
             quoted_message=None,
             current=current("now"),
         )
-        messages = json.loads(result.text)["supplemental_messages"]
+        messages = decode_context_prompt(result.text)["supplemental_messages"]
 
         self.assertEqual([message["ref"] for message in messages], ["h1", "h2"])
         self.assertNotIn("reply_to", messages[0])
@@ -1105,7 +1106,7 @@ class SupplementalProjectionTest(unittest.TestCase):
         )
         self.assertNotIn(
             "reply_to",
-            json.loads(result.text)["supplemental_messages"][0],
+            decode_context_prompt(result.text)["supplemental_messages"][0],
         )
         self.assertNotIn("om_not_in_context", result.text)
 
@@ -1134,7 +1135,7 @@ class SupplementalProjectionTest(unittest.TestCase):
             quoted_message=quoted,
             current=current("now"),
         )
-        envelope = json.loads(result.text)
+        envelope = decode_context_prompt(result.text)
 
         self.assertEqual(envelope["supplemental_messages"][0]["ref"], "h1")
         self.assertEqual(envelope["quoted_message"]["ref"], "h2")

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -10,6 +9,8 @@ from lark_channel import ImageContent, OutboundCard, ResourceDescriptor
 from openai_codex import ImageInput
 
 from tests.support.binding_inventory import scope_bindings
+from tests.support.prompt_wrappers import decode_context_prompt
+
 from netizen_cli.cards.defaults import decode_defaults_action
 from netizen_cli.codex_runtime import SteerRace, Submission, SubmitDisposition
 from netizen_cli.domain import MentionContextMode, MessageContextAnchor, ScopeKind
@@ -218,7 +219,7 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.submissions[1]["binding"].id, binding.id)
         self.assertEqual(self.submissions[1]["context_commit"].anchor, upper)
         self.assertEqual(self.submissions[1]["context_commit"].expected_context_revision, 2)
-        self.assertEqual(json.loads(self.submissions[1]["input"])["current_message"]["request_text"], second.body_text)
+        self.assertEqual(decode_context_prompt(self.submissions[1]["input"])["current_message"]["request_text"], second.body_text)
 
     async def test_failed_first_input_keeps_created_binding_and_context_boundary(self):
         self.save(chat_id="oc_group", settings=SessionSettings(message_context_mode=MentionContextMode.CATCH_UP))
@@ -262,7 +263,7 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         submitted = self.submissions[0]
         native_input = submitted["input"]
         self.assertEqual(sum(isinstance(item, ImageInput) for item in native_input), 1)
-        envelope = json.loads(native_input[-1].text)
+        envelope = decode_context_prompt(native_input[-1].text)
         self.assertEqual(envelope["current_message"]["request_text"], "![image](img1)")
         self.assertEqual(envelope["quoted_message"]["text"], "此前的告警详情")
         self.assertIs(submitted["origin"], message)

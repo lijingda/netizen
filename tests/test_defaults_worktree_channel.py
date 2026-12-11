@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import shutil
 import subprocess
 import unittest
@@ -11,6 +10,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from tests.support.binding_inventory import scope_bindings
+from tests.support.prompt_wrappers import decode_context_prompt
+
 from netizen_cli.codex_runtime import Submission, SubmitDisposition
 from netizen_cli.domain import MentionContextMode, MessageContextAnchor
 from netizen_cli.message_history import MessageHistoryStats, MessageHistoryWindow
@@ -359,7 +360,7 @@ class DefaultsWorktreeChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.f.channel.fetch_inbound_calls, ["om_quote"])
         submitted = self.submissions[0]
         self.assertIs(submitted["origin"], first)
-        self.assertEqual(json.loads(submitted["input"])["quoted_message"]["text"], first.body_text)
+        self.assertEqual(decode_context_prompt(submitted["input"])["quoted_message"]["text"], first.body_text)
         self.assertEqual(submitted["context_commit"].anchor, lower)
         binding = self.store.get(submitted["binding"].id)
         self.assertEqual(binding.context_revision, 2)
