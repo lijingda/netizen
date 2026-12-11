@@ -316,6 +316,27 @@ class AgyAssemblyTests(ScriptedAcpTest):
         await app.handle_message(FakeMessage("human input", message_id="human", chat_id="chat", chat_type="group", thread_id="topic"))
         self.assertEqual(self.store.get(binding.id).native_thread_id, "fresh")
 
+    async def test_unanswered_scheduled_opening_keeps_unknown_receipt_through_exit(self):
+        app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+            expect_prompt("scheduled"), "disconnect", {"barrier": "exit"}, "exit")
+        self.channel.send_results.append(sent_result("root", chat_id="chat", root_id="root", thread_id="topic"))
+        plan = self.store.schedules.create(workspace=WorkspacePolicy(), name="plan", instructions="work", project_alias="test",
+            app_id="cli_test", chat_id="chat", schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
+            request_id="scheduled", now=100)
+        claim = self.store.schedules.claim_due(plan.plan_id, app_id="cli_test", now=160)
+        async with asyncio.timeout(5):
+            await app.dispatch_scheduled_run(claim)
+            run = self.store.schedules.get_run(claim.run.id)
+            self.assertEqual((run.phase, run.barrier, run.error_code), ("starting_turn", "unknown", "initial_start_unknown"))
+            self.assertEqual((run.initial_turn_id, run.self_reported_outcome), (None, None))
+            self.assertEqual(self.channel.replies, [])
+            (self.directory / "exit").touch()
+            while runtime.number is not None:
+                await asyncio.sleep(0.01)
+            await runtime._delivery.drain()
+        self.assertEqual(self.store.schedules.get_run(run.id), run)
+        self.assertEqual(self.channel.replies, [("root", "执行进程已退出，本次执行的结果未知。")])
+
     async def test_scheduled_initial_owns_exact_segment_and_has_no_historical_reader(self):
         app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "native"}},
             expect_prompt("scheduled", "native"), expect_prompt("follow", "native"), response("follow"),

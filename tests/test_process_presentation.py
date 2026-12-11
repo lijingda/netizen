@@ -268,6 +268,40 @@ class ProcessDisplayDeliveryTest(unittest.IsolatedAsyncioTestCase):
 
 
 class OrdinaryProcessTest(unittest.IsolatedAsyncioTestCase):
+    async def test_shutdown_removes_reactions_while_process_completion_is_stalled(self):
+        async with channel_fixture() as fx, asyncio.timeout(5):
+            origin = await fx.new()
+            binding = fx.store.active_binding(fx.app._scope(origin).key)
+            activity = process_snapshot(1, binding=binding.id)
+            fx.runtime.turn_activity_values[binding.id] = activity
+            feedback = BindingTaskFeedback(reaction_pulse_enabled=True, progress_card_enabled=False)
+            fx.runtime.submission = Submission(SubmitDisposition.STARTED, binding.id, activity.thread_id,
+                                               activity.turn_id, Mock(), task_feedback=feedback)
+            port = process_port()
+            fx.app._progress_cards._process_port = port
+            entered, release = asyncio.Event(), asyncio.Event()
+
+            async def complete(cot, message, reason):
+                entered.set()
+                await release.wait()
+                return Ok()
+
+            port.complete.side_effect = complete
+            await fx.app.handle_message(FakeMessage("work", message_id="source"))
+            while not port.update.await_count:
+                await asyncio.sleep(0)
+            self.assertEqual(fx.channel.reactions, [("source", "Typing"), ("source", "THINKING")])
+            closing = asyncio.create_task(fx.app.close())
+            try:
+                await entered.wait()
+                await asyncio.wait_for(fx.channel.reaction_remove_attempted.wait(), 1)
+                self.assertCountEqual(fx.channel.reaction_removals, [("source", "reaction-1"), ("source", "reaction-2")])
+                self.assertFalse(closing.done())
+            finally:
+                release.set()
+                await closing
+            port.complete.assert_awaited_once_with("cot", "process-mid", "timeout")
+
     async def test_ordinary_receipt_publishes_partial_and_permitted_process_activity(self):
         for available, card, process_writes in ((False, False, 0), (False, True, 0), (True, False, 1)):
             with self.subTest(available=available, card=card):

@@ -1,6 +1,7 @@
 import asyncio
 import json
 from contextlib import ExitStack
+from itertools import permutations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -391,6 +392,83 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertNotIn("wake answer", str(port.update.await_args.args[-1]))
         port.complete.assert_awaited_once_with("cot", "process", "done")
         self.assertEqual([body for _, body, _ in self.transport.send_calls], ["wake answer"])
+
+    async def check_unknown_notice_order(self, order, cards):
+        await self.channel(cards=cards)
+        exit_gate = self.directory / ("exit-" + "-".join(order) + str(cards))
+        port = SimpleNamespace(create=AsyncMock(return_value=Created("cot", "process")),
+                               update=AsyncMock(return_value=Ok()), complete=AsyncMock(return_value=Ok()))
+        self.app._progress_cards._process_port = port
+        self.app._progress_cards._poll_seconds = 0.01
+        self.script(*self.new_session(), expect_prompt("opening"), expect_prompt("joined"), DAEMON, "disconnect",
+                    {"barrier": exit_gate.name}, "exit")
+        client = (await self.runtime.process.acquire()).client
+        prompt = client.prompt
+        release = [asyncio.Event(), asyncio.Event()]
+        failed = asyncio.Event()
+        pending = iter(release)
+
+        async def delayed_prompt(**kwargs):
+            gate = next(pending)
+            try:
+                return await prompt(**kwargs)
+            except (ConnectionError, EOFError):
+                failed.set()
+                await gate.wait()
+                raise
+
+        def notices():
+            return [(anchor, body) for anchor, body in self.transport.replies if isinstance(body, str)]
+
+        async with asyncio.timeout(8):
+            with patch.object(client, "prompt", side_effect=delayed_prompt):
+                opening = asyncio.create_task(self.message("opening"))
+                await self.until(lambda: self.transport.reactions)
+                joined = asyncio.create_task(self.message("joined"))
+                try:
+                    await failed.wait()
+                    await self.until(lambda: self.transport.replies if cards else port.update.await_count)
+                    for event in order:
+                        if event == "loss":
+                            # Release the opening error while the joined write is still pending.
+                            release[0].set()
+                            await opening
+                            release[1].set()
+                            await joined
+                            if event == order[0]:
+                                self.assertEqual([anchor for anchor, _ in notices()], ["joined"])
+                                self.assertIsNotNone(self.runtime.active_turn(self.binding.id))
+                        elif event == "exit":
+                            exit_gate.touch()
+                            await self.until(lambda: self.runtime.number is None)
+                            await self.runtime._delivery.drain()
+                        else:
+                            await self.app.close()
+                    shutdown_first = order.index("close") < order.index("exit")
+                    reason = "服务正在停止" if shutdown_first else "执行进程已退出"
+                    joined_reason = ("连接中断，无法确认这条消息的处理结果。" if order.index("loss") < order.index("exit")
+                                     else "执行进程已退出，无法确认本条消息是否已被处理。")
+                    expected = [("joined", joined_reason)]
+                    if shutdown_first or not cards:
+                        expected.append(("opening", f"{reason}，本次执行的结果未知。"))
+                    self.assertCountEqual(notices(), expected)
+                    if cards:
+                        headings = [card["header"]["title"]["content"] for _, card in self.transport.updates]
+                        self.assertEqual([h for h in headings if "结果未知" in h], [f"{reason}，结果未知"])
+                    else:
+                        port.complete.assert_awaited_once_with("cot", "process", "timeout")
+                finally:
+                    exit_gate.touch()
+                    for gate in release:
+                        gate.set()
+                    await asyncio.gather(opening, joined, return_exceptions=True)
+                    await self.runtime.close()
+
+    async def test_unknown_notice_ownership_across_loss_exit_and_close(self):
+        for order in permutations(("loss", "exit", "close")):
+            for cards in (False, True):
+                with self.subTest(order=order, cards=cards):
+                    await self.check_unknown_notice_order(order, cards)
 
     async def check_shutdown_display(self, cards):
         await self.channel(cards=cards)

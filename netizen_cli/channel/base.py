@@ -354,13 +354,17 @@ class ChannelState:
         finally:
             self._rename_name_generations.clear()
             try:
-                await self._progress_cards.close(self._reply_to_origin)
+                results = await asyncio.gather(
+                    self._progress_cards.close(self._reply_to_origin),
+                    self._reactions.close(),
+                    return_exceptions=True,
+                )
+                for result in results:
+                    if isinstance(result, BaseException):
+                        raise result
             finally:
-                try:
-                    await self._reactions.close()
-                finally:
-                    self._reply_suppression.clear()
-                    await self._input_preparer.close()
+                self._reply_suppression.clear()
+                await self._input_preparer.close()
 
     async def _binding_cwd(self, binding: ThreadBinding) -> Path:
         # Project registration remains the admission boundary, but its default
