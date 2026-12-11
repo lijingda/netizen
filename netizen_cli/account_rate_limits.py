@@ -7,7 +7,7 @@ import json
 import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from openai_codex import AsyncCodex
 from pydantic import ValidationError, field_validator
@@ -48,10 +48,11 @@ class AccountCredits:
 
 @dataclass(frozen=True, slots=True)
 class AccountMonthlyCreditLimit:
-    limit: int
-    used: int
+    limit: int | Decimal | None
+    used: int | Decimal
     remaining_percent: int
     resets_at: int
+    unit: Literal["credit", "usd"] = "credit"
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +167,7 @@ class AppServerAccountRateLimits:
                 "unit": "unit",
             },
         )
+        self._bucket_model = _strict_bucket_model(self._bucket_model)
         self._response_model = _strict_response_model(
             self._response_model, self._bucket_model
         )
@@ -242,6 +244,20 @@ def _model(name: str, aliases: dict[str, str]) -> type[Any]:
     return model
 
 
+def _strict_bucket_model(bucket_model: type[Any]) -> type[Any]:
+    class StrictRateLimitBucket(bucket_model):
+        @field_validator("individual_limit", mode="wrap")
+        @classmethod
+        def _optional_monthly_limit(cls, value: Any, handler: Any) -> Any:
+            try:
+                return handler(value)
+            except ValidationError:
+                # The other quota rows do not depend on the monthly limit.
+                return None
+
+    return StrictRateLimitBucket
+
+
 def _strict_response_model(
     response_model: type[Any], bucket_model: type[Any]
 ) -> type[Any]:
@@ -303,22 +319,35 @@ def _credits(value: Any) -> AccountCredits | None:
 
 
 def _monthly_limit(value: Any) -> AccountMonthlyCreditLimit | None:
-    if value is None:
+    if value is None or value.resets_at < 0:
         return None
-    limit, used = _credit_amount(value.limit), _credit_amount(value.used)
-    if limit is None or used is None:
+    unit: Literal["usd", "credit"] = (
+        "usd" if getattr(value.unit, "value", value.unit) == "usd" else "credit"
+    )
+    parse_amount = _decimal_amount if unit == "usd" else _credit_amount
+    used = parse_amount(value.used)
+    if used is None:
         return None
+    limit = None
+    if value.limit != "unlimited":
+        limit = parse_amount(value.limit)
+        if limit is None:
+            return None
     # Native remainingPercent can fall outside the display range; clamp only
     # while rendering, independently of the reported used/limit amounts.
-    remaining = value.remaining_percent
-    if isinstance(remaining, bool) or not isinstance(remaining, int):
-        raise AccountRateLimitsUnavailable("Codex 月度额度数值无效。")
     return AccountMonthlyCreditLimit(
-        limit, used, remaining, _nonnegative_int(value.resets_at)
+        limit, used, value.remaining_percent, value.resets_at, unit,
     )
 
 
 def _credit_amount(value: str | None, *, positive: bool = False) -> int | None:
+    amount = _decimal_amount(value)
+    if amount is None or (positive and amount == 0):
+        return None
+    return int(amount.to_integral_value(rounding=ROUND_HALF_UP))
+
+
+def _decimal_amount(value: str | None) -> Decimal | None:
     if value is None:
         return None
     raw = value.strip()
@@ -328,12 +357,9 @@ def _credit_amount(value: str | None, *, positive: bool = False) -> int | None:
         amount = Decimal(raw)
     except InvalidOperation:
         return None
-    if (
-        not amount.is_finite() or amount < 0 or (positive and amount == 0)
-        or amount > 2**63 - 1
-    ):
+    if not amount.is_finite() or amount < 0 or amount > 2**63 - 1:
         return None
-    return int(amount.to_integral_value(rounding=ROUND_HALF_UP))
+    return amount
 
 
 def _nonnegative_int(value: Any) -> int:

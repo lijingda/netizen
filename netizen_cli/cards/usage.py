@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from lark_channel import OutboundCard
 
-from ..account_rate_limits import AccountRateLimitsSnapshot, AccountRateLimitWindow
+from ..account_rate_limits import AccountMonthlyCreditLimit, AccountRateLimitsSnapshot, AccountRateLimitWindow
 
 
 def account_usage_card(snapshot: AccountRateLimitsSnapshot, display_name: str = "Codex") -> OutboundCard:
@@ -36,11 +36,7 @@ def account_usage_card(snapshot: AccountRateLimitsSnapshot, display_name: str = 
                 balance = "可用（余额未提供）" if credits.balance is None else f"{credits.balance:,} credits"
                 rows.append(f"Credits：{balance}")
         if bucket.monthly_limit is not None:
-            monthly = bucket.monthly_limit
-            rows.append(_quota_row(
-                "月度 Credits 额度", monthly.remaining_percent, monthly.resets_at,
-                details=f"已用 {monthly.used:,} / {monthly.limit:,} credits",
-            ))
+            rows.append(_monthly_row(bucket.monthly_limit))
         if rows:
             name = _escape_label(bucket.limit_name or bucket.limit_id or display_name)
             lines.extend((f"**{name}**", *rows))
@@ -52,6 +48,20 @@ def account_usage_card(snapshot: AccountRateLimitsSnapshot, display_name: str = 
         "header": {"title": {"tag": "plain_text", "content": f"{display_name} 账号额度"}},
         "body": {"elements": [{"tag": "markdown", "content": "\n\n".join(lines)}]},
     })
+
+
+def _monthly_row(monthly: AccountMonthlyCreditLimit) -> str:
+    if monthly.unit == "usd":
+        label, unit, fmt = "月度美元额度", "USD", ""
+    else:
+        label, unit, fmt = "月度 Credits 额度", "credits", ","
+    used = format(monthly.used, fmt)
+    if monthly.limit is None:
+        return f"{label}：无上限 · 已用 {used} {unit}\n重置时间：{_reset_time(monthly.resets_at)}"
+    return _quota_row(
+        label, monthly.remaining_percent, monthly.resets_at,
+        details=f"已用 {used} / {format(monthly.limit, fmt)} {unit}",
+    )
 
 
 def _window_label(fallback: str, window: AccountRateLimitWindow) -> str:
