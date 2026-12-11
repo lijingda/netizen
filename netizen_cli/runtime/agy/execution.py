@@ -19,7 +19,7 @@ from ...prompt_inputs import PreparedPrompt
 from ...turn_activity import sanitize_activity_text
 from ..admission import PendingInput
 from ..contracts import (
-    ContextCursorCommit, InputRejected, InputRejectedWithResult, InputResultUnknown, InputResultUnknownWithResult,
+    ContextCursorCommit, ContextWindowUsage, InputRejected, InputRejectedWithResult, InputResultUnknown, InputResultUnknownWithResult,
     ScheduledInitialStartConflict, StopDisposition, Submission,
     SubmitDisposition, ThreadStopping, TurnActivitySnapshot, TurnObservationUnavailable,
 )
@@ -93,6 +93,21 @@ _SUFFIX = {"max_tokens": "已达到输出长度上限。", "max_turn_requests": 
            "refusal": "agy 拒绝继续执行。"}
 
 
+@dataclass(slots=True)
+class SessionMetadata:
+    commands: frozenset[str] = frozenset()
+    commands_reported: asyncio.Event = field(default_factory=asyncio.Event)
+    context_usage: ContextWindowUsage | None = None
+
+    def update(self, event: object) -> None:
+        if isinstance(event, schema.AvailableCommandsUpdate):
+            self.commands = frozenset(command.name for command in event.available_commands)
+            self.commands_reported.set()
+        elif isinstance(event, schema.UsageUpdate) and type(event.used) is int and event.used >= 0:
+            window = event.size if type(event.size) is int and event.size > 0 else None
+            self.context_usage = ContextWindowUsage(event.used, window)
+
+
 class SessionStream:
     def __init__(
         self, binding_id: str, session_id: str, cwd: Path, connection: AgyConnection, process: AgyProcess,
@@ -106,6 +121,7 @@ class SessionStream:
         self._requests = requests
         self._request_lifetime: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self._release_opening = release_opening
+        self.metadata = SessionMetadata()
         self.model_options = options
         self.binding_id = binding_id
         self.session_id = session_id
@@ -127,7 +143,8 @@ class SessionStream:
         self.segment = Segment(execution, owner_id, SegmentActivity(feedback, background=origin is None), revision)
         return self.segment
 
-    def update(self, event: object) -> None:
+    def update(self, event: object, *, compacting: bool = False) -> None:
+        self.metadata.update(event)
         if isinstance(event, schema.ConfigOptionUpdate):
             self.model_options = model_options(event.config_options)
         elif isinstance(event, schema.UsageUpdate):
@@ -137,7 +154,7 @@ class SessionStream:
                     and (self._requests is None or not self._requests.has_pending(self._request_lifetime))):
                 segment.idle_check = asyncio.get_running_loop().call_later(
                     BACKGROUND_IDLE_GRACE_SECONDS, self._end_background_display, segment, True)
-        elif isinstance(event, ExecutionUpdate):
+        elif isinstance(event, ExecutionUpdate) and not compacting:
             opening = self.segment is None
             segment = self.segment or self._open(None, "")
             segment.cancel_idle_check()

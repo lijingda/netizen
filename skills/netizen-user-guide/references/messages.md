@@ -20,7 +20,7 @@
   `im:chat.members:read` 并发布新应用版本；Netizen 不会用“未知发送者”降级提交。
 - 每条消息只表示一个 control 或一个 prompt；不能在一条消息里串联多个 slash control。
 - 未知的 `/command` 会明确拒绝，不会作为普通 prompt 交给模型。
-- 若要把以 `/` 开头的文字作为普通 prompt，使用 `//`。例如 `//plan this work` 会向 Agent 发送字面 `/plan this work`。
+- 若要把以 `/` 开头的文字作为普通 prompt，使用 `//`。在 Antigravity 上，`//命令` 调用原生命令，例如 `//goal 整理测试` 会作为普通任务执行。定时请用 `/cron`，`//schedule` 创建的定时在 Netizen 里看不到。`//plan` 写入 agy 私有目录的计划文件无法从飞书打开。
 
 ## 回答 Codex 的问题
 

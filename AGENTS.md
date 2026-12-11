@@ -149,7 +149,7 @@ The usage guides are not implementation guides.
 - Preserve each adapter's documented gate: cleanup and Activity retain exact
   version/fingerprint checks; the other adapters use capability shape,
   synthetic, and live harnesses. Delete requires disposable live coverage. Codex trusts its exact native response (ADR 0078).
-  For agy, restrict [CLI deletion](docs/adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md#7-删除使用-cli有移除条件的例外) and [Admin transcript reads](docs/adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md#8-admin-对话记录读取原生记录文件有移除条件的例外修订-adr-0096) to their documented scope and removal triggers.
+  For agy, restrict [CLI deletion](docs/adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md#7-删除使用-cli有移除条件的例外), [quota reads](docs/adr/0117-open-context-usage-compaction-and-quota-on-antigravity.md#决定) and [Admin transcript reads](docs/adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md#8-admin-对话记录读取原生记录文件有移除条件的例外修订-adr-0096) to their documented scope and removal triggers.
   Model upgrades do not replace these gates.
 - Every materialized persisted non-ephemeral Codex Thread retains archive/delete
   controls. Delegate shutdown to App Server after reserving exact lifecycle

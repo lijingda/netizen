@@ -18,13 +18,13 @@
 | `/resume <短 ID>` | 切换到当前聊天位置的另一个普通会话，不停止其他会话的任务 | [查找与切换](sessions.md#查找切换和命名会话) |
 | `/fork` | 从当前空闲会话创建持久分支，落到目标聊天的新话题或主线。命名和归档来源仅 Codex 可选 | [持久分支](fork-side-goal.md#fork-持久分支) |
 | `/rename [名称]` | 仅 Codex。重命名当前会话；省略名称打开卡片，可自动生成候选后编辑保存 | [命名会话](sessions.md#查找切换和命名会话) |
-| `/compact` | 仅 Codex。压缩当前空闲普通会话的上下文 | [压缩说明](status-and-control.md#compact) |
+| `/compact` | 压缩当前空闲普通会话的上下文 | [压缩说明](status-and-control.md#compact) |
 | `/release` | 断开当前空闲会话在本服务中的连接，保留历史；Antigravity 会停止该会话的后台工作 | [订阅释放](sessions.md#查找切换和命名会话) |
 | `/archive` | 仅 Codex。确认后归档当前会话，保留历史并清空当前指针 | [归档与恢复](sessions.md#归档恢复和删除) |
 | `/unarchive <短 ID>` | 仅 Codex。恢复归档会话并切换到它 | [归档与恢复](sessions.md#归档恢复和删除) |
 | `/delete` | 二次确认后永久删除当前会话；已有原生历史时，确认卡会列出该后端的删除范围 | [删除后果](sessions.md#归档恢复和删除) |
-| `/status` | 查看会话和任务状态；上下文窗口仅 Codex 提供 | [状态快照](status-and-control.md#status) |
-| `/usage` | 仅 Codex。按需查看共享 Codex 账号的剩余额度和重置时间；无需创建会话 | [账号额度](status-and-control.md#usage) |
+| `/status` | 查看会话、任务状态和上下文窗口用量 | [状态快照](status-and-control.md#status) |
+| `/usage` | 按需查看共享账号的剩余额度和重置时间；无需创建会话 | [账号额度](status-and-control.md#usage) |
 | `/stop` | 中断当前任务；Goal 先暂停，不保证所有工具进程退出 | [停止语义](status-and-control.md#stop) |
 | `/side [首轮问题]` | 仅 Codex。从已有历史创建临时分支话题，与来源会话共享工作目录 | [Side](fork-side-goal.md#side-临时话题) |
 | `/side close` | 仅 Codex。在 Side 话题内结束临时会话 | [Side](fork-side-goal.md#side-临时话题) |

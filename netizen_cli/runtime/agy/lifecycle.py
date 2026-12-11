@@ -22,12 +22,13 @@ from ...worktrees.removal import IdleWorktreeRemoval
 from .. import limits
 from ..codex_contracts import BindingRuntimeSnapshot
 from ..contracts import (
+    ThreadCompacting,
     InputRejected, ReleaseDisposition, RuntimeClosed, SteerRace, ThreadDeleteRejected, ThreadLifecycleError,
     ThreadLifecycleSnapshot, ThreadLifecycleState, ThreadLifecycleStateUnknown, ThreadReleaseError,
     ThreadReleaseStateUnknown, ThreadRunningConfiguration, ThreadSubscriptionSnapshot, ThreadSubscriptionState,
 )
 from .catalog import exact_workspace_row, find_session_row
-from .execution import SessionStream
+from .execution import SessionMetadata, SessionStream
 from .models import model_options
 from .process import AgyConnection, AgyUnavailable, CleanerNonzeroExit, valid_session_id
 
@@ -100,7 +101,8 @@ class AgyLifecycle(ForkPublications):
                 release is None or release.state is ThreadSubscriptionState.RELEASED):
             release = ThreadSubscriptionSnapshot(binding_id, session_id, ThreadSubscriptionState.SUBSCRIBED, None)
         idle_stop_label = None
-        if stream is not None and stream.segment is None:
+        compacting = self.sessions.is_compacting(binding_id)
+        if stream is not None and stream.segment is None and not compacting:
             try:
                 self.sessions._require_available(binding_id)
             except (InputRejected, WorktreeConflict):
@@ -108,7 +110,8 @@ class AgyLifecycle(ForkPublications):
             else:
                 idle_stop_label = AGY_STOP.idle_label
         return BindingRuntimeSnapshot(binding_id, self.sessions._admission.revision(binding_id),
-            self.sessions.active_turn(binding_id), None, False, self._deleting.get(binding_id), release, None,
+            self.sessions.active_turn(binding_id), None, compacting, self._deleting.get(binding_id), release,
+            stream.metadata.context_usage if stream else None,
             idle_stop_label=idle_stop_label)
 
     async def resolve_binding_cwd(self, binding_id: str, *, default_cwd: Path) -> Path:
@@ -142,6 +145,7 @@ class AgyLifecycle(ForkPublications):
             await handle.client.close_session(session_id=session_id)
         if self.sessions.number == handle.generation:
             self.sessions.unadopted.pop(session_id, None)
+            self.sessions.pending_metadata.pop(session_id, None)
         if stream is None or self.sessions.attached.get(session_id) is not stream:
             return None
         del self.sessions.attached[session_id]
@@ -160,6 +164,8 @@ class AgyLifecycle(ForkPublications):
             if binding.native_thread_id is None:
                 return ReleaseDisposition.NOT_MATERIALIZED
             active = self.sessions.active_turn(binding_id)
+            if self.sessions.is_compacting(binding_id):
+                raise ThreadCompacting("当前会话正在压缩上下文，不能释放订阅。")
             require_release_idle(active.state if active else None)
             stream = self.sessions._stream(binding_id)
             session_id = binding.native_thread_id
@@ -242,6 +248,8 @@ class AgyLifecycle(ForkPublications):
             self.bindings.worktrees.require_binding_not_deleting(source.id)
             self.guard(source.id)
             self.check_source(source, expected_project_revision, "agy")
+            if self.sessions.is_compacting(source.id):
+                raise ThreadCompacting("来源会话正在压缩上下文，完成前不能创建分支。")
             if self.sessions.active_turn(source.id) is not None:
                 raise ThreadRunningConfiguration("来源会话正在执行，空闲后才能创建分支。")
 
@@ -277,6 +285,7 @@ class AgyLifecycle(ForkPublications):
             raise ThreadLifecycleError("分支已创建，但执行进程已退出，无法接管会话。")
         claim = (cwd, handle)
         self.sessions.unadopted[child] = claim
+        self.sessions.pending_metadata[child] = SessionMetadata()
         self._release_claim(claim_key)
         closing_child = False
 
@@ -318,7 +327,9 @@ class AgyLifecycle(ForkPublications):
                     raise SteerRace("分支会话的连接已变化。")
                 if self.sessions.unadopted.get(child) is not claim:
                     raise SteerRace("分支会话已关闭或连接已变化。")
-                self.sessions.attached[child] = self.sessions.new_stream(current, child, cwd, handle, model_options(response.config_options))
+                stream = self.sessions.new_stream(current, child, cwd, handle, model_options(response.config_options))
+                stream.metadata = self.sessions.pending_metadata.pop(child)
+                self.sessions.attached[child] = stream
                 del self.sessions.unadopted[child]
                 return True
 

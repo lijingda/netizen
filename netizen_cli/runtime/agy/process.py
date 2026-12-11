@@ -12,7 +12,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from itertools import count
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from uuid import UUID, uuid4
 
 from acp import Client, schema, spawn_agent_process
@@ -21,6 +21,10 @@ from acp.connection import StreamDirection, StreamEvent
 from acp.schema import InitializeResponse, SessionNotification
 
 from ..contracts import ThreadDeleteRejected
+
+
+if TYPE_CHECKING:
+    from .quota import AgyQuota
 
 
 CLEAN_TIMEOUT_SECONDS = 30.0
@@ -140,6 +144,10 @@ class AgyProcess:
             self._executable = os.path.abspath(path)
         return self._executable
 
+    def quota_reader(self, root: Path) -> AgyQuota:
+        from .quota import AgyQuota
+        return AgyQuota(self._program(), self._environment, root)
+
     async def clean(self, session_id: str) -> None:
         if self._closed or not valid_session_id(session_id):
             raise ThreadDeleteRejected()
@@ -178,6 +186,13 @@ class AgyProcess:
         path = Path(self._environment.get("HOME", ""))
         return path if path.is_absolute() else None
 
+    async def wait_for_exit(self, generation: int) -> None:
+        """Wait for this child's confirmed exit and its session handoff."""
+        current = self._current
+        if current is not None and current.number == generation:
+            assert current.owner is not None
+            await asyncio.shield(current.owner)
+
     async def acquire(self) -> AgyConnection:
         """Start on demand. Concurrent callers share startup, never a request lock."""
         while not self._closed:
@@ -189,8 +204,7 @@ class AgyProcess:
                 current.owner = asyncio.create_task(self._run(current))
             elif current.child is not None and current.child.returncode is not None:
                 # The exit handoff completes before another generation can be admitted.
-                assert current.owner is not None
-                await asyncio.shield(current.owner)
+                await self.wait_for_exit(current.number)
                 continue
             result = await asyncio.shield(current.ready)
             if isinstance(result, AgyUnavailable):

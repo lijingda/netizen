@@ -41,7 +41,7 @@ from netizen_cli.work_items.mcp import WorkItemMcpRunner
 
 COMMAND = "touch netizen-approval-probe"
 ASK_RULE = json.dumps({"permissions": {"ask": [f"command({COMMAND})"]}})
-PHASES = ("steer", "stop", "wake", "idle_stop", "identity", "approval", "form", "skills", "fork", "delete", "restart", "model")
+PHASES = ("steer", "stop", "wake", "idle_stop", "identity", "approval", "form", "skills", "fork", "delete", "restart", "model", "usage", "compact")
 OBSERVE_SECONDS = 15
 
 
@@ -87,6 +87,7 @@ class Probe:
         self.projects = ProjectRegistry(store=self.store, project_root=root, projects={"probe": self.cwd})
         self.binding = self.store.create_channel_binding(scope=FeishuScope("probe", "chat", ScopeKind.DIRECT),
             project_alias="probe", creator_id="probe")
+        self.compactions = asyncio.Queue()
         self.ends, self.wakes = asyncio.Queue(), asyncio.Queue()
         self.background_results = asyncio.Queue()
         self.superseded = []
@@ -140,6 +141,9 @@ class Probe:
 
     async def handle_ordinary_completion(self, conclusion):
         self.ends.put_nowait(conclusion)
+
+    async def handle_compaction_completion(self, outcome):
+        self.compactions.put_nowait(outcome)
 
     async def handle_turn_superseded(self, event):
         self.superseded.append(event.key.turn_id)
@@ -207,6 +211,23 @@ class Probe:
         path.write_text(f"touch {name}.started\nfor i in $(seq 1 120); do\n"
                         f"  if test -f go; then touch {name}.finished; exit 0; fi\n  sleep 1\ndone\nexit 1\n")
         return f"sh {name}.sh"
+
+    async def usage(self):
+        snapshot = await self.runtime.process.quota_reader(self.cwd.parent).account_rate_limits()
+        check(any(bucket.primary or bucket.secondary for bucket in snapshot.buckets), "recognized-quota-window")
+        return {"recognized_quota_window": True}
+
+    async def compact(self):
+        await self.prompt("Reply with OK.")
+        binding = self.store.get(self.binding.id)
+        submission = await self.runtime.compact(binding=binding, owner_id="probe", origin="compact")
+        submission.release_receipt_attempt()
+        stream = self.runtime.attached[submission.thread_id]
+        check("compact" in stream.metadata.commands, "native-compact-command")
+        outcome = await self.compactions.get()
+        check(outcome.thread_id == binding.native_thread_id and outcome.status == "completed" and outcome.error is None,
+              "compact-end-turn")
+        return {"advertised_compact": True, "end_turn": True}
 
     async def steer(self):
         command = self.gate("foreground")

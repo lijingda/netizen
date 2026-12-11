@@ -16,7 +16,7 @@ from netizen_cli.domain import FeishuScope, ScheduledConversation, ScheduledOrig
 from netizen_cli.main import ServiceCore
 from netizen_cli.ordinary_sessions import PreparedPrompt
 from netizen_cli.projects import ProjectRegistry
-from netizen_cli.runtime.contracts import ScheduledInitialStartConflict, ScheduledTurnReadError, TurnStartFailed
+from netizen_cli.runtime.contracts import ScheduledInitialStartConflict, ScheduledTurnReadError, ThreadCompacting, TurnStartFailed
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.session_settings import SessionSettings
 from netizen_cli.settings import Settings
@@ -81,7 +81,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         policy = BackendPolicy("agy")
         self.assertEqual(policy.display_name, "Antigravity")
         self.assertEqual({item.value for item in policy.declaration.items}, {
-            "steer", "image-input", "model-status", "active-directory", "conversation-records", "delete", "fork",
+            "steer", "image-input", "model-status", "context-usage", "compact", "quota", "active-directory", "conversation-records", "delete", "fork",
             "release", "model-intent", "skill-root", "activity", "blocking-requests", "schedule-topic",
             "schedule-binding", "work-item-tools", "worktrees", "project-delete"})
         self.assertTrue(policy.declaration.opening_only_assessment)
@@ -124,7 +124,9 @@ class AgyAssemblyTests(ScriptedAcpTest):
 
         help_text = await command("/help")
         self.assertIn(declaration.stop_scope.summary, help_text)
-        for unavailable in ("archived", "速度", "群聊消息范围", "上下文用量"):
+        self.assertIn("查看共享 Antigravity 账号的剩余额度和重置时间", help_text)
+        self.assertIn("上下文用量", help_text)
+        for unavailable in ("archived", "速度", "群聊消息范围"):
             self.assertNotIn(unavailable, help_text)
         new = await command("/new", chat_type="group", chat_id="oc_group")
         self.assertTrue(elements(new.card, "form"))
@@ -150,11 +152,215 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertNotIn("Thread", str(delete["body"]))
         self.assertEqual(delete["header"]["template"], "red")
 
+    async def test_context_usage_on_status_is_scoped_to_the_attachment(self):
+        from netizen_cli.session_views import Availability
+
+        usage = {"update": {"sessionUpdate": "usage_update", "used": 13543, "size": 1048576}}
+        app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+            expect_prompt("work"), usage, response("work"), {"expect": "session/list"},
+            {"batch": [{"update": {"sessionUpdate": "usage_update", "used": 42, "size": 0}},
+                       {"reply": "session/list", "result": {"sessions": []}}]}, {"barrier": "exit"}, "exit")
+        binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user")
+        context = self.core._management.status_source.context
+        self.assertEqual(context(binding, False).availability, Availability.NOT_APPLICABLE)
+        await app.handle_message(FakeMessage("work", message_id="work"))
+        binding = self.store.get(binding.id)
+        await app.handle_message(FakeMessage("/status", message_id="status"))
+        self.assertIn("13,543 / 1,048,576 tokens", str(self.channel.replies[-1][1].card))
+        self.assertFalse(context(binding, True).previous_turn)
+        await runtime.attached["s"].connection.client.list_sessions()
+        self.assertEqual((context(binding, False).usage.used_tokens, context(binding, False).usage.context_window_tokens),
+                         (42, None))
+        (self.directory / "exit").touch()
+        async with asyncio.timeout(5):
+            while runtime.number is not None:
+                await asyncio.sleep(0.01)
+        self.script(*page({"sessionId": "s", "cwd": str(self.directory / "project")}),
+                    {"expect": "session/resume"}, {"reply": "session/resume", "result": {}},
+                    {"expect": "session/cancel"})
+        await runtime.acquire_generation()
+        self.assertEqual(context(binding, False).availability, Availability.UNOBSERVED)
+        await runtime.activate_exact(binding.id)
+        self.assertEqual(context(binding, False).availability, Availability.UNOBSERVED)
+
+    async def test_native_compaction_reserves_the_session_and_suppresses_ordinary_display(self):
+        row = {"sessionId": "s", "cwd": str(self.directory / "project")}
+        commands = {"update": {"sessionUpdate": "available_commands_update",
+                               "availableCommands": [{"name": "compact", "description": "Compact"}]}}
+        app, runtime = await self.assembled(*page(row), {"expect": "session/resume"},
+            {"batch": [{"reply": "session/resume", "result": {}}, commands]},
+            {"expect": "session/prompt", "as": "compact", "params": {"sessionId": "s",
+                "prompt": [{"type": "text", "text": "/compact"}]}},
+            text_update("hidden"), {"barrier": "finish"}, response("compact"))
+        binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user")
+        await app.handle_message(FakeMessage("/compact", message_id="compact"))
+        self.assertIn("尚未", str(self.channel.replies[-1]))
+        self.store.assign_native_thread_id(binding.id, "s")
+        await app.handle_message(FakeMessage("/compact", message_id="compact"))
+        await self.at_barrier()
+        self.assertTrue(runtime.is_compacting(binding.id))
+        self.assertTrue(runtime.lifecycle.snapshot(binding.id).compacting)
+        self.assertIsNone(runtime.active_turn(binding.id))
+        self.assertIn("已开始压缩当前 Antigravity 会话", str(self.channel.replies[-1]))
+        for message, reason in (("a prompt", "暂不接受新消息"), ("/config", "不能修改会话配置"),
+                                ("/stop", "请等待压缩完成"), ("/compact", "已经在压缩")):
+            await app.handle_message(FakeMessage(message, message_id=message))
+            self.assertIn(reason, str(self.channel.replies[-1]), message)
+        (self.directory / "finish").touch()
+        self.assertTrue(await runtime.wait_idle(5))
+        await runtime._delivery.drain()
+        self.assertEqual(self.channel.replies[-1], ("compact", "会话上下文压缩已完成。"))
+        self.assertFalse(runtime.is_compacting(binding.id))
+        self.assertFalse(self.channel.reactions or self.channel.send_calls or self.channel.updates)
+
+    async def test_compaction_requires_the_latest_command_list_and_an_idle_segment(self):
+        commands = {"update": {"sessionUpdate": "available_commands_update", "availableCommands": []}}
+        app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+            expect_prompt("work"), {"barrier": "answer"}, response("work"),
+            {"expect": "session/list"}, {"batch": [commands, {"reply": "session/list", "result": {"sessions": []}}]})
+        binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user")
+        work = asyncio.create_task(app.handle_message(FakeMessage("work", message_id="work")))
+        await self.at_barrier()
+        await app.handle_message(FakeMessage("/compact", message_id="compact"))
+        self.assertIn("不能压缩", str(self.channel.replies[-1]))
+        (self.directory / "answer").touch()
+        await work
+        with patch("netizen_cli.runtime.agy.ordinary.COMMAND_LIST_TIMEOUT", 0.03):
+            await app.handle_message(FakeMessage("/compact", message_id="compact"))
+        self.assertIn("尚未报告可用命令", str(self.channel.replies[-1]))
+        await runtime.attached["s"].connection.client.list_sessions()
+        await app.handle_message(FakeMessage("/compact", message_id="compact"))
+        self.assertIn("当前不支持压缩", str(self.channel.replies[-1]))
+        self.assertFalse(runtime.is_compacting(binding.id))
+
+    async def assembled_compaction(self, *steps):
+        row = {"sessionId": "s", "cwd": str(self.directory / "project")}
+        commands = {"update": {"sessionUpdate": "available_commands_update",
+                               "availableCommands": [{"name": "compact", "description": "Compact"}]}}
+        app, runtime = await self.assembled(*page(row), {"expect": "session/resume"},
+            {"batch": [{"reply": "session/resume", "result": {}}, commands]}, *steps)
+        binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user")
+        self.store.assign_native_thread_id(binding.id, "s")
+        return app, runtime, binding
+
+    async def test_compaction_errors_release_the_binding_while_the_process_is_alive(self):
+        app, runtime, binding = await self.assembled_compaction(
+            expect_prompt("cancelled"), response("cancelled", "cancelled"),
+            expect_prompt("rejected"), {"reply": "rejected", "error": {"code": -32603, "message": "quota exhausted",
+                                                                       "data": {"private": "never expose"}}},
+            expect_prompt("malformed"), {"reply": "malformed", "result": {}},
+            expect_prompt("next"), text_update("still running"), response("next"), {"expect": "session/cancel"})
+        for reason in ("agy 以 cancelled 结束", "quota exhausted", "无法确认压缩结果。"):
+            await app.handle_message(FakeMessage("/compact", message_id=reason))
+            self.assertTrue(await runtime.wait_idle(5))
+            self.assertIn(reason, self.channel.replies[-1][1])
+            self.assertNotIn("never expose", self.channel.replies[-1][1])
+            self.assertFalse(runtime.is_compacting(binding.id))
+        await app.handle_message(FakeMessage("work", message_id="next"))
+        await runtime._delivery.drain()
+        self.assertEqual(dict(self.channel.replies)["next"].markdown, "still running")
+        self.assertEqual(len(self.starts()), 1)
+
+    async def test_compaction_transport_loss_holds_only_its_binding_until_confirmed_exit(self):
+        app, runtime, binding = await self.assembled_compaction(
+            expect_prompt("compact"), {"barrier": "parallel"},
+            {"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "other"}},
+            expect_prompt("parallel", "other"), text_update("parallel answer", "other"), response("parallel"),
+            {"barrier": "disconnect"}, "disconnect", {"barrier": "exit"}, "exit")
+        other = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_other", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user")
+        client = (await runtime.acquire_generation()).client
+        prompt = client.prompt
+        disconnected = asyncio.Event()
+
+        async def observe_loss(**params):
+            try:
+                return await prompt(**params)
+            except (ConnectionError, EOFError):
+                disconnected.set()
+                raise
+
+        with patch.object(client, "prompt", side_effect=observe_loss):
+            await app.handle_message(FakeMessage("/compact", message_id="compact"))
+            await self.at_barrier()
+            (self.directory / "parallel").touch()
+            await app.handle_message(FakeMessage("work", message_id="parallel", chat_id="oc_other"))
+            await runtime._delivery.drain()
+            (self.directory / "disconnect").touch()
+            await asyncio.wait_for(disconnected.wait(), 5)
+        self.assertEqual(dict(self.channel.replies)["parallel"].markdown, "parallel answer")
+        self.assertTrue(runtime.is_compacting(binding.id))
+        with self.assertRaises(ThreadCompacting):
+            await runtime.capture_submission_admission(binding.id)
+        await runtime.capture_submission_admission(other.id)
+        notices = [body for anchor, body in self.channel.replies if anchor == "compact"]
+        self.assertEqual(len(notices), 1)
+        self.assertIn("已开始压缩", notices[0])
+
+        self.script(*page({"sessionId": "s", "cwd": str(self.directory / "project")}),
+            {"expect": "session/resume"}, {"reply": "session/resume", "result": {}},
+            expect_prompt("resumed"), text_update("resumed answer"), response("resumed"), {"expect": "session/cancel"})
+        (self.directory / "exit").touch()
+        self.assertTrue(await runtime.wait_idle(5))
+        self.assertEqual(self.channel.replies[-1], ("compact", "会话上下文压缩未完成：执行进程已退出，压缩结果未知。"))
+        self.assertFalse(runtime.is_compacting(binding.id))
+        await runtime.capture_submission_admission(other.id)
+        await app.handle_message(FakeMessage("continue", message_id="resumed"))
+        await runtime._delivery.drain()
+        self.assertEqual(dict(self.channel.replies)["resumed"].markdown, "resumed answer")
+
+    async def test_usage_reads_one_bounded_native_snapshot_each_time(self):
+        app, _ = await self.assembled()
+        calls = self.directory / "usage-calls"
+        self.assertFalse(calls.exists())
+        output = self.directory / "usage-output"
+        mode = self.directory / "usage-mode"
+        mode.write_text("ok")
+        buckets = [{"window": "other", "remaining_fraction": 1}, {"window": "5h", "remaining_fraction": 0.75},
+                   {"window": "weekly", "remaining_fraction": 0.4, "reset_time": "2026-12-14T03:03:07Z"},
+                   {"window": "5h", "remaining_fraction": True}, {"window": "weekly", "remaining_fraction": 2},
+                   {"window": "5h", "remaining_fraction": 0, "reset_time": "2026-12-14T03:03:07"}]
+        groups = [{"name": name, "description": "", "buckets": [dict(item, id="test", name="window") for item in buckets]}
+                  for name in ("First group", "Second group")]
+        document = json.dumps({"conversation_id": "", "response": "private response", "command": {"data": {"groups": groups}}})
+        output.write_text(document.ljust(1024 * 1024))
+        await app.handle_message(FakeMessage("/usage", message_id="quota"))
+        card = self.channel.replies[-1][1].card
+        self.assertEqual(card["header"]["title"]["content"], "Antigravity 账号额度")
+        body = card["body"]["elements"][0]["content"]
+        for label in ("First group", "Second group"):
+            self.assertIn(label, body)
+        for label in ("5 小时额度", "每周额度", "剩余 75%", "剩余 40%", "重置时间：未提供", "1797217387000"):
+            self.assertEqual(body.count(label), 6 if label.isdigit() else 2, label)
+        self.assertNotIn("private response", body)
+        failures = [("nonzero", document), ("ok", "invalid json"), ("ok", '{"command":{"data":{"groups":[]}}}'),
+                    ("ok", '{"command":{"data":{"groups":[{"name":"x","buckets":[{"window":"unknown"}]}]}}}'),
+                    ("large", ""), ("wait", "")]
+        for attempt, (case, payload) in enumerate(failures, 2):
+            mode.write_text(case)
+            output.write_text(payload)
+            with patch("netizen_cli.runtime.agy.quota.READ_TIMEOUT", 0.3 if case == "wait" else 5):
+                await app.handle_message(FakeMessage("/usage", message_id=case))
+            self.assertIn("账号额度暂不可用。请确认服务使用的 Antigravity 已登录", self.channel.replies[-1][1])
+            pids = calls.read_text().splitlines()
+            self.assertEqual(len(pids), attempt)
+            self.assert_exited(int(pids[-1]))
+        mode.write_text("ok")
+        groups[0]["name"] = ""
+        output.write_text(json.dumps({"command": {"data": {"groups": groups[:1]}}}))
+        await app.handle_message(FakeMessage("/usage", message_id="unnamed"))
+        self.assertIn("**Antigravity**", self.channel.replies[-1][1].card["body"]["elements"][0]["content"])
+
     async def test_session_lists_offer_idle_stop_only_while_attached(self):
         row = {"sessionId": "s", "cwd": str(self.directory / "project")}
         cancel = {"expect": "session/cancel", "params": {"sessionId": "s"}}
         app, runtime = await self.assembled(*page(row), *page(row), *page(row), {"expect": "session/resume"},
-            {"reply": "session/resume", "result": {}}, expect_prompt("opening"), response("opening"),
+            {"reply": "session/resume", "result": {}}, expect_prompt("opening"),
+            {"update": {"sessionUpdate": "usage_update", "used": 32, "size": 128}}, response("opening"),
             *page(row), *page(row), cancel, {"barrier": "canceled"}, cancel)
         binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
             project_alias="test", creator_id="ou_user")
@@ -179,6 +385,12 @@ class AgyAssemblyTests(ScriptedAcpTest):
             return [button for button in elements(self.channel.replies[-1][1].card, "button")
                     if button["text"]["content"].startswith("停止")]
 
+        async def context_window():
+            result = await get(f"/api/v1/runtime-snapshots?bindingIds={binding.id}")
+            self.assertEqual(result.status, 200, result.body)
+            return json.loads(result.body)["bindings"][0]["contextWindow"]
+
+        self.assertIsNone(await context_window())
         cold = await listed()
         self.assertNotIn("observedModel", cold)
         self.assertNotIn("stop", cold["actions"])
@@ -193,6 +405,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         button, = await stop_buttons()
         self.assertEqual(button["text"]["content"], "停止后台工作")
         self.assertEqual(button["confirm"]["text"]["content"], self.core._management.policy.declaration.stop_scope.confirmation)
+        self.assertEqual(await context_window(), {"usedTokens": 32, "contextWindowTokens": 128})
         attached = await listed()
         self.assertEqual(attached["idleStopLabel"], button["text"]["content"])
         grant = attached["actions"]["stop"]
@@ -231,7 +444,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
             {"expect": "session/cancel", "params": {"sessionId": "synthetic"}})
         binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
             project_alias="test", creator_id="ou_user", task_feedback=BindingTaskFeedback(completion_mention_enabled=False))
-        for name in ("archive", "compact", "goal", "skills"):
+        for name in ("archive", "goal", "skills"):
             await app.handle_message(FakeMessage("/" + name, message_id=name))
             self.assertRegex(str(self.channel.replies[-1]), "不支持|未知命令")
         self.assertIsNone(self.store.get(binding.id).native_thread_id)

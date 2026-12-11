@@ -124,7 +124,7 @@ COMMAND_SPECS = (
         ControlName.USAGE,
         CommandOwner.HYBRID,
         "/usage",
-        "查看共享 Codex 账号的剩余额度和重置时间；无需创建会话",
+        "查看共享 {backend} 账号的剩余额度和重置时间；无需创建会话",
         unavailable_reason="当前 SDK/App Server 的账号额度查询兼容契约未通过",
         group=CommandGroup.START,
     ),
