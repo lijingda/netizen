@@ -21,7 +21,7 @@ from ..contracts import (
     StopDisposition, SubmissionAdmission, ThreadActivityChanged, ThreadStopping, TurnActivitySnapshot,
     ScheduledInitialStartConflict, ThreadRunningConfiguration, TurnObservationUnavailable, TurnProgressSnapshot,
 )
-from ...session_views import Availability, ModelStatusFields, SessionField
+from ...session_views import Availability, ContextUsageField, ModelStatusFields, SessionField
 from ..execution_host import HostedExecutions
 from ..turn_start import StartedTurn, StartFailure, TurnStartAttempt, acknowledge_stop
 from .delivery import AgyDelivery
@@ -99,6 +99,16 @@ class AgyOrdinarySessions(AgySessions):
             if revisions(updated) != (expected_settings_revision, expected_context_revision, expected_feedback_revision):
                 self._admission.advance(binding_id)
             return updated
+
+    def context_usage(self, binding: ThreadBinding, active_turn: bool) -> ContextUsageField:
+        source = "agy usage_update"
+        if binding.native_thread_id is None:
+            return ContextUsageField(Availability.NOT_APPLICABLE, source, None)
+        stream = self.attached.get(binding.native_thread_id)
+        if stream is None or stream.binding_id != binding.id or stream.context_usage is None:
+            return ContextUsageField(Availability.UNOBSERVED, source, None)
+        usage = stream.context_usage
+        return ContextUsageField(Availability.OBSERVED, source, usage.observed_at, usage)
 
     async def model_status(self, binding: ThreadBinding) -> ModelStatusFields:
         sampled_at = time.time()

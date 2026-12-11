@@ -81,7 +81,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         policy = BackendPolicy("agy")
         self.assertEqual(policy.display_name, "Antigravity")
         self.assertEqual({item.value for item in policy.declaration.items}, {
-            "steer", "image-input", "model-status", "active-directory", "conversation-records", "delete", "fork",
+            "steer", "image-input", "model-status", "context-usage", "active-directory", "conversation-records", "delete", "fork",
             "release", "model-intent", "skill-root", "activity", "blocking-requests", "schedule-topic",
             "schedule-binding", "work-item-tools", "worktrees", "project-delete"})
         self.assertTrue(policy.declaration.opening_only_assessment)
@@ -124,7 +124,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
 
         help_text = await command("/help")
         self.assertIn(declaration.stop_scope.summary, help_text)
-        for unavailable in ("archived", "速度", "群聊消息范围", "上下文用量"):
+        for unavailable in ("archived", "速度", "群聊消息范围"):
             self.assertNotIn(unavailable, help_text)
         new = await command("/new", chat_type="group", chat_id="oc_group")
         self.assertTrue(elements(new.card, "form"))
@@ -149,6 +149,35 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertIn(declaration.native_session_label, str(delete["body"]))
         self.assertNotIn("Thread", str(delete["body"]))
         self.assertEqual(delete["header"]["template"], "red")
+
+    async def test_context_usage_on_status_is_scoped_to_the_attachment(self):
+        from acp import schema
+        from netizen_cli.session_views import Availability
+
+        usage = {"update": {"sessionUpdate": "usage_update", "used": 13543, "size": 1048576}}
+        app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+            expect_prompt("work"), usage, response("work"), {"barrier": "exit"}, "exit")
+        binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user")
+        context = self.core._management.status_source.context
+        self.assertEqual(context(binding, False).availability, Availability.NOT_APPLICABLE)
+        await app.handle_message(FakeMessage("work", message_id="work"))
+        binding = self.store.get(binding.id)
+        await app.handle_message(FakeMessage("/status", message_id="status"))
+        self.assertIn("13,543 / 1,048,576 tokens", str(self.channel.replies[-1][1].card))
+        self.assertFalse(context(binding, True).previous_turn)
+        stream = runtime.attached["s"]
+        stream.update(schema.UsageUpdate.model_construct(used=42, size=False))
+        stream.update(schema.UsageUpdate.model_construct(used=False, size=100))
+        self.assertEqual((context(binding, False).usage.used_tokens, context(binding, False).usage.context_window_tokens),
+                         (42, None))
+        (self.directory / "exit").touch()
+        async with asyncio.timeout(5):
+            while runtime.number is not None:
+                await asyncio.sleep(0.01)
+        self.script()
+        await runtime.acquire_generation()
+        self.assertEqual(context(binding, False).availability, Availability.UNOBSERVED)
 
     async def test_session_lists_offer_idle_stop_only_while_attached(self):
         row = {"sessionId": "s", "cwd": str(self.directory / "project")}

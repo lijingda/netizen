@@ -19,7 +19,7 @@ from ...prompt_inputs import PreparedPrompt
 from ...turn_activity import sanitize_activity_text
 from ..admission import PendingInput
 from ..contracts import (
-    ContextCursorCommit, InputRejected, InputRejectedWithResult, InputResultUnknown, InputResultUnknownWithResult,
+    ContextCursorCommit, ContextWindowUsage, InputRejected, InputRejectedWithResult, InputResultUnknown, InputResultUnknownWithResult,
     ScheduledInitialStartConflict, StopDisposition, Submission,
     SubmitDisposition, ThreadStopping, TurnActivitySnapshot, TurnObservationUnavailable,
 )
@@ -107,6 +107,7 @@ class SessionStream:
         self._request_lifetime: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self._release_opening = release_opening
         self.model_options = options
+        self.context_usage: ContextWindowUsage | None = None
         self.binding_id = binding_id
         self.session_id = session_id
         self.cwd = cwd
@@ -131,6 +132,9 @@ class SessionStream:
         if isinstance(event, schema.ConfigOptionUpdate):
             self.model_options = model_options(event.config_options)
         elif isinstance(event, schema.UsageUpdate):
+            if type(event.used) is int and event.used >= 0:
+                window = event.size if type(event.size) is int and event.size > 0 else None
+                self.context_usage = ContextWindowUsage(event.used, window)
             segment = self.segment
             if (segment is not None and segment.execution.origin is None and segment is not self._cancelling
                     and segment.idle_check is None and not segment.activity.running_tools
