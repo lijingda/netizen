@@ -440,8 +440,8 @@ class ChannelReplies(ChannelState):
             logger.warning("account rate limits read failed: %s", type(error).__name__)
             await self._reply(
                 message,
-                "账号额度暂不可用。请确认服务使用的 Codex 已登录且账号支持额度查询，"
+                f"账号额度暂不可用。请确认服务使用的 {self._policy.display_name} 已登录且账号支持额度查询，"
                 "或稍后重新发送 /usage。",
             )
             return
-        await self._reply(message, account_usage_card(snapshot))
+        await self._reply(message, account_usage_card(snapshot, self._policy.display_name))

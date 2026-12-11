@@ -81,7 +81,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         policy = BackendPolicy("agy")
         self.assertEqual(policy.display_name, "Antigravity")
         self.assertEqual({item.value for item in policy.declaration.items}, {
-            "steer", "image-input", "model-status", "context-usage", "compact", "active-directory", "conversation-records", "delete", "fork",
+            "steer", "image-input", "model-status", "context-usage", "compact", "quota", "active-directory", "conversation-records", "delete", "fork",
             "release", "model-intent", "skill-root", "activity", "blocking-requests", "schedule-topic",
             "schedule-binding", "work-item-tools", "worktrees", "project-delete"})
         self.assertTrue(policy.declaration.opening_only_assessment)
@@ -251,6 +251,43 @@ class AgyAssemblyTests(ScriptedAcpTest):
             self.assertEqual(runtime.is_compacting(binding.id), retained)
         await app.handle_message(FakeMessage("work", message_id="after-exit"))
         self.assertIn("服务正在停止", str(self.channel.replies[-1]))
+
+    async def test_usage_reads_one_bounded_native_snapshot_each_time(self):
+        app, _ = await self.assembled()
+        calls = self.directory / "usage-calls"
+        self.assertFalse(calls.exists())
+        output = self.directory / "usage-output"
+        mode = self.directory / "usage-mode"
+        mode.write_text("ok")
+        buckets = [{"window": "other", "remaining_fraction": 1}, {"window": "5h", "remaining_fraction": 0.75},
+                   {"window": "weekly", "remaining_fraction": 0.4, "reset_time": "2026-12-14T03:03:07Z"},
+                   {"window": "5h", "remaining_fraction": True}, {"window": "weekly", "remaining_fraction": 2},
+                   {"window": "5h", "remaining_fraction": 0, "reset_time": "2026-12-14T03:03:07"}]
+        groups = [{"name": name, "description": "", "buckets": [dict(item, id="test", name="window") for item in buckets]}
+                  for name in ("First group", "Second group")]
+        document = json.dumps({"conversation_id": "", "response": "private response", "command": {"data": {"groups": groups}}})
+        output.write_text(document.ljust(1024 * 1024))
+        await app.handle_message(FakeMessage("/usage", message_id="quota"))
+        card = self.channel.replies[-1][1].card
+        self.assertEqual(card["header"]["title"]["content"], "Antigravity 账号额度")
+        body = card["body"]["elements"][0]["content"]
+        for label in ("First group", "Second group"):
+            self.assertIn(label, body)
+        for label in ("5 小时额度", "每周额度", "剩余 75%", "剩余 40%", "重置时间：未提供", "1797217387000"):
+            self.assertEqual(body.count(label), 6 if label.isdigit() else 2, label)
+        self.assertNotIn("private response", body)
+        failures = [("nonzero", document), ("ok", "invalid json"), ("ok", '{"command":{"data":{"groups":[]}}}'),
+                    ("ok", '{"command":{"data":{"groups":[{"name":"x","buckets":[{"window":"unknown"}]}]}}}'),
+                    ("large", ""), ("wait", "")]
+        for attempt, (case, payload) in enumerate(failures, 2):
+            mode.write_text(case)
+            output.write_text(payload)
+            with patch("netizen_cli.runtime.agy.quota.READ_TIMEOUT", 0.3 if case == "wait" else 5):
+                await app.handle_message(FakeMessage("/usage", message_id=case))
+            self.assertIn("账号额度暂不可用。请确认服务使用的 Antigravity 已登录", self.channel.replies[-1][1])
+            pids = calls.read_text().splitlines()
+            self.assertEqual(len(pids), attempt)
+            self.assert_exited(int(pids[-1]))
 
     async def test_session_lists_offer_idle_stop_only_while_attached(self):
         row = {"sessionId": "s", "cwd": str(self.directory / "project")}

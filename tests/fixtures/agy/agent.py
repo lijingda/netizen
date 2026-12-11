@@ -65,6 +65,19 @@ def ordinary_contract():
 def main():
     directory = Path(os.environ["SCRIPTED_ACP_DIR"])
     assert os.environ["SCRIPTED_LOGIN_VALUE"] == "from-launcher"
+    if sys.argv[1:] == ["usage", "--json"]:
+        assert Path.cwd() == directory
+        assert sys.stdin.read() == ""
+        with (directory / "usage-calls").open("a") as calls:
+            print(os.getpid(), file=calls)
+        mode = (directory / "usage-mode").read_text()
+        if mode == "wait":
+            signal.pause()
+        if mode == "large":
+            sys.stdout.buffer.write(b"x" * (4 * 1024 * 1024))
+        else:
+            sys.stdout.buffer.write((directory / "usage-output").read_bytes())
+        sys.exit(5 if mode == "nonzero" else 0)
     if sys.argv[1:3] == ["conversations", "clean"]:
         with (directory / "clean-calls").open("a") as calls:
             print(json.dumps([sys.argv, os.getpid()]), file=calls)

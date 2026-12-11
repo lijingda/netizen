@@ -10,7 +10,7 @@ from lark_channel import OutboundCard
 from ..account_rate_limits import AccountRateLimitsSnapshot, AccountRateLimitWindow
 
 
-def account_usage_card(snapshot: AccountRateLimitsSnapshot) -> OutboundCard:
+def account_usage_card(snapshot: AccountRateLimitsSnapshot, display_name: str = "Codex") -> OutboundCard:
     lines = ["共享账号额度；重置时间按你的客户端时区显示。"]
     buckets = sorted(
         snapshot.buckets,
@@ -49,7 +49,7 @@ def account_usage_card(snapshot: AccountRateLimitsSnapshot) -> OutboundCard:
     lines.append("这是本次查询的快照；重置时间不保证任务届时一定可运行。")
     return OutboundCard(card={
         "schema": "2.0",
-        "header": {"title": {"tag": "plain_text", "content": "Codex 账号额度"}},
+        "header": {"title": {"tag": "plain_text", "content": f"{display_name} 账号额度"}},
         "body": {"elements": [{"tag": "markdown", "content": "\n\n".join(lines)}]},
     })
 

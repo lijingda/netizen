@@ -220,7 +220,7 @@ CODEX_DECLARATION = BackendDeclaration("codex", "Codex", frozenset({
 
 AGY_DECLARATION = BackendDeclaration("agy", "Antigravity", frozenset({
     CapabilityItem.STEER, CapabilityItem.IMAGE_INPUT, CapabilityItem.MODEL_STATUS, CapabilityItem.CONTEXT_USAGE,
-    CapabilityItem.COMPACT, CapabilityItem.ACTIVE_DIRECTORY,
+    CapabilityItem.COMPACT, CapabilityItem.QUOTA, CapabilityItem.ACTIVE_DIRECTORY,
     CapabilityItem.CONVERSATION_RECORDS, CapabilityItem.DELETE, CapabilityItem.FORK, CapabilityItem.RELEASE,
     CapabilityItem.MODEL_INTENT, CapabilityItem.SKILL_ROOT, CapabilityItem.ACTIVITY, CapabilityItem.BLOCKING_REQUESTS,
     CapabilityItem.SCHEDULE_TOPIC, CapabilityItem.SCHEDULE_BINDING, CapabilityItem.WORK_ITEM_TOOLS,

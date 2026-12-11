@@ -12,7 +12,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from itertools import count
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from uuid import UUID, uuid4
 
 from acp import Client, schema, spawn_agent_process
@@ -21,6 +21,10 @@ from acp.connection import StreamDirection, StreamEvent
 from acp.schema import InitializeResponse, SessionNotification
 
 from ..contracts import ThreadDeleteRejected
+
+
+if TYPE_CHECKING:
+    from .quota import AgyQuota
 
 
 CLEAN_TIMEOUT_SECONDS = 30.0
@@ -139,6 +143,10 @@ class AgyProcess:
                 raise FileNotFoundError("agy")
             self._executable = os.path.abspath(path)
         return self._executable
+
+    def quota_reader(self, root: Path) -> AgyQuota:
+        from .quota import AgyQuota
+        return AgyQuota(self._program(), self._environment, root)
 
     async def clean(self, session_id: str) -> None:
         if self._closed or not valid_session_id(session_id):
