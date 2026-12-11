@@ -169,7 +169,8 @@ The usage guides are not implementation guides.
   These public overrides must not write user configuration, replace user
   MCP entries, or override developer/base instructions. Fresh Codex Threads use the public SDK's `auto_review` default;
   persistent forks retain native inherited permissions without client overrides. Start agy with `--dangerously-skip-permissions`
-  (turbo), which auto-approves `ask` and honors `deny`. Never write user configuration.
+  (turbo), which auto-approves `ask` and honors `deny`. agy Bindings keep the same Model/Effort intent
+  and write it to the native session before each new segment, because agy keeps it only per process. Never write user configuration.
 - Work items describe work and link to Bindings (ADR 0114). They never start, stop or
   authorize work. Only item creation auto-links the calling session. Derive caller identity
   for every MCP tool only from native call metadata (`_meta` on agy). Subagents can't use the tools, and Sides have limited
