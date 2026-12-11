@@ -131,6 +131,8 @@ class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
                     *write("model", "b", error=ERROR), *write("model", "a", model="a"),
                     expect_prompt("success"), response("success"))
         await self.message("materialize")
+        # The opener's terminal reply is delivered asynchronously; let it land before counting.
+        await self.until(lambda: self.runtime.active_turn(self.binding.id) is None and self.transport.replies)
         self.transport.replies.clear()
         await self.save("b", "large")
         await self.message("rejected")
