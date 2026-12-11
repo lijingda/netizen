@@ -174,6 +174,7 @@ class SessionCardChannel(BlockingRequestChannel):
                 native_thread_id=binding.native_thread_id,
                 title=(_session_title(binding, metadata)),
                 state=projection.primary_status or "暂不可用",
+                idle_stop_label=snapshot.idle_stop_label,
                 catalog_unconfirmed=item.inventory_state is SessionInventoryState.UNKNOWN,
                 active=binding.active,
                 activity_revision=snapshot.activity_revision,

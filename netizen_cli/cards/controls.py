@@ -122,6 +122,7 @@ class SessionCardItem:
     activity_revision: int = 0
     turn_id: str | None = None
     catalog_unconfirmed: bool = False
+    idle_stop_label: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1661,10 +1662,10 @@ def _session_row(
                 style="danger",
             )
         )
-    if policy.allows(OperationId.STOP) and session_stop_available(session.state):
+    if policy.allows(OperationId.STOP) and session_stop_available(session.state, session.idle_stop_label):
         controls.append(
             session_stop_button(
-                policy.declaration.stop_scope,
+                policy.declaration.stop_scope, label=session.idle_stop_label or "停止",
                 value=_envelope(
                     scope,
                     CardControlName.STOP_EXACT_BINDING,

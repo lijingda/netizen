@@ -142,6 +142,7 @@ class SessionStopScope:
     admin_acknowledgement: str | None = None
     confirmation: str | None = None
     summary: str = "停止当前任务"
+    idle_label: str | None = None
 
     def notice(self, disposition: "StopDisposition", *, admin: bool = False) -> str | None:
         from .runtime.contracts import StopDisposition
@@ -154,7 +155,8 @@ class SessionStopScope:
 
 
 AGY_STOP = SessionStopScope("正在停止当前任务、子任务和后台工作。",
-                            confirmation="停止当前任务、子任务和后台工作？", summary="停止当前任务、子任务和后台工作")
+                            confirmation="停止当前任务、子任务和后台工作？", summary="停止当前任务、子任务和后台工作",
+                            idle_label="停止后台工作")
 
 
 @dataclass(frozen=True, slots=True)

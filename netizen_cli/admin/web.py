@@ -1970,6 +1970,7 @@ class AdminWebApplication:
             ),
             "pointerState": status.pointer_state,
             "catalogState": item.inventory_state.value,
+            **({"idleStopLabel": status.snapshot.idle_stop_label} if status.snapshot.idle_stop_label else {}),
             "projectAlias": binding.project_alias,
             "canReadLatestAnswer": self._backend_policy.allows(OperationId.HISTORY, "api") and binding.native_thread_id is not None and native_state in {
                 NativeThreadCatalogState.ACTIVE, NativeThreadCatalogState.ARCHIVED,

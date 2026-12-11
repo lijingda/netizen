@@ -11,16 +11,18 @@ from typing import TYPE_CHECKING
 
 from acp import RequestError
 
+from ...backends import AGY_STOP
 from ...bindings import ThreadBinding
 from ...builtin_skills import BuiltinSkillError
 from ...session_deletion import DeleteReservation, SessionDeletion
 from ...session_handoffs import SessionHandoffs, SessionRelease, WorkspaceUsage, require_release_idle, subscription_releasable
 from ...session_providers import ForkPublications, PersistentFork
+from ...worktrees.models import WorktreeConflict
 from ...worktrees.removal import IdleWorktreeRemoval
 from .. import limits
 from ..codex_contracts import BindingRuntimeSnapshot
 from ..contracts import (
-    ReleaseDisposition, RuntimeClosed, SteerRace, ThreadDeleteRejected, ThreadLifecycleError,
+    InputRejected, ReleaseDisposition, RuntimeClosed, SteerRace, ThreadDeleteRejected, ThreadLifecycleError,
     ThreadLifecycleSnapshot, ThreadLifecycleState, ThreadLifecycleStateUnknown, ThreadReleaseError,
     ThreadReleaseStateUnknown, ThreadRunningConfiguration, ThreadSubscriptionSnapshot, ThreadSubscriptionState,
 )
@@ -97,8 +99,17 @@ class AgyLifecycle(ForkPublications):
         if session_id is not None and (stream or session_id in self.sessions.unadopted) and (
                 release is None or release.state is ThreadSubscriptionState.RELEASED):
             release = ThreadSubscriptionSnapshot(binding_id, session_id, ThreadSubscriptionState.SUBSCRIBED, None)
+        idle_stop_label = None
+        if stream is not None and stream.segment is None:
+            try:
+                self.sessions._require_available(binding_id)
+            except (InputRejected, WorktreeConflict):
+                pass
+            else:
+                idle_stop_label = AGY_STOP.idle_label
         return BindingRuntimeSnapshot(binding_id, self.sessions._admission.revision(binding_id),
-            self.sessions.active_turn(binding_id), None, False, self._deleting.get(binding_id), release, None)
+            self.sessions.active_turn(binding_id), None, False, self._deleting.get(binding_id), release, None,
+            idle_stop_label=idle_stop_label)
 
     async def resolve_binding_cwd(self, binding_id: str, *, default_cwd: Path) -> Path:
         return await self.sessions.resolve_binding_cwd(binding_id, default_cwd=default_cwd)

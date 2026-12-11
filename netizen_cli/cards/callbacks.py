@@ -499,10 +499,11 @@ def _repeatable_callback_button(
     )
 
 
-def session_stop_button(scope: SessionStopScope, value: dict[str, Any], *, repeatable: bool = False) -> dict[str, Any]:
+def session_stop_button(scope: SessionStopScope, value: dict[str, Any], *, repeatable: bool = False,
+                        label: str = "停止") -> dict[str, Any]:
     button = _repeatable_callback_button if repeatable else _callback_button
     confirm = ("停止任务", scope.confirmation) if scope.confirmation else None
-    return button(label="停止", value=value, confirm=confirm)
+    return button(label=label, value=value, confirm=confirm)
 
 
 def _callback_button(
