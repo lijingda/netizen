@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+import logging
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import cast
 
@@ -125,6 +126,7 @@ class AgySessions:
 
     async def attach_locked(
         self, binding_id: str, chosen_cwd: Path | None, *, before_attach: Callable[[], None] | None = None,
+        prepare_new: Callable[[SessionStream], Awaitable[None]] | None = None,
     ) -> SessionStream:
         """Called under the Binding lock. A cold native ID must bring its own proven cwd."""
         binding = self._bindings.get(binding_id)
@@ -164,14 +166,30 @@ class AgySessions:
             if isinstance(error, asyncio.CancelledError):
                 raise
             raise InputResultUnknown("无法确认创建或恢复会话的结果，本条消息未发送。") from None
+        decoded = model_options(options)
+        stream = None
         if binding.native_thread_id is None:
+            if prepare_new is not None:
+                try:
+                    stream = self.new_stream(binding, session_id, cwd, handle, decoded)
+                    await prepare_new(stream)
+                except (Exception, asyncio.CancelledError):
+                    # No prompt was sent. This empty session cannot be found by the cold cwd lookup.
+                    try:
+                        async with asyncio.timeout(5):
+                            await handle.client.close_session(session_id=session_id)
+                    except Exception:
+                        logging.getLogger(__name__).exception("could not confirm provisional session close")
+                    raise
             self._admission.register_target(binding_id, session_id)
         self._uncertain.pop(binding_id, None)
-        stream = self.register_stream(binding, session_id, cwd, handle, model_options(options))
+        if stream is None:
+            stream = self.new_stream(binding, session_id, cwd, handle, decoded)
+        self.attached[session_id] = stream
         self._bindings.sync_native_workspace(binding_id, expected_native_thread_id=session_id, working_cwd=str(cwd))
         return stream
 
-    def register_stream(self, binding: ThreadBinding, session_id: str, cwd: Path, handle: AgyConnection,
+    def new_stream(self, binding: ThreadBinding, session_id: str, cwd: Path, handle: AgyConnection,
                         options: NativeModelOptions) -> SessionStream:
         if self.number != handle.generation or self._generation is None:
             raise InputRejected("执行进程已退出，本条消息未发送。")
@@ -180,8 +198,6 @@ class AgySessions:
             record = self._bindings.get(binding.id)
             return record.task_feedback.capture(self._defaults), record.feedback_revision
 
-        session = SessionStream(binding.id, session_id, cwd, handle, self.process, self._host,
+        return SessionStream(binding.id, session_id, cwd, handle, self.process, self._host,
                                 self._generation, self._display, feedback, self._bindings.get_scope(binding.scope_key).scope,
                                 self.requests, self._blocked, options, self._bindings.release_scheduled_initial_turn)
-        self.attached[session_id] = session
-        return session

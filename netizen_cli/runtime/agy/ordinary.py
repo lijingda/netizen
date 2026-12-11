@@ -229,17 +229,35 @@ class AgyOrdinarySessions(AgySessions):
             if attempt is not None:
                 self._starting[bid] = attempt
             handed_off = False
+            settings_started = False
+            settings = self._bindings.get(bid).turn_settings
+
+            async def configure(stream: SessionStream) -> None:
+                nonlocal settings_started
+                settings_started = True
+                assert settings is not None
+
+                def check() -> None:
+                    revalidate(binding.native_thread_id)
+                    if (self.number != stream.connection.generation or
+                            (binding.native_thread_id is not None and self.attached.get(stream.session_id) is not stream)):
+                        raise InputRejected("执行进程已退出，本条消息未发送。")
+
+                await apply_opening_settings(stream, settings, check)
+                check()
+
             try:
                 stream = await self.attach_locked(bid, Path(binding.working_cwd) if binding.working_cwd else cwd,
-                                                  before_attach=lambda: revalidate(binding.native_thread_id))
+                                                  before_attach=lambda: revalidate(binding.native_thread_id),
+                                                  prepare_new=configure if settings is not None else None)
                 def check_stream() -> None:
                     revalidate(stream.session_id)
                     if self.attached.get(stream.session_id) is not stream:
                         raise InputRejected("执行进程已退出，本条消息未发送。")
 
-                settings = self._bindings.get(bid).turn_settings
-                if settings is not None and (stream.segment is None or stream.segment.execution.origin is None):
-                    await apply_opening_settings(stream, settings, check_stream)
+                if binding.native_thread_id is not None and settings is not None and (
+                        stream.segment is None or stream.segment.execution.origin is None):
+                    await configure(stream)
                 ready: asyncio.Future[PendingInput] = asyncio.get_running_loop().create_future()
 
                 def dispatched(write: PendingInput) -> None:
@@ -279,7 +297,7 @@ class AgyOrdinarySessions(AgySessions):
             except BaseException as error:
                 if initial_run_id is not None and not handed_off:
                     self._admission.fail_initial(initial_run_id, bid, begun=True,
-                        rejected=isinstance(error, (InputRejected, AgyUnavailable)))
+                        rejected=settings_started or isinstance(error, (InputRejected, AgyUnavailable)))
                 if isinstance(error, AgyUnavailable):
                     raise InputRejected(str(error)) from error
                 raise

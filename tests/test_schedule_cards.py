@@ -80,6 +80,15 @@ class ScheduleCardsTest(unittest.TestCase):
                     detail = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan}, archive=archive)
                     self.assertEqual("归档" in str(detail.card), archive)
 
+    def test_fallback_details_respect_archive_capability(self):
+        for projects, instructions in (([], "work"), ([self.project], "x" * 1001)):
+            for archive in (False, True):
+                with self.subTest(projects=bool(projects), archive=archive):
+                    card = schedule_form_card(self.scope, projects=projects, default_timezone="UTC",
+                        plan=dict(self.plan, instructions=instructions), form_view=SessionFormView(archive=archive))
+                    self.assertNotIn("cron_instructions", str(card.card))
+                    self.assertEqual("成功后自动归档" in str(card.card), archive)
+
     def test_one_form_selects_four_rules_and_decodes_directly_to_save(self):
         card = schedule_form_card(self.scope, projects=[self.project], default_timezone="Asia/Shanghai")
         original = form_values(card)

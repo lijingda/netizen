@@ -555,13 +555,15 @@ def schedule_form_card(scope: FeishuScope, *, projects: Sequence[Project], defau
         raise CardActionError("私聊不能自动读取群聊讨论，请先将消息范围设为仅当前消息。")
     if len(str(existing.get("instructions", ""))) > _MAX_FORM_INSTRUCTIONS:
         if plan:
-            return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation, backend_name=form_view.backend_name, speed=form_view.speed,
+            return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation,
+                backend_name=form_view.backend_name, archive=form_view.archive, speed=form_view.speed,
                 notice="这项计划的完整指令超过卡片编辑容量，请通过 Admin 或自然语言修改。")
         raise CardActionError("执行指令超过卡片编辑容量，请通过 Admin 或自然语言维护。")
     if not projects and not binding_target:
         notice = "没有可用的 Project，请先通过 /projects 登记并启用 Project 后再编辑。"
         if plan:
-            return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation, backend_name=form_view.backend_name, speed=form_view.speed, notice=notice)
+            return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation,
+                backend_name=form_view.backend_name, archive=form_view.archive, speed=form_view.speed, notice=notice)
         builder.raw(_plain(notice))
         builder.raw(_button(scope, "取消", "list", navigation=navigation))
         return _card(builder)

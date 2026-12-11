@@ -11,8 +11,11 @@ from tests.test_agy_process import ScriptedAcpTest
 from tests.test_agy_session_resources import configs
 
 
-def catalogue(cwd=None):
+def catalogue(cwd=None, *, extra=False):
     all_models = [{"value": key, "name": name} for key, name in [("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")]]
+    if extra:
+        all_models.append({"value": "d", "name": "Delta"})
+
     def options(key):
         model, effort, _ = configs(key)
         model["options"] = all_models
@@ -22,14 +25,14 @@ def catalogue(cwd=None):
     steps = [] if cwd is None else [
         {"expect": "session/new", "params": {"cwd": str(cwd), "mcpServers": []}},
         {"reply": "session/new", "result": {"sessionId": "catalog", "configOptions": options("a")}}]
-    for key in "abc":
+    for key in ("abcd" if extra else "abc"):
         steps.extend([{"expect": "session/set_config_option", "params": {"configId": "model", "value": key, "sessionId": "catalog"}},
                       {"reply": "session/set_config_option", "result": {"configOptions": options(key)}}])
     return steps
 
 
-def write(field, value, *, model="b", effort="small", error=None):
-    expect = {"expect": "session/set_config_option", "params": {"configId": field, "value": value, "sessionId": "s"}}
+def write(field, value, *, model="b", effort="small", error=None, session="s"):
+    expect = {"expect": "session/set_config_option", "params": {"configId": field, "value": value, "sessionId": session}}
     reply = {"error": error} if error else {"result": {"configOptions": configs(model, effort)}}
     return [expect, {"reply": "session/set_config_option", **reply}]
 
@@ -39,9 +42,10 @@ class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
         cwd = self.directory / "catalog-cwd"
         owner = self.owner()
         provider = AgyStoredModels(owner, cwd)
-        self.script(*catalogue(cwd), *catalogue(), {"barrier": "finish"}, "exit")
+        self.script(*catalogue(cwd), *catalogue(extra=True), {"barrier": "finish"}, "exit")
         first, second = await asyncio.gather(provider.model_catalog(), provider.model_catalog())
-        self.assertEqual(first, second)
+        self.assertEqual(second.models[:-1], first.models)
+        self.assertEqual((second.models[-1].id, second.models[-1].display_name), ("d", "Delta"))
         self.assertEqual(first.default_model.display_name, "Alpha")
         self.assertEqual([(m.default_effort_id, tuple(e.id for e in m.efforts), m.service_tiers) for m in first.models],
                          [("small", ("small", "large"), ()), ("medium", ("medium",), ()),
@@ -123,8 +127,11 @@ class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
         await self.channel()
         create = self.new_session()
         create[-1]["result"]["configOptions"] = configs("a", "small")
-        self.script(*create, *write("model", "b", error=ERROR), *write("model", "a", model="a"),
+        self.script(*create, expect_prompt("materialize"), response("materialize"),
+                    *write("model", "b", error=ERROR), *write("model", "a", model="a"),
                     expect_prompt("success"), response("success"))
+        await self.message("materialize")
+        self.transport.replies.clear()
         await self.save("b", "large")
         await self.message("rejected")
         self.assertEqual(len(self.transport.replies), 1)
@@ -140,6 +147,63 @@ class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
         await self.save("a", "small")
         await self.message("retry")
         self.assertEqual(self.runtime.attached["s"].model_options.model.current, "a")
+
+    async def test_settings_deadline_on_bound_session_invalidates_old_values_without_sending(self):
+        await self.channel()
+        create = self.new_session()
+        create[-1]["result"]["configOptions"] = configs("a", "small")
+        request, _ = write("thought_level", "large")
+        self.script(*create, expect_prompt("first"), response("first"), request, {"barrier": "expire"},
+                    {"expect": "$/cancel_request"}, *write("model", "a", model="a"),
+                    expect_prompt("next"), response("next"))
+        await self.message("first")
+        await self.save("a", "large")
+        deadline = asyncio.timeout(None)
+
+        async def submit():
+            async with deadline:
+                await self.message("interrupted")
+
+        owner = asyncio.create_task(submit())
+        await self.at_barrier()
+        deadline.reschedule(asyncio.get_running_loop().time())
+        (self.directory / "expire").touch()
+        with self.assertRaises(TimeoutError):
+            await owner
+        self.assertEqual(self.store.get(self.binding.id).native_thread_id, "s")
+        await self.save("a", "small")
+        await self.message("next")
+        self.assertEqual(self.runtime.attached["s"].model_options.effort.current, "small")
+        self.assertEqual(len(self.starts()), 1)
+
+    async def test_rejected_and_unconfirmed_first_settings_close_before_fresh_materialization(self):
+        await self.channel()
+        steps = []
+        for session, error in (("rejected", ERROR), ("unknown", None)):
+            request, reply = write("model", "b", session=session, error=error)
+            steps.extend([{"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": session}}, request])
+            if error is not None:
+                steps.append(reply)
+            close = {"method": "session/close", "params": {"sessionId": session}}
+            expected = [close]
+            if error is None:
+                # The timed-out request and the provisional close have independent receipts.
+                expected.append({"cancel_request": "session/set_config_option"})
+            steps.extend([{"receive": expected}, {"reply": "session/close", "result": {}}])
+        self.script(*steps, {"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "fresh"}},
+                    *write("model", "b", session="fresh"), expect_prompt("opener", "fresh"),
+                    {"barrier": "prompt-sent"}, response("opener"))
+        await self.save("b", "small")
+        for anchor, notice in (("rejected", "synthetic rejection"), ("unknown", "无法确认")):
+            await self.message(anchor)
+            self.assertIsNone(self.store.get(self.binding.id).native_thread_id)
+            self.assertFalse(self.runtime.attached)
+            self.assertIn(notice, str(self.transport.replies[-1]))
+        opener = asyncio.create_task(self.message("retry"))
+        await self.at_barrier()
+        self.assertEqual(self.store.get(self.binding.id).native_thread_id, "fresh")
+        (self.directory / "prompt-sent").touch()
+        await opener
 
     async def test_model_without_thought_levels_never_writes_the_host_default(self):
         await self.channel()

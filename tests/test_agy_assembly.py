@@ -29,7 +29,7 @@ from tests.test_agy_catalog import page
 from tests.test_agy_execution import expect_prompt, response, text_update
 from tests.test_agy_process import ScriptedAcpTest, handshake
 from tests.test_agy_session_resources import configs
-from tests.test_agy_stored_models import catalogue
+from tests.test_agy_stored_models import catalogue, write
 
 
 class AgyAssemblyTests(ScriptedAcpTest):
@@ -223,7 +223,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "native"}},
             {"expect": "session/set_config_option", "params": {"sessionId": "native", "configId": "model", "value": "obsolete"}},
             {"reply": "session/set_config_option", "error": {"code": -32602, "message": "Unknown fixture model"}},
-            {"expect": "session/cancel"})
+            {"expect": "session/close", "params": {"sessionId": "native"}}, {"reply": "session/close", "result": {}})
         self.channel.send_results.append(sent_result("root", chat_id="chat", root_id="root", thread_id="topic"))
         plan = self.store.schedules.create(name="plan", instructions="work", project_alias="test",
             workspace=WorkspacePolicy(), session_settings=SessionSettings(BindingTurnSettings("obsolete", "large", "default")),
@@ -237,6 +237,38 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertEqual((run.barrier, run.error_code, run.initial_turn_id), ("released", "input_rejected", None))
         self.assertIn("Unknown fixture model", str(self.channel.replies))
         self.assertIn("/config", str(self.channel.replies))
+
+    async def test_cancelled_scheduled_model_write_releases_run_and_next_input_materializes_afresh(self):
+        pending, _ = write("model", "b", session="provisional")
+        app, runtime = await self.assembled(
+            {"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "provisional"}},
+            pending, {"barrier": "cancel-opener"},
+            {"receive": [{"cancel_request": "session/set_config_option"}, {"method": "session/close", "params": {"sessionId": "provisional"}}]},
+            {"reply": "session/close", "result": {}},
+            {"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "fresh"}},
+            *write("model", "b", session="fresh"), expect_prompt("human", "fresh"), response("human"),
+            {"expect": "session/cancel", "params": {"sessionId": "fresh"}})
+        settings = SessionSettings(BindingTurnSettings("b", "small", "default"))
+        plan = self.store.schedules.create(workspace=WorkspacePolicy(), name="plan", instructions="work", project_alias="test",
+            session_settings=settings, app_id="cli_test", chat_id="chat",
+            schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100), request_id="cancel", now=100)
+        run_id = self.store.schedules.claim_due(plan.plan_id, app_id="cli_test", now=160).run.id
+        self.store.schedules.set_run(run_id, phase="publishing_topic", root_message_id="root", topic_id="topic", origin_message_id="seed")
+        binding = self.store.create_scheduled_binding(run_id=run_id, scope=FeishuScope("cli_test", "chat", ScopeKind.TOPIC, "topic"),
+                                                      session_settings=settings)
+        task = asyncio.create_task(runtime.submit_initial(run_id=run_id, binding=binding, cwd=self.directory, input="scheduled",
+            owner_id="scheduler", origin=ScheduledOrigin("cli_test", "chat", "seed", ScheduledConversation("topic"), plan.plan_id, run_id)))
+        await self.at_barrier()
+        self.assertIsNone(self.store.get(binding.id).native_thread_id)
+        task.cancel()
+        (self.directory / "cancel-opener").touch()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        run = self.store.schedules.get_run(run_id)
+        self.assertEqual((run.barrier, run.error_code, run.initial_turn_id), ("released", "input_rejected", None))
+        self.assertIsNone(self.store.get(binding.id).native_thread_id)
+        await app.handle_message(FakeMessage("human input", message_id="human", chat_id="chat", chat_type="group", thread_id="topic"))
+        self.assertEqual(self.store.get(binding.id).native_thread_id, "fresh")
 
     async def test_scheduled_initial_owns_exact_segment_and_has_no_historical_reader(self):
         app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "native"}},

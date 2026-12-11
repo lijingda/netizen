@@ -307,7 +307,7 @@ class AgyLifecycle(ForkPublications):
                     raise SteerRace("分支会话的连接已变化。")
                 if self.sessions.unadopted.get(child) is not claim:
                     raise SteerRace("分支会话已关闭或连接已变化。")
-                self.sessions.register_stream(current, child, cwd, handle, model_options(response.config_options))
+                self.sessions.attached[child] = self.sessions.new_stream(current, child, cwd, handle, model_options(response.config_options))
                 del self.sessions.unadopted[child]
                 return True
 

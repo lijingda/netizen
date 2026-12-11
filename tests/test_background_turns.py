@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import nullcontext
 import json
 import unittest
 from dataclasses import fields, replace
@@ -20,7 +21,7 @@ from netizen_cli.turn_activity import TurnActivityEntrySnapshot, TurnActivityKin
 from tests.support.channel_cards import elements
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_messages import FakeMessage
-from tests.support.channel_results import sent_result, turn_activity_snapshot
+from tests.support.channel_results import retryable_sent_result, sent_result, turn_activity_snapshot
 
 
 def background_snapshot(target, text):
@@ -210,23 +211,44 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((chat, opts.reply_to, opts.reply_in_thread), ("group", None, False))
         self.assertEqual(channel.replies + channel.reactions, [])
 
-    async def test_terminal_only_card_with_process_off_falls_back_only_when_delivery_fails(self):
+    async def test_terminal_only_card_resends_only_on_proven_rejection(self):
         binding = self.binding(FeishuScope("cli_test", "group", ScopeKind.GROUP))
-        for post_fails in (False, True):
-            turn = self.observe(binding, f"wake-{post_fails}")
-            channel = self.f.channel
-            before = len(channel.send_calls)
-            if post_fails:
-                channel.send_results.append(TimeoutError("result card not confirmed"))
-            channel.send_results.append(sent_result("result", chat_id="group"))
-            await self.app.open_background_turn(turn, replace(self.feedback, process_enabled=False))
+        channel = self.f.channel
+        for result, confirmed, fallback in (
+            (sent_result("result", chat_id="group"), True, False),
+            (TimeoutError("result card not confirmed"), False, False),
+            (sent_result("result", chat_id="other"), False, False),
+            (retryable_sent_result(), False, False),
+            (sent_result("", chat_id="group", success=False), False, False),
+            (sent_result("", chat_id="group", success=False, code=230001), False, True),
+        ):
+            with self.subTest(result=result):
+                turn = self.observe(binding, "wake")
+                before = len(channel.send_calls)
+                channel.send_results.append(result)
+                if fallback:
+                    channel.send_results.append(sent_result("text", chat_id="group"))
+                await self.app.open_background_turn(turn, replace(self.feedback, process_enabled=False))
+                logs = nullcontext() if confirmed else self.assertLogs("netizen_cli.channel.background_turns", level="ERROR")
+                with logs as captured:
+                    await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[binding.id], "final", card_reply=True)
+                if captured:
+                    self.assertEqual(len(captured.records), 1)
+                bodies = [body for _, body, _ in channel.send_calls[before:]]
+                self.assertIn("final", str(bodies[0].card["body"]))
+                self.assertEqual(elements(bodies[0].card, "collapsible_panel"), [])
+                self.assertEqual(bodies[1:], ["final"] if fallback else [])
+        self.assertEqual(channel.updates + channel.reactions, [])
+
+    async def test_terminal_only_card_that_cannot_render_sends_one_plain_result(self):
+        binding = self.binding(FeishuScope("cli_test", "group", ScopeKind.GROUP))
+        turn = self.observe(binding, "wake")
+        self.f.channel.send_results.append(sent_result("text", chat_id="group"))
+        with patch("netizen_cli.channel.background_turns.background_activity_card", side_effect=ValueError("too large")), self.assertLogs(
+            "netizen_cli.channel.background_turns", level="ERROR"
+        ):
             await self.app.finish_background_turn(turn, self.f.runtime.turn_activity_values[binding.id], "final", card_reply=True)
-            bodies = [body for _, body, _ in channel.send_calls[before:]]
-            card = bodies[0].card
-            self.assertIn("final", str(card["body"]))
-            self.assertEqual(elements(card, "collapsible_panel"), [])
-            self.assertEqual(bodies[1:], ["final"] if post_fails else [])
-        self.assertEqual(self.f.channel.updates + self.f.channel.reactions, [])
+        self.assertEqual([body for _, body, _ in self.f.channel.send_calls], ["final"])
 
     async def test_empty_wake_closes_its_card_without_a_result_or_a_message(self):
         binding = self.binding(FeishuScope("cli_test", "group", ScopeKind.GROUP))

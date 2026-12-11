@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import partial
 import logging
 
-from lark_channel import OutboundCard, SendOpts, SendResult
+from lark_channel import FeishuChannelErrorCode, OutboundCard, SendOpts, SendResult
 
 from ..backends import OperationId
 from ..bindings import BindingTaskFeedback
@@ -16,6 +16,7 @@ from ..domain import FeishuScope
 from ..ordinary_sessions import BackgroundActivity, TerminalStatus
 from ..runtime.turn_start import StartedTurn
 from .constants import FEISHU_AT_TAG_START
+from .messages import _send_result_error_code
 from .presentation import CompletionPresentationChannel
 from .reply_presenter import _TurnProgressCardSession
 from .reply_events import Activity, ActivityChanged, PresentationKey, ReplyTarget, TurnOpened, TurnSuperseded
@@ -26,6 +27,10 @@ from .topics import validate_topic_message
 class BindingDestination:
     scope: FeishuScope
     anchor: str | None
+
+
+class _BackgroundMessageRejected(Exception):
+    """The SDK proved that the message was not delivered."""
 
 
 class _BackgroundCardSession(_TurnProgressCardSession):
@@ -77,6 +82,14 @@ class HostedTurnChannel(CompletionPresentationChannel):
             receive_id_type="chat_id", reply_to=dest.anchor, reply_in_thread=dest.scope.topic_id is not None,
             reply_target_gone="fail",
         ))
+        if not result.success:
+            error = result.error
+            code = _send_result_error_code(result)
+            if (error is not None and error.code in {
+                FeishuChannelErrorCode.FORMAT_ERROR, FeishuChannelErrorCode.PERMISSION_DENIED,
+                FeishuChannelErrorCode.TARGET_REVOKED, FeishuChannelErrorCode.RATE_LIMITED,
+            }) or (code is not None and code > 0 and (error is None or not error.retryable)):
+                raise _BackgroundMessageRejected(f"Feishu rejected the message (code={code})")
         sent = validate_topic_message(result, dest.scope.chat_id)
         if (sent.thread_id != dest.scope.topic_id or sent.parent_id != dest.anchor
                 or (dest.scope.topic_id is None and not sent.is_main_line)):
@@ -133,10 +146,16 @@ class HostedTurnChannel(CompletionPresentationChannel):
             if updated is None and card_reply and self._policy.allows(OperationId.REPLY_CARD):
                 try:
                     card = background_activity_card(None, title="后台活动已完成", final_response=content)
-                    await self._send_to_binding(dest, card)
-                    return
                 except Exception:
-                    logging.getLogger(__name__).exception("failed to deliver background result card")
+                    logging.getLogger(__name__).exception("could not render background result card")
+                else:
+                    try:
+                        await self._send_to_binding(dest, card)
+                        return
+                    except Exception as error:
+                        logging.getLogger(__name__).exception("failed to deliver background result card")
+                        if not isinstance(error, _BackgroundMessageRejected):
+                            return
             await self._send_to_binding(dest, content)
 
     async def host_execution_unknown(self, turn: StartedTurn, origin: object | None, activity: Activity | None = None,

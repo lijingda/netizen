@@ -90,7 +90,10 @@ def main():
             ids[step.get("as", step["expect"])] = frame.get("id")
         elif "receive" in step:
             # An answer to a request and a cancel notification have no mandated order.
-            expected = step["receive"].copy()
+            expected = [
+                {"method": "$/cancel_request", "params": {"requestId": ids[item["cancel_request"]]}}
+                if "cancel_request" in item else item for item in step["receive"]
+            ]
             while expected:
                 frame = json.loads(sys.stdin.readline())
                 assert frame.pop("jsonrpc") == "2.0"

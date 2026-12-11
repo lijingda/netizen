@@ -67,13 +67,20 @@ class AgyStoredModels:
             except RequestError:
                 self._creation = None
                 raise
-            menu = model_options(opened.config_options).model
-            if menu is None or menu.current not in dict(menu.choices):
+            initial = model_options(opened.config_options).model
+            if initial is None:
+                raise ModelCatalogError("模型目录暂不可用。")
+            refreshed = await conn.client.set_config_option(session_id=opened.session_id, config_id="model", value=initial.current)
+            defaults = model_options(refreshed.config_options)
+            menu = defaults.model
+            if menu is None or menu.current != initial.current or menu.current not in dict(menu.choices):
                 raise ModelCatalogError("模型目录暂不可用。")
             models = []
             for value, name in menu.choices:
-                result = await conn.client.set_config_option(session_id=opened.session_id, config_id="model", value=value)
-                options = model_options(result.config_options)
+                options = defaults
+                if value != menu.current:
+                    result = await conn.client.set_config_option(session_id=opened.session_id, config_id="model", value=value)
+                    options = model_options(result.config_options)
                 if options.model is None or options.model.current != value:
                     raise ModelCatalogError("模型目录暂不可用。")
                 effort = options.effort
@@ -103,10 +110,11 @@ async def apply_opening_settings(stream: SessionStream, settings: BindingTurnSet
         except RequestError as error:
             detail = safe_error_text(str(error), limit=240)
             raise InputRejected(f"原生会话拒绝了模型设置：{detail}。请通过 /config 修改设置。") from None
-        except (Exception, asyncio.CancelledError) as error:
+        except asyncio.CancelledError:
+            stream.model_options = NativeModelOptions()
+            raise
+        except Exception as error:
             stream.model_options = NativeModelOptions() if key == "model" else NativeModelOptions(stream.model_options.model)
-            if isinstance(error, asyncio.CancelledError):
-                raise
             raise InputRejected("无法确认模型设置，本条消息未发送。请重发或通过 /config 修改。") from error
         stream.model_options = model_options(result.config_options)
         return stream.model_options
