@@ -5,15 +5,13 @@ from unittest.mock import AsyncMock
 
 from netizen_cli.builtin_skills import BuiltinSkillError
 from netizen_cli.domain import FeishuScope, ScopeKind
-from netizen_cli.management import CurrentBindingTarget
 from netizen_cli.mcp_callers import CallerIdentity
 from netizen_cli.mcp_transport import McpEndpoint
 from netizen_cli.runtime.agy.session_resources import AgySessionResources
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.schedules.outcome_mcp import OutcomeMcpRunner, TOOL
-from netizen_cli.session_models import SessionModelChanged
 from netizen_cli.worktrees.policy import WorkspacePolicy
-from tests.test_agy_execution import ERROR, expect_prompt, response
+from tests.test_agy_execution import expect_prompt, response
 from tests.support.agy_channel import AgyChannelFixture
 from tests.test_agy_process import ScriptedAcpTest
 
@@ -25,10 +23,6 @@ def configs(model="a", effort="small"):
             {"id": "thought_level", "name": "Thinking", "type": "select", "currentValue": effort,
              "options": [{"group": "g", "name": "Group", "options": choices}]},
             {"id": "other", "name": "Other", "type": "boolean", "currentValue": True}]
-
-
-def config_write(field, value):
-    return {"expect": "session/set_config_option", "params": {"configId": field, "value": value, "sessionId": "s"}}
 
 
 class SessionResourcesTests(AgyChannelFixture, ScriptedAcpTest):
@@ -81,7 +75,7 @@ class SessionResourcesTests(AgyChannelFixture, ScriptedAcpTest):
             self.assertEqual(fork.session_id, "child")
         async with self.runtime.lock(self.binding.id):
             await self.runtime.attach_locked(self.binding.id, None)
-        self.assertEqual(self.runtime.options(self.store.get(self.binding.id)).model.current, "b")
+        self.assertEqual((await self.runtime.model_status(self.store.get(self.binding.id))).model.value, "Beta")
         async with self.runtime.lock(cold_run.id):
             await self.runtime.attach_locked(cold_run.id, None)
         async with self.runtime.lock(foreign.id):
@@ -115,42 +109,3 @@ class SessionResourcesTests(AgyChannelFixture, ScriptedAcpTest):
         await asyncio.wait_for(owner, 4)
         self.assertTrue((await runner._call_tool(SimpleNamespace(meta=meta), args)).is_error)
         self.assertEqual(callback.await_count, 1)
-
-    async def test_session_model_apply_uses_refreshed_options_and_reports_partial_write(self):
-        await self.channel()
-        self.script({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s", "configOptions": configs()}},
-            config_write("model", "b"), {"reply": "session/set_config_option", "result": {"configOptions": configs("b")}},
-            config_write("thought_level", "large"), {"reply": "session/set_config_option", "error": ERROR},
-            config_write("thought_level", "large"), {"reply": "session/set_config_option", "result": {"configOptions": configs("b", "large")}},
-            {"expect": "session/list"}, {"batch": [{"update": {"sessionUpdate": "config_option_update", "configOptions": configs()}},
-                {"reply": "session/list", "result": {"sessions": []}}]},
-            config_write("thought_level", "large"), "disconnect", {"barrier": "release"}, "exit")
-        async with self.runtime.lock(self.binding.id):
-            stream = await self.runtime.attach_locked(self.binding.id, self.directory)
-        target = CurrentBindingTarget(self.binding.scope_key, self.binding.id)
-        view = await self.management.session_model_options(self.binding.id, "s")
-        self.assertEqual(tuple(view.fields), ("model", "effort"))
-        self.assertEqual(view.fields["effort"].choices, (("small", "Small"), ("large", "Large")))
-        async def apply(stamp, model):
-            return await self.management.apply_session_models(target, thread_id="s", revisions=(1, 1, 1), stamp=stamp,
-                                                             values={"model": model, "effort": "large"})
-
-        receipt = await apply(view.stamp, "b")
-        self.assertEqual((receipt.confirmed, receipt.failed, receipt.outcome), (("model",), "effort", "rejected"))
-        new_view = await self.management.session_model_options(self.binding.id, "s")
-        self.assertEqual(new_view.fields["model"].current, "b")
-        with self.assertRaises(SessionModelChanged):
-            await apply(view.stamp, "b")
-        receipt = await apply(new_view.stamp, "b")
-        self.assertEqual((receipt.confirmed, receipt.outcome), (("effort",), "confirmed"))
-        self.assertEqual((await self.management.session_model_options(self.binding.id, "s")).fields["effort"].current, "large")
-        await stream.connection.client.list_sessions()
-        self.assertEqual((await self.management.session_model_options(self.binding.id, "s")).stamp, view.stamp)
-        receipt = await asyncio.wait_for(apply(view.stamp, "a"), 4)
-        self.assertEqual((receipt.confirmed, receipt.failed, receipt.outcome), ((), "effort", "unknown"))
-        remaining = await self.management.session_model_options(self.binding.id, "s")
-        self.assertEqual(tuple(remaining.fields), ("model",))
-        self.assertIn("/release 再发送 /config", remaining.unavailable_notice)
-        self.assertIn(remaining.unavailable_notice, receipt.message)
-        self.assertIn("停止后台工作", receipt.message)
-        (self.directory / "release").touch()

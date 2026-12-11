@@ -27,7 +27,7 @@ class SessionFormView:
     inherited_source: str = "继承 Codex"
     backend_name: str = "Codex"
     catch_up: bool = True
-    session_model_only: bool = False
+    speed: bool = True
     archive: bool = True
     archived_directory: bool = True
 
@@ -36,14 +36,20 @@ class SessionFormView:
                         catch_up: bool = True) -> SessionFormView:
         stored = allows(OperationId.STORED_MODEL)
         return cls(stored, allows(OperationId.REPLY_CARD), inherited_source, backend_name, catch_up,
-                   session_model_only=not stored and allows(OperationId.MODEL), archive=allows(OperationId.ARCHIVE),
+                   speed=allows(OperationId.SPEED), archive=allows(OperationId.ARCHIVE),
                    archived_directory=allows(OperationId.ARCHIVED))
+
+    @property
+    def model_fields_label(self) -> str:
+        return "Model / Effort / Speed" if self.speed else "Model / Effort"
+
+    @property
+    def catalog_error(self) -> str:
+        return f"{self.model_fields_label} 暂不可用。"
 
     def feedback_hint(self, context_allowed: bool) -> str:
         fields = "消息范围和执行中表情" if context_allowed and self.catch_up else "执行中表情"
         model = f"模型使用 {self.backend_name} 的默认设置"
-        if self.session_model_only:
-            model += "，首条消息后可通过 `/config` 修改"
         return f"{model}；可调整{fields}。"
 
     def defaults(self, catalog: ModelCatalog | None) -> SessionSettings:

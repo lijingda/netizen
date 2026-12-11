@@ -276,7 +276,7 @@ class SessionDefaultsService:
                     assert self._stored_models is not None
                     catalog = await self._stored_models.model_catalog()
         except Exception:
-            error = "Codex 模型目录暂不可用；可以选择继承 Codex，稍后再选择模型。"
+            error = f"{self._form.backend_name} 模型目录暂不可用；可以选择{self._form.inherited_source}，稍后再选择模型。"
         workspace_options = None
         workspace_error = None
         if project is not None:
@@ -288,7 +288,7 @@ class SessionDefaultsService:
                 workspace_error = str(failure)
             except Exception:
                 workspace_error = "worktree 选项暂不可用，请稍后刷新。"
-        return {"models": _models(catalog), "session_settings": self._form.defaults(catalog).to_dict(),
+        return {"models": _models(catalog, speed=self._form.speed), "session_settings": self._form.defaults(catalog).to_dict(),
                 "context_mode_available": self._form.catch_up and kind != "p2p", "model_catalog_error": error,
                 "workspace_options": workspace_options, "workspace_options_error": workspace_error}
 
@@ -311,7 +311,7 @@ def _integer(value: Any, field: str, *, minimum: int = 1, maximum: int | None = 
     return value
 
 
-def _models(catalog: Any) -> list[dict[str, Any]]:
+def _models(catalog: Any, *, speed: bool) -> list[dict[str, Any]]:
     if catalog is None:
         return []
     return [{
@@ -321,5 +321,5 @@ def _models(catalog: Any) -> list[dict[str, Any]]:
         "efforts": [{"id": item.id, "description": item.description} for item in model.efforts],
         "service_tiers": [{"id": STANDARD_SERVICE_TIER_ID, "name": "Standard", "description": "Codex 标准服务层"},
                           *[{"id": item.id, "name": item.name, "description": item.description}
-                            for item in model.service_tiers if item.id != STANDARD_SERVICE_TIER_ID]],
+                            for item in model.service_tiers if item.id != STANDARD_SERVICE_TIER_ID]] if speed else [],
     } for model in catalog.models]

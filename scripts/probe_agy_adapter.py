@@ -21,23 +21,21 @@ from uuid import uuid4
 from acp import schema
 
 from netizen_cli.backends import BackendPolicy
-from netizen_cli.bindings import BindingStore
+from netizen_cli.bindings import BindingStore, BindingTurnSettings
 from netizen_cli.blocking_requests import Approval, BlockingRequests
 from netizen_cli.builtin_skills import builtin_skill_root, prepare_builtin_skills
 from netizen_cli.cards.blocking_requests import read_decision, request_card
-from netizen_cli.cards.controls import ModelCardIntent, config_card, decode_card_form, model_form
 from netizen_cli.domain import FeishuScope, ScopeKind
-from netizen_cli.management import CurrentBindingTarget, InstanceManagementService, ManagementRuntimePort, ScopeCoordinator
 from netizen_cli.management.blocking_io import BoundedBlockingIOExecutor
 from netizen_cli.ordinary_sessions import PreparedPrompt
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.projects import ProjectRegistry
+from netizen_cli.runtime.agy.models import AgyStoredModels, NATIVE_DEFAULT_EFFORT
 from netizen_cli.runtime.agy.execution import BACKGROUND_IDLE_GRACE_SECONDS
 from netizen_cli.runtime.agy.history import AgyConversationRecords
 from netizen_cli.runtime.agy.ordinary import AgyOrdinarySessions
 from netizen_cli.runtime.agy.session_resources import AgySessionResources
 from netizen_cli.runtime.contracts import InputRejected, InputResultUnknown, ReleaseDisposition, StopDisposition, SubmitDisposition, ThreadDeleteRejected
-from netizen_cli.session_providers import StatusSource
 from netizen_cli.work_items.mcp import WorkItemMcpRunner
 
 
@@ -361,69 +359,45 @@ class Probe:
         check(expected in (end.final_response or ""), "resumed-skill-content")
         return {"explicit_close": True, "resumed_packaged_skill": True}
 
-    async def submit_model_card(self, management, binding, submission):
-        scope = self.store.get_scope(binding.scope_key).scope
-        form_view = management.session_form
-        editor = model_form(form_view)
-        await editor.load(management, binding)
-        card = config_card(editor=editor, form_view=form_view, scope=scope, binding_id=binding.id, short_id=binding.short_id,
-            project_alias=binding.project_alias, settings_revision=binding.settings_revision, turn_settings=binding.turn_settings,
-            context_revision=binding.context_revision, feedback_revision=binding.feedback_revision, task_feedback=binding.task_feedback,
-            message_context_mode=binding.message_context_mode, allow_context_mode=False, catalog=None)
-        form, = elements(card.card, "tag", "form")
-        submit, = callbacks(form)
-        selects = {item["name"]: item for item in elements(form, "tag", "select_static")}
-        fields = {name: select["initial_option"] for name, select in selects.items()}
-        view = await management.session_model_options(binding.id, binding.native_thread_id)
-        check(submit["stamp"] == view.stamp and all(fields["native_" + k] == v.current for k, v in view.fields.items()),
-              "model-card-snapshot")
-        current = fields["native_model"]
-        if submission == "none":
-            fields = {key: value for key, value in fields.items() if not key.startswith("native_")}
-            target = current
-        else:
-            target = next((o["value"] for o in selects["native_model"]["options"] if o["value"] != current), None)
-            check(target is not None and "native_effort" in fields, "model-selects")
-            fields["native_model"] = target
-            if submission == "model_only":
-                del fields["native_effort"]
-        intent = decode_card_form(scope=scope, message_id="card", sender_id="probe", tag="button",
-            form_value=fields, value=submit, form_view=form_view)
-        check(isinstance(intent, ModelCardIntent), "model-intent")
-        receipt = await management.apply_session_models(CurrentBindingTarget(scope.key, intent.binding_id),
-            thread_id=intent.expected_native_thread_id, stamp=intent.stamp, values=intent.values,
-            revisions=(intent.expected_settings_revision, intent.expected_context_revision, intent.feedback_revision))
-        expected = () if submission == "none" else ("model",)
-        check(receipt.outcome == "confirmed" and receipt.confirmed == expected, "model-write-receipt-" + submission)
-        check((await self.runtime.model_status(binding)).model.value == target, "model-status-" + submission)
-        return target
-
     async def model(self):
-        # A completed prompt materializes a session visible to the native directory on cold resume.
-        await self.prompt("Reply READY.")
-        binding = self.store.get(self.binding.id)
-        management = InstanceManagementService(bindings=self.store, projects=self.projects,
-            runtime=ManagementRuntimePort(None, ordinary=self.runtime, controls=self.runtime), scope_coordinator=ScopeCoordinator(),
-            policy=BackendPolicy("agy"), handoffs=self.runtime.lifecycle.handoffs, session_models=self.runtime,
-            directory=self.runtime.directory, status_source=StatusSource(self.runtime.lifecycle.snapshot, model=self.runtime.model_status))
-        self.stack.push_async_callback(management.close)
-        for submission in ("full", "model_only"):
-            target = await self.submit_model_card(management, binding, submission)
-            if submission == "model_only":
-                check(await self.submit_model_card(management, binding, "none") == target, "model-empty-unchanged")
-            check(await self.runtime.lifecycle.release_exact(binding.id) is ReleaseDisposition.RELEASED, "model-close")
-            client = (await self.runtime.process.acquire()).client
-            resumed = await client.resume_session(session_id=binding.native_thread_id, cwd=str(self.cwd),
-                **self.resources.for_binding(self.store, binding.id))
-            try:
-                check(any(o.id == "model" and o.current_value == target for o in resumed.config_options or ()),
-                      "native-current-value-" + submission)
-            finally:
-                await client.close_session(session_id=binding.native_thread_id)
-            if submission == "full":
-                binding = await self.runtime.activate_exact(binding.id)
-        return {"full_form": "model-confirmed", "omitted_effort": "model-confirmed", "all_native_omitted": "unchanged",
-                "model_status_matches": True, "native_resume_checks": 2}
+        provider = AgyStoredModels(self.runtime.process, self.cwd.parent / "model-catalog")
+        catalog = await provider.model_catalog()
+        chosen = next(m for m in catalog.models if not m.is_default and m.default_effort_id != NATIVE_DEFAULT_EFFORT)
+        effort = next(e.id for e in chosen.efforts if e.id != chosen.default_effort_id)
+        choice = BindingTurnSettings(chosen.id, effort, chosen.default_service_tier_id)
+
+        async def save(settings):
+            binding = self.store.get(self.binding.id)
+            return await self.runtime.configure_context_exact(binding_id=binding.id,
+                expected_settings_revision=binding.settings_revision, expected_context_revision=binding.context_revision,
+                expected_feedback_revision=binding.feedback_revision, settings=settings, task_feedback=binding.task_feedback,
+                message_context_mode=binding.message_context_mode, context_anchor=None)
+
+        def current(session):
+            options = self.runtime.attached[session].model_options
+            return (options.model.current if options.model else None, options.effort.current if options.effort else None)
+
+        await save(choice)
+        await self.prompt("Reply with just OK.")
+        session = self.store.get(self.binding.id).native_thread_id
+        check(current(session) == (chosen.id, effort), "opening-applied-saved-choice")
+        await self.runtime.close()
+        await self.start_process()
+        await self.runtime.activate_exact(self.binding.id)
+        check(current(session)[0] == catalog.default_model.id, "resume-returned-native-default")
+        check(self.store.get(self.binding.id).turn_settings == choice, "persisted-choice")
+        await self.prompt("Reply with just OK.")
+        check(current(session) == (chosen.id, effort), "restart-opening-reapplied-choice")
+        await save(BindingTurnSettings("netizen-probe-unknown-model", effort, chosen.default_service_tier_id))
+        try:
+            await self.send("Reply with just OK.")
+        except InputRejected as error:
+            check("/config" in str(error), "invalid-choice-rejected")
+        else:
+            raise CheckFailed("invalid-choice-dispatched")
+        return {"catalog_models": len(catalog.models), "initial_execution": "completed",
+                "resumed_native_default": True, "saved_choice_reapplied": True,
+                "resumed_execution": "completed", "invalid_choice": "rejected-before-prompt"}
 
     async def fork(self):
         await self.prompt("Reply READY.")

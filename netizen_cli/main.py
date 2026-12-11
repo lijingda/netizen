@@ -65,6 +65,7 @@ from .backends import BackendPolicy, instance_backend
 from .domain import NativeCapability
 from .mcp_callers import CallerDecoder
 from .schedules.port import SchedulingPort
+from .runtime.agy.models import AgyStoredModels
 from .runtime.agy.ordinary import AgyOrdinarySessions
 from .runtime.agy.history import AgyConversationRecords
 from .runtime.agy.session_resources import AgySessionResources
@@ -121,7 +122,6 @@ from .model_settings import StoredModelSettings
 from .session_deletion import SessionDeletion
 from .session_handoffs import SessionHandoffs
 from .management.service import codex_session_handoffs
-from .session_models import MaterializedModelSettings
 from .session_providers import ConversationRecords, SessionDirectory, StatusSource
 from .runtime.codex_session_reads import CodexSessionReads
 from .thread_history import AppServerThreadHistory
@@ -220,7 +220,6 @@ class BackendAssembly:
     status_source: StatusSource
     transport: NativeTransport | None = None
     stored_models: StoredModelSettings | None = None
-    session_models: MaterializedModelSettings | None = None
     deletions: SessionDeletion | None = None
     handoffs: SessionHandoffs | None = None
     conversation_records: ConversationRecords | None = None
@@ -341,7 +340,7 @@ class ServiceCore:
             management=ManagementRuntimePort(None, ordinary=runtime, controls=runtime),
             policy=policy, modules=ChannelModules(scheduling=SchedulingPort(initial=runtime, handoff=runtime.run_handoff), activity=runtime,
                 probes=lambda: frozenset({NativeCapability.DELETE, NativeCapability.RELEASE})),
-            session_models=runtime, status_source=StatusSource(lifecycle.snapshot, model=runtime.model_status),
+            stored_models=AgyStoredModels(runtime.process, self._instance_root / "model-catalog"), status_source=StatusSource(lifecycle.snapshot, model=runtime.model_status),
             handoffs=lifecycle.handoffs, deletions=lifecycle.deletions, directory=runtime.directory, attach=attach)
 
     @staticmethod
@@ -533,7 +532,7 @@ class ServiceCore:
                 projects=self._projects,
                 runtime=backend.management, policy=backend.policy, directory=backend.directory,
                 status_source=backend.status_source, conversation_records=backend.conversation_records,
-                stored_models=backend.stored_models, session_models=backend.session_models, deletions=backend.deletions, handoffs=backend.handoffs,
+                stored_models=backend.stored_models, deletions=backend.deletions, handoffs=backend.handoffs,
                 scope_coordinator=scope_coordinator,
                 chat_labels=self._channel,
                 chat_directory=FeishuChatDirectory(self._feishu_read_client),

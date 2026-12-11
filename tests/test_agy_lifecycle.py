@@ -68,7 +68,7 @@ class AgyLifecycleTests(AgyChannelFixture, ScriptedAcpTest):
             stream = self.runtime.attached[CHILD]
             self.assertTrue(await child.adopt(bound))
             self.assertIs(self.runtime.attached[CHILD], stream)
-            self.assertEqual(self.runtime.options(bound).effort.current, "small")
+            self.assertEqual((await self.runtime.model_status(bound)).effort.value, "Small")
             self.assertFalse(await child.release_unbound())
         self.assertFalse(self.life.handoffs.has_publication("test"))
         self.assertEqual(await self.life.worktree_usage(bound.id), {"cwd": str(self.directory), "status": "unknown"})

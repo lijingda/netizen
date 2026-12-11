@@ -5,6 +5,7 @@ from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.progress_card_settings import ProgressCardSettings
+from netizen_cli.runtime.agy.models import AgyStoredModels
 from netizen_cli.runtime.agy.ordinary import AgyOrdinarySessions
 from tests.support.channel_fixtures import ChannelFixture, _assembled_channel
 from tests.support.channel_messages import FakeMessage
@@ -24,7 +25,7 @@ class AgyChannelFixture:
                 resources=self.resources)
         f = await self.enterAsyncContext(_assembled_channel(self.directory, self.directory, self.store,
             app_id="cli_test", project_alias="test", fixture_type=ChannelFixture, history=None, ordinary=self.runtime, policy=policy,
-            session_models=self.runtime))
+            stored_models=AgyStoredModels(self.runtime.process, self.directory / "model-catalog")))
         self.runtime.attach_channel(f.app)
         self.addAsyncCleanup(self.runtime.close)
         self.app, self.transport, self.management = f.app, f.channel, f.management

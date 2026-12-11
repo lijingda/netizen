@@ -88,7 +88,6 @@ from ..runtime.contracts import (
     ThreadLifecycleStateUnknown,
 )
 from ..domain import (
-    ActiveState,
     FeishuScope,
     GoalStatus,
     MessageContextAnchor,
@@ -110,10 +109,6 @@ from ..schedules.service import ScheduleService
 from ..defaults.service import SessionDefaultsService
 from ..model_settings import StoredModelSettings
 from ..session_deletion import BindingDeletion
-from ..session_models import (
-    MaterializedModelSettings, ModelWriteReceipt, SessionModelChanged, SessionModelView, apply_model_fields,
-    require_model_thread,
-)
 from ..session_inventory import NativeSessionCursor as SessionNativeCursor
 from ..worktrees.errors import WorktreeError
 from ..worktrees.models import WorktreeConflict, WorktreeNotFound
@@ -725,7 +720,6 @@ class InstanceManagementService:
         policy: BackendPolicy = BackendPolicy("codex"),
         conversation_records: ConversationRecords | None = None,
         stored_models: StoredModelSettings | None = None,
-        session_models: MaterializedModelSettings | None = None,
         deletions: BindingDeletion | None = None,
         handoffs: SessionHandoffs | None = None,
     ) -> None:
@@ -739,7 +733,6 @@ class InstanceManagementService:
         self.removal_sides = self.handoffs.live_sides if policy.supports(CapabilityItem.SIDE) else None
         self.names = runtime.names if isinstance(runtime, ManagementRuntimePort) else SessionNames.from_runtime(runtime)
         self.policy = policy.bind(self.has_provider)
-        self.session_models = session_models
         self.stored_models = stored_models
         if self.stored_models is None and isinstance(runtime, ManagementRuntimePort) and policy.supports(CapabilityItem.MODEL_INTENT):
             self.stored_models = runtime.stored_model_settings()
@@ -934,7 +927,7 @@ class InstanceManagementService:
             case Provider.SCHEDULER:
                 return self.schedules is not None
             case Provider.MODEL_SETTINGS:
-                return self.session_models is not None or (self.policy.supports(CapabilityItem.MODEL_INTENT) and self.stored_models is not None)
+                return self.policy.supports(CapabilityItem.MODEL_INTENT) and self.stored_models is not None
             case Provider.STORED_MODELS:
                 return self.stored_models is not None
             case Provider.ARCHIVED_DIRECTORY:
@@ -956,41 +949,6 @@ class InstanceManagementService:
             backend_name=self.policy.display_name,
             catch_up=self.policy.supports(CapabilityItem.CATCH_UP),
         )
-
-    async def session_model_options(self, binding_id: str, thread_id: str) -> SessionModelView:
-        self.policy.require(OperationId.MODEL)
-        port = self.session_models
-        if port is None:
-            raise BackendUnsupported("原生会话模型设置")
-        binding = self._bindings.get(binding_id)
-        require_model_thread(binding, thread_id)
-        options = await port.load_options(binding)
-        return SessionModelView.capture(binding, options, speed=self.policy.allows(OperationId.SPEED))
-
-    async def apply_session_models(
-        self, target: CurrentBindingTarget | ExactBindingTarget, *, thread_id: str,
-        revisions: tuple[int, int, int], stamp: str, values: dict[str, str],
-    ) -> ModelWriteReceipt:
-        self.policy.require(OperationId.MODEL)
-        if self.session_models is None:
-            raise BackendUnsupported("原生会话模型设置")
-        if "speed" in values:
-            self.policy.require(OperationId.SPEED)
-        async with self._scope_coordinator.hold(target.scope_key):
-            binding = self._require_current(target) if isinstance(target, CurrentBindingTarget) else self._require_exact(target)[0]
-            require_model_thread(binding, thread_id)
-            async with self.session_models.edit(binding) as writer:
-                binding = self._bindings.get(binding.id)
-                if revisions != (binding.settings_revision, binding.context_revision, binding.feedback_revision):
-                    raise SessionModelChanged("会话配置已变化，请重新打开配置。")
-                snapshot = self.status_source.snapshot(binding.id)
-                if snapshot.lifecycle is not None or (snapshot.turn is not None and snapshot.turn.state
-                        in {ActiveState.STOPPING, ActiveState.OBSERVATION_UNAVAILABLE}):
-                    raise SessionModelChanged("会话正在停止、变更或状态未确认，暂不能修改模型配置。")
-                require_model_thread(binding, thread_id)
-                options = self.session_models.options(binding)
-                current = SessionModelView.capture(binding, options, speed=self.policy.allows(OperationId.SPEED))
-                return await apply_model_fields(writer, current, stamp, values)
 
     def title_writer_for(self) -> ManualTitleWriter:
         self.policy.require(OperationId.MANUAL_RENAME)

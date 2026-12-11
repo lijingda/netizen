@@ -9,7 +9,7 @@ from netizen_cli import cli
 from netizen_cli.admin.transport import Request
 from netizen_cli.admin.users import AdminUsers
 from netizen_cli.backends import BackendPolicy, BackendUnsupported, CapabilityItem, OperationId, instance_backend
-from netizen_cli.bindings import BindingStore, BindingTaskFeedback
+from netizen_cli.bindings import BindingStore, BindingTaskFeedback, BindingTurnSettings
 from netizen_cli.cli_setup import SetupError, require_agy_available, resolve_setup_backend
 from netizen_cli.feishu_app_onboarding import _registration_options
 from netizen_cli.domain import FeishuScope, ScheduledConversation, ScheduledOrigin, ScopeKind
@@ -18,16 +18,18 @@ from netizen_cli.ordinary_sessions import PreparedPrompt
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.runtime.contracts import ScheduledInitialStartConflict, ScheduledTurnReadError, TurnStartFailed
 from netizen_cli.schedules.models import ScheduleRule
+from netizen_cli.session_settings import SessionSettings
 from netizen_cli.settings import Settings
 from netizen_cli.lark_app import encode_lark_app
 from netizen_cli.worktrees.policy import WorkspacePolicy
-from tests.support.channel_cards import callback, direct_card_event, elements, form_values
+from tests.support.channel_cards import elements
 from tests.support.channel_messages import FakeChannel, FakeMessage
 from tests.support.channel_results import sent_result
 from tests.test_agy_catalog import page
 from tests.test_agy_execution import expect_prompt, response, text_update
 from tests.test_agy_process import ScriptedAcpTest, handshake
-from tests.test_agy_session_resources import configs, config_write
+from tests.test_agy_session_resources import configs
+from tests.test_agy_stored_models import catalogue
 
 
 class AgyAssemblyTests(ScriptedAcpTest):
@@ -80,7 +82,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertEqual(policy.display_name, "Antigravity")
         self.assertEqual({item.value for item in policy.declaration.items}, {
             "steer", "image-input", "model-status", "active-directory", "conversation-records", "delete", "fork",
-            "release", "model-apply", "skill-root", "activity", "blocking-requests", "schedule-topic",
+            "release", "model-intent", "skill-root", "activity", "blocking-requests", "schedule-topic",
             "schedule-binding", "work-item-tools", "worktrees", "project-delete"})
         self.assertTrue(policy.declaration.opening_only_assessment)
         self.assertTrue(policy.allows(OperationId.DELETE_BINDING))
@@ -113,7 +115,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         return self.core.application, self.core._backend.ordinary
 
     async def test_feishu_commands_show_only_available_controls_and_native_effects(self):
-        app, _ = await self.assembled(*page())
+        app, _ = await self.assembled(*catalogue(self.directory / "model-catalog"), *page())
         declaration = self.core._management.policy.declaration
 
         async def command(text, **location):
@@ -122,11 +124,12 @@ class AgyAssemblyTests(ScriptedAcpTest):
 
         help_text = await command("/help")
         self.assertIn(declaration.stop_scope.summary, help_text)
-        for unavailable in ("archived", "速度", "群聊消息范围", "后续新任务生效", "上下文用量"):
+        for unavailable in ("archived", "速度", "群聊消息范围", "上下文用量"):
             self.assertNotIn(unavailable, help_text)
         new = await command("/new", chat_type="group", chat_id="oc_group")
         self.assertTrue(elements(new.card, "form"))
-        self.assertNotIn("消息范围", str(new.card))
+        self.assertNotIn("new_context_mode", str(new.card))
+        self.assertNotIn("new_speed", str(new.card))
         directory = (await command("/sessions")).card
         self.assertNotIn("排序", str(directory["header"]))
         self.assertNotIn("已归档", str(directory["body"]))
@@ -147,11 +150,9 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertNotIn("Thread", str(delete["body"]))
         self.assertEqual(delete["header"]["template"], "red")
 
-    async def test_admin_list_uses_available_dates_and_observed_native_model(self):
+    async def test_admin_list_uses_available_dates_and_saved_settings(self):
         row = {"sessionId": "s", "cwd": str(self.directory)}
-        app, runtime = await self.assembled(*page(row), *page(row),
-            {"expect": "session/resume"}, {"reply": "session/resume", "result": {"configOptions": configs("b", "large")}},
-            *page(row), {"expect": "session/cancel"})
+        app, runtime = await self.assembled(*page(row))
         binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
             project_alias="test", creator_id="ou_user")
         self.store.assign_native_thread_id(binding.id, "s")
@@ -173,160 +174,8 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertNotIn("observedModel", await listed())
         self.assertFalse(runtime.attached)
         options = await get(f"/api/v1/sessions/options?bindingId={binding.id}&threadId=s")
-        self.assertEqual(options.status, 200, options.body)
-        self.assertEqual((await listed())["observedModel"], "Beta")
-
-    async def test_one_config_submit_reports_native_and_feedback_outcomes(self):
-        app, runtime = await self.assembled(
-            {"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s", "configOptions": configs()}},
-            expect_prompt("first"), response("first"),
-            config_write("model", "b"), {"reply": "session/set_config_option", "result": {"configOptions": configs("b", "large")}},
-            expect_prompt("run"), {"barrier": "started"}, config_write("model", "a"),
-            {"reply": "session/set_config_option", "result": {"configOptions": configs("a", "large")}},
-            config_write("thought_level", "small"), {"reply": "session/set_config_option", "result": {"configOptions": configs("a", "small")}},
-            {"barrier": "release"}, response("run"),
-            config_write("model", "b"), {"reply": "session/set_config_option", "result": {}},
-            {"expect": "session/list"}, {"batch": [{"update": {"sessionUpdate": "config_option_update", "configOptions": configs()}},
-                {"reply": "session/list", "result": {"sessions": []}}]}, {"expect": "session/cancel"})
-        binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
-            project_alias="test", creator_id="ou_user")
-        await app.handle_message(FakeMessage("first", message_id="first"))
-        await runtime._delivery.drain()
-
-        titles = {}
-
-        async def editor():
-            await app.handle_message(FakeMessage("/config", message_id="config"))
-            return self.channel.replies[-1][1]
-
-        async def submit(template, *, card=None, update_succeeds=True, **changes):
-            card = card or await editor()
-            self.assertEqual(len(elements(card.card, "form")), 1)
-            self.assertEqual(len(elements(card.card, "button")), 1)
-            fields = form_values(card)
-            event = direct_card_event(self.channel, fields | changes, message_id="om_settings")
-            event.action.value = callback(card, "保存会话配置")
-            updates, replies = len(self.channel.updates), len(self.channel.replies)
-            self.channel.card_update_success = update_succeeds
-            await app.handle_card_action(event)
-            self.assertEqual([target for target, _ in self.channel.updates[updates:]], [event.message_id])
-            result = self.channel.updates[-1][1]
-            self.assertFalse(elements(result, "form"))
-            self.assertIn(binding.project_alias, result["header"]["subtitle"]["content"])
-            self.assertIn(binding.short_id, result["header"]["subtitle"]["content"])
-            self.assertEqual(result["header"]["template"], template)
-            title = result["header"]["title"]["content"]
-            self.assertEqual(titles.setdefault(template, title), title)
-            text = "\n".join(item["content"] for item in elements(result["body"], "plain_text"))
-            self.assertEqual(self.channel.replies[replies:], [] if update_succeeds else [(event.message_id, result["header"]["subtitle"]["content"] + "\n" + text)])
-            return text
-
-        changed = await submit("green", native_model="b", config_task_reactions="task-feedback:v2:on")
-        self.assertIn("Beta", changed)
-        self.assertIn(binding.task_feedback.reply_type_label, changed)
-        self.assertTrue(self.store.get(binding.id).task_feedback.reaction_pulse_enabled)
-        await submit("green", update_succeeds=False, config_task_reactions="task-feedback:v2:off")
-        self.assertFalse(self.store.get(binding.id).task_feedback.reaction_pulse_enabled)
-        await submit("blue")
-        idle = await editor()
-
-        owner = asyncio.create_task(app.handle_message(FakeMessage("run", message_id="run")))
-        try:
-            await self.at_barrier()
-            (self.directory / "started").touch()
-            with patch.object(runtime, "configure_context_exact", wraps=runtime.configure_context_exact) as save:
-                await submit("red", card=idle, config_task_reactions="task-feedback:v2:on")
-                partial = await submit("orange", card=idle, native_model="a", config_task_reactions="task-feedback:v2:on")
-                self.assertIn("Alpha", partial)
-                running = await editor()
-                self.assertEqual(set(form_values(running)), {"native_model", "native_effort"})
-                self.assertIn(binding.task_feedback.reply_type_label, str(running.card["body"]))
-                self.assertIn("Small", await submit("green", card=running, native_effort="small"))
-                self.assertEqual(save.await_count, 2)
-            self.assertFalse(self.store.get(binding.id).task_feedback.reaction_pulse_enabled)
-        finally:
-            (self.directory / "release").touch()
-            await asyncio.wait_for(owner, 4)
-
-        await runtime._delivery.drain()
-        failed = await submit("red", native_model="b")
-        self.assertIn("/release 再发送 /config", failed)
-        self.assertEqual(len(set(titles.values())), 4)
-        await app.handle_message(FakeMessage("/config", message_id="after-unknown"))
-        _, unavailable = self.channel.replies[-1]
-        self.assertIn("关闭连接会停止后台工作", str(unavailable.card))
-        self.assertFalse(any(k.startswith("native_") for k in form_values(unavailable)))
-        await runtime.attached["s"].connection.client.list_sessions()
-        await app.handle_message(FakeMessage("/config", message_id="after-update"))
-        _, refreshed = self.channel.replies[-1]
-        self.assertEqual(form_values(refreshed)["native_model"], "a")
-        self.assertNotIn("/release", str(refreshed.card))
-
-    async def test_native_model_editors_resume_exact_sessions_and_status_only_observes(self):
-        def resume(session):
-            cwd = str(self.directory / session)
-            return (*page({"sessionId": session, "cwd": cwd}),
-                    {"expect": "session/resume", "params": {"sessionId": session, "cwd": cwd}},
-                    {"reply": "session/resume", "result": {"configOptions": configs("b", "large")}})
-
-        app, runtime = await self.assembled(
-            *page({"sessionId": "card", "cwd": str(self.directory)}),  # /status reads cwd
-            *page(), *resume("card"), *page(), *resume("web"),
-            {"expect": "session/list"}, {"batch": [
-                {"session": "card", "update": {"sessionUpdate": "config_option_update",
-                                               "configOptions": [configs("unlisted")[0]]}},
-                {"reply": "session/list", "result": {"sessions": []}},
-            ]},
-            {"expect": "session/cancel"}, {"expect": "session/cancel"})
-        def persisted(chat, session):
-            binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", chat, ScopeKind.DIRECT),
-                project_alias="test", creator_id="ou_user")
-            self.store.assign_native_thread_id(binding.id, session)
-            return binding
-
-        persisted("oc_direct", "card")
-        web = persisted("other", "web")
-
-        async def check_status(model, effort):
-            await app.handle_message(FakeMessage("/status", message_id="status"))
-            body = self.channel.replies[-1][1].card["body"]
-            lines = [item["content"] for item in elements(body, "plain_text")]
-            self.assertIn(f"Model：{model}", lines)
-            self.assertIn(f"Effort：{effort}", lines)
-
-        await check_status("未观测", "未观测")
+        self.assertEqual(options.status, 400)
         self.assertFalse(runtime.attached)
-        await app.handle_message(FakeMessage("/config", message_id="config"))
-        card = self.channel.replies[-1][1]
-        self.assertIn("原生会话模型配置暂不可用", str(card.card))
-        self.assertFalse(any(k.startswith("native_") or k == "config_model" for k in form_values(card)))
-        self.assertFalse(runtime.attached)
-        for _ in range(2):
-            await app.handle_message(FakeMessage("/config", message_id="config"))
-            fields = form_values(self.channel.replies[-1][1])
-            self.assertEqual((fields["native_model"], fields["native_effort"]), ("b", "large"))
-        await check_status("Beta", "Large")
-        admin = self.core._admin
-        member, = admin._auth.users.list()
-        token = admin._auth.issue_session(member.identity, source_ip="127.0.0.1", expected_add_revision=member.add_revision).token
-        address = admin.addresses[0]
-        headers = ((b"Host", f"127.0.0.1:{address[1]}".encode()),
-                   (b"Cookie", f"{admin.application._session_cookie}={token}".encode()))
-        path = f"/api/v1/sessions/options?bindingId={web.id}&threadId=web"
-        for expected in (503, 200, 200):
-            response = await admin.application.handle(Request(b"GET", path.encode(), b"1.1", headers, b"",
-                ("127.0.0.1", 1234), address, "options"))
-            self.assertEqual(response.status, expected, response.body)
-            data = json.loads(response.body)
-            if expected == 503:
-                self.assertIn("原生会话模型配置暂不可用", data["message"])
-                self.assertNotIn("web", runtime.attached)
-            else:
-                self.assertEqual((data["fields"]["model"]["current"], data["fields"]["effort"]["current"]), ("b", "large"))
-        self.assertEqual(set(runtime.attached), {"card", "web"})
-        # Fence the script: a second opening of either editor must not send a second resume.
-        await runtime.attached["web"].connection.client.list_sessions()
-        await check_status("unlisted", "未观测")
 
     async def test_service_message_opens_and_delivers_and_closed_tools_cannot_write(self):
         app, runtime = await self.assembled({"expect": "session/new", "params": {"additionalDirectories": [str(self.skill_root)]}},
@@ -360,7 +209,6 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertEqual((model.model.value, model.effort.value, model.speed), ("Alpha", "Small", None))
         self.assertEqual(model.model.source, "会话配置")
         self.assertEqual(model.effort.source, model.model.source)
-        self.assertEqual(runtime.options(materialized).effort.current, "small")
         (self.directory / "answer").touch()
         await asyncio.wait_for(task, 5)
         await runtime._delivery.drain()
@@ -370,6 +218,25 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertIsNotNone(app.blocking_requests)
         await self.core.close()
         self.assert_exited(self.starts()[0])
+
+    async def test_rejected_model_prevents_scheduled_prompt_and_reports_native_reason(self):
+        await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "native"}},
+            {"expect": "session/set_config_option", "params": {"sessionId": "native", "configId": "model", "value": "obsolete"}},
+            {"reply": "session/set_config_option", "error": {"code": -32602, "message": "Unknown fixture model"}},
+            {"expect": "session/cancel"})
+        self.channel.send_results.append(sent_result("root", chat_id="chat", root_id="root", thread_id="topic"))
+        plan = self.store.schedules.create(name="plan", instructions="work", project_alias="test",
+            workspace=WorkspacePolicy(), session_settings=SessionSettings(BindingTurnSettings("obsolete", "large", "default")),
+            app_id="cli_test", chat_id="chat", schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
+            request_id="rejection", now=100)
+        claim = self.store.schedules.claim_due(plan.plan_id, app_id="cli_test", now=160)
+        scheduler = self.core._scheduler
+        scheduler._dispatch_claim(claim)
+        await scheduler._dispatches[claim.run.id][1]
+        run = self.store.schedules.get_run(claim.run.id)
+        self.assertEqual((run.barrier, run.error_code, run.initial_turn_id), ("released", "input_rejected", None))
+        self.assertIn("Unknown fixture model", str(self.channel.replies))
+        self.assertIn("/config", str(self.channel.replies))
 
     async def test_scheduled_initial_owns_exact_segment_and_has_no_historical_reader(self):
         app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "native"}},

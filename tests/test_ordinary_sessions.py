@@ -32,6 +32,7 @@ from netizen_cli.runtime.contracts import (
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_messages import FakeMessage
 from netizen_cli.progress_card_settings import ProgressCardSettings
+from netizen_cli.runtime.agy.models import AgyStoredModels
 from netizen_cli.runtime.agy.ordinary import AgyOrdinarySessions
 from netizen_cli.session_providers import StatusSource
 from tests.test_agy_process import ScriptedAcpTest
@@ -452,6 +453,7 @@ class AgyOrdinaryPortContractTests(OrdinaryPortContract, ScriptedAcpTest):
         self.port = ManagementRuntimePort(None, ordinary=self.ordinary, controls=self.runtime)
         self.snapshot = self.runtime.lifecycle.snapshot
         self.management_options = dict(handoffs=self.runtime.lifecycle.handoffs, directory=self.runtime.directory,
+                                       stored_models=AgyStoredModels(self.runtime.process, self.directory / "model-catalog"),
                                        status_source=StatusSource(self.snapshot))
 
     async def peer(self, **command):

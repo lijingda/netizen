@@ -341,7 +341,7 @@ def _navigation_form(scope: FeishuScope, *, kind: str, label: str, options: Sequ
 def schedule_manager_card(scope: FeishuScope, result: dict[str, Any], *, navigation: Any = None,
                           selected: dict[str, Any] | None = None, runs: dict[str, Any] | None = None,
                           notice: str | None = None, current_binding_id: str | None = None,
-                          allow_new_topic: bool = True, archive: bool = True, backend_name: str = CODEX_DECLARATION.display_name) -> OutboundCard:
+                          allow_new_topic: bool = True, archive: bool = True, speed: bool = True, backend_name: str = CODEX_DECLARATION.display_name) -> OutboundCard:
     state = schedule_navigation(navigation)
     plan = selected.get("plan") if selected else None
     if plan is not None:
@@ -372,7 +372,7 @@ def schedule_manager_card(scope: FeishuScope, result: dict[str, Any], *, navigat
     if pages:
         builder.raw(_row(*pages))
     if plan is not None:
-        _render_selected_plan(builder, scope, selected, navigation=state, backend_name=backend_name, archive=archive)
+        _render_selected_plan(builder, scope, selected, navigation=state, backend_name=backend_name, archive=archive, speed=speed)
         if runs is not None:
             builder.raw(_runs_panel(scope, runs, plan_id=plan["id"], navigation=state, archive=archive))
     elif plans:
@@ -422,7 +422,7 @@ def _plan_summary(plan: Mapping[str, Any], *, archive: bool) -> str:
     )
 
 
-def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, Any], *, navigation: dict[str, Any], backend_name: str, archive: bool) -> None:
+def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, Any], *, navigation: dict[str, Any], backend_name: str, archive: bool, speed: bool) -> None:
     plan = result["plan"]
     builder.raw(_section(_plain(_plan_summary(plan, archive=archive))))
     if plan.get("workspace_error"):
@@ -438,7 +438,7 @@ def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, An
         builder.raw(_plain("Project、模型、上下文和反馈随目标 Agent 会话当前配置；系统触发不新增 @ 通知。"))
     else:
         settings = _session_settings(plan.get("session_settings", SessionSettings()))
-        builder.raw(_fold("Agent 会话配置", _plain(session_settings_summary(settings, backend_name=backend_name))))
+        builder.raw(_fold("Agent 会话配置", _plain(session_settings_summary(settings, backend_name=backend_name, speed=speed))))
     inflight = result.get("inflight") or plan.get("inflight")
     if inflight:
         builder.raw(_notice("本次已触发，修改、暂停或删除从后续触发生效；本次交接可以继续。"))
@@ -555,13 +555,13 @@ def schedule_form_card(scope: FeishuScope, *, projects: Sequence[Project], defau
         raise CardActionError("私聊不能自动读取群聊讨论，请先将消息范围设为仅当前消息。")
     if len(str(existing.get("instructions", ""))) > _MAX_FORM_INSTRUCTIONS:
         if plan:
-            return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation, backend_name=form_view.backend_name,
+            return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation, backend_name=form_view.backend_name, speed=form_view.speed,
                 notice="这项计划的完整指令超过卡片编辑容量，请通过 Admin 或自然语言修改。")
         raise CardActionError("执行指令超过卡片编辑容量，请通过 Admin 或自然语言维护。")
     if not projects and not binding_target:
         notice = "没有可用的 Project，请先通过 /projects 登记并启用 Project 后再编辑。"
         if plan:
-            return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation, backend_name=form_view.backend_name, notice=notice)
+            return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation, backend_name=form_view.backend_name, speed=form_view.speed, notice=notice)
         builder.raw(_plain(notice))
         builder.raw(_button(scope, "取消", "list", navigation=navigation))
         return _card(builder)
@@ -987,7 +987,7 @@ def read_schedule_form(scope: FeishuScope, form: Mapping[str, Any], *,
         if target.mode == "group":
             raise CardActionError("飞书聊天选项无效，请重新选择。")
         target = replace(target, choice="")
-    if not binding_target and not (form_view.model_editable and form_view.progress_editable):
+    if not binding_target and not (form_view.model_editable and form_view.progress_editable and form_view.speed):
         session_fields = permitted_form_fields(session_fields, "cron_session", form_view)
     settings = SessionSettings() if binding_target else _read_draft_settings(session_fields)
     if workspace_fields:
@@ -1102,7 +1102,7 @@ def _decode_form(scope: FeishuScope, form: Any, *, value: Any, form_view: Sessio
     binding_target = meta.get("target_kind") == "binding"
     if binding_target and (settings_fields or workspace_fields):
         raise CardActionError("固定 Agent 会话任务沿用目标配置，请重新打开表单。")
-    if not binding_target and not (form_view.model_editable and form_view.progress_editable):
+    if not binding_target and not (form_view.model_editable and form_view.progress_editable and form_view.speed):
         settings_fields = permitted_form_fields(settings_fields, "cron_session", form_view)
     settings = None if binding_target else decode_session_settings_form(settings_fields, prefix="cron_session")
     expected = {names[0], "cron_instructions", "cron_project", "cron_timezone", "cron_kind"}

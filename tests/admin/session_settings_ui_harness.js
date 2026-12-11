@@ -1,9 +1,8 @@
 window.location = { pathname: "/sessions/ordinary", search: "", assign() {} };
 const sessionStorage = { getItem() {}, setItem() {}, removeItem() {} };
-if (process.argv[2] === "native_models") {
-  document.body.dataset.unavailable = "stored_model";
-  document.body.dataset.inheritedModel = "原生默认";
-  document.body.dataset.missingItems = "catch-up model-intent";
+if (process.argv[2] === "stored_model_without_speed") {
+  document.body.dataset.backendName = "Antigravity";
+  document.body.dataset.missingItems = "speed catch-up";
 }
 let statusError = false;
 document.querySelector("#status").classList.toggle = (_name, value) => { statusError = value; };
@@ -74,7 +73,6 @@ async function fixtureResponse(path, options = {}) {
     assert.equal(options.headers["Content-Type"], "application/json");
     const body = JSON.parse(options.body);
     posts.push({ path, body });
-    if (body.nativeModel) return { message: "Native B · 测试回执", failed: "effort" };
     if (postGate) return paused(postGate, { message: "已保存 exact 会话配置" });
     if (postFailure) throw new Error("配置已变化");
     serverSessions.find((session) => session.bindingId === body.target.targetId).sessionSettings =
@@ -86,12 +84,6 @@ async function fixtureResponse(path, options = {}) {
   if (path === "/api/v1/progress-card/settings") {
     if (globalFailure) throw new Error("全局配置读取失败");
     return { settings: structuredClone(globalProgress) };
-  }
-  if (path === "/api/v1/sessions/options?bindingId=binding-exact&threadId=native-binding-exact") {
-    return { stamp: "snapshot", fields: {
-      model: { current: "a", choices: [["a", "Native A"], ["b", "Native B"]] },
-      effort: { current: "low", choices: [["low", "Low"], ["high", "High"]] },
-    } };
   }
   if (path === "/api/v1/sessions/options") {
     if (optionsFailure) throw new Error("目录读取失败");
@@ -149,46 +141,21 @@ function assertPageRetained(page) {
   assert.equal(query.get("project"), "netizen");
 }
 const cases = {
-  async native_models() {
-    const settings = serverSessions[0].sessionSettings;
-    settings.turn_settings = null;
-    const context = messageContextLabel(settings.message_context_mode);
-    const progress = progressCardSourceLabel(settings);
-    const configCell = () => rowByIdentity("#sessions-body", "bindingId", "binding-exact").querySelectorAll("td")[5].textContent;
-    assert(sessionConfigurationSummary(settings).includes(document.body.dataset.inheritedModel));
-    assert(scheduleSessionSummary(settings).includes(document.body.dataset.inheritedModel));
+  async stored_model_without_speed() {
+    serverSessions[0].sessionSettings.turn_settings = null;
     await loadSessions();
-    assert.equal(configCell(), [context, progress].join(" · "));
-    serverSessions[0].observedModel = "Native A";
-    await loadSessions();
-    assert.equal(configCell(), [context, "Native A", progress].join(" · "));
+    assert.match(document.querySelector("#sessions-body").textContent, /继承 Antigravity/);
     await openFromList();
-    const selects = field("native-fields").querySelectorAll("select");
-    assert.equal(selects.length, 2);
-    assert(!field("native").hidden);
-    assert(field("model").closest("label").hidden);
+    assert(!field("model").closest("label").hidden);
     assert(field("tier").closest("label").hidden);
-    selects[0].value = "b";
-    selects[0].dispatch("change");
-    selects[1].value = "high";
-    selects[1].dispatch("change");
-    assert(!field("fields").disabled);
-    assert(!field("save").disabled);
-    assert(field("context-field").hidden && field("context-note").hidden && field("model-heading").hidden);
-    change("reactions", !serverSessions[0].sessionSettings.reaction_pulse_enabled);
-    assert(!field("native").disabled);
-    await submit();
-    assert.equal(posts.length, 1);
-    assert.deepEqual(posts[0].body.nativeModel, {stamp: "snapshot", values: {model: "b", effort: "high"}});
-    assert.equal(posts[0].body.sessionSettings.reaction_pulse_enabled, !serverSessions[0].sessionSettings.reaction_pulse_enabled);
-    assert(statusError);
-    assert.match(document.querySelector("#status").textContent, /Native B/);
-    serverSessions[0].nativeThreadId = null;
-    await loadSessions();
-    await openFromList();
-    assert(field("native").hidden);
-    assert(!gets.includes("/api/v1/sessions/options"));
-    assert.equal(gets.filter((p) => p.startsWith("/api/v1/sessions/options?")).length, 1);
+    change("model", "model-two");
+    change("effort", "high");
+    await saveSessionSettings({preventDefault() {}});
+    assert.deepEqual(posts[0].body.sessionSettings.turn_settings,
+      {model_id: "model-two", effort_id: "high", service_tier_id: "default"});
+    const row = document.querySelector("#sessions-body").textContent;
+    assert.match(row, /model-two.*推理 high/);
+    assert(!row.includes("速度"));
   },
   async localized_presentation() {
     const runtimeCell = document.createElement("td");

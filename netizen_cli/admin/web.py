@@ -15,7 +15,7 @@ import logging
 import socket
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 from http.cookies import SimpleCookie
@@ -92,7 +92,6 @@ from .port_config import ConfigConflict, ConfigUnavailable, AdminPortConfigurati
 from ..session_inventory import NATIVE_SESSION_PAGE_SIZE
 from ..bindings import ThreadBinding
 from ..session_providers import SessionDirectory
-from ..session_views import Availability
 from ..backends import BackendDeclaration, CapabilityItem, CODEX_DECLARATION, OperationId, OPERATIONS
 from ..backends import BackendUnsupported
 from ..instance import instance_digest
@@ -178,7 +177,6 @@ from ..project_files import FileBrowseError, file_language
 from ..schedules.models import AmbiguousLocalTime, ScheduleError, resolve_once_local
 from ..defaults import DefaultConfigurationError
 from ..session_settings import SessionSettings, SessionSettingsError
-from ..session_models import SessionModelChanged, SessionModelUnavailable, model_values
 from ..group_access import GroupAccessRule, GroupAccessService
 from ..sessions.policy import SessionAccessPolicy, SessionPolicyService
 from ..worktrees.errors import WorktreeError
@@ -757,15 +755,7 @@ class AdminWebApplication:
         return _json_response(200, {"requestId": context.request.request_id, "chat": _available_chat_json(chat)})
 
     async def _session_options(self, context: _RequestContext) -> Response:
-        if context.query:
-            _require_query_keys(context.query, {"bindingId", "threadId"})
-            self._backend_policy.require(OperationId.MODEL, "api")
-            binding = _optional_text_query(context.query, "bindingId", maximum=256)
-            thread = _optional_text_query(context.query, "threadId", maximum=256)
-            if not binding or not thread:
-                raise SessionSettingsError("请选择已物化的原生会话。")
-            view = await self._management.session_model_options(binding, thread)
-            return _json_response(200, {"requestId": context.request.request_id, **asdict(view)})
+        _require_query_keys(context.query, set())
         if self._management.defaults is None:
             raise AdminWebError(503, "unavailable", "会话配置选项暂不可用。")
         options = await self._default_manage({"mode": "options"})
@@ -1849,17 +1839,6 @@ class AdminWebApplication:
         for item in page.items:
             binding = item.record.binding
             row = self._session_item(grants, item, snapshots_by_id[binding.id])
-            if (binding.native_thread_id and not self._backend_policy.supports(CapabilityItem.MODEL_INTENT)
-                    and self._backend_policy.supports(CapabilityItem.MODEL_STATUS)):
-                read = self._management.status_source.model
-                if read is not None and asyncio.get_running_loop().time() < deadline:
-                    try:
-                        async with asyncio.timeout_at(deadline):
-                            field = (await read(binding)).model
-                        if field.availability is Availability.OBSERVED:
-                            row["observedModel"] = field.value
-                    except Exception as error:
-                        logger.warning("session model observation unavailable (%s)", type(error).__name__)
             items.append(row)
         grants.issue()
         return _json_response(
@@ -2385,12 +2364,7 @@ class AdminWebApplication:
 
     async def _session_configure(self, context: _RequestContext) -> Response:
         payload = _parse_json(context.request)
-        fields = payload.keys() & {"nativeModel", "sessionSettings"}
-        _require_body_keys(payload, _ACTION_KEYS | (fields or {"sessionSettings"}))
-        if "nativeModel" in fields:
-            self._backend_policy.require(OperationId.MODEL, "api")
-            if self._management.session_models is None:
-                raise BackendUnsupported("原生会话模型设置")
+        _require_body_keys(payload, _ACTION_KEYS | {"sessionSettings"})
         grant = self._redeem_parsed(context, payload, "sessions.configure", _action_target(payload),
                                     expected_resource="binding")
         target = _binding_target(grant)
@@ -2398,21 +2372,7 @@ class AdminWebApplication:
         revisions = (_expected_value(preconditions.settings_revision, "Binding settings revision"),
                      _expected_value(preconditions.context_revision, "Binding context revision"),
                      _expected_value(preconditions.feedback_revision, "Binding feedback revision"))
-        settings = SessionSettings.from_dict(payload["sessionSettings"]) if "sessionSettings" in fields else None
-        if "nativeModel" in fields:
-            native = payload["nativeModel"]
-            if not isinstance(native, dict) or set(native) != {"stamp", "values"}:
-                raise SessionSettingsError("原生会话模型配置请求无效。")
-            thread = _expected_optional(preconditions.native_thread_id, "native session")
-            if not thread:
-                raise SessionSettingsError("目标会话尚未物化。")
-            if settings is not None:
-                self._management.session_form.validate(settings.turn_settings is not None, settings.task_feedback, settings.message_context_mode)
-            result = await self._mutation(context, "sessions.configure", target.binding_id,
-                self._save_native_configuration(context, target, revisions, thread, _required_text(native, "stamp", maximum=64),
-                                                model_values(native["values"]), settings))
-            return _json_response(200, {"requestId": context.request.request_id, **result})
-        assert settings is not None
+        settings = SessionSettings.from_dict(payload["sessionSettings"])
         binding = await self._mutation(context, "sessions.configure", target.binding_id,
                                        self._save_session_settings(target, revisions, settings))
         return _json_response(200, _binding_result(context.request.request_id, binding))
@@ -2424,38 +2384,6 @@ class AdminWebApplication:
             expected_feedback_revision=revisions[2], settings=settings.turn_settings,
             task_feedback=settings.task_feedback, message_context_mode=settings.message_context_mode)
 
-    async def _save_native_configuration(
-        self, context: _RequestContext, target: ExactBindingTarget, revisions: tuple[int, int, int],
-        thread: str, stamp: str, values: dict[str, str], settings: SessionSettings | None,
-    ) -> dict[str, object]:
-        try:
-            receipt = await self._management.apply_session_models(target, thread_id=thread, revisions=revisions,
-                                                                  stamp=stamp, values=values)
-            result: dict[str, object] = {"confirmed": receipt.confirmed, "failed": receipt.failed,
-                    "outcome": receipt.outcome, "recovery": receipt.recovery, "message": receipt.message}
-        except Exception as error:
-            if settings is None:
-                raise
-            outcome, message = self._configuration_error(error)
-            result = {"confirmed": (), "failed": "nativeModel", "outcome": outcome, "recovery": None, "message": message}
-        feedback_outcome, feedback_message = "unchanged", "没有改动。"
-        if settings is not None:
-            try:
-                self._authenticate(context)
-                await self._save_session_settings(target, revisions, settings)
-                feedback_outcome, feedback_message = "confirmed", "已保存。"
-            except Exception as error:
-                feedback_outcome, feedback_message = self._configuration_error(error)
-                result["failed"] = result["failed"] or "sessionSettings"
-        result["feedback"] = {"outcome": feedback_outcome, "message": feedback_message}
-        result["message"] = f"模型配置：{result['message']}\n消息与反馈：{feedback_message}"
-        return result
-
-    def _configuration_error(self, error: Exception) -> tuple[str, str]:
-        mapped = error if isinstance(error, AdminWebError) else _map_error(error, self._backend_policy.display_name)
-        if mapped is None or mapped.status >= 500:
-            return "unknown", "结果未确认，请刷新会话核对。"
-        return "rejected", mapped.message
 
     async def _session_generate_name(self, context: _RequestContext) -> Response:
         _payload, grant = self._redeem(
@@ -3897,10 +3825,6 @@ def _map_error(error: BaseException, backend_name: str = CODEX_DECLARATION.displ
     if isinstance(error, UpdateError):
         mapped = _UPDATE_HTTP_ERRORS.get(error.code)
         return AdminWebError(*mapped) if mapped is not None else None
-    if isinstance(error, SessionModelChanged):
-        return AdminWebError(409, error.code, str(error))
-    if isinstance(error, SessionModelUnavailable):
-        return AdminWebError(503, "unavailable", str(error))
     if isinstance(error, SessionSettingsError):
         return AdminWebError(400, error.code, str(error))
     if isinstance(error, BindingQueryLimitExceeded):

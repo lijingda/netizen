@@ -1,63 +1,125 @@
-"""Decode native select options and write one exact attached session's configuration."""
-
+"""Native configuration reported by ACP and Netizen's stored model choices."""
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from acp import RequestError, schema
 
-from ...session_models import ModelField, ModelWriteRejected, ModelWriteUnknown, SessionModelOptions
+from ...bindings import BindingTurnSettings
+from ...model_settings import STANDARD_SERVICE_TIER_ID, EffortOption, ModelCatalog, ModelCatalogError, ModelOption, TurnModelSettings
+from ...error_text import safe_error_text
+from ..contracts import InputRejected
+from .process import AgyProcess
 
 if TYPE_CHECKING:
     from .execution import SessionStream
 
 
-_RECOVERY = "请等原生会话更新模型配置后再核对。也可以在任务结束后发送 /release 再发送 /config。关闭连接会停止后台工作。"
-_CONFIG_IDS = {"model": "model", "effort": "thought_level"}
+NATIVE_DEFAULT_EFFORT = "原生默认"
 
 
-def model_options(options: Sequence[schema.SessionConfigOptionSelect | schema.SessionConfigOptionBoolean] | None) -> SessionModelOptions:
+@dataclass(frozen=True)
+class ModelField:
+    current: str
+    choices: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class NativeModelOptions:
+    model: ModelField | None = None
+    effort: ModelField | None = None
+
+
+def model_options(options: Sequence[schema.SessionConfigOptionSelect | schema.SessionConfigOptionBoolean] | None) -> NativeModelOptions:
     fields = {}
     for option in options or ():
-        if not isinstance(option, schema.SessionConfigOptionSelect) or option.id not in _CONFIG_IDS.values():
+        if not isinstance(option, schema.SessionConfigOptionSelect) or option.id not in {"model", "thought_level"}:
             continue
-        choices: list[tuple[str, str]] = []
-        for item in option.options:
-            choices.extend((v.value, v.name) for v in (
-                item.options if isinstance(item, schema.SessionConfigSelectGroup) else (item,)
-            ))
-        fields[option.id] = ModelField(option.current_value, tuple(choices))
-    return SessionModelOptions(model=fields.get("model"), effort=fields.get("thought_level"))
+        choices = tuple((value.value, value.name) for item in option.options
+                        for value in (item.options if isinstance(item, schema.SessionConfigSelectGroup) else (item,)))
+        fields[option.id] = ModelField(option.current_value, choices)
+    return NativeModelOptions(fields.get("model"), fields.get("thought_level"))
 
 
-class AgyModelWriter:
-    def __init__(self, stream: SessionStream, require_current: Callable[[], None]) -> None:
-        self._stream = stream
-        self._require_current = require_current
+class AgyStoredModels:
+    def __init__(self, process: AgyProcess, cwd: Path) -> None:
+        self._process = process
+        self._cwd = cwd
+        self._lock = asyncio.Lock()
+        self._generation: int | None = None
+        self._creation: asyncio.Task[schema.NewSessionResponse] | None = None
 
-    async def write(self, field: str, value: str) -> SessionModelOptions:
+    async def model_catalog(self) -> ModelCatalog:
+        async with asyncio.timeout(5), self._lock:
+            conn = await self._process.acquire()
+            if self._creation is None or conn.generation != self._generation:
+                self._cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
+                self._generation = conn.generation
+                # Reuse even a late response. Cancelling this caller cannot undo session/new.
+                self._creation = asyncio.create_task(conn.client.new_session(cwd=str(self._cwd), mcp_servers=[]))
+                self._creation.add_done_callback(lambda task: None if task.cancelled() else task.exception())
+            try:
+                opened = await asyncio.shield(self._creation)
+            except RequestError:
+                self._creation = None
+                raise
+            menu = model_options(opened.config_options).model
+            if menu is None or menu.current not in dict(menu.choices):
+                raise ModelCatalogError("模型目录暂不可用。")
+            models = []
+            for value, name in menu.choices:
+                result = await conn.client.set_config_option(session_id=opened.session_id, config_id="model", value=value)
+                options = model_options(result.config_options)
+                if options.model is None or options.model.current != value:
+                    raise ModelCatalogError("模型目录暂不可用。")
+                effort = options.effort
+                levels: tuple[EffortOption, ...]
+                if effort is None:
+                    levels = (EffortOption(NATIVE_DEFAULT_EFFORT, NATIVE_DEFAULT_EFFORT, None),)
+                    default = NATIVE_DEFAULT_EFFORT
+                else:
+                    if effort.current not in dict(effort.choices):
+                        raise ModelCatalogError("思考强度目录暂不可用。")
+                    levels = tuple(EffortOption(key, label, key) for key, label in effort.choices)
+                    default = effort.current
+                models.append(ModelOption(value, value, name, "", value == menu.current, default,
+                                          STANDARD_SERVICE_TIER_ID, levels, ()))
+            return ModelCatalog(tuple(models))
+
+    async def resolve_model_settings(self, *, model_id: str, effort_id: str, service_tier_id: str) -> TurnModelSettings:
+        return (await self.model_catalog()).resolve(model_id=model_id, effort_id=effort_id, service_tier_id=service_tier_id)
+
+
+async def apply_opening_settings(stream: SessionStream, settings: BindingTurnSettings, check: Callable[[], None]) -> None:
+    async def write(key: str, value: str) -> NativeModelOptions:
+        check()
         try:
-            self._require_current()
-        except Exception as error:
-            # A failed host precondition precedes the native write.
-            raise ModelWriteRejected() from error
-        stream = self._stream
-        if field not in _CONFIG_IDS:
-            raise ModelWriteRejected()
-        try:
-            result = await stream.connection.client.set_config_option(
-                session_id=stream.session_id, config_id=_CONFIG_IDS[field], value=value)
+            async with asyncio.timeout(5):
+                result = await stream.connection.client.set_config_option(session_id=stream.session_id, config_id=key, value=value)
         except RequestError as error:
-            raise ModelWriteRejected() from error
+            detail = safe_error_text(str(error), limit=240)
+            raise InputRejected(f"原生会话拒绝了模型设置：{detail}。请通过 /config 修改设置。") from None
         except (Exception, asyncio.CancelledError) as error:
-            # A model change can also change the available effort choices.
-            stream.model_options = (SessionModelOptions(unavailable_notice=_RECOVERY) if field == "model"
-                                    else replace(stream.model_options, effort=None, unavailable_notice=_RECOVERY))
+            stream.model_options = NativeModelOptions() if key == "model" else NativeModelOptions(stream.model_options.model)
             if isinstance(error, asyncio.CancelledError):
                 raise
-            raise ModelWriteUnknown(_RECOVERY) from error
+            raise InputRejected("无法确认模型设置，本条消息未发送。请重发或通过 /config 修改。") from error
         stream.model_options = model_options(result.config_options)
         return stream.model_options
+
+    options = stream.model_options
+    if options.model is None or options.model.current != settings.model_id:
+        options = await write("model", settings.model_id)
+    if options.model is not None and options.model.current == settings.model_id:
+        if settings.effort_id == NATIVE_DEFAULT_EFFORT:
+            return
+        if options.effort is None or options.effort.current != settings.effort_id:
+            options = await write("thought_level", settings.effort_id)
+        if (options.model is not None and options.model.current == settings.model_id
+                and options.effort is not None and options.effort.current == settings.effort_id):
+            return
+    raise InputRejected("无法确认模型设置，本条消息未发送。请重发或通过 /config 修改。")

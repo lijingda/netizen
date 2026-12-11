@@ -49,14 +49,14 @@ class DefaultsCardsTest(unittest.TestCase):
         result[name] = base64.urlsafe_b64encode(json.dumps(metadata).encode()).decode().rstrip("=")
         return result
 
-    def test_session_only_model_fields_are_absent_from_chat_defaults(self):
-        view = SessionFormView(model_editable=False, catch_up=False, session_model_only=True)
-        record = {**self.record, "session_settings": SessionSettings().to_dict()}
-        card = self.card(view={**self.view, "exact": record, "effective": record}, form_view=view, catalog=False)
+    def test_defaults_keep_model_and_effort_without_a_speed_control(self):
+        view = SessionFormView(speed=False)
+        card = self.card(form_view=view)
         fields = form_values(card)
-        self.assertFalse({"defaults_session_" + key for key in ("model", "effort", "speed")} & fields.keys())
+        self.assertIn("defaults_session_effort", fields)
+        self.assertNotIn("defaults_session_speed", fields)
         saved = decode_defaults_action(self.scope, {}, fields, form_view=view)
-        self.assertIsNone(saved["session_settings"]["turn_settings"])
+        self.assertEqual(saved["session_settings"]["turn_settings"]["service_tier_id"], "default")
 
     def test_exact_form_roundtrips_settings_and_chat_identity(self):
         card = self.card()

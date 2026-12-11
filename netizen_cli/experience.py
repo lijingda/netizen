@@ -395,8 +395,6 @@ def parse_message(
                 "项目通过 /projects 添加或启用；准备好项目后，发送 /new 创建会话。"
                 "本条消息未执行。"
             )
-        if unavailable == "model" and len(tokens) == 1 and not policy.allows(OperationId.STORED_MODEL):
-            return ControlIntent(scope, message_id, sender_id, ControlName.CONFIG)
         if unavailable in _CONFIG_ALIASES:
             raise _command_error(
                 "Model / Effort / Speed 不提供独立命令，请统一使用 /config。"

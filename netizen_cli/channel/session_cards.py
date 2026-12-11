@@ -286,7 +286,7 @@ class SessionCardChannel(BlockingRequestChannel):
         except Exception as error:
             logger.warning("native model catalog unavailable for /new settings",
                            extra={"error_type": type(error).__name__})
-            catalog_error = "Model / Effort / Speed 暂不可用。"
+            catalog_error = self._session_form.catalog_error
         worktrees = self._management.worktrees if self._policy.allows(OperationId.WORKTREES) else None
         workspace_options = None
         workspace_error = None

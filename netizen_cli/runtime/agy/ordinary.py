@@ -5,8 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,9 +22,6 @@ from ..contracts import (
     ScheduledInitialStartConflict, ThreadRunningConfiguration, TurnObservationUnavailable, TurnProgressSnapshot,
 )
 from ...session_views import Availability, ModelStatusFields, SessionField
-from ...session_models import (
-    ModelField, ModelWriteRejected, SessionModelChanged, SessionModelOptions, SessionModelUnavailable, require_model_thread,
-)
 from ..execution_host import HostedExecutions
 from ..turn_start import StartedTurn, StartFailure, TurnStartAttempt, acknowledge_stop
 from .delivery import AgyDelivery
@@ -33,7 +29,7 @@ from .catalog import exact_workspace_row
 from .execution import SessionStream
 from .lifecycle import AgyLifecycle
 from .process import AgyUnavailable
-from .models import AgyModelWriter
+from .models import ModelField, NativeModelOptions, apply_opening_settings
 from .session_resources import AgySessionResources
 from .sessions import AgySessions
 
@@ -93,20 +89,26 @@ class AgyOrdinarySessions(AgySessions):
         async with self.lock(binding_id):
             self.lifecycle.require_open()
             self.lifecycle.guard(binding_id)
-            if settings is not None or message_context_mode is not MentionContextMode.CURRENT_ONLY or context_anchor is not None:
-                raise InputRejected("当前会话不支持保存模型设置或补齐群聊消息。")
+            if message_context_mode is not MentionContextMode.CURRENT_ONLY or context_anchor is not None:
+                raise InputRejected("当前会话不支持补齐群聊消息。")
             if self.active_turn(binding_id) is not None:
                 raise ThreadRunningConfiguration("当前任务正在执行，请在完成后修改会话设置。")
             updated = self._bindings.set_configuration(binding_id=binding_id, expected_settings_revision=expected_settings_revision,
                 expected_context_revision=expected_context_revision, expected_feedback_revision=expected_feedback_revision,
-                settings=None, task_feedback=task_feedback, message_context_mode=message_context_mode, context_anchor=None)
+                settings=settings, task_feedback=task_feedback, message_context_mode=message_context_mode, context_anchor=None)
             if revisions(updated) != (expected_settings_revision, expected_context_revision, expected_feedback_revision):
                 self._admission.advance(binding_id)
             return updated
 
     async def model_status(self, binding: ThreadBinding) -> ModelStatusFields:
-        options = self.options(binding)
         sampled_at = time.time()
+        configured = binding.turn_settings
+        if configured is not None:
+            return ModelStatusFields(SessionField(Availability.OBSERVED, "Binding settings", configured.model_id, sampled_at),
+                SessionField(Availability.OBSERVED, "Binding settings", configured.effort_id, sampled_at),
+                configuration=SessionField(Availability.OBSERVED, "Binding settings", "configured", sampled_at))
+        stream = self._stream(binding.id)
+        options = stream.model_options if stream and stream.session_id == binding.native_thread_id else NativeModelOptions()
 
         def status(field: ModelField | None) -> SessionField:
             if field is None:
@@ -129,43 +131,6 @@ class AgyOrdinarySessions(AgySessions):
         if stream is not None and stream.binding_id != binding_id:
             raise InputRejected("此会话已绑定到其他位置。")
         return stream
-
-    def options(self, binding: ThreadBinding) -> SessionModelOptions:
-        stream = self._stream(binding.id)
-        if stream is None or stream.session_id != binding.native_thread_id:
-            return SessionModelOptions()
-        return stream.model_options
-
-    async def load_options(self, binding: ThreadBinding) -> SessionModelOptions:
-        def require_available() -> None:
-            self.lifecycle.require_open()
-            self._require_available(binding.id)
-            require_model_thread(self._bindings.get(binding.id), binding.native_thread_id)
-
-        async with self.lock(binding.id):
-            try:
-                require_available()
-                stream = await self.attach_locked(binding.id, None, before_attach=require_available)
-            except SessionModelChanged:
-                raise
-            except Exception as error:
-                raise SessionModelUnavailable("原生会话模型配置暂不可用。") from error
-            return stream.model_options
-
-    @asynccontextmanager
-    async def edit(self, binding: ThreadBinding) -> AsyncIterator[AgyModelWriter]:
-        async with self.lock(binding.id):
-            stream = self._stream(binding.id)
-            if stream is None or stream.session_id != binding.native_thread_id:
-                raise SessionModelChanged("会话未连接，无法修改模型配置。")
-
-            def require_current() -> None:
-                if (not self._accepting or self._blocked(binding.id) or self._stream(binding.id) is not stream
-                        or stream.segment is not None and stream.segment.state is not ActiveState.RUNNING):
-                    raise ModelWriteRejected()
-                self._bindings.worktrees.require_binding_not_deleting(binding.id)
-
-            yield AgyModelWriter(stream, require_current)
 
     async def resolve_binding_cwd(self, binding_id: str, *, default_cwd: Path) -> Path:
         binding = self._bindings.get(binding_id)
@@ -267,6 +232,14 @@ class AgyOrdinarySessions(AgySessions):
             try:
                 stream = await self.attach_locked(bid, Path(binding.working_cwd) if binding.working_cwd else cwd,
                                                   before_attach=lambda: revalidate(binding.native_thread_id))
+                def check_stream() -> None:
+                    revalidate(stream.session_id)
+                    if self.attached.get(stream.session_id) is not stream:
+                        raise InputRejected("执行进程已退出，本条消息未发送。")
+
+                settings = self._bindings.get(bid).turn_settings
+                if settings is not None and (stream.segment is None or stream.segment.execution.origin is None):
+                    await apply_opening_settings(stream, settings, check_stream)
                 ready: asyncio.Future[PendingInput] = asyncio.get_running_loop().create_future()
 
                 def dispatched(write: PendingInput) -> None:
@@ -286,9 +259,7 @@ class AgyOrdinarySessions(AgySessions):
                     if ready.cancelled():
                         return
                     try:
-                        revalidate(stream.session_id)
-                        if self.attached.get(stream.session_id) is not stream:
-                            raise InputRejected("执行进程已退出，本条消息未发送。")
+                        check_stream()
                         await stream.prompt(input, owner_id, origin, dispatched, initial_run_id=initial_run_id)
                     except Exception as error:
                         if not ready.done():

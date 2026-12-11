@@ -114,17 +114,21 @@ class ScheduleCardsTest(unittest.TestCase):
             self.assertIn("Sample", str(card.card))
             self.assertNotIn("Codex", str(card.card))
 
-    def test_session_only_model_fields_are_absent_from_topic_plan_and_redraw(self):
-        view = SessionFormView(model_editable=False, session_model_only=True)
-        card = schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC", plan=self.plan,
-                                  form_view=view)
+    def test_topic_plan_and_redraw_keep_a_model_and_effort_without_speed(self):
+        view = SessionFormView(speed=False)
+        catalog = ModelCatalog((ModelOption("a", "a", "Alpha", "", True, "low", "default",
+            (EffortOption("low", "", "low"),), ()),))
+        settings = SessionSettings.new_defaults(catalog)
+        plan = {**self.plan, "session_settings": settings.to_dict()}
+        card = schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC", plan=plan,
+                                  form_view=view, catalog=catalog)
         values = form_values(card)
-        self.assertFalse({"cron_session_" + key for key in ("model", "effort", "speed")} & values.keys())
-        plan = decode_schedule_action(scope=self.scope, value=None, form=values, form_view=view)
-        self.assertIsNone(plan.payload["session_settings"]["turn_settings"])
+        self.assertIn("cron_session_effort", values)
+        self.assertNotIn("cron_session_speed", values)
+        saved = decode_schedule_action(scope=self.scope, value=None, form=values, form_view=view)
+        self.assertEqual(saved.payload["session_settings"]["turn_settings"]["service_tier_id"], "default")
         draft = read_schedule_form(self.scope, values, form_view=view)
-        redraw = schedule_draft_card(draft, projects=[self.project])
-        self.assertEqual(form_values(redraw).keys() & {"cron_session_model", "cron_session_effort", "cron_session_speed"}, set())
+        self.assertNotIn("cron_session_speed", form_values(schedule_draft_card(draft, projects=[self.project], catalog=catalog)))
 
     def test_auto_archive_round_trips_as_plan_option_and_is_hidden_for_binding(self):
         for enabled in (False, True):

@@ -493,7 +493,7 @@ class ScheduleService:
                 assert self._stored_models is not None
                 return await self._stored_models.model_catalog(), None
         except Exception:
-            return None, {"code": "model_catalog_unavailable", "message": "Codex 模型目录暂不可用；可保留已有模型设置或选择继承 Codex，稍后再选择新模型。"}
+            return None, {"code": "model_catalog_unavailable", "message": f"{self._policy.display_name} 模型目录暂不可用；可保留已有模型设置或选择{self._policy.inherited_model_label}，稍后再选择新模型。"}
 
     async def _resolve_session_settings(self, request: Mapping[str, Any], *, binding: Any = None,
                                         previous: SessionSettings | None = None, chat_kind: str | None = None) -> SessionSettings:
@@ -608,7 +608,7 @@ class ScheduleService:
             settings = SessionSettings.from_binding(binding) if binding else SessionSettings.new_defaults(catalog)
             if kind == "p2p":
                 settings = settings.merge({"message_context_mode": "current-only"})
-            return {"ok": True, "session_settings": settings.to_dict(), "models": _models(catalog),
+            return {"ok": True, "session_settings": settings.to_dict(), "models": _models(catalog, speed=self._policy.supports(CapabilityItem.SPEED)),
                     "workspace_options": workspaces, "workspace_options_error": workspace_error,
                     "source_binding_id": binding.id if binding else None,
                     "binding_targets": targets, "bindings_truncated": truncated,
@@ -988,7 +988,7 @@ def _agent_self_assessment(run: Run) -> str | None:
     return run.self_reported_outcome or "unreported"
 
 
-def _models(catalog: ModelCatalog | None) -> list[dict[str, Any]]:
+def _models(catalog: ModelCatalog | None, *, speed: bool) -> list[dict[str, Any]]:
     if catalog is None:
         return []
     return [{
@@ -998,7 +998,7 @@ def _models(catalog: ModelCatalog | None) -> list[dict[str, Any]]:
         "efforts": [{"id": effort.id, "description": effort.description} for effort in model.efforts],
         "service_tiers": [{"id": STANDARD_SERVICE_TIER_ID, "name": "Standard", "description": "Codex 标准服务层"},
                           *[{"id": tier.id, "name": tier.name, "description": tier.description}
-                            for tier in model.service_tiers if tier.id != STANDARD_SERVICE_TIER_ID]],
+                            for tier in model.service_tiers if tier.id != STANDARD_SERVICE_TIER_ID]] if speed else [],
     } for model in catalog.models]
 
 

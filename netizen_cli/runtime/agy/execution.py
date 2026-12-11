@@ -14,7 +14,6 @@ from ...bindings import BindingTaskFeedback
 from ...channel.reply_events import PresentationKey, TurnSuperseded
 from ...blocking_requests import Approval, BlockingRequests, Decision, RequestForm, RequestTarget
 from ...domain import ActiveState, FeishuScope, ScheduledBindingOrigin
-from ...session_models import SessionModelOptions
 from ...ordinary_sessions import BackgroundActivity, OrdinaryConclusion
 from ...prompt_inputs import PreparedPrompt
 from ...turn_activity import sanitize_activity_text
@@ -27,7 +26,7 @@ from ..contracts import (
 from ..execution_host import HostedExecution, HostedExecutions
 from ..turn_start import StartedTurn
 from .activity import ExecutionUpdate, SegmentActivity
-from .models import model_options
+from .models import NativeModelOptions, model_options
 from .process import AgyConnection, AgyProcess
 
 
@@ -99,7 +98,7 @@ class SessionStream:
         self, binding_id: str, session_id: str, cwd: Path, connection: AgyConnection, process: AgyProcess,
         host: HostedExecutions, generation: object, display: SegmentDisplay,
         feedback: Callable[[], tuple[BindingTaskFeedback, int]], scope: FeishuScope,
-        requests: BlockingRequests | None, blocked_by_lifecycle: Callable[[str], bool], options: SessionModelOptions,
+        requests: BlockingRequests | None, blocked_by_lifecycle: Callable[[str], bool], options: NativeModelOptions,
         release_opening: Callable[[str, str], None],
     ) -> None:
         self._scope = scope

@@ -14,13 +14,12 @@ from ...blocking_requests import BlockingRequests, Decision
 from ...mcp_callers import CallerIdentity, CallerUse
 from ...ordinary_sessions import ExecutionHostGone
 from ...progress_card_settings import ProgressCardSettings
-from ...session_models import SessionModelOptions
 from ..admission import OrdinaryAdmission
 from ..contracts import InputRejected, InputResultUnknown
 from ..execution_host import HostedExecutions
 from .blocking import approval, form, form_answer, permission_answer
 from .catalog import exact_workspace_row, session_directory
-from .models import model_options
+from .models import NativeModelOptions, model_options
 from .session_resources import AgySessionResources, decode_caller
 from .execution import SegmentDisplay, SessionStream
 from .process import AgyConnection, AgyProcess
@@ -173,7 +172,7 @@ class AgySessions:
         return stream
 
     def register_stream(self, binding: ThreadBinding, session_id: str, cwd: Path, handle: AgyConnection,
-                        options: SessionModelOptions) -> SessionStream:
+                        options: NativeModelOptions) -> SessionStream:
         if self.number != handle.generation or self._generation is None:
             raise InputRejected("执行进程已退出，本条消息未发送。")
 

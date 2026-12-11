@@ -5,6 +5,8 @@ const missingItems = new Set((document.body.dataset.missingItems || "").split(" 
 const backendName = document.body.dataset.backendName || "Codex";
 const nativeIdLabel = `${backendName} 会话 ID`;
 const noCreationTime = new Set((document.body.dataset.noCreationTime || "").split(" "));
+const inheritedModelLabel = document.body.dataset.inheritedModel || `继承 ${document.body.dataset.backendName || "Codex"}`;
+const speedAvailable = !missingItems.has("speed");
 const inheritedModel = unavailableOperations.has("stored_model");
 const replyCardUnavailable = unavailableOperations.has("reply_card");
 const progressUnavailable = unavailableOperations.has("progress");
@@ -1804,7 +1806,7 @@ function renderSessions(data, batchActions) {
     sessionState.append(runtime);
     cell(row, session.projectAlias);
     const settings = session.sessionSettings;
-    cell(row, [sessionConfigurationSummary(settings, [], session.observedModel || ""), progressUnavailable ? "" : progressCardSourceLabel(settings)].filter(Boolean).join(" · "));
+    cell(row, [sessionConfigurationSummary(settings), progressUnavailable ? "" : progressCardSourceLabel(settings)].filter(Boolean).join(" · "));
     cell(row, session.catalogState === "lazy" ? sessionDateLabel(session.registeredAt) : nativeSessionDateLabel(session.createdAt), "session-time");
     cell(row, sessionUpdatedAtLabel(session), "session-time");
     const actions = actionsCell(row);
@@ -2073,11 +2075,12 @@ class SessionSettingsControls {
   render(editor) {
     const busy = editor.loading || editor.saving;
     sessionSettingsInput("model-help").hidden = inheritedModel;
+    if (!speedAvailable) sessionSettingsInput("model-help").textContent = `只影响之后由 Netizen 启动的任务。选择${inheritedModelLabel}时，沿用原生配置。`;
     sessionSettingsInput("fields").disabled = busy;
     sessionSettingsInput("save").disabled = busy || !editor.action || Boolean(progressCardSettingsError(editor.settings));
     const notes = [editor.loading ? "正在读取模型目录…" : "", editor.catalogError, editor.error];
     if (!inheritedModel && editor.settings.turn_settings && !editor.models.some((model) => model.id === editor.settings.turn_settings.model_id)) {
-      notes.push("已保存的模型当前不可用，原选择保持不变；可调整其他配置，或显式选择继承 Codex。");
+      notes.push(`已保存的模型当前不可用，原选择保持不变；可调整其他配置，或显式选择${inheritedModelLabel}。`);
     }
     sessionSettingsInput("note").textContent = notes.filter(Boolean).join(" ");
   }
@@ -2090,64 +2093,6 @@ class SessionSettingsControls {
   }
 }
 
-class NativeSessionSettingsControls extends SessionSettingsControls {
-  constructor() {
-    super();
-    this.values = {};
-    this.view = null;
-    sessionSettingsInput("native-fields").replaceChildren();
-  }
-
-  async load(editor, current) {
-    if (!editor.session.nativeThreadId) return;
-    const query = new URLSearchParams({ bindingId: editor.session.bindingId, threadId: editor.session.nativeThreadId });
-    const view = await api("/api/v1/sessions/options?" + query);
-    if (!current()) return;
-    this.view = view;
-    editor.catalogError = view.unavailable_notice || "";
-    const fields = sessionSettingsInput("native-fields");
-    fields.replaceChildren();
-    for (const [key, option] of Object.entries(view.fields)) {
-      const label = document.createElement("label");
-      label.textContent = { model: "模型", effort: "推理强度", speed: "速度" }[key];
-      const select = document.createElement("select");
-      scheduleSelectOptions(select, option.choices, option.current);
-      this.values[key] = option.current;
-      select.addEventListener("change", () => {
-        this.values[key] = select.value;
-        renderSessionSettingsEditor();
-      });
-      label.append(select);
-      fields.append(label);
-    }
-  }
-
-  nativeChanged() {
-    return Object.entries(this.values).some(([key, value]) => value !== this.view.fields[key].current);
-  }
-
-  changed(editor) { return this.nativeChanged() || super.changed(editor); }
-
-  firstInput() { return sessionSettingsInput("native-fields").querySelector("select") || sessionSettingsInput("save"); }
-
-  render(editor) {
-    super.render(editor);
-    sessionSettingsInput("native").hidden = !this.view || !Object.keys(this.view.fields).length;
-    sessionSettingsInput("native").disabled = editor.loading || editor.saving || !editor.action;
-  }
-
-  submit(editor) {
-    if (!this.view || !Object.keys(this.view.fields).length) return super.submit(editor);
-    if (progressCardSettingsError(editor.settings)) return;
-    const values = Object.fromEntries(Object.entries(this.values).filter(([key, value]) => value !== this.view.fields[key].current));
-    const change = { nativeModel: { stamp: this.view.stamp, values } };
-    if (super.changed(editor)) change.sessionSettings = structuredClone(editor.settings);
-    return postSessionSettings(editor, change, (result) => result.message + " 会话列表刷新失败，请手动刷新。");
-  }
-}
-
-const sessionSettingsControls = inheritedModel && !unavailableOperations.has("model")
-  ? NativeSessionSettingsControls : SessionSettingsControls;
 
 function renderSessionSettingsEditor() {
   const editor = sessionSettingsEditor;
@@ -2196,7 +2141,7 @@ async function openSessionSettingsEditor(session, returnFocus) {
   const base = structuredClone(session.sessionSettings);
   const privateChat = session.scopeKind === "direct" || session.chatMode === "p2p";
   sessionSettingsEditor = { session, returnFocus, settings: structuredClone(base), base,
-    action: session.actions.configure, controls: new sessionSettingsControls(), models: [], catalogError: "", error: "",
+    action: session.actions.configure, controls: new SessionSettingsControls(), models: [], catalogError: "", error: "",
     privateChat, contextAvailable: !privateChat && base.message_context_mode === "catch-up",
     loading: true, saving: false, optionsSerial: 0 };
   sessionSettingsInput("editor").hidden = false;
@@ -2274,7 +2219,7 @@ async function postSessionSettings(editor, change, refreshFailure) {
   editor.saving = false;
   closeSessionSettingsEditor({ saved: true });
   if (await refresh("sessions")) {
-    setStatus(result?.message || "会话配置已保存。", Boolean(result?.failed));
+    setStatus(result?.message || "会话配置已保存。");
     if (!sessionSettingsEditor && state.tab === "sessions") {
       const row = rowByIdentity("#sessions-body", "bindingId", editor.session.bindingId);
       Array.from(row?.querySelectorAll("button") || []).find((button) => button.textContent === "配置")?.focus();
@@ -3570,16 +3515,16 @@ function messageContextLabel(value) {
   return localizedLabel({ "current-only": "当前消息", "catch-up": "补齐未读上下文" }, value);
 }
 
-function sessionConfigurationSummary(settings, models = [], nativeSource = document.body.dataset.inheritedModel) {
+function sessionConfigurationSummary(settings, models = []) {
   const turn = settings.turn_settings;
   const context = messageContextLabel(settings.message_context_mode);
-  if (inheritedModel) return [context, nativeSource].filter(Boolean).join(" · ");
-  if (!turn) return `${context} · 继承 Codex`;
+  if (inheritedModel) return [context, inheritedModelLabel].filter(Boolean).join(" · ");
+  if (!turn) return `${context} · ${inheritedModelLabel}`;
   const model = models.find((item) => item.id === turn.model_id);
   const effort = model?.efforts?.find((item) => item.id === turn.effort_id);
   const tier = model?.service_tiers?.find((item) => item.id === turn.service_tier_id);
   return `${context} · ${turn.model_id} · 推理 ${effort ? catalogChoiceLabel(effort) : turn.effort_id}`
-    + ` · 速度 ${tier ? catalogChoiceLabel(tier) : turn.service_tier_id}`;
+    + (speedAvailable ? ` · 速度 ${tier ? catalogChoiceLabel(tier) : turn.service_tier_id}` : "");
 }
 
 function progressCardSourceLabel(settings) {
@@ -3644,12 +3589,13 @@ function renderSessionSettingsFields(input, settings, models, contextAvailable, 
   if (inheritedModel) {
     for (const field of ["model", "effort", "tier"]) hideProviderElement(input(field).closest("label"));
   } else {
-    scheduleSelectOptions(input("model"), [["", "继承 Codex"],
+    scheduleSelectOptions(input("model"), [["", inheritedModelLabel],
       ...models.map((item) => [item.id, item.display_name])], turn?.model_id);
     scheduleSelectOptions(input("effort"), (model?.efforts || []).map((item) => [item.id, catalogChoiceLabel(item)]), turn?.effort_id);
     scheduleSelectOptions(input("tier"), (model?.service_tiers || []).map((item) => [item.id, catalogChoiceLabel(item)]), turn?.service_tier_id);
     input("effort").disabled = !model;
-    input("tier").disabled = !model;
+    input("tier").disabled = !model || !speedAvailable;
+    if (!speedAvailable) hideProviderElement(input("tier").closest("label"));
   }
   input("reactions").checked = settings.reaction_pulse_enabled;
   input("completion-mention").checked = settings.completion_mention_enabled;
@@ -3672,10 +3618,10 @@ function changeSessionSettingsField(input, settings, models, field, baseTurn = n
     const selected = models.find((item) => item.id === id);
     if (!id) settings.turn_settings = null;
     else if (selected) settings.turn_settings = { model_id: selected.id,
-      effort_id: selected.default_effort_id, service_tier_id: selected.default_service_tier_id };
+      effort_id: selected.default_effort_id, service_tier_id: speedAvailable ? selected.default_service_tier_id : "default" };
     else if (id === baseTurn?.model_id) settings.turn_settings = structuredClone(baseTurn);
   } else if (field === "effort" && settings.turn_settings) settings.turn_settings.effort_id = input("effort").value;
-  else if (field === "tier" && settings.turn_settings) settings.turn_settings.service_tier_id = input("tier").value;
+  else if (field === "tier" && speedAvailable && settings.turn_settings) settings.turn_settings.service_tier_id = input("tier").value;
   else if (field === "context") settings.message_context_mode = input("context").value;
   else if (field === "reactions") settings.reaction_pulse_enabled = input("reactions").checked;
   else if (field === "process") settings.process_enabled = input("process").checked;
@@ -4973,7 +4919,7 @@ sessionSettingsInput("drawer").addEventListener("cancel", (event) => {
   event.preventDefault();
   closeSessionSettingsEditor();
 });
-sessionSettingsControls.install();
+SessionSettingsControls.install();
 for (const field of ["model", "effort", "tier", "context", "reactions", "progress", "process", "completion-mention",
   ...progressCardFields.map((name) => `progress-${name}`)]) {
   sessionSettingsInput(field).addEventListener("change", () => changeSessionSettings(field));

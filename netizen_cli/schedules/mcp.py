@@ -248,6 +248,9 @@ def _tool_schema(policy: BackendPolicy = BackendPolicy("codex")) -> dict[str, An
         schema["$defs"].pop("_TurnSettingsArguments", None)
         if "session_settings" in fields:
             fields["session_settings"].pop("description", None)
+    elif not policy.supports(CapabilityItem.SPEED):
+        settings["turn_settings"]["description"] = "Omit to keep the saved model, null to inherit native settings. Use the model and effort from options with the standard tier."
+        schema["$defs"]["_TurnSettingsArguments"]["properties"]["service_tier_id"] = {"const": "default"}
     if not policy.supports(CapabilityItem.CATCH_UP):
         settings["message_context_mode"] = {"const": "current-only"}
     return schema
@@ -315,6 +318,8 @@ def _invalid_arguments(arguments: Any, error: ValidationError, policy: BackendPo
             fields[path] = "Omit turn_settings. This backend uses its native model configuration."
         elif path == "session_settings" and not policy.supports(CapabilityItem.MODEL_INTENT):
             fields[path] = "Use only the session settings listed in the tool schema."
+        elif path.startswith("session_settings.turn_settings") and not policy.supports(CapabilityItem.SPEED):
+            fields[path] = "Use null to inherit or supply model_id and effort_id from options with service_tier_id set to default."
         else:
             fields[path] = _FIELD_HINTS[path]
     if isinstance(arguments, dict):
