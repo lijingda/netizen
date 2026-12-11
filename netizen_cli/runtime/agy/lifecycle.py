@@ -110,7 +110,8 @@ class AgyLifecycle(ForkPublications):
             else:
                 idle_stop_label = AGY_STOP.idle_label
         return BindingRuntimeSnapshot(binding_id, self.sessions._admission.revision(binding_id),
-            self.sessions.active_turn(binding_id), None, compacting, self._deleting.get(binding_id), release, None,
+            self.sessions.active_turn(binding_id), None, compacting, self._deleting.get(binding_id), release,
+            stream.metadata.context_usage if stream else None,
             idle_stop_label=idle_stop_label)
 
     async def resolve_binding_cwd(self, binding_id: str, *, default_cwd: Path) -> Path:

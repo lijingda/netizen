@@ -124,6 +124,8 @@ class AgyAssemblyTests(ScriptedAcpTest):
 
         help_text = await command("/help")
         self.assertIn(declaration.stop_scope.summary, help_text)
+        self.assertIn("查看共享 Antigravity 账号的剩余额度和重置时间", help_text)
+        self.assertIn("上下文用量", help_text)
         for unavailable in ("archived", "速度", "群聊消息范围"):
             self.assertNotIn(unavailable, help_text)
         new = await command("/new", chat_type="group", chat_id="oc_group")
@@ -151,12 +153,13 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertEqual(delete["header"]["template"], "red")
 
     async def test_context_usage_on_status_is_scoped_to_the_attachment(self):
-        from acp import schema
         from netizen_cli.session_views import Availability
 
         usage = {"update": {"sessionUpdate": "usage_update", "used": 13543, "size": 1048576}}
         app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
-            expect_prompt("work"), usage, response("work"), {"barrier": "exit"}, "exit")
+            expect_prompt("work"), usage, response("work"), {"expect": "session/list"},
+            {"batch": [{"update": {"sessionUpdate": "usage_update", "used": 42, "size": 0}},
+                       {"reply": "session/list", "result": {"sessions": []}}]}, {"barrier": "exit"}, "exit")
         binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
             project_alias="test", creator_id="ou_user")
         context = self.core._management.status_source.context
@@ -166,17 +169,19 @@ class AgyAssemblyTests(ScriptedAcpTest):
         await app.handle_message(FakeMessage("/status", message_id="status"))
         self.assertIn("13,543 / 1,048,576 tokens", str(self.channel.replies[-1][1].card))
         self.assertFalse(context(binding, True).previous_turn)
-        stream = runtime.attached["s"]
-        stream.update(schema.UsageUpdate.model_construct(used=42, size=False))
-        stream.update(schema.UsageUpdate.model_construct(used=False, size=100))
+        await runtime.attached["s"].connection.client.list_sessions()
         self.assertEqual((context(binding, False).usage.used_tokens, context(binding, False).usage.context_window_tokens),
                          (42, None))
         (self.directory / "exit").touch()
         async with asyncio.timeout(5):
             while runtime.number is not None:
                 await asyncio.sleep(0.01)
-        self.script()
+        self.script(*page({"sessionId": "s", "cwd": str(self.directory / "project")}),
+                    {"expect": "session/resume"}, {"reply": "session/resume", "result": {}},
+                    {"expect": "session/cancel"})
         await runtime.acquire_generation()
+        self.assertEqual(context(binding, False).availability, Availability.UNOBSERVED)
+        await runtime.activate_exact(binding.id)
         self.assertEqual(context(binding, False).availability, Availability.UNOBSERVED)
 
     async def test_native_compaction_reserves_the_session_and_suppresses_ordinary_display(self):
@@ -196,6 +201,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         await app.handle_message(FakeMessage("/compact", message_id="compact"))
         await self.at_barrier()
         self.assertTrue(runtime.is_compacting(binding.id))
+        self.assertTrue(runtime.lifecycle.snapshot(binding.id).compacting)
         self.assertIsNone(runtime.active_turn(binding.id))
         self.assertIn("已开始压缩当前 Antigravity 会话", str(self.channel.replies[-1]))
         for message, reason in (("a prompt", "暂不接受新消息"), ("/config", "不能修改会话配置"),
@@ -288,12 +294,18 @@ class AgyAssemblyTests(ScriptedAcpTest):
             pids = calls.read_text().splitlines()
             self.assertEqual(len(pids), attempt)
             self.assert_exited(int(pids[-1]))
+        mode.write_text("ok")
+        groups[0]["name"] = ""
+        output.write_text(json.dumps({"command": {"data": {"groups": groups[:1]}}}))
+        await app.handle_message(FakeMessage("/usage", message_id="unnamed"))
+        self.assertIn("**Antigravity**", self.channel.replies[-1][1].card["body"]["elements"][0]["content"])
 
     async def test_session_lists_offer_idle_stop_only_while_attached(self):
         row = {"sessionId": "s", "cwd": str(self.directory / "project")}
         cancel = {"expect": "session/cancel", "params": {"sessionId": "s"}}
         app, runtime = await self.assembled(*page(row), *page(row), *page(row), {"expect": "session/resume"},
-            {"reply": "session/resume", "result": {}}, expect_prompt("opening"), response("opening"),
+            {"reply": "session/resume", "result": {}}, expect_prompt("opening"),
+            {"update": {"sessionUpdate": "usage_update", "used": 32, "size": 128}}, response("opening"),
             *page(row), *page(row), cancel, {"barrier": "canceled"}, cancel)
         binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
             project_alias="test", creator_id="ou_user")
@@ -318,6 +330,12 @@ class AgyAssemblyTests(ScriptedAcpTest):
             return [button for button in elements(self.channel.replies[-1][1].card, "button")
                     if button["text"]["content"].startswith("停止")]
 
+        async def context_window():
+            result = await get(f"/api/v1/runtime-snapshots?bindingIds={binding.id}")
+            self.assertEqual(result.status, 200, result.body)
+            return json.loads(result.body)["bindings"][0]["contextWindow"]
+
+        self.assertIsNone(await context_window())
         cold = await listed()
         self.assertNotIn("observedModel", cold)
         self.assertNotIn("stop", cold["actions"])
@@ -332,6 +350,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         button, = await stop_buttons()
         self.assertEqual(button["text"]["content"], "停止后台工作")
         self.assertEqual(button["confirm"]["text"]["content"], self.core._management.policy.declaration.stop_scope.confirmation)
+        self.assertEqual(await context_window(), {"usedTokens": 32, "contextWindowTokens": 128})
         attached = await listed()
         self.assertEqual(attached["idleStopLabel"], button["text"]["content"])
         grant = attached["actions"]["stop"]

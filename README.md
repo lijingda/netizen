@@ -143,8 +143,8 @@ Git 项目可在 `/new` 中加载 worktree 选项，选择已有受管 worktree 
 | 查看并切换已有会话 | `/sessions` |
 | 从当前空闲会话创建持久分支，落到新话题或聊天主线 | `/fork` |
 | 调整模型、思考强度和过程卡 | `/config`，当前会话空闲时使用 |
-| 查看当前任务（Codex 还显示上下文用量） | `/status` |
-| 查看账号额度和重置时间（仅 Codex） | `/usage` |
+| 查看当前任务和上下文用量 | `/status` |
+| 查看账号额度和重置时间 | `/usage` |
 | 中断当前任务 | `/stop`；不保证前台工具进程退出，见[停止说明](skills/netizen-user-guide/references/status-and-control.md#stop) |
 | 查找当前机器人的管理入口 | `/admin`；返回实际管理 URL 和实例根目录，不返回登录凭据 |
 | 管理定时任务 | `/cron`，也可以直接用自然语言描述计划 |

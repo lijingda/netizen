@@ -42,7 +42,7 @@ def account_usage_card(snapshot: AccountRateLimitsSnapshot, display_name: str = 
                 details=f"已用 {monthly.used:,} / {monthly.limit:,} credits",
             ))
         if rows:
-            name = _escape_label(bucket.limit_name or bucket.limit_id or "Codex")
+            name = _escape_label(bucket.limit_name or bucket.limit_id or display_name)
             lines.extend((f"**{name}**", *rows))
     if len(lines) == 1:
         lines.append("额度数据暂不可用。")

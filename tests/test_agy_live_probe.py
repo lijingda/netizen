@@ -76,6 +76,25 @@ class ProbeWireTests(ScriptedAcpTest):
                           self.assertRaisesRegex(probe.CheckFailed, "usage-to-tool-start-within-grace")):
                         await driver.wake()
 
+    async def test_quota_phase_records_only_window_recognition(self):
+        self.script()
+        (self.directory / "usage-mode").write_text("ok")
+        (self.directory / "usage-output").write_text(json.dumps({"command": {"data": {"groups": [
+            {"name": "private group", "buckets": [{"window": "5h", "remaining_fraction": 0.8}]}]}}}))
+        async with AsyncExitStack() as stack:
+            driver = await self.driver(stack, "usage")
+            self.assertEqual(await driver.usage(), {"recognized_quota_window": True})
+        self.assertEqual(len((self.directory / "usage-calls").read_text().splitlines()), 1)
+
+    async def test_compact_phase_requires_advertisement_and_exact_completion(self):
+        commands = {"update": {"sessionUpdate": "available_commands_update",
+                               "availableCommands": [{"name": "compact", "description": "Compact"}]}}
+        self.script({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+            expect_prompt("opening"), commands, response("opening"), expect_prompt("compact"), response("compact"))
+        async with asyncio.timeout(8), AsyncExitStack() as stack:
+            driver = await self.driver(stack, "compact")
+            self.assertEqual(await driver.compact(), {"advertised_compact": True, "end_turn": True})
+
     async def test_offline_card_driver_decodes_rendered_controls_and_returns_native_answers(self):
         self.script({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
             expect_prompt("form"), PERMISSION, {"receive": [answer(PERMISSION, {

@@ -1,7 +1,7 @@
 ---
 name: netizen-user-guide
 description: >-
-  解答 Netizen 飞书 Channel 的使用问题，包括命令、会话与持久分支、账号额度（仅 Codex）、定时任务、事项用法、执行反馈、消息与文件、MCP OAuth 登录，
+  解答 Netizen 飞书 Channel 的使用问题，包括命令、会话与持久分支、账号额度、定时任务、事项用法、执行反馈、消息与文件、MCP OAuth 登录，
   以及不同后端的原生能力。用户未说“Netizen”但在询问当前飞书机器人或会话
   如何使用时也适用。仅用于使用咨询；普通编码及工程实现、架构、部署、调试不适用。
   仅以最新输入的结构化来源包装中 execution_host=netizen 识别 Netizen 执行场景；
@@ -27,7 +27,7 @@ description: >-
 | 让会话新建话题、发现、读取或联系其他会话 | [会话协作](references/session-collaboration.md)：原生 Thread ID、目标状态及两组实例范围 |
 | 群聊 @、引用、图片、转发材料、回答提问卡 | [消息输入](references/messages.md)：读取范围、提交方式与整条消息失败边界 |
 | 回复类型、表情、结束 @、阶段性答案、本轮文件 | [运行反馈与文件](references/feedback-and-files.md)：开关、展示范围、统计口径与发送时的文件版本 |
-| 状态、账号额度（仅 Codex）、压缩、停止 | [状态与控制](references/status-and-control.md)：区分上下文用量和共享账号额度，说明客户端时区与停止限制 |
+| 状态、账号额度、压缩、停止 | [状态与控制](references/status-and-control.md)：区分上下文用量和共享账号额度，说明客户端时区与停止限制 |
 | 定时创建、修改、暂停或立即运行任务 | [定时任务](references/scheduled-tasks.md)：执行目标、时间规则、计划与单次执行的区别 |
 | 用事项记录、查找、继续或委派工作，标签与关系，如何与其他任务系统配合或关闭 | [用事项跟踪工作](references/work-items.md)：状态、会话关联、任务系统选择、开关和可见范围 |
 | 持久分支、Side 或 Goal | [持久分支、Side 与 Goal](references/fork-side-goal.md)：并发、共享目录、失效与暂停/结束后果 |
