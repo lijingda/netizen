@@ -342,6 +342,14 @@ window.NetizenPathFiles.open = (target) => { openedAnswerFiles.push(target); };
   assert.match(current().node.textContent, /运行中/);
   assert.equal(current().node.querySelector(".conversation-input"), null, "missing native input is never invented");
 
+  conversationAnswer = () => pageOf([{ turnId: "old", status: "inProgress", answer: "current response" }], "gone");
+  await clickConversationControl("refresh");
+  assert.equal(current().source.textContent, "current response");
+  conversationAnswer = () => ({ ...pageOf([{ turnId: "replacement", status: null }]), cursorReset: true });
+  await clickConversationControl("earlier");
+  assert.deepEqual(turns().map((entry) => entry.dataset.turnId), ["replacement"]);
+  assert.equal(current().node.querySelector(".conversation-turn-meta").textContent, "轮次 replacement");
+
   const input = { text: "$authored <tag>\n🌙", source: "SOURCE", display_name: "Alice", attachments: ["one.txt", "二.png"],
     quoted_count: 2, supplemental_count: 3 };
   conversationAnswer = () => pageOf([{ turnId: "metadata", status: "completed", answer: "",

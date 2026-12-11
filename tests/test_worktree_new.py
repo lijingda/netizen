@@ -273,14 +273,13 @@ class WorktreeNewChannelTest(unittest.IsolatedAsyncioTestCase):
     async def test_load_options_keeps_exact_topic_and_does_not_create_binding_or_thread(self):
         async with channel_fixture() as f:
             service = SimpleNamespace(options=AsyncMock(return_value=options()))
-            manager = SimpleNamespace(worktrees=service)
             event = load_event(f.channel)
             event.chat_id = "oc_group"
             f.channel.chat_types["oc_group"] = "group"
             f.channel.fetched_messages["om_card"] = {
                 "data": {"items": [{"chat_id": "oc_group", "thread_id": "omt_exact"}]},
             }
-            with patch.object(f.app, "_management", manager):
+            with patch.object(f.management, "worktrees", service):
                 await f.app.handle_card_action(event)
             service.options.assert_awaited_once_with(project_alias="test", expected_project_revision=1)
             self.assertIn("new_workspace", str(f.channel.updates[-1][1]))
@@ -293,7 +292,7 @@ class WorktreeNewChannelTest(unittest.IsolatedAsyncioTestCase):
         async with channel_fixture() as f:
             await f.create_binding(SCOPE)
             service = SimpleNamespace(options=AsyncMock(return_value=options(git=False)))
-            with patch.object(f.app, "_management", SimpleNamespace(worktrees=service)):
+            with patch.object(f.management, "worktrees", service):
                 await f.app.handle_message(FakeMessage("/new", message_id="om_new"))
             service.options.assert_awaited_once_with(project_alias="test", expected_project_revision=None)
             self.assertNotIn("new_workspace", fields(f.channel.replies[-1][1]))
@@ -330,7 +329,7 @@ class WorktreeNewChannelTest(unittest.IsolatedAsyncioTestCase):
                 self.assertLessEqual(count(card), 200)
                 return await update_card(message_id, card)
 
-            with patch.object(f.app, "_management", SimpleNamespace(worktrees=service)), \
+            with patch.object(f.management, "worktrees", service), \
                  patch.object(f.channel, "update_card", side_effect=bounded_update):
                 await f.app.handle_message(FakeMessage(
                     "/new", message_id="om_new", chat_id=scope.chat_id,
@@ -354,7 +353,7 @@ class WorktreeNewChannelTest(unittest.IsolatedAsyncioTestCase):
         async with channel_fixture() as f:
             service = SimpleNamespace(options=AsyncMock(return_value=options()))
             f.channel.card_update_results.append(SendResult(success=False))
-            with patch.object(f.app, "_management", SimpleNamespace(worktrees=service)), \
+            with patch.object(f.management, "worktrees", service), \
                  self.assertLogs("netizen_cli.channel_app", level="ERROR"):
                 await f.app.handle_card_action(load_event(f.channel))
             self.assertEqual(len(f.channel.updates), 1)
@@ -393,7 +392,7 @@ class WorktreeNewChannelTest(unittest.IsolatedAsyncioTestCase):
     async def test_stale_load_failure_cannot_become_default_creation(self):
         async with channel_fixture() as f:
             service = SimpleNamespace(options=AsyncMock(side_effect=WorktreeError("stale", "Project 已变化")))
-            with patch.object(f.app, "_management", SimpleNamespace(worktrees=service)):
+            with patch.object(f.management, "worktrees", service):
                 await f.app.handle_card_action(load_event(f.channel, values(new_progress_card="task-feedback:v2:off")))
             self.assertIsNone(f.store.active_binding(SCOPE.key))
             self.assertIn("Project 已变化", str(f.channel.updates[-1][1]))
@@ -419,7 +418,7 @@ class WorktreeNewChannelTest(unittest.IsolatedAsyncioTestCase):
                     )
                     event = load_event(f.channel, draft)
                     f.channel.chat_types["oc_direct"] = "group"
-                    with patch.object(f.app, "_management", SimpleNamespace(worktrees=service)):
+                    with patch.object(f.management, "worktrees", service):
                         await f.app.handle_card_action(event)
                     card = f.channel.updates[-1][1]
                     refreshed = fields(card)
@@ -437,7 +436,7 @@ class WorktreeNewChannelTest(unittest.IsolatedAsyncioTestCase):
             draft = values(new_model=_new_model_reference("future-model"), new_effort="low",
                            new_speed="priority-v2", new_task_reactions="task-feedback:v2:on",
                            new_progress_card="task-feedback:v2:off", new_completion_mention="task-feedback:v2:off")
-            with patch.object(f.app, "_management", SimpleNamespace(worktrees=service)):
+            with patch.object(f.management, "worktrees", service):
                 await f.app.handle_card_action(load_event(f.channel, draft))
             submit = form_values(OutboundCard(card=f.channel.updates[-1][1]))
             await f.app.handle_card_action(direct_card_event(f.channel, submit))

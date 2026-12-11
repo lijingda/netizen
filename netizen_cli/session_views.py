@@ -42,9 +42,9 @@ class ContextUsageField:
 @dataclass(frozen=True, slots=True)
 class ModelStatusFields:
     model: SessionField
-    effort: SessionField
-    speed: SessionField
-    configuration: SessionField
+    effort: SessionField | None = None
+    speed: SessionField | None = None
+    configuration: SessionField | None = None
 
 
 @dataclass(frozen=True, slots=True)

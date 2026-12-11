@@ -5,9 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "netizen-cli"
 version = "0.23.1"
-description = "Use native Codex threads through a Feishu Channel."
+description = "Use your coding agent through a Feishu Channel. Supports Codex and Antigravity."
 requires-python = ">=3.11,<3.15"
 dependencies = [
+  "agent-client-protocol==1.1.0",
   "h11==0.16.0",
   "httpx==0.28.1",
   "lark-channel-sdk==1.4.0",
@@ -33,6 +34,7 @@ include = ["netizen_cli*"]
 
 [tool.setuptools.cmdclass]
 build_py = "_build.BuildPy"
+sdist = "_build.BuildSdist"
 
 [tool.setuptools.package-data]
 "netizen_cli.admin" = ["static/*.html", "static/*.css", "static/*.js", "static/*.svg", "static/vendor/ace/*.js", "static/vendor/ace/LICENSE", "static/vendor/ace/README.md"]
@@ -76,7 +78,6 @@ module = [
     "netizen_cli.channel.forks",
     "netizen_cli.channel.presentation",
     "netizen_cli.channel.reply_presenter",
-    "netizen_cli.channel.session_tools",
     "netizen_cli.cli_update_worker",
     "netizen_cli.defaults.service",
     "netizen_cli.management.blocking_io",
@@ -87,7 +88,6 @@ module = [
     "netizen_cli.runtime.naming",
     "netizen_cli.runtime.queries",
     "netizen_cli.runtime.state",
-    "netizen_cli.sessions.mcp",
     "netizen_cli.sessions.presentation",
     "netizen_cli.sessions.schema",
 ]
@@ -96,7 +96,6 @@ disable_error_code = ["arg-type"]
 [[tool.mypy.overrides]]
 module = [
     "netizen_cli.account_rate_limits",
-    "netizen_cli.channel.prompts",
     "netizen_cli.channel.questions",
     "netizen_cli.cli_setup",
     "netizen_cli.defaults.store",
@@ -186,12 +185,6 @@ disable_error_code = ["arg-type", "assignment", "union-attr"]
 
 [[tool.mypy.overrides]]
 module = [
-    "netizen_cli.turn_activity",
-]
-disable_error_code = ["arg-type", "attr-defined", "union-attr"]
-
-[[tool.mypy.overrides]]
-module = [
     "netizen_cli.cards.scheduled",
     "netizen_cli.sessions.service",
 ]
@@ -201,7 +194,7 @@ disable_error_code = ["arg-type", "assignment", "attr-defined", "index"]
 module = [
     "netizen_cli.schedules.mcp",
 ]
-disable_error_code = ["arg-type", "assignment", "dict-item", "union-attr"]
+disable_error_code = ["assignment", "dict-item", "union-attr"]
 
 [[tool.mypy.overrides]]
 module = [

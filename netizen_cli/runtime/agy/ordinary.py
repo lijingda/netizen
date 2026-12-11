@@ -1,0 +1,392 @@
+"""Ordinary Binding admission, observation and stop on one instance-owned ACP process."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ...backends import AGY_STOP
+from ...schedules.deferred import DeferredRunHandoff
+from ...bindings import BindingStore, BindingTaskFeedback, BindingTurnSettings, ThreadBinding
+from ...domain import ActiveState, MentionContextMode, MessageContextAnchor
+from ...ordinary_sessions import PreparedPrompt, StopPreview
+from ...progress_card_settings import ProgressCardSettings
+from ..admission import OrdinaryAdmission, PendingInput, require_unchanged_revisions, revisions
+from ..contracts import (
+    ActiveTurnSnapshot, ContextCursorCommit, InputRejected, RuntimeClosed, SteerRace, StopAcknowledger,
+    StopDisposition, SubmissionAdmission, ThreadActivityChanged, ThreadStopping, TurnActivitySnapshot,
+    ScheduledInitialStartConflict, ThreadRunningConfiguration, TurnObservationUnavailable, TurnProgressSnapshot,
+)
+from ...session_views import Availability, ModelStatusFields, SessionField
+from ..execution_host import HostedExecutions
+from ..turn_start import StartedTurn, StartFailure, TurnStartAttempt, acknowledge_stop
+from .delivery import AgyDelivery
+from .catalog import exact_workspace_row
+from .execution import SessionStream
+from .lifecycle import AgyLifecycle
+from .process import AgyUnavailable
+from .models import ModelField, NativeModelOptions, apply_opening_settings
+from .session_resources import AgySessionResources
+from .sessions import AgySessions
+
+if TYPE_CHECKING:
+    from ...channel.reply_adapters import NativeReplyChannel
+
+
+class AgyOrdinarySessions(AgySessions):
+    def __init__(
+        self, bindings: BindingStore, *, defaults: Callable[[], ProgressCardSettings],
+        resources: AgySessionResources, blocked_by_lifecycle: Callable[[str], bool] = lambda _: False,
+    ) -> None:
+        self._delivery = AgyDelivery()
+        self.run_handoff = DeferredRunHandoff(bindings)
+        admission = OrdinaryAdmission(bindings, self.close_admission, "agy", handoff=self.run_handoff)
+        super().__init__(bindings, admission, HostedExecutions(admission, self._delivery.host_gone, handoff=self.run_handoff),
+                         self._delivery, defaults, resources,
+                         lambda bid: self.lifecycle.blocked(bid) or blocked_by_lifecycle(bid))
+        self.lifecycle = AgyLifecycle(self)
+        self._starting: dict[str, TurnStartAttempt] = {}
+        self._feeds: set[asyncio.Task[None]] = set()
+
+    async def _exited(self, number: int) -> None:
+        self.lifecycle.process_exited(number)
+        await super()._exited(number)
+
+    def attach_channel(self, channel: NativeReplyChannel) -> None:
+        self._delivery.channel = channel
+        self.requests = channel.blocking_requests
+
+    def close_admission(self) -> None:
+        self._accepting = False
+        for stream in self.attached.values():
+            stream.end_background()
+
+    async def activate_exact(self, binding_id: str, *, context_anchor: MessageContextAnchor | None = None) -> ThreadBinding:
+        async with self.lock(binding_id):
+            self.lifecycle.require_open()
+            self.lifecycle.guard(binding_id)
+            binding = self._bindings.get(binding_id)
+            if context_anchor is not None or binding.message_context_mode is not MentionContextMode.CURRENT_ONLY:
+                raise InputRejected("当前会话不支持群聊消息补齐。")
+            if binding.native_thread_id is not None:
+                await self.attach_locked(binding_id, None, before_attach=lambda: self._require_available(binding_id))
+            self.lifecycle.require_open()
+            self._require_available(binding_id)
+            try:
+                return self._bindings.activate(scope_key=binding.scope_key, binding_id=binding_id)
+            finally:
+                self._admission.advance(binding_id)
+
+    async def configure_context_exact(
+        self, *, binding_id: str, expected_settings_revision: int, expected_context_revision: int,
+        expected_feedback_revision: int, settings: BindingTurnSettings | None, task_feedback: BindingTaskFeedback,
+        message_context_mode: MentionContextMode, context_anchor: MessageContextAnchor | None,
+    ) -> ThreadBinding:
+        async with self.lock(binding_id):
+            self.lifecycle.require_open()
+            self.lifecycle.guard(binding_id)
+            if message_context_mode is not MentionContextMode.CURRENT_ONLY or context_anchor is not None:
+                raise InputRejected("当前会话不支持补齐群聊消息。")
+            if self.active_turn(binding_id) is not None:
+                raise ThreadRunningConfiguration("当前任务正在执行，请在完成后修改会话设置。")
+            updated = self._bindings.set_configuration(binding_id=binding_id, expected_settings_revision=expected_settings_revision,
+                expected_context_revision=expected_context_revision, expected_feedback_revision=expected_feedback_revision,
+                settings=settings, task_feedback=task_feedback, message_context_mode=message_context_mode, context_anchor=None)
+            if revisions(updated) != (expected_settings_revision, expected_context_revision, expected_feedback_revision):
+                self._admission.advance(binding_id)
+            return updated
+
+    async def model_status(self, binding: ThreadBinding) -> ModelStatusFields:
+        sampled_at = time.time()
+        configured = binding.turn_settings
+        if configured is not None:
+            return ModelStatusFields(SessionField(Availability.OBSERVED, "Binding settings", configured.model_id, sampled_at),
+                SessionField(Availability.OBSERVED, "Binding settings", configured.effort_id, sampled_at),
+                configuration=SessionField(Availability.OBSERVED, "Binding settings", "configured", sampled_at))
+        stream = self._stream(binding.id)
+        options = stream.model_options if stream and stream.session_id == binding.native_thread_id else NativeModelOptions()
+
+        def status(field: ModelField | None) -> SessionField:
+            if field is None:
+                return SessionField(Availability.UNOBSERVED, "会话配置")
+            value = dict(field.choices).get(field.current) or field.current
+            return SessionField(Availability.OBSERVED, "会话配置", value, sampled_at)
+
+        return ModelStatusFields(model=status(options.model), effort=status(options.effort))
+
+    def turn_progress(self, binding_id: str) -> TurnProgressSnapshot | None:
+        stream = self._stream(binding_id)
+        if stream is None or (activity := stream.snapshot()) is None:
+            return None
+        return TurnProgressSnapshot(binding_id, stream.session_id, activity.turn_id, activity.steer_count,
+            activity.plan_available, activity.plan_generated, activity.plan_may_be_stale, activity.steps)
+
+    def _stream(self, binding_id: str) -> SessionStream | None:
+        session_id = self._bindings.get(binding_id).native_thread_id
+        stream = self.attached.get(session_id) if session_id is not None else None
+        if stream is not None and stream.binding_id != binding_id:
+            raise InputRejected("此会话已绑定到其他位置。")
+        return stream
+
+    async def resolve_binding_cwd(self, binding_id: str, *, default_cwd: Path) -> Path:
+        binding = self._bindings.get(binding_id)
+        if binding.native_thread_id is None:
+            return Path(binding.working_cwd) if binding.working_cwd is not None else default_cwd
+        if stream := self._stream(binding_id):
+            return stream.cwd
+        client = (await self.process.acquire()).client
+        row = await exact_workspace_row(client, binding.native_thread_id)
+        if self._bindings.get(binding_id).native_thread_id != binding.native_thread_id:
+            raise SteerRace("无法确认当前会话的工作目录。")
+        return Path(row.cwd)
+
+    def active_turn(self, binding_id: str) -> ActiveTurnSnapshot | None:
+        stream = self._stream(binding_id)
+        if stream is None or (segment := stream.segment) is None:
+            return None
+        return ActiveTurnSnapshot(binding_id, stream.session_id, segment.execution.target.turn_id,
+                                  segment.owner_id, segment.state)
+
+    def turn_activity(self, binding_id: str, *, thread_id: str, turn_id: str) -> TurnActivitySnapshot | None:
+        stream = self._stream(binding_id)
+        if (stream is None or stream.session_id != thread_id or stream.segment is None
+                or stream.segment.execution.target.turn_id != turn_id):
+            return None
+        return stream.snapshot()
+
+    def reply_blocked_by_lifecycle(self, binding_id: str) -> bool:
+        return self._blocked(binding_id)
+
+    def _require_available(self, binding_id: str) -> None:
+        if self._blocked(binding_id):
+            raise InputRejected("会话状态正在变更，请稍后重试。")
+        self._bindings.worktrees.require_binding_not_deleting(binding_id)
+
+    async def capture_submission_admission(self, binding_id: str) -> SubmissionAdmission:
+        return self._capture(binding_id)
+
+    def _capture(self, binding_id: str, *, initial_run_id: str | None = None) -> SubmissionAdmission:
+        if not self._accepting:
+            raise RuntimeClosed("服务正在停止，暂不接受新任务。")
+        self._require_available(binding_id)
+        binding = self._bindings.get(binding_id)
+        if not binding.active:
+            raise SteerRace("当前会话已切换，请重新发送。")
+        if binding.message_context_mode is MentionContextMode.CATCH_UP:
+            raise InputRejected("当前会话不支持群聊消息补齐。")
+        active = self.active_turn(binding_id)
+        if active is not None and active.state is ActiveState.STOPPING:
+            raise ThreadStopping("当前任务正在停止，请稍后重发。")
+        if active is not None and active.state is ActiveState.OBSERVATION_UNAVAILABLE:
+            raise TurnObservationUnavailable("暂时无法确认当前任务的状态。")
+        turn_id = active.turn_id if active else None
+        if initial_run_id is None:
+            self._admission.require_scheduled_access(binding_id, joining_execution=turn_id)
+        elif self._bindings.scheduled_initial_reservation(binding_id) != initial_run_id:
+            raise ScheduledInitialStartConflict("定时任务的首次执行会话已变化。")
+        return SubmissionAdmission(binding_id, self._admission.revision(binding_id),
+                                   active.thread_id if active else None, turn_id, *revisions(binding))
+
+    async def submit_initial(self, *, run_id: str, binding: ThreadBinding, cwd: Path, input: str, owner_id: str,
+                             origin: object, skill_names: tuple[str, ...] = ()) -> PendingInput:
+        self._bindings.require_scheduled_initial(run_id, binding.id)
+        try:
+            return await self.submit(binding=binding, cwd=cwd, input=PreparedPrompt(input), owner_id=owner_id, origin=origin,
+                skill_names=skill_names, context_commit=None, admission=self._capture(binding.id, initial_run_id=run_id),
+                initial_run_id=run_id)
+        except BaseException:
+            # Fail a pre-dispatch refusal while we still own the binding_ready reservation.
+            self._admission.fail_initial(run_id, binding.id, begun=False, rejected=True)
+            raise
+
+    async def submit(
+        self, *, binding: ThreadBinding, cwd: Path | None, input: PreparedPrompt, owner_id: str,
+        origin: object, admission: SubmissionAdmission, context_commit: ContextCursorCommit | None,
+        skill_names: tuple[str, ...], initial_run_id: str | None = None,
+    ) -> PendingInput:
+        if skill_names or context_commit is not None:
+            raise InputRejected("当前会话不支持指定技能或补齐群聊消息。")
+        bid = binding.id
+
+        def revalidate(session_id: str | None) -> None:
+            current = self._capture(bid, initial_run_id=initial_run_id)
+            self._admission.require_version(bid, admission)
+            require_unchanged_revisions(revisions(admission), revisions(current))
+            self._admission.require_identity((admission.thread_id, admission.turn_id), (current.thread_id, current.turn_id))
+            self._admission.require_identity(session_id, self._bindings.get(bid).native_thread_id,
+                                             identity_race="会话身份已变化，请重新发送。")
+
+        async with self.lock(bid):
+            revalidate(binding.native_thread_id)
+            if initial_run_id is not None:
+                self._bindings.begin_scheduled_initial(initial_run_id, bid)
+            active = self._host.current(bid)
+            attempt = TurnStartAttempt() if active is None or active.origin is None else None
+            if attempt is not None:
+                self._starting[bid] = attempt
+            handed_off = False
+            settings_started = False
+            settings = self._bindings.get(bid).turn_settings
+
+            async def configure(stream: SessionStream) -> None:
+                nonlocal settings_started
+                settings_started = True
+                assert settings is not None
+
+                def check() -> None:
+                    revalidate(binding.native_thread_id)
+                    if (self.number != stream.connection.generation or
+                            (binding.native_thread_id is not None and self.attached.get(stream.session_id) is not stream)):
+                        raise InputRejected("执行进程已退出，本条消息未发送。")
+
+                await apply_opening_settings(stream, settings, check)
+                check()
+
+            try:
+                stream = await self.attach_locked(bid, Path(binding.working_cwd) if binding.working_cwd else cwd,
+                                                  before_attach=lambda: revalidate(binding.native_thread_id),
+                                                  prepare_new=configure if settings is not None else None)
+                def check_stream() -> None:
+                    revalidate(stream.session_id)
+                    if self.attached.get(stream.session_id) is not stream:
+                        raise InputRejected("执行进程已退出，本条消息未发送。")
+
+                if binding.native_thread_id is not None and settings is not None and (
+                        stream.segment is None or stream.segment.execution.origin is None):
+                    await configure(stream)
+                ready: asyncio.Future[PendingInput] = asyncio.get_running_loop().create_future()
+
+                def dispatched(write: PendingInput) -> None:
+                    nonlocal handed_off
+                    handed_off = True
+                    segment = stream.segment
+                    assert segment is not None
+                    if attempt is not None:
+                        attempt.attach_acknowledgements(segment.stop_receipts)
+                        attempt.resolve(segment.execution.target)
+                    self._admission.advance(bid)
+                    ready.set_result(write)
+
+                async def feed() -> None:
+                    # The Binding lock remains with submit until the typed write is handed off.
+                    # Cancelling its caller must never discard an in-flight native response.
+                    if ready.cancelled():
+                        return
+                    try:
+                        check_stream()
+                        await stream.prompt(input, owner_id, origin, dispatched, initial_run_id=initial_run_id)
+                    except Exception as error:
+                        if not ready.done():
+                            ready.set_exception(error)
+                        else:
+                            logging.getLogger(__name__).exception("agy prompt observer failed")
+
+                task = asyncio.create_task(feed())
+                self._feeds.add(task)
+                task.add_done_callback(self._feeds.discard)
+                try:
+                    return await ready
+                except asyncio.CancelledError:
+                    if ready.done() and not ready.cancelled() and ready.exception() is None:
+                        ready.result().abandon()
+                    raise
+            except BaseException as error:
+                if initial_run_id is not None and not handed_off:
+                    self._admission.fail_initial(initial_run_id, bid, begun=True,
+                        rejected=settings_started or isinstance(error, (InputRejected, AgyUnavailable)))
+                if isinstance(error, AgyUnavailable):
+                    raise InputRejected(str(error)) from error
+                raise
+            finally:
+                if attempt is not None:
+                    self._starting.pop(bid)
+                    if not attempt.resolved.is_set():
+                        attempt.resolve(StartFailure.REJECTED)
+
+    def capture_turn_start(self, binding_id: str) -> TurnStartAttempt | None:
+        return self._starting.get(binding_id)
+
+    async def preview_stop(self, binding: ThreadBinding) -> StopPreview | None:
+        if start := self.capture_turn_start(binding.id):
+            return StopPreview("任务正在启动，启动后将停止任务、子任务和后台工作。", start)
+        if self._stream(binding.id) is None:
+            return None
+        active = self.active_turn(binding.id)
+        return StopPreview(AGY_STOP.acknowledgement,
+                           precondition=(self._admission.revision(binding.id), active.turn_id if active else None))
+
+    async def stop_exact(
+        self, binding_id: str, *, acknowledge: StopAcknowledger | None = None,
+        expected_activity_revision: int | None = None, expected_turn_id: str | None = None,
+        start: StartedTurn | None = None,
+    ) -> StopDisposition:
+        if start is not None and (start.binding_id != binding_id or expected_activity_revision is not None):
+            raise ValueError("stop needs one exact target")
+        if expected_turn_id is not None and expected_activity_revision is None:
+            raise ValueError("displayed target needs its revision")
+        async with self.lock(binding_id):
+            self._require_available(binding_id)
+            stream = self._stream(binding_id)
+            segment = stream.segment if stream else None
+            target = segment.execution.target if segment else None
+            if expected_activity_revision is not None:
+                self._admission.stop_target_matches(binding_id, captured=expected_turn_id,
+                    current=target.turn_id if target else None, revision=expected_activity_revision)
+            if start is not None and not self._admission.stop_target_matches(binding_id, captured=start, current=target):
+                return StopDisposition.NOT_RUNNING
+            self._admission.advance(binding_id)
+            if stream is None:
+                return StopDisposition.NOT_RUNNING
+            if segment is None or segment.execution.origin is None or acknowledge is None:
+                return await stream.stop()
+            receipt = asyncio.Event()
+            segment.stop_receipts.add(receipt)
+            try:
+                result = await stream.stop()
+                await acknowledge_stop(acknowledge, logging.getLogger(__name__), turn_id=segment.execution.target.turn_id)
+                return result
+            finally:
+                receipt.set()
+                segment.stop_receipts.discard(receipt)
+
+    async def recheck_turn_exact(
+        self, binding_id: str, *, expected_activity_revision: int, expected_turn_id: str,
+    ) -> ActiveTurnSnapshot:
+        self._require_available(binding_id)
+        active = self.active_turn(binding_id)
+        self._admission.stop_target_matches(binding_id, captured=expected_turn_id,
+            current=active.turn_id if active else None, revision=expected_activity_revision)
+        if active is None or active.state is not ActiveState.OBSERVATION_UNAVAILABLE:
+            raise ThreadActivityChanged("任务状态已变化，请刷新。")
+        # ACP cannot reread this execution. Only a reply or confirmed exit changes its state.
+        return active
+
+    async def interrupt_all(self, *, deadline: float | None = None) -> None:
+        async with asyncio.timeout_at(deadline):
+            await asyncio.gather(*(stream.cancel_native_work() for stream in tuple(self.attached.values())))
+
+    async def wait_idle(self, timeout: float) -> bool:
+        if not self._feeds:
+            return True
+        _, pending = await asyncio.wait(tuple(self._feeds), timeout=timeout)
+        return not pending
+
+    async def cancel_tasks(self) -> None:
+        await self.close()
+
+    async def close(self, *, deadline: float | None = None) -> None:
+        self.close_admission()
+        if deadline is None:
+            deadline = asyncio.get_running_loop().time() + 5
+        await self.process.close(deadline=deadline)
+        # Confirmed exit settled every owned write. Old prompt tasks can now be withdrawn.
+        tasks = {*self._feeds, *self.lifecycle.owners}
+        for task in tasks:
+            task.cancel()
+        async with asyncio.timeout_at(deadline):
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await self._delivery.drain()

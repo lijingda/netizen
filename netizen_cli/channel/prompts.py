@@ -11,14 +11,18 @@ from lark_channel import (
     OutboundCard,
 )
 
+from .modules import required
 from .base import CHANNEL_LOGGER_NAME
+from ..backends import CapabilityItem, OperationId
+from ..attachments import PreparedAttachments
 from ..bindings import (
     ThreadBinding,
 )
 from ..cards.defaults import defaults_card
 from ..defaults import DefaultConfigurationError
+from ..runtime.admission import record_run_proof, revisions
 from ..runtime.contracts import (
-    ModelProviderRejected,
+    InputProof, InputRejected, Submission,
     ContextCursorCommit,
     RuntimeClosed,
     SideSessionClosing,
@@ -84,6 +88,8 @@ class PromptChannel(NativeReplyChannel):
         *,
         current_images: tuple[ImageReference, ...] = (),
     ) -> None:
+        if current_images:
+            self._policy.require_item(CapabilityItem.IMAGE_INPUT, "图片输入")
         binding = self._bindings.active_binding(prompt.scope.key)
         initial_context_anchor = None
         if binding is None:
@@ -180,7 +186,7 @@ class PromptChannel(NativeReplyChannel):
         try:
             async with asyncio.timeout(5):
                 if self._session_form.model_editable:
-                    catalog = await self._runtime.model_catalog()
+                    catalog = await required(self._management.stored_models).model_catalog()
         except Exception:
             # Existing defaults must remain inspectable/deletable even when
             # the native model catalog is unavailable.
@@ -189,7 +195,7 @@ class PromptChannel(NativeReplyChannel):
         project_alias = draft["project"] if draft is not None else effective["project"] if effective else None
         workspace_options = None
         workspace_error = None
-        worktrees = self._management.worktrees
+        worktrees = self._management.worktrees if self._policy.allows(OperationId.WORKTREES) else None
         if worktrees is not None and project_alias is not None:
             try:
                 workspace_options = await worktrees.options(
@@ -216,12 +222,16 @@ class PromptChannel(NativeReplyChannel):
         on_accepted: Callable[[], None] | None = None,
     ) -> None:
         """Share preparation, exact admission, acceptance and feedback for inputs."""
+        if skill_names:
+            self._policy.require(OperationId.SKILLS)
+        if binding.message_context_mode is MentionContextMode.CATCH_UP:
+            self._policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
         if admission is None:
             admission = await self._ordinary.capture_submission_admission(binding.id)
+        if admission.turn_id is not None:
+            self._policy.require_item(CapabilityItem.STEER, "运行中追加")
         cwd = self._binding_creation_cwd(binding)
-        if (binding.settings_revision != admission.settings_revision
-                or binding.context_revision != admission.context_revision
-                or binding.feedback_revision != admission.feedback_revision):
+        if revisions(binding) != revisions(admission):
             raise SteerRace("准备本条消息期间会话配置或上下文已变化，本条消息未执行。")
         context_commit = None
         if binding.message_context_mode is MentionContextMode.CATCH_UP:
@@ -271,57 +281,54 @@ class PromptChannel(NativeReplyChannel):
                 current_images=current_images,
             )
 
-        if scheduled_run_id is not None:
-            self._bindings.schedules.begin_binding_submission(scheduled_run_id, binding.id)
+        attachments = prepared.attachments
         attempted = False
         accepted = False
+
+        def record(proof: InputProof) -> None:
+            nonlocal accepted
+            if isinstance(proof, Submission):
+                accepted = True
+                if on_accepted is not None:
+                    on_accepted()
+            if scheduled_run_id is not None:
+                record_run_proof(self._bindings, scheduled_run_id, binding.id, proof, initial=False)
+
         try:
+            if prepared.prompt.images:
+                self._policy.require_item(CapabilityItem.IMAGE_INPUT, "图片输入")
+            if scheduled_run_id is not None:
+                self._bindings.schedules.begin_binding_submission(scheduled_run_id, binding.id)
             if prepared.context_stats is not None:
                 await self._send_context_receipt(message, prepared.context_stats)
             attempted = True
-            submission = await self._ordinary.submit(
+            write = await self._ordinary.submit(
                 binding=binding, cwd=cwd, input=prepared.prompt, owner_id=owner_id, origin=message,
                 admission=admission, context_commit=context_commit, skill_names=skill_names,
             )
-            accepted = True
-            if on_accepted is not None:
-                on_accepted()
+            # A delayed native proof retains only attachment ownership, never the image payload.
+            del prepared
+            submission = await write.wait_accepted(record)
         except BaseException as error:
             if not accepted:
-                await self._discard_unsubmitted_attachments(prepared, error, attempted=attempted)
+                await self._discard_unsubmitted_attachments(attachments, error, attempted=attempted)
             raise
-        finally:
-            # The native RPC has consumed the input (or owns its in-flight
-            # serialization). Do not retain a second large data-URL reference
-            # while the reaction receipt below waits on Feishu I/O.
-            prepared = None
-        if scheduled_run_id is not None:
-            try:
-                self._bindings.schedules.finish_binding_submission(
-                    scheduled_run_id, submission.turn_id, submission.disposition.value,
-                )
-            except BaseException:
-                # Recording the input receipt must never strand the accepted
-                # native Turn's ordinary completion consumer.
-                if submission.release_receipt_attempt is not None:
-                    submission.release_receipt_attempt()
-                raise
         await self._present_receipt(submission, message)
 
-    async def _discard_unsubmitted_attachments(self, prepared, error: BaseException,
+    async def _discard_unsubmitted_attachments(self, attachments: PreparedAttachments | None, error: BaseException,
                                                *, attempted: bool = True) -> None:
         # Only exact pre-admission/verified-rejection errors prove no delivery.
         # Generic RPC failures, cancellation during submit and post-acceptance
         # cursor errors retain originals; manual deletion remains available.
         if attempted and not isinstance(error, (
-            SteerRace, RuntimeClosed, ThreadStopping, ThreadCompacting,
-            ThreadArchived, ThreadResumeNotFound, ThreadOccupied, ModelProviderRejected,
+            InputRejected, RuntimeClosed, ThreadStopping, ThreadCompacting,
+            ThreadArchived, ThreadResumeNotFound, ThreadOccupied,
             SkillReferenceError, ModelCatalogError, SkillCatalogError,
             SideSessionNotFound, SideSessionClosing, SideSessionConflict,
         )):
             return
         try:
-            await self._input_preparer.discard_attachments(prepared)
+            await self._input_preparer.discard_attachments(attachments)
         except Exception:
             logger.warning("unsubmitted attachment cleanup failed", exc_info=True)
 

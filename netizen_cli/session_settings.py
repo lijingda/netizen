@@ -26,16 +26,39 @@ class SessionFormView:
     progress_editable: bool = True
     inherited_source: str = "继承 Codex"
     backend_name: str = "Codex"
+    catch_up: bool = True
+    speed: bool = True
+    archive: bool = True
+    archived_directory: bool = True
 
     @classmethod
-    def from_operations(cls, allows: Callable[[OperationId], bool], *, inherited_source: str, backend_name: str) -> SessionFormView:
-        return cls(allows(OperationId.MODEL), allows(OperationId.REPLY_CARD), inherited_source, backend_name)
+    def from_operations(cls, allows: Callable[[OperationId], bool], *, inherited_source: str, backend_name: str,
+                        catch_up: bool = True) -> SessionFormView:
+        stored = allows(OperationId.STORED_MODEL)
+        return cls(stored, allows(OperationId.REPLY_CARD), inherited_source, backend_name, catch_up,
+                   speed=allows(OperationId.SPEED), archive=allows(OperationId.ARCHIVE),
+                   archived_directory=allows(OperationId.ARCHIVED))
+
+    @property
+    def model_fields_label(self) -> str:
+        return "Model / Effort / Speed" if self.speed else "Model / Effort"
+
+    @property
+    def catalog_error(self) -> str:
+        return f"{self.model_fields_label} 暂不可用。"
+
+    def feedback_hint(self, context_allowed: bool) -> str:
+        fields = "消息范围和执行中表情" if context_allowed and self.catch_up else "执行中表情"
+        model = f"模型使用 {self.backend_name} 的默认设置"
+        return f"{model}；可调整{fields}。"
 
     def defaults(self, catalog: ModelCatalog | None) -> SessionSettings:
         settings = SessionSettings.new_defaults(catalog if self.model_editable else None)
         return replace(settings, task_feedback=replace(settings.task_feedback, progress_card_enabled=self.progress_editable))
 
-    def validate(self, has_model: bool, feedback: BindingTaskFeedback) -> None:
+    def validate(self, has_model: bool, feedback: BindingTaskFeedback, mode: MentionContextMode | None = None) -> None:
+        if mode is MentionContextMode.CATCH_UP and not self.catch_up:
+            raise BackendUnsupported("群聊消息补齐")
         if has_model and not self.model_editable:
             raise BackendUnsupported("模型、思考强度或速度设置")
         if not self.progress_editable and (feedback.progress_card_enabled or feedback.progress_card_settings is not None):
@@ -85,7 +108,7 @@ class SessionSettings:
         turn = None
         if raw_turn is not None:
             if not isinstance(raw_turn, dict) or set(raw_turn) != _TURN_FIELDS:
-                raise SessionSettingsError("模型设置需要 model_id、effort_id、service_tier_id，或用 null 继承 Codex。")
+                raise SessionSettingsError("模型设置需要 model_id、effort_id、service_tier_id，或用 null 表示未指定模型。")
             try:
                 turn = BindingTurnSettings(**raw_turn)
             except ValueError as error:

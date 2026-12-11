@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 # App Server uses this protocol-level request value to explicitly select
 # Standard processing instead of inheriting a previous accelerated tier.  It
@@ -157,6 +157,15 @@ class ModelCatalog:
             service_tier_id=service_tier_id,
             service_tier_name=service_tier_name,
         )
+
+
+class StoredModelSettings(Protocol):
+    """Catalogue and validation of the model intent a Binding, default or plan can store."""
+
+    async def model_catalog(self) -> ModelCatalog: ...
+    async def resolve_model_settings(
+        self, *, model_id: str, effort_id: str, service_tier_id: str,
+    ) -> TurnModelSettings: ...
 
 
 def _model_option(raw: Any) -> ModelOption:

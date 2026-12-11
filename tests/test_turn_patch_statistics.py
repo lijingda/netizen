@@ -48,7 +48,7 @@ class TurnPatchStatisticsTest(unittest.TestCase):
 
     def test_patch_summary_propagates_parser_failures(self) -> None:
         item = patch_item("write", "out", "@@ -1 +1 @@\n-old\n+new\n")
-        with patch("netizen_cli.turn_files._parse_diff_block", side_effect=ValueError("broken diff")):
+        with patch("netizen_cli.runtime.codex_files._parse_diff_block", side_effect=ValueError("broken diff")):
             with self.assertRaisesRegex(ValueError, "broken diff"):
                 turn_patch_summary((item,), self.root)
 

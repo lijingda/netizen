@@ -12,7 +12,9 @@ from ..bindings import BindingTaskFeedback
 from ..file_evidence import FileEvidence
 from ..ordinary_sessions import TerminalStatus as TerminalStatus
 from ..partial_answers import PartialAnswer as NativePartial
-from ..runtime.contracts import SideTurnActivitySnapshot, TurnActivitySnapshot
+from ..runtime.contracts import (
+    CompactionOutcome, SideLifecycleOutcome, SideTurnActivitySnapshot, ThreadActivityDiscardedOutcome, TurnActivitySnapshot,
+)
 
 Activity = TurnActivitySnapshot | SideTurnActivitySnapshot
 
@@ -100,10 +102,16 @@ class TurnOpened:
     observe: Callable[[], ActivityChanged | None]
     blocked_by_lifecycle: Callable[[], bool]
     reply: Callable[[OutboundCard], Awaitable[SendResult]] | None
-    reply_partial: Callable[[OutboundPost], Awaitable[SendResult]]
+    reply_partial: Callable[[OutboundPost], Awaitable[SendResult]] | None
     validate_reply: Callable[[SendResult], Awaitable[bool]] | None = None
     reuse_existing: bool = False
     process_root_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TurnSuperseded:
+    key: PresentationKey
+    activity: Activity | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,3 +179,7 @@ class TurnResult:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "partial_answers", self.target.exact_answers(self.partials))
+
+
+FeatureCompletion = ThreadActivityDiscardedOutcome | CompactionOutcome | TurnResult | SideLifecycleOutcome
+CompletionKind = Literal["ordinary", "feature"]

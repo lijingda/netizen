@@ -9,12 +9,16 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
-from typing import Any, Literal, NoReturn, TypeVar
+from typing import Any, NoReturn, Protocol, TypeVar
 
 from ..work_items.errors import WorkItemError
 from ..work_items.service import WorkItemService
-from ..backends import BackendPolicy, BackendUnsupported as BackendUnsupported, OperationId, Provider
-from ..session_providers import CodexPersistentForks, CodexStatusSource, ManualTitleWriter, PersistentForkProvider, SessionListReads, SessionNames, StatusSource
+from ..backends import CapabilityItem, BackendPolicy, BackendUnsupported as BackendUnsupported, OperationId, Provider
+from ..session_providers import (
+    CodexPersistentForks, ConversationRecords, ManualTitleWriter, PersistentForkProvider,
+    SessionDirectory, SessionListReads, SessionNames, StatusSource,
+)
+from ..session_handoffs import SessionHandoffs, SessionRelease, WorkspaceUsage, subscription_releasable
 from ..session_views import (
     NativeThreadView as NativeThreadView, ScopeSessionPage as ScopeSessionPage,
     SessionInventoryItem as SessionInventoryItem, SessionInventoryPage as SessionInventoryPage,
@@ -66,7 +70,6 @@ from ..runtime.contracts import (
     ActiveTurnSnapshot,
     NativeConversationPage,
     RuntimeClosed,
-    NativeThreadCatalogPage,
     NativeThreadCatalogState,
     NativeThreadMetadata,
     ReleaseDisposition,
@@ -101,10 +104,12 @@ from ..projects import (
     UnknownProject,
 )
 from ..sdk_gap_adapter import GoalControlError, GoalSnapshot
+from ..schedules.port import SchedulingPort
 from ..schedules.service import ScheduleService
 from ..defaults.service import SessionDefaultsService
-from ..model_settings import ModelCatalog
-from ..session_inventory import NativeSessionCursor as SessionNativeCursor, query_native_sessions
+from ..model_settings import StoredModelSettings
+from ..session_deletion import BindingDeletion
+from ..session_inventory import NativeSessionCursor as SessionNativeCursor
 from ..worktrees.errors import WorktreeError
 from ..worktrees.models import WorktreeConflict, WorktreeNotFound
 from ..worktrees.service import WorktreeService
@@ -218,6 +223,7 @@ class BindingStatusProjection:
 
 def _project_binding_status(
     *,
+    releasable: Callable[[BindingRuntimeSnapshot], bool] = subscription_releasable,
     binding: ThreadBinding,
     snapshot: BindingRuntimeSnapshot,
     persisted_goal: GoalSnapshot | None = None,
@@ -268,11 +274,7 @@ def _project_binding_status(
     can_release = (
         binding.native_thread_id is not None
         and resolution is BindingPrimaryStatusResolution.RESOLVED
-        and subscription_state
-        in {
-            ThreadSubscriptionState.SUBSCRIBED,
-            ThreadSubscriptionState.RELEASE_PENDING,
-        }
+        and releasable(snapshot)
         and snapshot.lifecycle is None
         and snapshot.turn is None
         and not snapshot.compacting
@@ -451,6 +453,16 @@ class ClosedSide:
     missing_runtime_session: bool = False
 
 
+class BindingControls(Protocol):
+    async def activate_exact(self, binding_id: str, *, context_anchor: MessageContextAnchor | None = None) -> ThreadBinding: ...
+
+    async def configure_context_exact(
+        self, *, binding_id: str, expected_settings_revision: int, expected_context_revision: int,
+        expected_feedback_revision: int, settings: BindingTurnSettings | None, task_feedback: BindingTaskFeedback,
+        message_context_mode: MentionContextMode, context_anchor: MessageContextAnchor | None,
+    ) -> ThreadBinding: ...
+
+
 class ManagementRuntimePort:
     """Concrete capability wrapper exposing only approved management seams.
 
@@ -462,15 +474,26 @@ class ManagementRuntimePort:
     it.
     """
 
-    __slots__ = ("__runtime", "__ordinary", "names")
+    __slots__ = ("__codex", "__controls", "__ordinary", "names")
 
-    def __init__(self, runtime: CodexRuntime, *, ordinary: OrdinarySessionPort) -> None:
+    def __init__(self, runtime: CodexRuntime | None, *, ordinary: OrdinarySessionPort, controls: BindingControls | None = None) -> None:
+        if controls is None:
+            if runtime is None:
+                raise TypeError("Binding controls are required")
+            controls = runtime
+        self.__controls = controls
         self.names = SessionNames.from_runtime(runtime)
-        self.__runtime = runtime
+        self.__codex = runtime
         self.__ordinary = ordinary
 
-    def fork_provider(self, bindings: BindingStore) -> PersistentForkProvider:
-        return CodexPersistentForks(self.__runtime, bindings)
+    @property
+    def __runtime(self) -> CodexRuntime:
+        if self.__codex is None:
+            raise BackendUnsupported("原生会话操作")
+        return self.__codex
+
+    def fork_provider(self) -> PersistentForkProvider:
+        return CodexPersistentForks(self.__runtime)
 
     async def read_scheduled_turn(
         self, binding_id: str, turn_id: str, *, deadline: float | None = None,
@@ -493,7 +516,7 @@ class ManagementRuntimePort:
         message_context_mode: MentionContextMode,
         context_anchor: MessageContextAnchor | None,
     ) -> ThreadBinding:
-        return await self.__runtime.configure_context_exact(
+        return await self.__controls.configure_context_exact(
             binding_id=binding_id,
             expected_settings_revision=expected_settings_revision,
             expected_context_revision=expected_context_revision,
@@ -510,32 +533,13 @@ class ManagementRuntimePort:
         *,
         context_anchor: MessageContextAnchor | None = None,
     ) -> ThreadBinding:
-        return await self.__runtime.activate_exact(
+        return await self.__controls.activate_exact(
             binding_id,
             context_anchor=context_anchor,
         )
 
-    async def model_catalog(self) -> ModelCatalog:
-        return await self.__runtime.model_catalog()
-
-    async def resolve_turn_settings(
-        self,
-        *,
-        model_id: str,
-        effort_id: str,
-        service_tier_id: str,
-    ) -> BindingTurnSettings:
-        resolved = await self.__runtime.resolve_model_settings(
-            model_id=model_id,
-            effort_id=effort_id,
-            service_tier_id=service_tier_id,
-        )
-        return BindingTurnSettings(
-            model_id=resolved.model_id,
-            effort_id=resolved.effort_id,
-            service_tier_id=resolved.service_tier_id,
-        )
-
+    def stored_model_settings(self) -> StoredModelSettings:
+        return self.__runtime
 
     async def archive_exact(self, binding_id: str) -> ThreadBinding:
         return await self.__runtime.archive_exact(binding_id)
@@ -674,41 +678,23 @@ class ManagementRuntimePort:
     def project_has_fork_creation(self, alias: str) -> bool:
         return self.__runtime.project_has_fork_creation(alias)
 
-    async def worktree_usage(self, binding_id: str) -> dict[str, Any]:
+    async def worktree_usage(self, binding_id: str) -> WorkspaceUsage:
         return await self.__runtime.worktree_usage(binding_id)
 
     async def resolve_binding_cwd(self, binding_id: str, *, default_cwd: Path) -> Path:
         return await self.__runtime.resolve_binding_cwd(binding_id, default_cwd=default_cwd)
 
-    async def thread_conversation_exact(
-        self, thread_id: str, *, cursor: str | None = None, limit: int = 10,
-        previous_page: NativeConversationPage | None = None, deadline: float | None = None,
-    ) -> NativeConversationPage:
-        return await self.__runtime.thread_conversation_exact(
-            thread_id, cursor=cursor, limit=limit, previous_page=previous_page, deadline=deadline,
-        )
 
-    async def thread_summary_exact(
-        self, thread_id: str,
-    ) -> NativeThreadMetadata:
-        return await self.__runtime.thread_summary(thread_id)
 
-    async def thread_catalog_page_exact(
-        self,
-        *,
-        archived: bool,
-        cursor: str | None = None,
-        limit: int = 20,
-        sort_key: Literal["created_at", "updated_at"] = "updated_at",
-        sort_direction: Literal["asc", "desc"] = "desc",
-        deadline: float,
-        search_term: str | None = None,
-    ) -> NativeThreadCatalogPage:
-        return await self.__runtime.thread_catalog_page(
-            archived=archived, cursor=cursor, limit=limit,
-            sort_key=sort_key, sort_direction=sort_direction, deadline=deadline,
-            **({"search_term": search_term} if search_term is not None else {}),
-        )
+def codex_session_handoffs(runtime: ManagementRuntimePort) -> SessionHandoffs:
+    forks = runtime.fork_provider() if isinstance(runtime, ManagementRuntimePort) else None
+    return SessionHandoffs(
+        workspace=runtime, live_sides=runtime,
+        release=SessionRelease(lambda binding_id: runtime.release_exact(binding_id), subscription_releasable),
+        forks=forks,
+        pointer_changed=lambda previous, current: runtime.binding_pointer_changed(previous, current),
+        publication_in_progress=(lambda alias: runtime.project_has_fork_creation(alias)) if forks is None else None,
+    )
 
 
 class InstanceManagementService:
@@ -721,6 +707,8 @@ class InstanceManagementService:
         projects: ProjectRegistry,
         runtime: ManagementRuntimePort,
         scope_coordinator: ScopeCoordinator,
+        directory: SessionDirectory,
+        status_source: StatusSource,
         blocking_io: BoundedBlockingIOExecutor | None = None,
         chat_labels: ChatLabelProvider | None = None,
         chat_directory: ChatDirectory | None = None,
@@ -729,19 +717,31 @@ class InstanceManagementService:
         progress_card_config: ProgressCardConfigService | None = None,
         attachment_store: AttachmentStore | None = None,
         question_notification_config: QuestionNotificationConfigService | None = None,
+        policy: BackendPolicy = BackendPolicy("codex"),
+        conversation_records: ConversationRecords | None = None,
+        stored_models: StoredModelSettings | None = None,
+        deletions: BindingDeletion | None = None,
+        handoffs: SessionHandoffs | None = None,
     ) -> None:
         self._bindings = bindings
         self._projects = projects
         self._runtime = runtime
-        self.forks = runtime.fork_provider(bindings) if isinstance(runtime, ManagementRuntimePort) else None
+        self.deletions: BindingDeletion = runtime if deletions is None else deletions
+        self.handoffs = handoffs or codex_session_handoffs(runtime)
+        self.removal = self.handoffs.removal(bindings, self.handoffs.workspace)
+        self.forks = self.handoffs.forks
+        self.removal_sides = self.handoffs.live_sides if policy.supports(CapabilityItem.SIDE) else None
         self.names = runtime.names if isinstance(runtime, ManagementRuntimePort) else SessionNames.from_runtime(runtime)
-        identity = BackendPolicy("codex")
-        self.policy = identity.bind(self.has_provider)
-        self.status_source: StatusSource
-        self.status_source = CodexStatusSource(lambda binding_id: runtime.runtime_snapshot_exact(binding_id))
+        self.policy = policy.bind(self.has_provider)
+        self.stored_models = stored_models
+        if self.stored_models is None and isinstance(runtime, ManagementRuntimePort) and policy.supports(CapabilityItem.MODEL_INTENT):
+            self.stored_models = runtime.stored_model_settings()
+        self.status_source = status_source
+        self.directory = directory
+        self.conversation_records = conversation_records
         self.session_reads = SessionListReads(self._native_session_page, self._native_binding_metadata)
         self._scope_coordinator = scope_coordinator
-        self._updates = updates or UpdateService(root=root)
+        self._updates = updates or UpdateService(root=root, binding_diagnostic_fields=policy.declaration.binding_diagnostic_fields)
         self._progress_card_config = progress_card_config or ProgressCardConfigService()
         self._question_notification_config = (
             question_notification_config or QuestionNotificationConfigService()
@@ -874,7 +874,8 @@ class InstanceManagementService:
 
     async def completion_thread_name(self, thread_id: str) -> str | None:
         """One bounded exact read; a timed-out SDK worker still occupies its slot."""
-        self.policy.require_provider(Provider.CODEX_RUNTIME, "会话命名")
+        if not self.policy.supports(CapabilityItem.SESSION_SUMMARY):
+            return None
         try:
             metadata = await self._read_thread_summary(
                 thread_id, deadline=asyncio.get_running_loop().time() + 1,
@@ -919,10 +920,20 @@ class InstanceManagementService:
         match provider:
             case Provider.HOST | Provider.ORDINARY | Provider.REPLY_PROGRESS:
                 return True
-            case Provider.CODEX_RUNTIME:
+            case Provider.SESSION_RELEASE:
+                return self.handoffs.release is not None
+            case Provider.SESSION_DELETE | Provider.CODEX_RUNTIME:
                 return True
             case Provider.SCHEDULER:
                 return self.schedules is not None
+            case Provider.MODEL_SETTINGS:
+                return self.policy.supports(CapabilityItem.MODEL_INTENT) and self.stored_models is not None
+            case Provider.STORED_MODELS:
+                return self.stored_models is not None
+            case Provider.ARCHIVED_DIRECTORY:
+                return self.directory.archived_page is not None
+            case Provider.CONVERSATION_RECORDS:
+                return self.conversation_records is not None
             case Provider.TITLE_WRITER:
                 return self.names.writer is not None
             case Provider.PERSISTENT_FORK:
@@ -936,6 +947,7 @@ class InstanceManagementService:
             self.policy.allows,
             inherited_source=self.policy.inherited_model_label,
             backend_name=self.policy.display_name,
+            catch_up=self.policy.supports(CapabilityItem.CATCH_UP),
         )
 
     def title_writer_for(self) -> ManualTitleWriter:
@@ -951,14 +963,15 @@ class InstanceManagementService:
         assert generate is not None
         return generate
 
-    def enable_schedules(self, *, app_id: str, chat_info: Any = None) -> ScheduleService:
-        self.policy.require_provider(Provider.CODEX_RUNTIME, "定时任务")
+    def enable_schedules(self, *, app_id: str, scheduling: SchedulingPort, chat_info: Any = None) -> ScheduleService:
+        if not self.policy.declares(OperationId.SCHEDULE):
+            raise BackendUnsupported("定时任务")
         if self.schedules is None:
             self.schedules = ScheduleService(
-                bindings=self._bindings, runtime=self._runtime,
+                bindings=self._bindings, reader=scheduling,
                 app_id=app_id, chat_info=chat_info,
                 chat_target_validator=self.validate_chat_target,
-                worktrees=lambda: self.worktrees,
+                worktrees=lambda: self.worktrees, policy=self.policy, stored_models=self.stored_models,
             )
         elif self.schedules.app_id != app_id:
             raise ValueError("schedule management App identity cannot change")
@@ -974,7 +987,7 @@ class InstanceManagementService:
             self.defaults = SessionDefaultsService(
                 form_view=self.session_form,
                 bindings=self._bindings, projects=self._projects,
-                runtime=self._runtime, app_id=app_id, chat_info=chat_info,
+                runtime=self.stored_models, app_id=app_id, chat_info=chat_info,
                 chat_target_validator=self.validate_chat_target,
                 blocking_io=self._blocking_io,
                 worktrees=lambda: self.worktrees,
@@ -989,7 +1002,7 @@ class InstanceManagementService:
 
     @property
     def native_delete_available(self) -> bool:
-        return self._runtime.native_delete_available
+        return self.policy.supports(CapabilityItem.DELETE) and self.deletions.native_delete_available
 
     async def close(self, *, deadline: float | None = None) -> None:
         self.path_reads.close_admission()
@@ -1119,6 +1132,9 @@ class InstanceManagementService:
         deadline: float,
         delete_worktrees: bool = False,
     ) -> ProjectDeleteSnapshot:
+        self.policy.require(OperationId.PROJECT_DELETE)
+        if delete_worktrees:
+            self.policy.require(OperationId.WORKTREES)
         snapshot = await self._projects.preview_delete(
             alias, extra_side_ids=self._project_side_ids(alias),
             deadline_seconds=deadline - asyncio.get_running_loop().time(),
@@ -1141,10 +1157,12 @@ class InstanceManagementService:
         if not self.native_delete_available and any(
             item.binding.native_thread_id is not None for item in snapshot.bindings
         ):
-            raise ThreadDeleteUnavailable("Codex 会话删除能力不可用，Project 未删除。")
+            raise ThreadDeleteUnavailable(f"{self.policy.display_name} 会话删除能力不可用，Project 未删除。")
 
     def _project_side_ids(self, alias: str) -> tuple[str, ...]:
-        return tuple(side.side_id for side in self._runtime.project_side_snapshots(alias))
+        if self.removal_sides is None:
+            return ()
+        return tuple(side.side_id for side in self.removal_sides.project_side_snapshots(alias))
 
     async def delete_project(
         self,
@@ -1162,6 +1180,9 @@ class InstanceManagementService:
         lock nor a durable batch job is introduced.  Partial work is never rolled
         back or automatically retried.
         """
+        self.policy.require(OperationId.PROJECT_DELETE)
+        if delete_worktrees:
+            self.policy.require(OperationId.WORKTREES)
         loop = asyncio.get_running_loop()
         deadline = min(
             deadline if deadline is not None else float("inf"),
@@ -1188,7 +1209,7 @@ class InstanceManagementService:
         code = "deleted"
         deleted = False
         try:
-            if self._runtime.project_has_fork_creation(alias):
+            if self.handoffs.has_publication(alias):
                 raise ForkPublicationInProgress(alias)
             if self._schedule_creation_drain is not None:
                 drained = await self._schedule_creation_drain(
@@ -1205,72 +1226,68 @@ class InstanceManagementService:
                 for run in self._bindings.schedules.project_pending_runs(alias)
             ):
                 raise SchedulePublicationInProgress(alias)
-            bindings_by_id = {item.binding.id: item.binding for item in snapshot.bindings}
-            parent_ids = tuple(dict.fromkeys([
-                *bindings_by_id,
-                *(side.parent_binding_id for side in snapshot.sides),
-            ]))
-            for index, parent_id in enumerate(parent_ids):
-                binding = bindings_by_id.get(parent_id)
-                failed_binding_id = binding.id if binding is not None else None
-                failed_side_id = None
-                sides = tuple(
-                    side for side in snapshot.sides if side.parent_binding_id == parent_id
-                )
-                if sides:
-                    if loop.time() >= deadline:
-                        raise TimeoutError("Project deletion deadline elapsed")
-                    async with asyncio.timeout_at(min(deadline, loop.time() + _PROJECT_DELETE_STEP_SECONDS)):
-                        await self._runtime.drain_project_side_creation(parent_id)
-                    for side in sides:
-                        failed_side_id = side.id
-                        if self._bindings.get_side_topic(side.id).state is SideTopicState.CREATING:
-                            # Native setup may be done while Feishu is still
-                            # publishing the root/topic.  Closing now could
-                            # strand a late message without its route tombstone.
-                            raise SidePublicationInProgress(side.id)
+            async with self.removal.cascade_bindings(snapshot, delete_worktrees=delete_worktrees,
+                    available=self.worktrees is not None, deadline=deadline) as bindings_by_id:
+                parent_ids = tuple(dict.fromkeys([
+                    *bindings_by_id,
+                    *(side.parent_binding_id for side in snapshot.sides),
+                ]))
+                for index, parent_id in enumerate(parent_ids):
+                    binding = bindings_by_id.get(parent_id)
+                    failed_binding_id = binding.id if binding is not None else None
+                    failed_side_id = None
+                    sides = tuple(
+                        side for side in snapshot.sides if side.parent_binding_id == parent_id
+                    )
+                    if sides:
                         if loop.time() >= deadline:
                             raise TimeoutError("Project deletion deadline elapsed")
                         async with asyncio.timeout_at(min(deadline, loop.time() + _PROJECT_DELETE_STEP_SECONDS)):
-                            closed = await self.close_side(target=CurrentSideTarget(
-                                side_id=side.id,
-                                app_id=side.app_id,
-                                chat_id=side.chat_id,
-                                topic_id=side.topic_id,
-                                root_message_id=side.root_message_id,
-                            ))
-                            if (
-                                not closed.record.state.terminal
-                                or (closed.outcome is not None and closed.outcome.error is not None)
-                                or self._runtime.side_snapshot_exact(side.id) is not None
-                            ):
-                                raise SideCloseFailed("关联 Side 的关闭尚未确认。")
-                failed_side_id = None
-                if binding is None:
-                    continue
-                if loop.time() >= deadline:
-                    raise TimeoutError("Project deletion deadline elapsed")
-                try:
-                    async with asyncio.timeout_at(min(deadline, loop.time() + _PROJECT_DELETE_STEP_SECONDS)):
-                        await self.delete_exact_binding(
-                            target=ExactBindingTarget(binding.scope_key, binding.id, None),
-                            expected_native_thread_id=binding.native_thread_id,
-                        )
-                except BindingNotFound:
-                    # Another exact deletion may have completed since preview.
-                    # Only absence of this same local identity can be skipped.
+                            if self.removal_sides is not None:
+                                await self.removal_sides.drain_project_side_creation(parent_id)
+                        for side in sides:
+                            failed_side_id = side.id
+                            if self.removal_sides is not None and self._bindings.get_side_topic(side.id).state is SideTopicState.CREATING:
+                                # Native setup may be done while Feishu is still
+                                # publishing the root/topic.  Closing now could
+                                # strand a late message without its route tombstone.
+                                raise SidePublicationInProgress(side.id)
+                            if loop.time() >= deadline:
+                                raise TimeoutError("Project deletion deadline elapsed")
+                            async with asyncio.timeout_at(min(deadline, loop.time() + _PROJECT_DELETE_STEP_SECONDS)):
+                                closed = await self.close_side_for_removal(side)
+                                if (
+                                    not closed.record.state.terminal
+                                    or (closed.outcome is not None and closed.outcome.error is not None)
+                                    or self.live_removal_side(side.id) is not None
+                                ):
+                                    raise SideCloseFailed("关联 Side 的关闭尚未确认。")
+                    failed_side_id = None
+                    if binding is None:
+                        continue
+                    if loop.time() >= deadline:
+                        raise TimeoutError("Project deletion deadline elapsed")
                     try:
-                        self._bindings.get(binding.id)
+                        async with asyncio.timeout_at(min(deadline, loop.time() + _PROJECT_DELETE_STEP_SECONDS)):
+                            await self.delete_exact_binding(
+                                target=ExactBindingTarget(binding.scope_key, binding.id, None),
+                                expected_native_thread_id=binding.native_thread_id,
+                            )
                     except BindingNotFound:
-                        pass
-                    else:
-                        raise
-                # Exact deletion has released Store/Binding/Scope locks. Keep
-                # the Project intent and frozen inventory across this yield.
-                if index + 1 < len(parent_ids):
-                    await asyncio.sleep(0)
-            failed_binding_id = None
-            if self._runtime.project_side_snapshots(alias):
+                        # Another exact deletion may have completed since preview.
+                        # Only absence of this same local identity can be skipped.
+                        try:
+                            self._bindings.get(binding.id)
+                        except BindingNotFound:
+                            pass
+                        else:
+                            raise
+                    # Exact deletion has released Store/Binding/Scope locks. Keep
+                    # the Project intent and frozen inventory across this yield.
+                    if index + 1 < len(parent_ids):
+                        await asyncio.sleep(0)
+                failed_binding_id = None
+            if self._project_side_ids(alias):
                 raise SideCloseFailed("Project 仍有未完成关闭的 Side。")
             if delete_worktrees and snapshot.worktrees:
                 if self.worktrees is None:
@@ -1325,7 +1342,7 @@ class InstanceManagementService:
         remaining = self._project_delete_remaining(snapshot, alias)
         remaining_side_count = sum(
             not self._bindings.get_side_topic(side.id).state.terminal
-            or self._runtime.side_snapshot_exact(side.id) is not None
+            or self.live_removal_side(side.id) is not None
             for side in snapshot.sides
         )
         return ProjectDeletionResult(
@@ -1383,6 +1400,13 @@ class InstanceManagementService:
             if query.inventory_state is SessionInventoryState.LAZY:
                 raise ValueError("Lazy sessions do not support native search")
 
+        if query.inventory_state is not SessionInventoryState.LAZY:
+            item = CapabilityItem.ARCHIVED_DIRECTORY if query.inventory_state is SessionInventoryState.ARCHIVED else CapabilityItem.ACTIVE_DIRECTORY
+            self.policy.require_item(item, "原生会话目录")
+            if query.search_term:
+                self.policy.require_item(CapabilityItem.DIRECTORY_SEARCH, "会话检索")
+            if (query.sort_by, query.sort_direction) != ("updated_at", "desc"):
+                self.policy.require_item(CapabilityItem.DIRECTORY_SORT, "会话排序")
         return await self.session_reads.page(query, cursor, limit, deadline)
 
 
@@ -1410,15 +1434,11 @@ class InstanceManagementService:
 
         if cursor is not None and not isinstance(cursor, SessionNativeCursor):
             raise ValueError("Session cursor does not match its inventory state")
-        page = await query_native_sessions(
-            bindings=self._bindings, read_page=self._runtime.thread_catalog_page_exact, query=local,
-            archived=query.inventory_state is SessionInventoryState.ARCHIVED,
-            cursor=cursor, limit=limit, deadline=deadline,
-            sort_key=query.sort_by, sort_direction=query.sort_direction,
-            created_from=query.created_from, created_before=query.created_before,
-            updated_from=query.updated_from, updated_before=query.updated_before,
-            search_term=query.search_term,
-        )
+        read = (self.directory.archived_page if query.inventory_state is SessionInventoryState.ARCHIVED
+                else self.directory.active_page)
+        if read is None:
+            raise BackendUnsupported("原生会话目录")
+        page = await read.query(self._bindings, replace(query, local=local), cursor, limit, deadline)
         native_state = NativeThreadCatalogState(query.inventory_state.value)
         return self._session_page(
             tuple(item.record for item in page.items),
@@ -1447,7 +1467,10 @@ class InstanceManagementService:
         current_binding = self._bindings.active_binding(scope.key)
         local = BindingQuery(app_id=scope.app_id, chat_id=scope.chat_id, scope_kind=scope.kind, topic_id=scope.topic_id)
         has_lazy = self._bindings.has_bindings(scope.key, materialized=False)
-        if lazy or self._bindings.has_bindings(scope.key, materialized=True):
+        if archived:
+            self.policy.require(OperationId.ARCHIVED)
+        directory = CapabilityItem.ARCHIVED_DIRECTORY if archived else CapabilityItem.ACTIVE_DIRECTORY
+        if lazy or (self.policy.supports(directory) and self._bindings.has_bindings(scope.key, materialized=True)):
             inventory = SessionInventoryState.ARCHIVED if archived else SessionInventoryState.ACTIVE
             query = SessionQuery(local=local, inventory_state=SessionInventoryState.LAZY if lazy else inventory,
                                  sort_by="updated_at")
@@ -1478,6 +1501,8 @@ class InstanceManagementService:
         previous_page: NativeConversationPage | None = None,
     ) -> NativeConversationPage:
         self.policy.require(OperationId.HISTORY)
+        records = self.conversation_records
+        assert records is not None
         binding = self._bindings.get(binding_id)
         if binding.native_thread_id is None or binding.native_thread_id != thread_id:
             raise NativeThreadMissing("Exact native Thread identity is no longer available")
@@ -1488,8 +1513,8 @@ class InstanceManagementService:
             if self._summary_reads_closed or asyncio.get_running_loop().time() >= deadline:
                 self._summary_read_limiter.release()
                 raise RuntimeClosed("Native history reads are closed or expired")
-            task = asyncio.create_task(self._runtime.thread_conversation_exact(
-                thread_id, cursor=cursor, limit=limit, previous_page=previous_page, deadline=deadline,
+            task = asyncio.create_task(records.read_page(
+                binding, thread_id=thread_id, cursor=cursor, limit=limit, previous_page=previous_page, deadline=deadline,
             ))
             self._summary_reads.add(task)
             task.add_done_callback(self._summary_read_finished)
@@ -1503,6 +1528,8 @@ class InstanceManagementService:
     async def binding_metadata_exact(
         self, binding_id: str, *, deadline: float,
     ) -> NativeThreadMetadata | None:
+        if not self.policy.supports(CapabilityItem.SESSION_SUMMARY):
+            return None
         return await self.session_reads.metadata(binding_id, deadline)
 
 
@@ -1512,7 +1539,7 @@ class InstanceManagementService:
         A missing summary says nothing about native archive/existence state.
         Timed-out SDK workers remain counted until their requests finish.
         """
-        self.policy.require(OperationId.HISTORY)
+        self.policy.require_item(CapabilityItem.SESSION_SUMMARY, "会话摘要")
         binding = self._bindings.get(binding_id)
         views = await self._session_native_views((binding,), native=None, deadline=deadline)
         view = views.get(binding.native_thread_id)
@@ -1567,6 +1594,10 @@ class InstanceManagementService:
         return SideTopicInventoryPage(items=tuple(items), next_cursor=page.next_cursor)
 
 
+    def _release_eligible(self, snapshot: BindingRuntimeSnapshot) -> bool:
+        release = self.handoffs.release
+        return release is not None and release.releasable(snapshot)
+
     async def binding_status_exact(
         self,
         binding_id: str,
@@ -1578,7 +1609,7 @@ class InstanceManagementService:
         binding = self._bindings.get(binding_id)
         before = self.status_source.capture(binding, snapshot)
         local = _project_binding_status(
-            binding=binding,
+            releasable=self._release_eligible, binding=binding,
             snapshot=before,
             catalog_state=catalog_state,
         )
@@ -1588,11 +1619,12 @@ class InstanceManagementService:
         }:
             return local
         if (
-            binding.native_thread_id is None
+            not self.policy.supports(CapabilityItem.GOAL)
+            or binding.native_thread_id is None
             or catalog_state is NativeThreadCatalogState.MISSING
         ):
             return _project_binding_status(
-                binding=binding,
+                releasable=self._release_eligible, binding=binding,
                 snapshot=before,
                 persisted_goal_resolved=True,
                 catalog_state=catalog_state,
@@ -1605,9 +1637,9 @@ class InstanceManagementService:
         except asyncio.CancelledError:
             raise
         except (GoalControlError, ThreadLifecycleError):
-            after = self._runtime.runtime_snapshot_exact(binding.id)
+            after = self.status_source.capture(binding)
             local_after = _project_binding_status(
-                binding=binding,
+                releasable=self._release_eligible, binding=binding,
                 snapshot=after,
                 catalog_state=catalog_state,
             )
@@ -1617,9 +1649,9 @@ class InstanceManagementService:
             ):
                 return local_after
             raise
-        after = self._runtime.runtime_snapshot_exact(binding.id)
+        after = self.status_source.capture(binding)
         return _project_binding_status(
-            binding=binding,
+            releasable=self._release_eligible, binding=binding,
             snapshot=after,
             persisted_goal=persisted_goal,
             persisted_goal_resolved=True,
@@ -1660,8 +1692,8 @@ class InstanceManagementService:
             except (GoalControlError, ThreadLifecycleError, TimeoutError):
                 binding = self._bindings.get(binding_id)
                 return _project_binding_status(
-                    binding=binding,
-                    snapshot=self._runtime.runtime_snapshot_exact(binding_id),
+                    releasable=self._release_eligible, binding=binding,
+                    snapshot=self.status_source.capture(binding),
                     primary_status_unavailable=True,
                     catalog_state=catalog_state,
                 )
@@ -1685,7 +1717,7 @@ class InstanceManagementService:
             binding = self._bindings.get(binding_id)
             binding_snapshots.append(
                 _project_binding_status(
-                    binding=binding,
+                    releasable=self._release_eligible, binding=binding,
                     snapshot=self.status_source.capture(binding),
                 )
             )
@@ -1719,7 +1751,9 @@ class InstanceManagementService:
         worktree_id: str | None = None,
         worktree_create: dict[str, Any] | None = None,
     ) -> CreatedBinding:
-        self.session_form.validate(turn_settings is not None, task_feedback)
+        self.session_form.validate(turn_settings is not None, task_feedback, message_context_mode)
+        if worktree_id is not None or worktree_create is not None:
+            self.policy.require(OperationId.WORKTREES)
         parameters = dict(
             scope=scope, creator_id=creator_id, project_alias=project_alias,
             expected_project_revision=expected_project_revision,
@@ -1847,7 +1881,7 @@ class InstanceManagementService:
                     raise WorktreeError("unavailable", f"所选 worktree 已不可用：{error}") from error
                 raise
             try:
-                await self._runtime.binding_pointer_changed(previous_id, binding.id)
+                await self.binding_pointer_changed(previous_id, binding.id)
             except Exception as error:
                 if resource is not None:
                     raise WorktreeError("session_handoff_failed",
@@ -1863,11 +1897,12 @@ class InstanceManagementService:
         effort_id: str,
         service_tier_id: str,
     ) -> BindingTurnSettings:
-        return await self._runtime.resolve_turn_settings(
-            model_id=model_id,
-            effort_id=effort_id,
-            service_tier_id=service_tier_id,
+        self.policy.require(OperationId.STORED_MODEL)
+        assert self.stored_models is not None
+        resolved = await self.stored_models.resolve_model_settings(
+            model_id=model_id, effort_id=effort_id, service_tier_id=service_tier_id,
         )
+        return BindingTurnSettings(resolved.model_id, resolved.effort_id, resolved.service_tier_id)
 
     async def resume_current_binding(
         self,
@@ -1889,9 +1924,9 @@ class InstanceManagementService:
                 )
             except ThreadResumeNotFound as error:
                 raise NativeThreadMissing(
-                    "Codex 未找到该会话的可恢复记录；已保留会话，本次未切换。"
+                    f"{self.policy.display_name} 未找到该会话的可恢复记录；已保留会话，本次未切换。"
                 ) from error
-            await self._runtime.binding_pointer_changed(previous_id, activated.id)
+            await self.binding_pointer_changed(previous_id, activated.id)
             return activated
 
     async def restore_current_binding(
@@ -1912,7 +1947,7 @@ class InstanceManagementService:
                 binding.id,
                 context_anchor=context_anchor,
             )
-            await self._runtime.binding_pointer_changed(previous_id, restored.id)
+            await self.binding_pointer_changed(previous_id, restored.id)
             return restored
 
     async def configure_current_binding(
@@ -1927,7 +1962,7 @@ class InstanceManagementService:
         message_context_mode: MentionContextMode,
         context_anchor: MessageContextAnchor | None,
     ) -> ThreadBinding:
-        self.session_form.validate(settings is not None, task_feedback)
+        self.session_form.validate(settings is not None, task_feedback, message_context_mode)
         async with self._scope_coordinator.hold(target.scope_key):
             binding = self._require_current(target)
             return await self._runtime.configure_context_exact(
@@ -1982,7 +2017,7 @@ class InstanceManagementService:
         async with self._scope_coordinator.hold(target.scope_key):
             current_id = self._active_id(target.scope_key)
             if previous_id == binding.id and current_id is None:
-                await self._runtime.binding_pointer_changed(binding.id, None)
+                await self.binding_pointer_changed(binding.id, None)
         return archived
 
     async def delete_current_binding(
@@ -1991,7 +2026,7 @@ class InstanceManagementService:
         target: CurrentBindingTarget,
         expected_native_thread_id: str | None,
     ) -> ThreadBinding:
-        self.policy.require(OperationId.DELETE)
+        self.policy.require(OperationId.DELETE if expected_native_thread_id is not None else OperationId.DELETE_BINDING)
         async with self._scope_coordinator.hold(target.scope_key):
             binding = self._require_current(target)
             if binding.native_thread_id != expected_native_thread_id:
@@ -1999,7 +2034,7 @@ class InstanceManagementService:
                     "the current Binding native Thread changed"
                 )
         try:
-            deleted = await self._runtime.delete_exact(
+            deleted = await self.deletions.delete_exact(
                 binding.id,
                 expected_native_thread_id=expected_native_thread_id,
             )
@@ -2009,8 +2044,21 @@ class InstanceManagementService:
             ) from error
         async with self._scope_coordinator.hold(target.scope_key):
             current_id = self._active_id(target.scope_key)
-            await self._runtime.binding_pointer_changed(binding.id, current_id)
+            await self.binding_pointer_changed(binding.id, current_id)
         return deleted
+
+    async def binding_pointer_changed(self, previous: str | None, current: str | None) -> None:
+        if self.handoffs.pointer_changed is not None:
+            await self.handoffs.pointer_changed(previous, current)
+
+    async def fork_workspace(self, source: ThreadBinding) -> ThreadBinding:
+        project = self._bindings.get_project(source.project_alias)
+        cwd = await self.handoffs.workspace.resolve_binding_cwd(source.id, default_cwd=Path(project.cwd))
+        if not cwd.is_absolute():
+            raise ThreadLifecycleError("无法核实来源会话的工作目录。")
+        worktree = self._bindings.worktrees.find_by_cwd(str(cwd), project_alias=project.alias,
+                                                       project_generation=project.generation)
+        return replace(source, working_cwd=str(cwd), worktree_id=worktree.id if worktree else None)
 
     async def release_current_binding(
         self,
@@ -2020,7 +2068,9 @@ class InstanceManagementService:
         self.policy.require(OperationId.RELEASE)
         async with self._scope_coordinator.hold(target.scope_key):
             binding = self._require_current(target)
-            disposition = await self._runtime.release_exact(binding.id)
+            release = self.handoffs.release
+            assert release is not None
+            disposition = await release.release_exact(binding.id)
             return ReleasedBinding(binding=binding, disposition=disposition)
 
 
@@ -2035,7 +2085,12 @@ class InstanceManagementService:
         start = await attempt.confirmed_target() if attempt is not None else None
         async with self._scope_coordinator.hold(target.scope_key):
             binding = self._require_current(target)
-            disposition = await self._runtime.stop_exact(binding.id, acknowledge=acknowledge, start=start)
+            if preview is not None and preview.precondition is not None:
+                revision, turn = preview.precondition
+                disposition = await self._runtime.stop_exact(binding.id, acknowledge=acknowledge,
+                    expected_activity_revision=revision, expected_turn_id=turn)
+            else:
+                disposition = await self._runtime.stop_exact(binding.id, acknowledge=acknowledge, start=start)
             return StoppedBinding(binding=binding, disposition=disposition)
 
     async def activate_exact_binding(
@@ -2049,9 +2104,9 @@ class InstanceManagementService:
                 activated = await self._runtime.activate_exact(binding.id)
             except ThreadResumeNotFound as error:
                 raise NativeThreadMissing(
-                    "Codex 未找到该会话的可恢复记录；已保留会话，本次未切换。"
+                    f"{self.policy.display_name} 未找到该会话的可恢复记录；已保留会话，本次未切换。"
                 ) from error
-            await self._runtime.binding_pointer_changed(previous_id, activated.id)
+            await self.binding_pointer_changed(previous_id, activated.id)
             return activated
 
     async def configure_exact_binding(
@@ -2065,7 +2120,7 @@ class InstanceManagementService:
         task_feedback: BindingTaskFeedback,
         message_context_mode: MentionContextMode,
     ) -> ThreadBinding:
-        self.session_form.validate(settings is not None, task_feedback)
+        self.session_form.validate(settings is not None, task_feedback, message_context_mode)
         async with self._scope_coordinator.hold(target.scope_key):
             binding, _ = self._require_exact(target)
             if binding.settings_revision != expected_settings_revision:
@@ -2136,7 +2191,7 @@ class InstanceManagementService:
         async with self._scope_coordinator.hold(target.scope_key):
             current_id = self._active_id(target.scope_key)
             if previous_id == binding.id and current_id is None:
-                await self._runtime.binding_pointer_changed(binding.id, None)
+                await self.binding_pointer_changed(binding.id, None)
         return archived
 
     async def restore_exact_binding(
@@ -2158,7 +2213,7 @@ class InstanceManagementService:
         async with self._scope_coordinator.hold(target.scope_key):
             binding, previous_id = self._require_exact(target)
             restored = await self._runtime.restore_as_current_exact(binding.id)
-            await self._runtime.binding_pointer_changed(previous_id, restored.id)
+            await self.binding_pointer_changed(previous_id, restored.id)
             return restored
 
     async def delete_exact_lazy_binding(
@@ -2166,12 +2221,12 @@ class InstanceManagementService:
         *,
         target: ExactBindingTarget,
     ) -> ThreadBinding:
-        self.policy.require(OperationId.DELETE)
+        self.policy.require(OperationId.DELETE_BINDING)
         async with self._scope_coordinator.hold(target.scope_key):
             binding, previous_id = self._require_exact(target)
-            deleted = await self._runtime.delete_lazy_exact(binding.id)
+            deleted = await self.deletions.delete_lazy_exact(binding.id)
             current_id = self._active_id(target.scope_key)
-            await self._runtime.binding_pointer_changed(previous_id, current_id)
+            await self.binding_pointer_changed(previous_id, current_id)
             return deleted
 
     async def delete_exact_binding(
@@ -2180,21 +2235,21 @@ class InstanceManagementService:
         target: ExactBindingTarget,
         expected_native_thread_id: str | None,
     ) -> ThreadBinding:
-        self.policy.require(OperationId.DELETE)
+        self.policy.require(OperationId.DELETE if expected_native_thread_id is not None else OperationId.DELETE_BINDING)
         async with self._scope_coordinator.hold(target.scope_key):
             binding, previous_id = self._require_exact_lifecycle_target(target)
             if binding.native_thread_id != expected_native_thread_id:
                 raise ThreadDeleteTargetChanged(
-                    "会话对应的 Codex 会话已变化，本删除确认未执行。"
+                    f"会话对应的 {self.policy.display_name} 会话已变化，本删除确认未执行。"
                 )
-        deleted = await self._runtime.delete_exact(
+        deleted = await self.deletions.delete_exact(
             binding.id,
             expected_native_thread_id=expected_native_thread_id,
         )
         async with self._scope_coordinator.hold(target.scope_key):
             current_id = self._active_id(target.scope_key)
             if previous_id == binding.id and current_id is None:
-                await self._runtime.binding_pointer_changed(binding.id, None)
+                await self.binding_pointer_changed(binding.id, None)
         return deleted
 
     async def delete_archived_exact_binding(
@@ -2203,21 +2258,22 @@ class InstanceManagementService:
         target: ExactBindingTarget,
         expected_native_thread_id: str,
     ) -> ThreadBinding:
+        self.policy.require(OperationId.DELETE_ARCHIVED)
         self.policy.require(OperationId.DELETE)
         async with self._scope_coordinator.hold(target.scope_key):
             binding, previous_id = self._require_exact_lifecycle_target(target)
             if binding.native_thread_id != expected_native_thread_id:
                 raise ThreadDeleteTargetChanged(
-                    "归档会话对应的 Codex 会话已变化，本删除确认未执行。"
+                    f"归档会话对应的 {self.policy.display_name} 会话已变化，本删除确认未执行。"
                 )
-        deleted = await self._runtime.delete_archived_exact(
+        deleted = await self.deletions.delete_archived_exact(
             binding.id,
             expected_native_thread_id=expected_native_thread_id,
         )
         async with self._scope_coordinator.hold(target.scope_key):
             current_id = self._active_id(target.scope_key)
             if previous_id == binding.id and current_id is None:
-                await self._runtime.binding_pointer_changed(binding.id, None)
+                await self.binding_pointer_changed(binding.id, None)
         return deleted
 
     async def release_exact_binding(
@@ -2230,7 +2286,9 @@ class InstanceManagementService:
         async with self._scope_coordinator.hold(target.scope_key):
             binding, _ = self._require_exact(target)
             self._require_runtime_precondition(binding.id, runtime_precondition)
-            disposition = await self._runtime.release_exact(binding.id)
+            release = self.handoffs.release
+            assert release is not None
+            disposition = await release.release_exact(binding.id)
             return ReleasedBinding(binding, disposition)
 
     async def stop_exact_binding(
@@ -2295,6 +2353,17 @@ class InstanceManagementService:
             expected_turn_id=runtime_precondition.physical_turn_id,
         )
 
+    def live_removal_side(self, side_id: str) -> SideSessionSnapshot | None:
+        if self.removal_sides is not None:
+            return self.removal_sides.side_snapshot_exact(side_id)
+        return None
+
+    async def close_side_for_removal(self, side: SideTopicRecord) -> ClosedSide:
+        target = CurrentSideTarget(side.id, side.app_id, side.chat_id, side.topic_id, side.root_message_id)
+        if self.removal_sides is not None:
+            return await self.close_side(target=target)
+        return self._retire_missing_side(target)
+
     async def close_side(
         self,
         *,
@@ -2303,7 +2372,10 @@ class InstanceManagementService:
         self.policy.require(OperationId.SIDE)
         record = self._bindings.get_side_topic(target.side_id)
         self._require_side_identity(record, target)
-        if record.state.terminal and self._runtime.side_snapshot_exact(record.id) is None:
+        native = self.removal_sides
+        if native is None:
+            return self._retire_missing_side(target)
+        if record.state.terminal and native.side_snapshot_exact(record.id) is None:
             return ClosedSide(record=record, outcome=None)
         if record.state.terminal:
             state = record.state
@@ -2312,32 +2384,35 @@ class InstanceManagementService:
         else:
             state = SideTopicState.CLOSED
         try:
-            outcome = await self._runtime.close_side_exact(record.id, state=state)
+            outcome = await native.close_side_exact(record.id, state=state)
         except SideSessionNotFound:
-            current = self._bindings.get_side_topic(record.id)
-            self._require_side_identity(current, target)
-            if current.state is SideTopicState.OPEN:
-                terminal = SideTopicState.EXPIRED
-            elif current.state is SideTopicState.CREATING:
-                terminal = SideTopicState.FAILED
-            else:
-                return ClosedSide(
-                    record=current,
-                    outcome=None,
-                    missing_runtime_session=True,
-                )
-            try:
-                current = self._bindings.transition_side_topic(current.id, terminal)
-            except SideTopicConflict:
-                current = self._bindings.get_side_topic(current.id)
+            return self._retire_missing_side(target)
+        return ClosedSide(
+            record=self._bindings.get_side_topic(record.id),
+            outcome=outcome,
+        )
+
+    def _retire_missing_side(self, target: CurrentSideTarget) -> ClosedSide:
+        current = self._bindings.get_side_topic(target.side_id)
+        self._require_side_identity(current, target)
+        if current.state is SideTopicState.OPEN:
+            terminal = SideTopicState.EXPIRED
+        elif current.state is SideTopicState.CREATING:
+            terminal = SideTopicState.FAILED
+        else:
             return ClosedSide(
                 record=current,
                 outcome=None,
                 missing_runtime_session=True,
             )
+        try:
+            current = self._bindings.transition_side_topic(current.id, terminal)
+        except SideTopicConflict:
+            current = self._bindings.get_side_topic(current.id)
         return ClosedSide(
-            record=self._bindings.get_side_topic(record.id),
-            outcome=outcome,
+            record=current,
+            outcome=None,
+            missing_runtime_session=True,
         )
 
     def _session_page(
@@ -2375,6 +2450,8 @@ class InstanceManagementService:
             )
             for binding in bindings if binding.native_thread_id is not None
         }
+        if not self.policy.supports(CapabilityItem.SESSION_SUMMARY):
+            return views
         # Enrich known IDs for Scope cards, status and Side source displays.
         # An exact read alone cannot establish archive state.
         # The caller's deadline covers both queuing and the actual reads.
@@ -2413,12 +2490,15 @@ class InstanceManagementService:
     async def _read_thread_summary(
         self, thread_id: str, *, deadline: float,
     ) -> NativeThreadMetadata | None:
+        read = self.directory.summary_exact
+        if read is None:
+            return None
         async with asyncio.timeout_at(deadline):
             await self._summary_read_limiter.acquire()
             if self._summary_reads_closed or asyncio.get_running_loop().time() >= deadline:
                 self._summary_read_limiter.release()
                 return None
-            task = asyncio.create_task(self._runtime.thread_summary_exact(thread_id))
+            task = asyncio.create_task(read(thread_id))
             self._summary_reads.add(task)
             task.add_done_callback(self._summary_read_finished)
             return await asyncio.shield(task)
@@ -2520,7 +2600,7 @@ class InstanceManagementService:
     ) -> None:
         if expected is None:
             return
-        snapshot = self._runtime.runtime_snapshot_exact(binding_id)
+        snapshot = self.status_source.snapshot(binding_id)
         physical_turn_id = snapshot.turn.turn_id if snapshot.turn is not None else None
         if (
             snapshot.activity_revision != expected.activity_revision

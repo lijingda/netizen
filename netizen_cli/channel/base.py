@@ -26,6 +26,7 @@ from ..bindings import (
     ThreadBinding,
 )
 from ..chat_avatars import ChatAvatarImages
+from ..blocking_requests import BlockingRequests
 from ..cards import (
     CardActionError,
     SideTopicCardContext,
@@ -50,7 +51,7 @@ from .reply_presenter import (
     _ReplyCardPresenter,
 )
 from .reply_suppression import ReplySuppression
-from ..codex_runtime import CodexRuntime
+from .modules import ChannelModules, required
 from ..ordinary_sessions import OrdinarySessionPort
 from ..session_settings import SessionFormView
 from ..runtime.contracts import (
@@ -74,7 +75,7 @@ from ..domain import (
     SettingsSection,
     ScopeKind,
 )
-from ..backends import BackendPolicy
+from ..backends import BackendPolicy, CapabilityItem
 from ..experience import (
     command_help,
     parse_message,
@@ -311,13 +312,14 @@ def _turn_progress_status_lines(
 class ChannelState:
     """Shared Channel state and reply, card and scope utilities."""
 
+    blocking_requests: BlockingRequests | None
     _app_id: str
     _group_access: GroupAccessService
     _is_instance_admin: Callable[[str, str], bool] | None
     _channel: ReplyChannel
     _chat_avatars: ChatAvatarImages
     _policy: BackendPolicy
-    _runtime: CodexRuntime
+    _modules: ChannelModules
     _session_form: SessionFormView
     _ordinary: OrdinarySessionPort
     _bindings: BindingStore
@@ -337,6 +339,8 @@ class ChannelState:
 
     async def close(self) -> None:
         """Close Channel presentation resources; ServiceCore owns management."""
+        if self.blocking_requests is not None:
+            self.blocking_requests.close()
         try:
             generations = tuple(self._rename_name_generations.values())
             for generation in generations:
@@ -366,7 +370,7 @@ class ChannelState:
             default_cwd = self._projects.resolve_for_binding(binding.project_alias).cwd
         else:
             default_cwd = Path(self._bindings.get_project(binding.project_alias).cwd)
-        return await self._runtime.resolve_binding_cwd(binding.id, default_cwd=default_cwd)
+        return await self._ordinary.resolve_binding_cwd(binding.id, default_cwd=default_cwd)
 
     def _binding_creation_cwd(self, binding: ThreadBinding) -> Path | None:
         """Supply only lazy creation intent; Runtime owns materialized cwd."""
@@ -543,7 +547,7 @@ class ChannelState:
             message_id=_message_id(message),
             sender_id=_sender_id(message),
             text=_body_text(message, bot_open_id=_channel_bot_open_id(self._channel)),
-            available_capabilities=self._runtime.available_capabilities,
+            available_capabilities=self._modules.probes(),
             policy=self._policy,
         )
 
@@ -663,7 +667,7 @@ class ChannelState:
             except Exception:
                 logger.warning("Side Parent title unavailable", exc_info=True)
         try:
-            snapshot = self._runtime.side_snapshot(record.id)
+            snapshot = required(self._modules.sides).side_snapshot(record.id)
             if snapshot.parent_binding_id != record.parent_binding_id:
                 raise SideSessionConflict("Side display Parent identity mismatch")
             project_alias = snapshot.project_alias
@@ -751,6 +755,7 @@ class ChannelState:
         scope: FeishuScope,
         message_id: str,
     ) -> MessageContextAnchor:
+        self._policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
         reader = self._message_history
         if reader is None:
             raise MessageHistoryUnavailable(
@@ -810,6 +815,7 @@ class ChannelState:
                 )
             return intent
         return decode_button_action(
+            page_size_bound=self._management.directory.page_size_bound,
             app_id=self._app_id,
             message_id=message_id,
             callback_chat_id=chat_id,
@@ -827,7 +833,7 @@ class ChannelState:
         notice_is_error: bool = False,
     ):
         return settings_card(
-            scope=scope,
+            scope=scope, backend_name=self._policy.display_name,
             projects=self._projects.list(),
             project_root=str(self._projects.project_root),
             section=section,
@@ -942,5 +948,5 @@ class ChannelState:
         return "\n\n".join(lines)
 
     def _help(self) -> str:
-        capabilities = self._runtime.available_capabilities
+        capabilities = self._modules.probes()
         return command_help(capabilities, policy=self._policy)

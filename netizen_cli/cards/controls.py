@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
 from lark_channel import OutboundCard
 
-from ..backends import BackendPolicy, OperationId
+from ..backends import BackendDeclaration, BackendPolicy, CODEX_DECLARATION, OperationId
 from ..bindings import (
     BindingTaskFeedback,
     BindingTurnSettings,
@@ -33,12 +33,14 @@ from ..domain import (
     ScopeKind,
     session_stop_available,
 )
-from ..model_settings import ModelCatalog, TurnModelSettings
+from ..model_settings import STANDARD_SERVICE_TIER_ID, ModelCatalog, TurnModelSettings
+from ..session_inventory import NATIVE_SESSION_PAGE_SIZE
 from ..projects import Project
 from ..progress_card_settings import ProgressCardSettings
 from ..session_settings import SessionFormView, SessionSettings
 from ..sdk_gap_adapter import GoalSnapshot
 from .callbacks import (
+    session_stop_button,
     ACTION_VERSION,
     CardActionError,
     SettingsCardActionError,
@@ -79,6 +81,7 @@ from .callbacks import (
     _task_feedback_reference,
     _turn_reference,
 )
+
 from .reply import reply_card
 from .session_ids import session_identity_lines
 
@@ -137,6 +140,7 @@ def settings_card(
     scope: FeishuScope,
     projects: tuple[Project, ...],
     project_root: str,
+    backend_name: str = CODEX_DECLARATION.display_name,
     section: SettingsSection = SettingsSection.PROJECTS,
     notice: str | None = None,
     notice_is_error: bool = False,
@@ -154,7 +158,7 @@ def settings_card(
             builder,
             scope=scope,
             projects=projects,
-            project_root=project_root,
+            project_root=project_root, backend_name=backend_name,
         )
     else:  # pragma: no cover - enum and renderer must evolve together
         raise ValueError(f"unsupported settings section: {section}")
@@ -168,10 +172,11 @@ def _render_projects_settings(
     scope: FeishuScope,
     projects: tuple[Project, ...],
     project_root: str,
+    backend_name: str,
 ) -> None:
     builder.markdown(
         "**项目工作目录**\n"
-        "项目是 Codex 实际工作的目录，使用这个机器人的会话共享这些项目。"
+        f"项目是 {backend_name} 实际工作的目录，使用这个机器人的会话共享这些项目。"
         "可创建空目录，或登记机器人所在机器上的已有目录。"
     )
     builder.markdown("**管理项目**")
@@ -383,12 +388,12 @@ def _new_binding_form(
             _static_select(
                 name="new_model",
                 placeholder="选择 Model 来源",
-                options=(("继承 Codex", _new_model_reference(None)),),
+                options=((form_view.inherited_source, _new_model_reference(None)),),
                 initial_option=_new_model_reference(None),
             ),
         ]
         for name, label in (("new_effort", "Effort"), ("new_speed", "Speed")):
-            if settings_draft is not None and name in settings_draft:
+            if settings_draft is not None and name in settings_draft and (label != "Speed" or form_view.speed):
                 value = settings_draft[name]
                 model_fields.extend([
                     _form_label(label),
@@ -397,7 +402,7 @@ def _new_binding_form(
                 ])
     else:
         model_fields = _model_settings_form_elements(
-            prefix="new",
+            prefix="new", form_view=form_view,
             catalog=catalog,
             model_value_encoder=_new_model_reference,
             inherit_initial_when_unset=False,
@@ -409,7 +414,7 @@ def _new_binding_form(
     feedback = _task_feedback_form_elements(prefix="new", initial=task_feedback)
     _restore_settings_draft([*model_fields, *context, *feedback], settings_draft)
     elements.extend(_session_settings_sections(
-        form_view=form_view,
+        editor=BindingModelForm(form_view),
         model_fields=model_fields, context_fields=context, feedback_fields=feedback,
     ))
     if allow_workspace_selection:
@@ -494,39 +499,102 @@ def _form_section(title: str, elements: list[dict[str, Any]]) -> dict[str, Any]:
     return _form_columns((1, [{"tag": "markdown", "content": f"**{title}**"}, *elements]))
 
 
+class BindingModelForm:
+    def __init__(self, view: SessionFormView) -> None:
+        self.view = view
+
+    def heading(self, builder: Any, catalog: ModelCatalog | None, turn_settings: BindingTurnSettings | None,
+                catalog_error: str | None, *, context_allowed: bool) -> None:
+        if not self.view.model_editable:
+            builder.markdown(catalog_error or self.view.feedback_hint(context_allowed))
+        elif not self.view.speed:
+            builder.markdown(f"可选择模型和思考强度，或选择{self.view.inherited_source}。保存后对新任务生效。")
+        else:
+            builder.markdown(
+                "Model 可继承 Codex，也可显式选择 Model / Effort / Speed；"
+                "保存不会启动任务。Model 是模型，Effort 是思考强度，Speed 是速度。"
+            )
+        if catalog is None and self.view.model_editable:
+            builder.raw(
+                _notice(
+                    (catalog_error or self.view.catalog_error)
+                    + f" 当前仍可清除显式配置并改为{self.view.inherited_source}。",
+                    error=True,
+                )
+            )
+        elif catalog is not None and turn_settings is not None:
+            try:
+                catalog.resolve(
+                    model_id=turn_settings.model_id,
+                    effort_id=turn_settings.effort_id,
+                    service_tier_id=turn_settings.service_tier_id,
+                )
+            except ValueError:
+                builder.raw(
+                    _notice(
+                        "已保存的会话配置不再出现在当前模型目录中；"
+                        f"发送任务会明确失败并保留配置。请在下方重新选择{'三项' if self.view.speed else '两项'}配置。",
+                        error=True,
+                    )
+                )
+
+    def sections(self, model_fields: list[dict[str, Any]], model_notices: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not self.view.model_editable:
+            selector = model_fields[1]
+            selector["placeholder"] = _plain_text(self.view.inherited_source)
+            def inherited(value: str) -> bool:
+                if selector["name"] == "config_model":
+                    return _decode_config_model_reference(value)[-1] is None
+                return _decode_new_model_reference(value) is None
+
+            inherit = next(option["value"] for option in selector["options"] if inherited(option["value"]))
+            selector["options"] = [{"text": _plain_text(self.view.inherited_source), "value": inherit}]
+            selector["initial_option"] = inherit
+            return [_form_section("模型来源", [selector])]
+        else:
+            model_elements = [*model_notices, model_fields[1]]
+            if len(model_fields) > 2:
+                model_elements.append(_form_columns(*(
+                    (1, [{"tag": "markdown", "content": label["text"]["content"]}, select])
+                    for label, select in zip(model_fields[2::2], model_fields[3::2], strict=True)
+                )))
+            return [_form_section("模型配置", model_elements)]
+
+    def config_elements(self, model_fields: list[dict[str, Any]],
+                        mode: MentionContextMode, feedback: BindingTaskFeedback, allow_context: bool) -> list[dict[str, Any]]:
+        elements = _session_settings_sections(
+            editor=self, model_fields=model_fields,
+            context_fields=(_context_mode_form_elements(prefix="config", initial_mode=mode, backend_name=self.view.backend_name)
+                            if allow_context else []),
+            feedback_fields=_task_feedback_form_elements(prefix="config", initial=feedback),
+        )
+        return [*elements, _form_submit_button(name="binding_config_submit_v6", label="保存会话配置")]
+
+    def decode_model_fields(self, fields: dict[str, Any], prefix: str) -> bool:
+        has_model = any(f"{prefix}_{key}" in fields for key in ("effort", "speed"))
+        model = fields.get(f"{prefix}_model")
+        if model is not None:
+            model = _required_string(model, f"{prefix}_model")
+            model_id = (_decode_config_model_reference(model)[-1] if prefix == "config" else _decode_new_model_reference(model))
+            has_model = has_model or model_id is not None
+        return has_model
+
+
 def _session_settings_sections(
     *,
-    form_view: SessionFormView = SessionFormView(),
+    editor: BindingModelForm,
     model_fields: list[dict[str, Any]],
     context_fields: list[dict[str, Any]],
     feedback_fields: list[dict[str, Any]],
     model_notices: Sequence[dict[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """Share presentation while each caller owns field values and validation."""
-    if not form_view.model_editable:
-        selector = model_fields[1]
-        selector["placeholder"] = _plain_text(form_view.inherited_source)
-        def inherited(value: str) -> bool:
-            if selector["name"] == "config_model":
-                return _decode_config_model_reference(value)[-1] is None
-            return _decode_new_model_reference(value) is None
-
-        inherit = next(option["value"] for option in selector["options"] if inherited(option["value"]))
-        selector["options"] = [{"text": _plain_text(form_view.inherited_source), "value": inherit}]
-        selector["initial_option"] = inherit
-        sections = [_form_section("模型来源", [selector])]
-    else:
-        model_elements = [*model_notices, model_fields[1]]
-        if len(model_fields) > 2:
-            model_elements.append(_form_columns(*(
-                (1, [{"tag": "markdown", "content": label["text"]["content"]}, select])
-                for label, select in zip(model_fields[2::2], model_fields[3::2], strict=True)
-            )))
-        sections = [_form_section("模型配置", model_elements)]
-    if context_fields:
+    form_view = editor.view
+    sections = editor.sections(model_fields, model_notices)
+    if context_fields and form_view.catch_up:
         context = context_fields
         if form_view.model_editable:
-            context = [context_fields[1], _form_hint("机器人始终只响应 @。选择“自动带上”会把两次 @ 之间未 @ 机器人的群聊消息交给 Codex。")]
+            context = [context_fields[1], _form_hint(f"机器人始终只响应 @。选择“自动带上”会把两次 @ 之间未 @ 机器人的群聊消息交给 {form_view.backend_name}。")]
         sections.append(_form_section("消息上下文", context))
     feedback_hints = (
         "执行时闪烁；关闭仍保留状态表情。部分移动端会显示为消息。",
@@ -599,59 +667,33 @@ def _new_workspace_load_button() -> dict[str, Any]:
 
 def _binding_config_form(
     *,
-    form_view: SessionFormView = SessionFormView(),
-    binding_id: str,
-    settings_revision: int,
-    context_revision: int,
-    feedback_revision: int,
+    editor: BindingModelForm,
+    model_reference: Callable[[str | None], str],
     turn_settings: BindingTurnSettings | None,
     message_context_mode: MentionContextMode,
     task_feedback: BindingTaskFeedback,
     allow_context_mode: bool,
     catalog: ModelCatalog | None,
 ) -> dict[str, Any]:
-    def model_reference(model_id: str | None) -> str:
-        return _config_model_reference(
-            binding_id=binding_id,
-            settings_revision=settings_revision,
-            context_revision=context_revision,
-            feedback_revision=feedback_revision,
-            model_id=model_id,
-        )
-
     if catalog is None:
         model_fields = [
             _form_label("Model"),
             _static_select(
                 name="config_model",
                 placeholder="选择 Model 来源",
-                options=(("继承 Codex", model_reference(None)),),
+                options=((editor.view.inherited_source, model_reference(None)),),
                 initial_option=model_reference(None),
             ),
         ]
     else:
         model_fields = _model_settings_form_elements(
-            prefix="config",
+            prefix="config", form_view=editor.view,
             catalog=catalog,
             turn_settings=turn_settings,
             model_value_encoder=model_reference,
             inherit_initial_when_unset=True,
         )
-    elements = _session_settings_sections(
-        form_view=form_view,
-        model_fields=model_fields,
-        context_fields=(
-            _context_mode_form_elements(prefix="config", initial_mode=message_context_mode, backend_name=form_view.backend_name)
-            if allow_context_mode else []
-        ),
-        feedback_fields=_task_feedback_form_elements(prefix="config", initial=task_feedback),
-    )
-    elements.append(
-        _form_submit_button(
-            name="binding_config_submit_v6",
-            label="保存会话配置",
-        )
-    )
+    elements = editor.config_elements(model_fields, message_context_mode, task_feedback, allow_context_mode)
     return {
         "tag": "form",
         "name": "binding_config_v6",
@@ -662,6 +704,7 @@ def _binding_config_form(
 
 def _model_settings_form_elements(
     *,
+    form_view: SessionFormView = SessionFormView(),
     prefix: str,
     catalog: ModelCatalog,
     turn_settings: BindingTurnSettings | None = None,
@@ -689,13 +732,13 @@ def _model_settings_form_elements(
             effort_id = turn_settings.effort_id
             service_tier_id = turn_settings.service_tier_id
 
-    return [
+    fields = [
         _form_label(model_label),
         _static_select(
             name=f"{prefix}_model",
             placeholder="选择 Model",
             options=tuple(
-                [("继承 Codex", model_value_encoder(None))]
+                [(form_view.inherited_source, model_value_encoder(None))]
                 + [
                     (
                         model.display_name
@@ -716,6 +759,10 @@ def _model_settings_form_elements(
             ),
             initial_option=effort_id,
         ),
+    ]
+    if not form_view.speed:
+        return fields
+    return [*fields,
         _form_label("Speed"),
         _static_select(
             name=f"{prefix}_speed",
@@ -884,16 +931,16 @@ def session_settings_form_elements(
             settings.validate_catalog(catalog)
         except ValueError:
             usable_catalog = None
-            catalog_error = "已有 Model / Effort / Speed 暂不可用，当前选择完整保留。"
+            catalog_error = f"已有 {form_view.model_fields_label} 暂不可用，当前选择完整保留。"
     model_notices: list[dict[str, Any]] = []
     if usable_catalog is not None:
         model_fields = _model_settings_form_elements(
-            prefix=prefix, catalog=usable_catalog, turn_settings=settings.turn_settings,
+            prefix=prefix, form_view=form_view, catalog=usable_catalog, turn_settings=settings.turn_settings,
             model_value_encoder=_new_model_reference, inherit_initial_when_unset=True,
         )
     else:
-        model_notices.append(_notice(catalog_error or "模型目录暂不可用；可以保留原配置或明确选择继承 Codex。"))
-        options = [("继承 Codex", _new_model_reference(None))]
+        model_notices.append(_notice(catalog_error or f"模型目录暂不可用；可以保留原配置或明确选择{form_view.inherited_source}。"))
+        options = [(form_view.inherited_source, _new_model_reference(None))]
         turn = settings.turn_settings
         if turn is not None:
             options.append(("保留已有显式配置 · " + turn.model_id, _new_model_reference(turn.model_id)))
@@ -904,6 +951,8 @@ def session_settings_form_elements(
         ]
         if turn is not None:
             for field, label, value in (("effort", "Effort", turn.effort_id), ("speed", "Speed", turn.service_tier_id)):
+                if field == "speed" and not form_view.speed:
+                    continue
                 model_fields.extend([
                     _form_label(label),
                     _static_select(name=f"{prefix}_{field}", placeholder=label,
@@ -912,7 +961,7 @@ def session_settings_form_elements(
         elif settings_draft is not None:
             for field, label in (("effort", "Effort"), ("speed", "Speed")):
                 name = f"{prefix}_{field}"
-                if name in settings_draft:
+                if name in settings_draft and (field != "speed" or form_view.speed):
                     value = settings_draft[name]
                     model_fields.extend([
                         _form_label(label),
@@ -928,20 +977,20 @@ def session_settings_form_elements(
     _restore_settings_draft(fields, settings_draft)
     if grouped:
         return _session_settings_sections(
-            form_view=form_view,
+            editor=BindingModelForm(form_view),
             model_fields=model_fields, context_fields=context, feedback_fields=feedback,
             model_notices=model_notices,
         )
-    return [*model_notices, *fields]
+    return [*model_notices, *model_fields, *context, *feedback]
 
 
-def session_settings_summary(settings: SessionSettings, *, allow_context_mode: bool = True) -> str:
+def session_settings_summary(settings: SessionSettings, *, backend_name: str, allow_context_mode: bool = True, speed: bool = True) -> str:
     turn = settings.turn_settings
-    model = "Model：继承 Codex" if turn is None else (
-        f"Model：{turn.model_id}\nEffort：{turn.effort_id}\nSpeed：{turn.service_tier_id}"
+    model = f"Model：继承 {backend_name}" if turn is None else (
+        f"Model：{turn.model_id}\nEffort：{turn.effort_id}" + (f"\nSpeed：{turn.service_tier_id}" if speed else "")
     )
-    context = "\n" + _context_mode_summary(settings.message_context_mode) if allow_context_mode else ""
-    return model + context + "\n" + _task_feedback_summary(settings.task_feedback)
+    context = "\n" + _context_mode_summary(settings.message_context_mode, backend_name) if allow_context_mode else ""
+    return model + context + "\n" + task_feedback_summary(settings.task_feedback)
 
 
 def decode_session_settings_fields(
@@ -1057,7 +1106,9 @@ def new_binding_card(
         )
     else:
         if not form_view.model_editable:
-            builder.markdown(f"使用{form_view.inherited_source}；可调整消息范围和执行中表情。")
+            builder.markdown(form_view.feedback_hint(allow_context_mode))
+        elif not form_view.speed:
+            builder.markdown(f"在此选择模型和思考强度，或选择{form_view.inherited_source}。之后可通过 `/config` 修改。")
         else:
             builder.markdown(
                 "不确定模型配置时，可选择“继承 Codex”；"
@@ -1067,8 +1118,8 @@ def new_binding_card(
         if catalog is None and form_view.model_editable:
             builder.raw(
                 _notice(
-                    (catalog_error or "Model / Effort / Speed 暂不可用。")
-                    + " 已填写的选择会保留，也可选择继承 Codex 创建会话。",
+                    (catalog_error or form_view.catalog_error)
+                    + f" 已填写的选择会保留，也可选择{form_view.inherited_source} 创建会话。",
                     error=True,
                 )
             )
@@ -1110,43 +1161,21 @@ def config_card(
     catalog_error: str | None = None,
 ) -> OutboundCard:
     builder = _builder("当前会话配置", f"Netizen 会话编号：{short_id} · {project_alias}")
-    if not form_view.model_editable:
-        builder.markdown(f"使用{form_view.inherited_source}；可调整消息范围和执行中表情。")
-    else:
-        builder.markdown(
-            "Model 可继承 Codex，也可显式选择 Model / Effort / Speed；"
-            "保存不会启动任务。Model 是模型，Effort 是思考强度，Speed 是速度。"
-        )
-    if catalog is None and form_view.model_editable:
-        builder.raw(
-            _notice(
-                (catalog_error or "Model / Effort / Speed 暂不可用。")
-                + " 当前仍可清除显式配置并改为继承 Codex。",
-                error=True,
-            )
-        )
-    elif catalog is not None and turn_settings is not None:
-        try:
-            catalog.resolve(
-                model_id=turn_settings.model_id,
-                effort_id=turn_settings.effort_id,
-                service_tier_id=turn_settings.service_tier_id,
-            )
-        except ValueError:
-            builder.raw(
-                _notice(
-                    "已保存的会话配置不再出现在当前模型目录中；"
-                    "发送任务会明确失败并保留配置。请在下方重新选择三项配置。",
-                    error=True,
-                )
-            )
-    builder.raw(
-        _binding_config_form(
-            form_view=form_view,
+    editor = BindingModelForm(form_view)
+    def model_reference(model_id: str | None) -> str:
+        return _config_model_reference(
             binding_id=binding_id,
             settings_revision=settings_revision,
             context_revision=context_revision,
             feedback_revision=feedback_revision,
+            model_id=model_id,
+        )
+
+    editor.heading(builder, catalog, turn_settings, catalog_error, context_allowed=allow_context_mode)
+    builder.raw(
+        _binding_config_form(
+            editor=editor,
+            model_reference=model_reference,
             turn_settings=turn_settings,
             message_context_mode=message_context_mode,
             task_feedback=task_feedback or BindingTaskFeedback(),
@@ -1244,8 +1273,14 @@ def archive_binding_card(
     return OutboundCard(card=builder.to_dict())
 
 
+def _delete_description(backend: BackendDeclaration) -> str:
+    history = f"；{backend.deletion.history_client} 中的对应历史也会消失" if backend.deletion.history_client else ""
+    return f"确认后将永久删除 {backend.delete_subject(possessive=True)}{history}。"
+
+
 def delete_binding_card(
     *,
+    backend: BackendDeclaration = CODEX_DECLARATION,
     scope: FeishuScope,
     binding_id: str,
     short_id: str,
@@ -1261,19 +1296,19 @@ def delete_binding_card(
     if native_thread_id is None:
         builder.markdown(
             f"即将删除：`{_md_code(title)}`\n"
-            "该 Lazy 会话尚无 Codex 历史；确认后只删除 Netizen 中的会话记录。"
+            f"该 Lazy 会话尚无 {backend.display_name} 历史；确认后只删除 Netizen 中的会话记录。"
         )
         confirm_body = "请再次确认：该本地会话映射将被永久删除。"
         callback_extra: dict[str, object] = {}
     else:
         builder.markdown(
             f"即将删除：`{_md_code(title)}`\n"
-            "Codex 会处理该 Thread 当前的活动。确认后将永久删除 "
-            "Codex 会话、其派生会话与 "
-            "Netizen 中的会话记录；Codex App/CLI 中的对应历史也会消失。"
+            + ((backend.deletion.activity_notice or f"删除前会停止该 {backend.native_session_label}的当前工作。")
+               if backend.deletion.stops_tasks else "")
+            + _delete_description(backend)
         )
         confirm_body = (
-            "请再次确认：Codex 会话、派生会话与 Netizen 中的会话记录都将永久删除，无法恢复。"
+            f"请再次确认：{backend.delete_subject()}都将永久删除，无法恢复。"
         )
         callback_extra = {
             "expected_native_thread_id": _native_thread_reference(
@@ -1300,6 +1335,7 @@ def delete_binding_card(
 
 def sessions_delete_binding_card(
     *,
+    backend: BackendDeclaration = CODEX_DECLARATION,
     scope: FeishuScope,
     binding_id: str,
     short_id: str,
@@ -1317,17 +1353,16 @@ def sessions_delete_binding_card(
     if native_thread_id is None:
         builder.markdown(
             f"即将删除：`{_md_code(title)}`\n"
-            "该 Lazy 会话尚无 Codex 历史；确认后只永久删除 Netizen 中的会话记录。"
+            f"该 Lazy 会话尚无 {backend.display_name} 历史；确认后只永久删除 Netizen 中的会话记录。"
         )
         confirm_body = "请再次确认：该本地会话映射将被永久删除。"
     else:
         builder.markdown(
             f"即将删除：`{_md_code(title)}`\n"
-            "确认后将永久删除 Codex 会话、其派生会话与 "
-            "Netizen 中的会话记录；Codex App/CLI 中的对应历史也会消失。"
+            + _delete_description(backend)
         )
         confirm_body = (
-            "请再次确认：Codex 会话、派生会话与 Netizen 中的会话记录都将永久删除，无法恢复。"
+            f"请再次确认：{backend.delete_subject()}都将永久删除，无法恢复。"
         )
     expected_native_thread_id = (
         _native_thread_reference(native_thread_id)
@@ -1360,9 +1395,10 @@ def sessions_delete_binding_card(
 
 def archived_sessions_card(
     *,
+    backend: BackendDeclaration = CODEX_DECLARATION,
     scope: FeishuScope,
     sessions: tuple[ArchivedSessionCardItem, ...],
-    native_delete_available: bool,
+    native_delete_available: bool, allow_restore: bool = True,
     notice: str | None = None,
     notice_is_error: bool = False,
     page: int = 0,
@@ -1376,7 +1412,7 @@ def archived_sessions_card(
         builder.raw(_notice(notice, error=notice_is_error))
     builder.markdown(
         "已归档会话不会出现在普通 `/sessions` 中。恢复不会修改历史或会话配置；"
-        "删除会永久移除 Codex 会话、其派生会话与 Netizen 中的会话记录。\n"
+        f"删除会永久移除 {backend.delete_subject(possessive=True)}。\n"
         "更多管理请使用 Admin 会话列表，发送 `/admin` 打开。"
     )
     if not sessions:
@@ -1388,7 +1424,7 @@ def archived_sessions_card(
         builder.raw(
             _archived_session_row(
                 scope=scope,
-                session=session,
+                session=session, allow_restore=allow_restore, backend=backend,
                 native_delete_available=native_delete_available,
                 session_cursor=session_cursor,
             )
@@ -1402,6 +1438,7 @@ def archived_sessions_card(
 
 def archived_sessions_delete_binding_card(
     *,
+    backend: BackendDeclaration = CODEX_DECLARATION,
     scope: FeishuScope,
     binding_id: str,
     short_id: str,
@@ -1417,8 +1454,7 @@ def archived_sessions_delete_binding_card(
     )
     builder.markdown(
         f"即将删除：`{_md_code(title)}`\n"
-        "确认后将永久删除 Codex 会话、其派生会话与 "
-        "Netizen 中的会话记录；Codex App/CLI 中的对应历史也会消失。"
+        + _delete_description(backend)
     )
     builder.raw(
         _button_row(
@@ -1436,7 +1472,7 @@ def archived_sessions_delete_binding_card(
                 style="danger",
                 confirm=(
                     "永久删除且无法恢复",
-                    "Codex 会话、派生会话与 Netizen 中的会话记录都将永久删除。",
+                    f"{backend.delete_subject()}都将永久删除。",
                 ),
             ),
             _repeatable_callback_button(
@@ -1468,15 +1504,19 @@ def sessions_card(
     lazy: bool = False,
     has_lazy: bool = False,
     policy: BackendPolicy,
+    ordered_fields: frozenset[str] = frozenset(),
 ) -> OutboundCard:
     session_cursor = _session_action_cursor(scope, session_cursor)
-    subtitle = "尚未开始对话的会话" if lazy else "按 Codex 更新时间排序"
+    subtitle = f"按 {policy.display_name} 更新时间排序" if "updated_at" in ordered_fields else ""
+    if lazy:
+        subtitle = "尚未开始对话的会话"
     builder = _builder("会话", subtitle)
     if notice:
         builder.raw(_notice(notice, error=notice_is_error))
     builder.markdown(
         "切换不会停止其他会话正在运行的任务。"
-        "归档保留历史，可恢复；删除需红色确认，并级联删除派生会话。\n"
+        + ("归档保留历史，可恢复；" if policy.allows(OperationId.ARCHIVE) else "")
+        + "删除需红色确认" + ("，并级联删除派生会话" if policy.declaration.deletion.descendants else "") + "。\n"
         "更多管理请使用 Admin 会话列表，发送 `/admin` 打开。"
     )
     if current is not None:
@@ -1492,8 +1532,8 @@ def sessions_card(
     if not sessions:
         builder.markdown(
             ("本页没有未开始的会话。" if lazy else "本页没有普通会话。")
-            + "发送 `/new` 新建会话，"
-            "或发送 `/sessions archived` 查找已归档会话。"
+            + "发送 `/new` 新建会话"
+            + ("，或发送 `/sessions archived` 查找已归档会话。" if policy.allows(OperationId.ARCHIVED) else "。")
         )
     for session in sessions:
         builder.raw(
@@ -1510,7 +1550,7 @@ def sessions_card(
 
     builder.raw(_sessions_pagination(
         scope=scope, page=page, previous_cursor=previous_cursor, next_cursor=next_cursor,
-        state="lazy" if lazy else "active", has_lazy=has_lazy,
+        state="lazy" if lazy else "active", has_lazy=has_lazy, has_archived=policy.allows(OperationId.ARCHIVED),
     ))
     return _session_list_card(builder.to_dict())
 
@@ -1557,7 +1597,7 @@ def _session_row(
     if session.catalog_unconfirmed:
         text += " · 归档状态：未确认"
     text += "\n" + "\n".join(session_identity_lines(
-        short_id=session.short_id, native_thread_id=session.native_thread_id,
+        short_id=session.short_id, native_thread_id=session.native_thread_id, backend=policy.declaration,
     ))
     controls: list[dict[str, Any]] = []
     if not session.active and policy.allows(OperationId.ACTIVATE):
@@ -1593,7 +1633,7 @@ def _session_row(
                 ),
             )
         )
-    if policy.allows(OperationId.DELETE) and (
+    if policy.allows(OperationId.DELETE if session.native_thread_id else OperationId.DELETE_BINDING) and (
         (
             session.native_thread_id is None
             and session.state == SESSION_IDLE_STATE
@@ -1623,8 +1663,8 @@ def _session_row(
         )
     if policy.allows(OperationId.STOP) and session_stop_available(session.state):
         controls.append(
-            _callback_button(
-                label="停止",
+            session_stop_button(
+                policy.declaration.stop_scope,
                 value=_envelope(
                     scope,
                     CardControlName.STOP_EXACT_BINDING,
@@ -1701,6 +1741,7 @@ def _sessions_pagination(
     next_cursor: str | None,
     state: str = "active",
     has_lazy: bool = False,
+    has_archived: bool = True,
 ) -> dict[str, Any]:
     buttons = []
     if previous_cursor is not None:
@@ -1724,7 +1765,7 @@ def _sessions_pagination(
         ),
     ))
     for target, label in (("active", "普通会话"), ("archived", "已归档"), ("lazy", "未开始")):
-        if target == state or target == "lazy" and not has_lazy:
+        if target == state or (target == "lazy" and not has_lazy) or (target == "archived" and not has_archived):
             continue
         buttons.append(_repeatable_callback_button(
             label=label, value=_sessions_page_envelope(
@@ -1961,9 +2002,14 @@ def binding_created_card(
     builder.markdown(_model_source_summary(settings, form_view))
     builder.markdown(_context_mode_summary(message_context_mode, form_view.backend_name))
     builder.markdown(
-        _task_feedback_summary(task_feedback or BindingTaskFeedback())
+        task_feedback_summary(task_feedback or BindingTaskFeedback())
     )
     return OutboundCard(card=builder.to_dict())
+
+
+def config_receipt_identity(short_id: str, project_alias: str | None) -> str:
+    identity = f"Netizen 会话编号：{short_id}"
+    return f"{project_alias} · {identity}" if project_alias else identity
 
 
 def binding_configured_card(
@@ -1977,13 +2023,13 @@ def binding_configured_card(
 ) -> OutboundCard:
     builder = _builder(
         "会话配置已保存",
-        f"{project_alias} · Netizen 会话编号：{short_id}",
+        config_receipt_identity(short_id, project_alias),
         template="green",
     )
     builder.markdown(_model_source_summary(settings, form_view))
     builder.markdown(_context_mode_summary(message_context_mode, form_view.backend_name))
     builder.markdown(
-        _task_feedback_summary(task_feedback or BindingTaskFeedback())
+        task_feedback_summary(task_feedback or BindingTaskFeedback())
     )
     return OutboundCard(card=builder.to_dict())
 
@@ -1992,12 +2038,12 @@ def _model_source_summary(settings: TurnModelSettings | None, form_view: Session
     if not form_view.model_editable:
         return f"模型来源：{form_view.inherited_source}。"
     if settings is None:
-        return "Model 来源：继承 Codex，使用 Codex 自身的模型配置。"
+        return f"Model 来源：{form_view.inherited_source}，使用 {form_view.backend_name} 自身的模型配置。"
     return (
         "Model 来源：Netizen 会话显式配置。后续新任务将使用："
         f"Model=`{_md_code(settings.model)}` · "
-        f"Effort=`{_md_code(settings.effort_id)}` · "
-        f"Speed=`{_md_code(settings.service_tier_name)}`"
+        f"Effort=`{_md_code(settings.effort_id)}`"
+        + (f" · Speed=`{_md_code(settings.service_tier_name)}`" if form_view.speed else "")
     )
 
 
@@ -2011,7 +2057,7 @@ def _context_mode_summary(mode: MentionContextMode, backend_name: str = "Codex")
     return "@ 时读取的消息范围：仅这条 @ 消息。"
 
 
-def _task_feedback_summary(feedback: BindingTaskFeedback) -> str:
+def task_feedback_summary(feedback: BindingTaskFeedback) -> str:
     pulse = "开启" if feedback.reaction_pulse_enabled else "关闭"
     mention = "开启" if feedback.completion_mention_enabled else "关闭"
     return f"执行中表情闪烁：{pulse}\n回复消息类型：{feedback.reply_type_label}\n过程展示：{feedback.process_label}\n结束时 @ 提醒：{mention}"
@@ -2043,6 +2089,7 @@ def decode_button_action(
     sender_id: str,
     tag: str,
     value: Any,
+    page_size_bound: Callable[[str], int] = lambda _: NATIVE_SESSION_PAGE_SIZE,
 ) -> CardControlIntent:
     if tag != "button":
         raise CardActionError(f"不支持的卡片组件：{tag or 'unknown'}")
@@ -2255,7 +2302,7 @@ def decode_button_action(
     if "session_cursor" in payload:
         session_cursor = _bounded_string(payload["session_cursor"], "session_cursor", max_chars=1024)
         try:
-            navigation = SessionCardPage.decode(session_cursor, scope)
+            navigation = SessionCardPage.decode(session_cursor, scope, page_size_bound=page_size_bound)
         except ValueError as error:
             raise CardActionError(str(error)) from error
         if page is not None and page != navigation.page:
@@ -2312,12 +2359,10 @@ def decode_button_action(
 
 def permitted_form_fields(payload: Mapping[str, Any], prefix: str, form_view: SessionFormView) -> dict[str, Any]:
     fields = dict(payload)
-    has_model = any(f"{prefix}_{key}" in fields for key in ("effort", "speed"))
-    model = fields.get(f"{prefix}_model")
-    if model is not None:
-        model = _required_string(model, f"{prefix}_model")
-        model_id = (_decode_config_model_reference(model)[-1] if prefix == "config" else _decode_new_model_reference(model))
-        has_model = has_model or model_id is not None
+    if form_view.model_editable and not form_view.speed and f"{prefix}_effort" in fields:
+        if fields.setdefault(f"{prefix}_speed", STANDARD_SERVICE_TIER_ID) != STANDARD_SERVICE_TIER_ID:
+            raise CardActionError("当前实例不支持速度设置。")
+    has_model = BindingModelForm(form_view).decode_model_fields(fields, prefix)
     progress = f"{prefix}_progress_card"
     enabled, settings = _decode_progress_card_reference(fields[progress], progress) if progress in fields else (False, None)
     form_view.validate(has_model, BindingTaskFeedback(progress_card_enabled=enabled, progress_card_settings=settings))
@@ -2348,7 +2393,7 @@ def decode_card_form(
         raise CardActionError("卡片表单混合了不同操作的字段。")
     if value is not None and value != {} and not has_new:
         raise CardActionError("卡片表单操作与字段不匹配。")
-    if (has_new or has_config) and not (form_view.model_editable and form_view.progress_editable):
+    if (has_new or has_config) and not (form_view.model_editable and form_view.progress_editable and form_view.speed):
         form_value = permitted_form_fields(form_value, "new" if has_new else "config", form_view)
     if has_new:
         return _decode_new_binding_form(
@@ -2360,13 +2405,8 @@ def decode_card_form(
             value=value,
         )
     if has_config:
-        return _decode_config_form(
-            scope=scope,
-            message_id=message_id,
-            sender_id=sender_id,
-            tag=tag,
-            form_value=form_value,
-        )
+        return _decode_config_form(CardControlIntent(scope, message_id, sender_id, CardControlName.CONFIGURE_BINDING),
+                                   tag, form_value)
     if has_rename:
         return _decode_rename_form(
             scope=scope,
@@ -2508,14 +2548,11 @@ def _decode_new_workspace(
 
 
 def _decode_config_form(
-    *,
-    scope: FeishuScope,
-    message_id: str,
-    sender_id: str,
+    intent: CardControlIntent,
     tag: str,
     form_value: Mapping[str, Any],
 ) -> CardControlIntent:
-    if tag != "button" or not message_id or not sender_id:
+    if tag != "button" or not intent.source_id or not intent.sender_id:
         raise CardActionError("会话配置表单回调不完整。")
     payload = dict(form_value)
     _require_completion_mention_field(payload, prefix="config")
@@ -2546,11 +2583,8 @@ def _decode_config_form(
     )
     settings = decode_session_settings_fields(payload, prefix="config", model_id=model_id)
     turn = settings.turn_settings
-    return CardControlIntent(
-        scope=scope,
-        source_id=message_id,
-        sender_id=sender_id,
-        name=CardControlName.CONFIGURE_BINDING,
+    return replace(
+        intent,
         expected_settings_revision=expected_settings_revision,
         expected_context_revision=expected_context_revision,
         feedback_revision=feedback_revision,
@@ -2709,7 +2743,8 @@ def _archived_session_row(
     *,
     scope: FeishuScope,
     session: ArchivedSessionCardItem,
-    native_delete_available: bool,
+    backend: BackendDeclaration,
+    native_delete_available: bool, allow_restore: bool = True,
     session_cursor: str | None = None,
 ) -> dict[str, Any]:
     controls = [
@@ -2722,7 +2757,7 @@ def _archived_session_row(
             ),
             style="primary_filled",
         )
-    ]
+    ] if allow_restore else []
     if native_delete_available:
         controls.append(
             _repeatable_callback_button(
@@ -2756,7 +2791,7 @@ def _archived_session_row(
                         f"Project：{session.project_alias}\n"
                         + "\n".join(session_identity_lines(
                             short_id=session.short_id,
-                            native_thread_id=session.native_thread_id,
+                            native_thread_id=session.native_thread_id, backend=backend,
                         ))
                     )
                 ],

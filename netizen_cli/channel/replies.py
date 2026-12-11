@@ -13,6 +13,7 @@ from lark_channel import (
     OutboundPost,
 )
 
+from .modules import required
 from ..bindings import (
     AmbiguousBinding,
     BindingNotFound,
@@ -31,6 +32,7 @@ from .messages import _send_result_error_code
 from ..file_inputs import FileInputError
 from ..defaults import DefaultConfigurationError
 from ..runtime.contracts import (
+    InputRejected, InputRejectedWithResult, InputResultUnknown, InputResultUnknownWithResult,
     ContextBoundaryCommitFailed,
     GoalNotFound,
     GoalNotMaterialized,
@@ -42,7 +44,6 @@ from ..runtime.contracts import (
     SideSessionNotFound,
     SideStartFailed,
     SkillReferenceError,
-    SteerRace,
     TerminalCleanupFailed,
     ThreadCompactStartFailed,
     ThreadCompacting,
@@ -61,6 +62,7 @@ from ..domain import (
     FeishuScope,
     GoalOperationState,
     ScheduledBindingOrigin,
+    ScheduledOrigin,
     ScopeKind,
 )
 from ..experience import (
@@ -89,7 +91,7 @@ from ..message_projection import (
 )
 from ..sdk_gap_adapter import SkillCatalogError
 from ..sdk_gap_adapter import GoalControlError
-from ..schedules.models import ScheduleError
+from ..schedules.models import Run, ScheduleError
 
 from .app_values import (
     _CardReplyConversation,
@@ -122,9 +124,14 @@ class ChannelReplies(ChannelState):
     """Replies, error reports and Goal management cards shared by every interaction."""
 
     async def _report_input_error(
-        self, message: Any, error: Exception, *, may_have_executed: bool = False,
+        self, message: Any, error: BaseException, *, may_have_executed: bool = False, topic_run: Run | None = None,
     ) -> None:
         """One user-visible failure policy for message, card and scheduled inputs."""
+        if isinstance(error, (InputRejectedWithResult, InputResultUnknownWithResult)):
+            return
+        if topic_run is not None:
+            await self._report_topic_dispatch_error(message, error, topic_run)
+            return
         scheduled_rejection = isinstance(message, ScheduledBindingOrigin) and not may_have_executed
         if isinstance(error, UnknownProject):
             text = f"未知 Project：{error.args[0]}。"
@@ -149,6 +156,8 @@ class ChannelReplies(ChannelState):
             MessageHistoryError,
             HistoricalMessageError,
             ContextBoundaryCommitFailed,
+            InputRejected,
+            InputResultUnknown,
             ModelCatalogError,
             NativeThreadMissing,
             RuntimeClosed,
@@ -174,7 +183,6 @@ class ChannelReplies(ChannelState):
             ThreadRunningConfiguration,
             ThreadStopping,
             ThreadOccupied,
-            SteerRace,
             TerminalCleanupFailed,
             TurnInterruptFailed,
             TurnStartFailed,
@@ -186,7 +194,7 @@ class ChannelReplies(ChannelState):
                 extra={"error_type": type(error).__name__},
             )
             text = (
-                f"Codex 请求处理未完成：{describe_error(error)}。"
+                f"{self._policy.display_name} 请求处理未完成：{describe_error(error)}。"
                 "请用 /status 或 /sessions 查看当前状态，再决定是否重试；"
                 "本提示不代表正在执行的任务已结束。"
             )
@@ -194,6 +202,33 @@ class ChannelReplies(ChannelState):
         if scheduled_rejection:
             text = _scheduled_rejection_notice(text)
         await self._reply(message, text)
+
+    async def _report_topic_dispatch_error(self, origin: ScheduledOrigin, error: BaseException, run: Run) -> None:
+        notice_stage = "receipt_read"
+        try:
+            async with asyncio.timeout(5):
+                receipt = self._bindings.schedules.get_run(run.id)
+                resource_note = (f" 关联 worktree：{receipt.worktree_id}，请在 Admin 检查；不会自动删除或重建。"
+                                 if receipt.worktree_id else "")
+                notice_stage = "notice_send"
+                notice = (
+                    _scheduled_rejection_notice(describe_error(error, limit=400))
+                    if receipt.error_code in {"initial_start_rejected", "input_rejected"}
+                    else f"定时任务未完成启动：{str(error)[:400]}。请通过 /cron 查看本次记录。"
+                )
+                await self._reply(origin, notice + resource_note)
+        except Exception as diagnostic_error:
+            logger.warning(
+                "scheduled start notice read or delivery failed",
+                extra={
+                    "stage": notice_stage,
+                    "run_id": run.id,
+                    "chat_id": run.chat_id,
+                    "binding_id": run.binding_id,
+                    "turn_id": run.initial_turn_id,
+                    "error_type": type(diagnostic_error).__name__,
+                },
+            )
 
     async def _report_card_action_error(
         self,
@@ -266,8 +301,8 @@ class ChannelReplies(ChannelState):
         self, binding: ThreadBinding, scope: FeishuScope, *,
         notice: str | None = None, notice_is_error: bool = False,
     ) -> OutboundCard:
-        snapshot = await self._runtime.goal_snapshot(binding)
-        active = self._runtime.active_goal(binding.id)
+        snapshot = await required(self._modules.goals).goal_snapshot(binding)
+        active = required(self._modules.goals).active_goal(binding.id)
         unresolved = active is not None and active.state is GoalOperationState.UNKNOWN
         if snapshot is None and unresolved:
             snapshot = active.persisted
@@ -310,7 +345,7 @@ class ChannelReplies(ChannelState):
             )
         else:
             lines.append(
-                "新建会话需要一个已启用的项目（Codex 工作的目录）。"
+                f"新建会话需要一个已启用的项目（{self._policy.display_name} 工作的目录）。"
                 "发送 /projects 创建、登记或启用项目，再发送 /new 创建会话。"
             )
         if task_not_executed:
@@ -398,7 +433,7 @@ class ChannelReplies(ChannelState):
 
     async def _usage(self, message: Any) -> None:
         try:
-            snapshot = await self._runtime.account_rate_limits()
+            snapshot = await required(self._modules.quota).account_rate_limits()
         except Exception as error:
             # Account responses can contain identity and billing details. Keep
             # this control's failure projection independent of backend text.

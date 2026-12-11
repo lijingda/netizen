@@ -17,11 +17,12 @@ from zoneinfo import ZoneInfo
 
 from lark_channel import OutboundCard
 
+from ..backends import CODEX_DECLARATION
 from ..domain import FeishuScope, MentionContextMode, ScopeKind
 from ..model_settings import ModelCatalog
 from ..management.chat_directory import AvailableChat
 from ..projects import Project
-from ..session_settings import BindingTurnSettings, SessionSettings
+from ..session_settings import BindingTurnSettings, SessionFormView, SessionSettings
 from ..schedules.models import AmbiguousLocalTime, ScheduleError, resolve_once_local
 from .callbacks import CardActionError, _builder, _notice, _plain, _plain_text
 from .chat_target import (
@@ -34,8 +35,9 @@ from .controls import (
     MAX_SETTING_ID_CHARS,
     _form_columns, _form_hint, _form_section,
     _decode_context_mode_reference, _decode_new_model_reference, _decode_task_feedback_fields,
-    decode_session_settings_form, session_settings_form_elements, session_settings_summary,
+    decode_session_settings_form, permitted_form_fields, session_settings_form_elements, session_settings_summary,
 )
+from .callbacks import card_element_count as _element_count
 from .reply import TURN_FILE_CARD_JSON_LIMIT_BYTES
 from .workspace import (
     decode_workspace_form, read_workspace_reference, workspace_field_names,
@@ -98,7 +100,9 @@ _STATES = {
 }
 
 
-def _display_state(value: Any) -> str:
+def _display_state(value: Any, *, archive: bool = True) -> str:
+    if value == "target_inactive" and not archive:
+        return "目标 Agent 会话已切换，自动暂停"
     return _STATES.get(str(value), "状态待确认")
 
 
@@ -145,14 +149,6 @@ def _card(builder: Any) -> OutboundCard:
     return OutboundCard(card=card)
 
 
-def _element_count(value: Any) -> int:
-    if isinstance(value, Mapping):
-        return int("tag" in value) + sum(_element_count(item) for item in value.values())
-    if isinstance(value, list):
-        return sum(_element_count(item) for item in value)
-    return 0
-
-
 @dataclass(frozen=True, slots=True)
 class ScheduleCardAction:
     action: str
@@ -173,6 +169,7 @@ class ScheduleFormDraft:
     allow_context_mode: bool
     session_fields: dict[str, str] | None = None
     workspace_fields: dict[str, str] | None = None
+    form_view: SessionFormView = SessionFormView()
 
 
 def schedule_navigation(value: Any = None) -> dict[str, Any]:
@@ -235,9 +232,10 @@ def is_schedule_card_action(value: Any, form: Any = None) -> bool:
     )
 
 
-def decode_schedule_action(*, scope: FeishuScope, value: Any, form: Any = None) -> ScheduleCardAction:
+def decode_schedule_action(*, scope: FeishuScope, value: Any, form: Any = None,
+                           form_view: SessionFormView = SessionFormView()) -> ScheduleCardAction:
     if form is not None and form != {}:
-        return _decode_form(scope, form, value=value)
+        return _decode_form(scope, form, value=value, form_view=form_view)
     if not isinstance(value, Mapping) or set(value) != {"kind", "v", "scope", "action", "payload", "request_id", "navigation", "nonce"}:
         raise CardActionError("定时任务卡片动作无效，请重新发送 /cron。")
     if value["kind"] != "netizen_cron" or type(value["v"]) is not int or value["v"] != _VERSION:
@@ -342,7 +340,8 @@ def _navigation_form(scope: FeishuScope, *, kind: str, label: str, options: Sequ
 
 def schedule_manager_card(scope: FeishuScope, result: dict[str, Any], *, navigation: Any = None,
                           selected: dict[str, Any] | None = None, runs: dict[str, Any] | None = None,
-                          notice: str | None = None, current_binding_id: str | None = None) -> OutboundCard:
+                          notice: str | None = None, current_binding_id: str | None = None,
+                          allow_new_topic: bool = True, archive: bool = True, speed: bool = True, backend_name: str = CODEX_DECLARATION.display_name) -> OutboundCard:
     state = schedule_navigation(navigation)
     plan = selected.get("plan") if selected else None
     if plan is not None:
@@ -361,7 +360,7 @@ def schedule_manager_card(scope: FeishuScope, result: dict[str, Any], *, navigat
     if plans:
         builder.raw(_navigation_form(scope, kind="manage", label="选择定时任务",
             options=[(_encoded({**state, "plan_id": item["id"]}),
-                f"{str(item.get('name', ''))[:60]} · {_display_state(item.get('status') or ('enabled' if item.get('enabled') else 'paused'))} · {str(item['id'])[:8]}") for item in plans],
+                f"{str(item.get('name', ''))[:60]} · {_display_state(item.get('status') or ('enabled' if item.get('enabled') else 'paused'), archive=archive)} · {str(item['id'])[:8]}") for item in plans],
             selected=_encoded(state) if plan is not None else None, submit="查看任务"))
     else:
         builder.raw(_plain("还没有符合条件的任务。可新建独立话题任务，或在当前 Agent 会话中定时继续。"))
@@ -373,22 +372,23 @@ def schedule_manager_card(scope: FeishuScope, result: dict[str, Any], *, navigat
     if pages:
         builder.raw(_row(*pages))
     if plan is not None:
-        _render_selected_plan(builder, scope, selected, navigation=state)
+        _render_selected_plan(builder, scope, selected, navigation=state, backend_name=backend_name, archive=archive, speed=speed)
         if runs is not None:
-            builder.raw(_runs_panel(scope, runs, plan_id=plan["id"], navigation=state))
+            builder.raw(_runs_panel(scope, runs, plan_id=plan["id"], navigation=state, archive=archive))
     elif plans:
         builder.raw(_plain("选择一个任务后，在这里查看详情和管理。"))
     builder.divider()
-    builder.raw(_button(scope, "新建定时任务", "new", navigation=state, primary=True))
+    if allow_new_topic:
+        builder.raw(_button(scope, "新建独立话题任务", "new", navigation=state, primary=True))
     if current_binding_id:
         builder.raw(_button(scope, "在当前 Agent 会话中定时执行", "new",
             {"target_kind": "binding", "target_binding_id": current_binding_id}, navigation=state))
     return _card(builder)
 
 
-def _plan_summary(plan: Mapping[str, Any]) -> str:
+def _plan_summary(plan: Mapping[str, Any], *, archive: bool) -> str:
     rule = plan.get("schedule", {})
-    status = _display_state(plan.get("status") or ("enabled" if plan.get("enabled") else "paused"))
+    status = _display_state(plan.get("status") or ("enabled" if plan.get("enabled") else "paused"), archive=archive)
     blocked = plan.get("blocked_reason")
     rule_text = _KINDS.get(rule.get("kind"), str(rule.get("kind", "")))
     if rule.get("at"):
@@ -410,10 +410,10 @@ def _plan_summary(plan: Mapping[str, Any]) -> str:
         + ("工作目录：" if plan.get("target_kind") == "binding" else "worktree 使用方式：")
         + workspace_summary(None if plan.get("target_kind") == "binding"
             else plan.get("workspace", {"mode": "project"}), new_label="每次执行新建 worktree") + "\n"
-        + ("" if plan.get("target_kind") == "binding" else f"成功后自动归档：{'开启' if plan.get('auto_archive') else '关闭'}\n")
+        + ("" if plan.get("target_kind") == "binding" or not archive else f"成功后自动归档：{'开启' if plan.get('auto_archive') else '关闭'}\n")
         + f"启停：{'已启用' if plan.get('enabled') else '已暂停'}\n"
         + f"时间：{rule_text} · {rule.get('timezone', '')}\n"
-        f"状态：{status}" + (f" · {_display_state(blocked)}" if blocked else "")
+        f"状态：{status}" + (f" · {_display_state(blocked, archive=archive)}" if blocked else "")
         + deadline
         + f"\n下次：{plan.get('next_due_local') or '无'}"
         + (f"\n最近触发：{plan['latest_run']['due_local']} · {_trigger_source(plan['latest_run'].get('trigger_source'))}" if plan.get("latest_run") else "")
@@ -422,9 +422,9 @@ def _plan_summary(plan: Mapping[str, Any]) -> str:
     )
 
 
-def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, Any], *, navigation: dict[str, Any]) -> None:
+def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, Any], *, navigation: dict[str, Any], backend_name: str, archive: bool, speed: bool) -> None:
     plan = result["plan"]
-    builder.raw(_section(_plain(_plan_summary(plan))))
+    builder.raw(_section(_plain(_plan_summary(plan, archive=archive))))
     if plan.get("workspace_error"):
         builder.raw(_notice(str(plan["workspace_error"]["message"]), error=True))
     instructions = str(plan.get("instructions", ""))
@@ -434,10 +434,11 @@ def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, An
         builder.raw(_plain("执行指令（内容节选）\n" + instructions[:2000] + "…"))
         builder.raw(_notice("完整指令较长，请通过 Admin 或自然语言查看、编辑。计划原文完整保留，仍可在此启停或删除。"))
     if plan.get("target_kind") == "binding":
-        builder.raw(_plain(_binding_workspace_summary(plan.get("effective_workspace"))))
+        builder.raw(_plain(_binding_workspace_summary(plan.get("effective_workspace"), backend_name)))
         builder.raw(_plain("Project、模型、上下文和反馈随目标 Agent 会话当前配置；系统触发不新增 @ 通知。"))
     else:
-        builder.raw(_fold("Agent 会话配置", _plain(session_settings_summary(_session_settings(plan.get("session_settings", SessionSettings()))))))
+        settings = _session_settings(plan.get("session_settings", SessionSettings()))
+        builder.raw(_fold("Agent 会话配置", _plain(session_settings_summary(settings, backend_name=backend_name, speed=speed))))
     inflight = result.get("inflight") or plan.get("inflight")
     if inflight:
         builder.raw(_notice("本次已触发，修改、暂停或删除从后续触发生效；本次交接可以继续。"))
@@ -448,7 +449,7 @@ def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, An
             if plan.get("target_kind") == "binding" else "立即运行会按当前保存的内容执行一次，并新建话题；原定时安排保持不变。"))
         actions.append(_button(scope, "立即运行", "run_now", exact, navigation=navigation, primary=True))
     elif plan.get("blocked_reason"):
-        builder.raw(_plain("暂不能立即运行：" + _display_state(plan["blocked_reason"]) + "。请处理后刷新任务。"))
+        builder.raw(_plain("暂不能立即运行：" + _display_state(plan["blocked_reason"], archive=archive) + "。请处理后刷新任务。"))
     elif inflight:
         builder.raw(_plain("本次输入正在交接，暂不能立即运行；可刷新任务查看最新状态。" if plan.get("target_kind") == "binding"
             else "上次首轮执行尚未确认结束，暂不能立即运行；可刷新任务查看最新状态。"))
@@ -464,7 +465,7 @@ def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, An
         _button(scope, "刷新任务", "view", {"plan_id": plan["id"]}, navigation=navigation), delete))
 
 
-def _binding_workspace_summary(workspace: Mapping[str, Any] | None) -> str:
+def _binding_workspace_summary(workspace: Mapping[str, Any] | None, backend_name: str) -> str:
     lines = ["工作目录：沿用目标 Agent 会话的实际工作目录，无需另选 worktree 使用方式。"]
     if workspace:
         if workspace.get("worktree_id"):
@@ -472,7 +473,7 @@ def _binding_workspace_summary(workspace: Mapping[str, Any] | None) -> str:
         if workspace.get("working_cwd"):
             lines.append("登记工作目录：" + str(workspace["working_cwd"]))
         if workspace.get("native_cwd_unresolved"):
-            lines.append("实际工作目录以 Codex 会话为准；此处未重新读取。")
+            lines.append(f"实际工作目录以 {backend_name} 会话为准；此处未重新读取。")
     return "\n".join(lines)
 
 
@@ -489,7 +490,7 @@ def _run_workspace_receipt(run: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _runs_panel(scope: FeishuScope, result: dict[str, Any], *, plan_id: str, navigation: dict[str, Any]) -> dict[str, Any]:
+def _runs_panel(scope: FeishuScope, result: dict[str, Any], *, plan_id: str, navigation: dict[str, Any], archive: bool) -> dict[str, Any]:
     items = []
     runs = result.get("runs", [])
     if not runs:
@@ -500,7 +501,7 @@ def _runs_panel(scope: FeishuScope, result: dict[str, Any], *, plan_id: str, nav
         items.append(_plain(
             f"时间：{run.get('due_local') or _utc_time(run.get('due_at'))}\n"
             f"来源：{_trigger_source(run.get('trigger_source'))}\n"
-            f"状态：{_display_state(run.get('status') or run.get('error_code') or run.get('phase'))}\n"
+            f"状态：{_display_state(run.get('status') or run.get('error_code') or run.get('phase'), archive=archive)}\n"
             + delivery + _assessment_line(run)
             + (f"\n合并漏跑：{run['missed_count']} 次" if run.get("missed_count", 0) > 1 else "")
             + _run_workspace_receipt(run)
@@ -529,6 +530,7 @@ def _select(name: str, label: str, options: Sequence[tuple[str, str]], selected:
 
 
 def schedule_form_card(scope: FeishuScope, *, projects: Sequence[Project], default_timezone: str | None,
+                       form_view: SessionFormView = SessionFormView(),
                        plan: Mapping[str, Any] | None = None,
                        target_binding_id: str | None = None,
                        initial_project: str | None = None, session_settings: SessionSettings | Mapping[str, Any] | None = None,
@@ -554,12 +556,14 @@ def schedule_form_card(scope: FeishuScope, *, projects: Sequence[Project], defau
     if len(str(existing.get("instructions", ""))) > _MAX_FORM_INSTRUCTIONS:
         if plan:
             return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation,
+                backend_name=form_view.backend_name, archive=form_view.archive, speed=form_view.speed,
                 notice="这项计划的完整指令超过卡片编辑容量，请通过 Admin 或自然语言修改。")
         raise CardActionError("执行指令超过卡片编辑容量，请通过 Admin 或自然语言维护。")
     if not projects and not binding_target:
         notice = "没有可用的 Project，请先通过 /projects 登记并启用 Project 后再编辑。"
         if plan:
-            return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation, notice=notice)
+            return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation,
+                backend_name=form_view.backend_name, archive=form_view.archive, speed=form_view.speed, notice=notice)
         builder.raw(_plain(notice))
         builder.raw(_button(scope, "取消", "list", navigation=navigation))
         return _card(builder)
@@ -601,9 +605,10 @@ def schedule_form_card(scope: FeishuScope, *, projects: Sequence[Project], defau
             target_chat_id=target_chat_id, target_label=raw_label,
             target_chat_label=target_chat_label or "", target_topic_id=target_topic_id or "")
         meta["target_workspace_description"] = _binding_workspace_summary(
-            existing.get("effective_workspace") or effective_workspace)
+            existing.get("effective_workspace") or effective_workspace, form_view.backend_name)
     else:
-        fields["cron_auto_archive"] = "true" if existing.get("auto_archive", False) else "false"
+        if form_view.archive:
+            fields["cron_auto_archive"] = "true" if existing.get("auto_archive", False) else "false"
         meta["project"] = existing.get("project_alias") or initial_project or projects[0].alias
         project = next((project for project in projects if project.alias == meta["project"]), None)
         meta["project_revision"] = project.revision if project is not None and project.revision > 0 else None
@@ -615,7 +620,7 @@ def schedule_form_card(scope: FeishuScope, *, projects: Sequence[Project], defau
         workspace_fields = {"cron_workspace": workspace_reference(meta["project"], meta["project_revision"], policy),
                             "cron_worktree_ref": policy.get("ref") or "HEAD"}
     draft = ScheduleFormDraft(scope, meta, fields, settings, target, allow_context_mode,
-                              workspace_fields=workspace_fields)
+                              workspace_fields=workspace_fields, form_view=form_view)
     return schedule_draft_card(draft, projects=projects, catalog=catalog, catalog_error=catalog_error,
         chats=chats, chat_avatar_keys=chat_avatar_keys,
         chat_snapshot=chat_snapshot, chat_page=chat_page, chat_directory_error=chat_directory_error,
@@ -705,8 +710,10 @@ def _render_schedule_draft_card(draft: ScheduleFormDraft, *, projects: Sequence[
                 [(target_value, "Agent 会话 · " + (meta.get("target_label") or meta["target_binding_id"]))], target_value)))))
         elements.append(_plain("所属飞书聊天：" + (target_chat_label + " · " if target_chat_label else "") + target_chat_id
             + (f"\n所属飞书话题：{target_topic_id}" if target_topic_id else "")))
-        elements.append(_plain(meta.get("target_workspace_description") or _binding_workspace_summary(None)))
-        elements.append(_plain("沿用目标 Agent 会话的 Project、模型、上下文和反馈。到点提交一条输入，空闲时启动新一轮，忙碌时追加当前任务。切换或归档后自动暂停，恢复后继续；删除目标 Agent 会话也会删除计划。"))
+        elements.append(_plain(meta.get("target_workspace_description") or _binding_workspace_summary(None, draft.form_view.backend_name)))
+        elements.append(_plain("沿用目标 Agent 会话的 Project、模型、上下文和反馈。到点提交一条输入，空闲时启动新一轮，忙碌时追加当前任务。"
+            + ("切换或归档后自动暂停，恢复后继续；" if draft.form_view.archive else "切换后自动暂停，切回后继续；")
+            + "删除目标 Agent 会话也会删除计划。"))
     else:
         elements.extend(_new_topic_form_fields(draft, projects=projects, project_meta=project_meta,
             catalog=catalog, catalog_error=catalog_error))
@@ -725,8 +732,9 @@ def _render_schedule_draft_card(draft: ScheduleFormDraft, *, projects: Sequence[
             new_label="每次执行新建 worktree",
             footer="已有 worktree 由各次执行共享文件；不可用时不新建话题，不切回项目目录。已生成 worktree 需在 Admin 显式管理。",
         )))
-        if "cron_auto_archive" in fields:
-            elements.extend(_labeled("成功后自动归档\n<font color='grey'>首轮正常结束且结果送达后归档，恢复使用 /sessions archived。</font>",
+        if draft.form_view.archive and "cron_auto_archive" in fields:
+            recovery = "，恢复使用 /sessions archived" if draft.form_view.archived_directory else ""
+            elements.extend(_labeled(f"成功后自动归档\n<font color='grey'>首轮正常结束且结果送达后归档{recovery}。</font>",
                 _select("cron_auto_archive", "成功后自动归档",
                 [("false", "关闭"), ("true", "开启")], fields["cron_auto_archive"])))
     elements.append({"tag": "button", "name": "cron_save", "text": _plain_text("保存修改" if editing else "创建任务"),
@@ -786,7 +794,7 @@ def _draft_session_fields(draft: ScheduleFormDraft, *, catalog: ModelCatalog | N
     # Catalog choices and unsaved selections are separate inputs. In particular,
     # selecting inherit must not discard the user's pending Effort/Speed values.
     settings = replace(draft.settings, turn_settings=None) if draft.session_fields is not None and catalog else draft.settings
-    return session_settings_form_elements(prefix="cron_session", settings=settings, catalog=catalog,
+    return session_settings_form_elements(form_view=draft.form_view, prefix="cron_session", settings=settings, catalog=catalog,
         catalog_error=catalog_error, allow_context_mode=draft.allow_context_mode,
         grouped=True, settings_draft=draft.session_fields)
 
@@ -900,7 +908,8 @@ def _plan_form_metadata(form: Mapping[str, Any]) -> dict[str, Any]:
     return meta
 
 
-def read_schedule_form(scope: FeishuScope, form: Mapping[str, Any]) -> ScheduleFormDraft:
+def read_schedule_form(scope: FeishuScope, form: Mapping[str, Any], *,
+                       form_view: SessionFormView = SessionFormView()) -> ScheduleFormDraft:
     """Validate native form shape, not whether incomplete business data can save."""
     name, identity = _form_identity(scope, form)
     if identity[1] != "p":
@@ -980,12 +989,14 @@ def read_schedule_form(scope: FeishuScope, form: Mapping[str, Any]) -> ScheduleF
         if target.mode == "group":
             raise CardActionError("飞书聊天选项无效，请重新选择。")
         target = replace(target, choice="")
+    if not binding_target and not (form_view.model_editable and form_view.progress_editable and form_view.speed):
+        session_fields = permitted_form_fields(session_fields, "cron_session", form_view)
     settings = SessionSettings() if binding_target else _read_draft_settings(session_fields)
     if workspace_fields:
         read_workspace_reference(workspace_fields.get("cron_workspace"))
     return ScheduleFormDraft(scope, meta, fields, settings, target,
         "cron_session_context_mode" in session_fields, None if binding_target else session_fields,
-        None if binding_target else workspace_fields)
+        None if binding_target else workspace_fields, form_view)
 
 
 def refresh_schedule_workspace(
@@ -1035,7 +1046,7 @@ def _read_draft_settings(fields: dict[str, str]) -> SessionSettings:
     return SessionSettings(turn, feedback, mode)
 
 
-def _decode_form(scope: FeishuScope, form: Any, *, value: Any = None) -> ScheduleCardAction:
+def _decode_form(scope: FeishuScope, form: Any, *, value: Any, form_view: SessionFormView) -> ScheduleCardAction:
     name, identity = _form_identity(scope, form)
     names = [name]
     form_kind = {"p": "plan", "f": "filter", "m": "manage"}[identity[1]]
@@ -1049,7 +1060,7 @@ def _decode_form(scope: FeishuScope, form: Any, *, value: Any = None) -> Schedul
         return ScheduleCardAction("list", {}, identity[2], schedule_navigation(choice))
     if isinstance(value, Mapping) and value.get("action") in {"search_chats", "page_chats", "load_workspace"}:
         action = decode_schedule_action(scope=scope, value=value)
-        draft = read_schedule_form(scope, form)
+        draft = read_schedule_form(scope, form, form_view=form_view)
         meta = draft.meta
         if meta.get("target_kind") == "binding":
             raise CardActionError("固定 Agent 会话任务不能重新选择飞书聊天。")
@@ -1093,6 +1104,8 @@ def _decode_form(scope: FeishuScope, form: Any, *, value: Any = None) -> Schedul
     binding_target = meta.get("target_kind") == "binding"
     if binding_target and (settings_fields or workspace_fields):
         raise CardActionError("固定 Agent 会话任务沿用目标配置，请重新打开表单。")
+    if not binding_target and not (form_view.model_editable and form_view.progress_editable and form_view.speed):
+        settings_fields = permitted_form_fields(settings_fields, "cron_session", form_view)
     settings = None if binding_target else decode_session_settings_form(settings_fields, prefix="cron_session")
     expected = {names[0], "cron_instructions", "cron_project", "cron_timezone", "cron_kind"}
     if not binding_target:
@@ -1157,7 +1170,7 @@ def _decode_auto_archive(value: Any) -> bool:
 
 def schedule_retry_card(*, app_id: str, chat_id: str, value: Any, form: Any,
                         notice: str, projects: Sequence[Project],
-                        scope: FeishuScope | None = None,
+                        scope: FeishuScope | None = None, form_view: SessionFormView = SessionFormView(),
                         catalog: ModelCatalog | None = None, catalog_error: str | None = None,
                         chats: Sequence[AvailableChat] = (), chat_avatar_keys: Mapping[str, str] | None = None,
                         chat_snapshot: ChatSearchSnapshot | None = None, chat_page: int = 0,
@@ -1171,7 +1184,7 @@ def schedule_retry_card(*, app_id: str, chat_id: str, value: Any, form: Any,
         original_scope = _retry_scope(_decoded(form["cron_project"]).get("scope"), app_id=app_id, chat_id=chat_id)
         if scope is not None and scope != original_scope:
             raise CardActionError("卡片位置已改变，请重新发送 /cron。")
-        draft = read_schedule_form(original_scope, form)
+        draft = read_schedule_form(original_scope, form, form_view=form_view)
         return original_scope, schedule_draft_card(draft, projects=projects,
             catalog=catalog, catalog_error=catalog_error,
             chats=chats, chat_avatar_keys=chat_avatar_keys, chat_snapshot=chat_snapshot, chat_page=chat_page,

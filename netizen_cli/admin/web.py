@@ -89,7 +89,10 @@ from .queries import (
 )
 from .transport import AdminHttpState, AdminHttpTransport, Request, Response
 from .port_config import ConfigConflict, ConfigUnavailable, AdminPortConfigurationError, ConfigFileSnapshot, persist_admin_port
-from ..backends import OperationId, OPERATIONS
+from ..session_inventory import NATIVE_SESSION_PAGE_SIZE
+from ..bindings import ThreadBinding
+from ..session_providers import SessionDirectory
+from ..backends import BackendDeclaration, CapabilityItem, CODEX_DECLARATION, OperationId, OPERATIONS
 from ..backends import BackendUnsupported
 from ..instance import instance_digest
 from ..error_messages import describe_error
@@ -342,6 +345,18 @@ class _ActionGrantPlan:
             placeholder["actionToken"] = grant.action_token
 
 
+def render_delete_notices(page: bytes, backend: BackendDeclaration) -> bytes:
+    warning = html.escape(backend.delete_warning())
+    history = f"及 {backend.display_name} 派生历史" if backend.deletion.descendants else ""
+    worktree_warning = html.escape(f"同时永久删除关联会话{history}，无法恢复。")
+    attributes = f'data-delete-warning="{warning}" data-worktree-delete-warning="{worktree_warning}"'
+    if backend.deletion.stops_tasks:
+        attributes += f' data-delete-running="{html.escape(backend.display_name)} 会关闭正在运行的任务"'
+    return page.replace(b"<body", f"<body {attributes}".encode(), 1).replace(
+        b"__NETIZEN_PROJECT_DELETE_WARNING__", html.escape(backend.delete_warning(project=True)).encode()
+    )
+
+
 class AdminWebApplication:
     """HTTP application with no direct access to CodexRuntime or SQLite."""
 
@@ -438,7 +453,7 @@ class AdminWebApplication:
                 error.message,
             )
         except Exception as error:
-            mapped = _map_error(error)
+            mapped = _map_error(error, self._backend_policy.display_name)
             if mapped is None:
                 # Exception text can originate in filesystem/native adapters
                 # and may contain cwd, title, preview, or request-derived data.
@@ -647,14 +662,31 @@ class AdminWebApplication:
             mime = b"text/css; charset=utf-8" if name.endswith(".css") else b"text/javascript; charset=utf-8"
             return Response(200, ((b"Content-Type", mime),), self._assets[name])
         if context.method == "GET" and context.path in _ADMIN_PAGE_PATHS:
-            page = self._assets["index.html"]
-            attributes = [f'data-backend-name="{self._backend_policy.display_name}"']
+            backend_name = html.escape(self._backend_policy.display_name)
+            page = self._assets["index.html"].replace(b"__NETIZEN_BACKEND_NAME__", backend_name.encode())
+            attributes = [f'data-backend-name="{backend_name}"']
+            directory = getattr(self._management, "directory", None)
+            if isinstance(directory, SessionDirectory) and (missing_dates := directory.missing_creation_time()):
+                attributes.append(f'data-no-creation-time="{" ".join(missing_dates)}"')
+            if "codexHome" not in self._backend_policy.declaration.binding_diagnostic_fields:
+                page = page.replace(b'<div id="diagnostics-codex-binding">', b'<div id="diagnostics-codex-binding" hidden>')
+            stop_scope = self._backend_policy.declaration.stop_scope
+            if stop_scope.confirmation:
+                attributes.append(f'data-stop-confirmation="{html.escape(stop_scope.confirmation)}"')
+            close = self._backend_policy.declaration.close_on_release
+            if close is not None:
+                attributes.extend((f'data-release-label="{html.escape(close.label)}"',
+                                   f'data-release-confirm="{html.escape(close.confirmation)}"'))
+            missing_items = [item.value for item in CapabilityItem if not self._backend_policy.supports(item)]
+            if missing_items:
+                attributes.append('data-missing-items="' + " ".join(missing_items) + '"')
             disabled = [operation.value for operation in OperationId if not self._backend_policy.allows(operation)]
             if disabled:
                 attributes.append('data-unavailable="' + " ".join(disabled) + '"')
-            if not self._backend_policy.allows(OperationId.MODEL):
+            if not self._backend_policy.allows(OperationId.STORED_MODEL):
                 attributes.append(f'data-inherited-model="{html.escape(self._backend_policy.inherited_model_label)}"')
             page = page.replace(b"<body>", ("<body " + " ".join(attributes) + ">").encode(), 1)
+            page = render_delete_notices(page, self._backend_policy.declaration)
             can_generate = self._backend_policy.allows(OperationId.GENERATE_NAME)
             if can_generate:
                 rename_hint = "自动生成会清空当前输入；生成后可继续编辑，保存后才会改名。"
@@ -1567,12 +1599,9 @@ class AdminWebApplication:
                     project_target,
                     preconditions,
                 ),
-                "previewDelete": grants.add(
-                    "projects.delete-preview",
-                    project_target,
-                    preconditions,
-                ),
             } if not item.deleting else {}
+            if not item.deleting and self._backend_policy.allows(OperationId.PROJECT_DELETE):
+                project_actions["previewDelete"] = grants.add("projects.delete-preview", project_target, preconditions)
             items.append(
                 {
                     "alias": project.alias,
@@ -1702,9 +1731,7 @@ class AdminWebApplication:
         except ConversationReadError as error:
             if error.kind == "invalid_cursor":
                 raise AdminWebError(400, "invalid_cursor", "分页游标已失效，请从最新重新读取。") from error
-            if error.kind == "rpc_unavailable":
-                raise AdminWebError(503, "conversation_unavailable", "会话历史暂时不可读取，可能已删除或不可用。") from error
-            raise AdminWebError(503, "conversation_unavailable", "会话历史暂时不可读取，请稍后刷新。") from error
+            raise AdminWebError(503, "conversation_unavailable", error.message or "会话历史暂时不可读取，请稍后刷新。") from error
         except (TimeoutError, BlockingIOResultUnknown) as error:
             raise AdminWebError(504, "conversation_timeout", "对话记录读取超时，请手动重试。") from error
         except (OSError, BlockingIOExecutorClosed, BlockingIOExecutorSaturated) as error:
@@ -1745,6 +1772,8 @@ class AdminWebApplication:
             current=_current_query(context.query),
         )
         inventory_state = _session_inventory_state(context.query)
+        if inventory_state is not SessionInventoryState.LAZY and {"sortBy", "sortDirection"}.intersection(context.query):
+            self._backend_policy.require_item(CapabilityItem.DIRECTORY_SORT, "会话排序")
         search_term = _optional_text_query(context.query, "searchTerm")
         if search_term and inventory_state is SessionInventoryState.LAZY:
             raise AdminWebError(400, "invalid_query", "Lazy 会话不支持搜索。")
@@ -1761,9 +1790,14 @@ class AdminWebApplication:
             "updatedBefore": updated_before,
         }
         fingerprint = _fingerprint("sessions", filter_values)
+        directory = getattr(self._management, "directory", None)
+        if (isinstance(directory, SessionDirectory) and inventory_state.value in directory.missing_creation_time()
+                and (created_from or created_before)):
+            raise AdminWebError(400, "invalid_query", "该会话目录不提供创建时间，请移除创建时间筛选。")
         cursor = _decode_session_cursor(
             _optional_one(context.query, "cursor"), fingerprint,
             inventory_state=inventory_state,
+            page_size_bound=directory.page_size_bound(inventory_state.value) if isinstance(directory, SessionDirectory) else NATIVE_SESSION_PAGE_SIZE,
         )
         deadline = (
             asyncio.get_running_loop().time() + _SESSION_QUERY_DEADLINE_SECONDS
@@ -1801,10 +1835,11 @@ class AdminWebApplication:
             snapshots_by_id.update(
                 (snapshot.binding_id, snapshot) for snapshot in snapshots
             )
-        items = [
-            self._session_item(grants, item, snapshots_by_id[item.record.binding.id])
-            for item in page.items
-        ]
+        items = []
+        for item in page.items:
+            binding = item.record.binding
+            row = self._session_item(grants, item, snapshots_by_id[binding.id])
+            items.append(row)
         grants.issue()
         return _json_response(
             200,
@@ -1868,7 +1903,7 @@ class AdminWebApplication:
             actions["activate"] = grants.add(
                 "sessions.activate", target, preconditions
             )
-        if binding.native_thread_id is None and self._backend_policy.allows(OperationId.DELETE):
+        if binding.native_thread_id is None and self._backend_policy.allows(OperationId.DELETE_BINDING):
             actions["deleteLazy"] = grants.add(
                 "sessions.delete-lazy", target, preconditions
             )
@@ -1936,7 +1971,7 @@ class AdminWebApplication:
             "pointerState": status.pointer_state,
             "catalogState": item.inventory_state.value,
             "projectAlias": binding.project_alias,
-            "canReadLatestAnswer": binding.native_thread_id is not None and native_state in {
+            "canReadLatestAnswer": self._backend_policy.allows(OperationId.HISTORY, "api") and binding.native_thread_id is not None and native_state in {
                 NativeThreadCatalogState.ACTIVE, NativeThreadCatalogState.ARCHIVED,
             },
             "nativeThreadId": binding.native_thread_id,
@@ -1948,7 +1983,7 @@ class AdminWebApplication:
             "registeredAt": binding.created_at,
             "activatedAt": binding.activated_at,
             "sessionSettings": SessionSettings.from_binding(binding).to_dict(),
-            "runtime": _runtime_binding_json(status),
+            "runtime": _runtime_binding_json(status, self._backend_policy),
             "actions": actions,
         }
 
@@ -1986,7 +2021,7 @@ class AdminWebApplication:
             {
                 "requestId": context.request.request_id,
                 "bindings": [
-                    _runtime_binding_json(snapshot) for snapshot in bindings
+                    _runtime_binding_json(snapshot, self._backend_policy) for snapshot in bindings
                 ],
                 "sides": [
                     _runtime_side_json(snapshot) for snapshot in side_snapshots.sides
@@ -2328,40 +2363,27 @@ class AdminWebApplication:
         )
 
     async def _session_configure(self, context: _RequestContext) -> Response:
-        payload, grant = self._redeem(
-            context,
-            "sessions.configure",
-            expected_resource="binding",
-            allowed_extra={"sessionSettings"},
-        )
-        settings = SessionSettings.from_dict(payload.get("sessionSettings"))
+        payload = _parse_json(context.request)
+        _require_body_keys(payload, _ACTION_KEYS | {"sessionSettings"})
+        grant = self._redeem_parsed(context, payload, "sessions.configure", _action_target(payload),
+                                    expected_resource="binding")
+        target = _binding_target(grant)
         preconditions = _grant_preconditions(grant)
-        revision = _expected_value(
-            preconditions.settings_revision,
-            "Binding settings revision",
-        )
-        binding = await self._mutation(
-            context,
-            "sessions.configure",
-            grant.target.target_id,
-            self._management.configure_exact_binding(
-                target=_binding_target(grant),
-                expected_settings_revision=revision,
-                expected_context_revision=_expected_value(
-                    preconditions.context_revision, "Binding context revision",
-                ),
-                expected_feedback_revision=_expected_value(
-                    preconditions.feedback_revision, "Binding feedback revision",
-                ),
-                settings=settings.turn_settings,
-                task_feedback=settings.task_feedback,
-                message_context_mode=settings.message_context_mode,
-            ),
-        )
-        return _json_response(
-            200,
-            _binding_result(context.request.request_id, binding),
-        )
+        revisions = (_expected_value(preconditions.settings_revision, "Binding settings revision"),
+                     _expected_value(preconditions.context_revision, "Binding context revision"),
+                     _expected_value(preconditions.feedback_revision, "Binding feedback revision"))
+        settings = SessionSettings.from_dict(payload["sessionSettings"])
+        binding = await self._mutation(context, "sessions.configure", target.binding_id,
+                                       self._save_session_settings(target, revisions, settings))
+        return _json_response(200, _binding_result(context.request.request_id, binding))
+
+    async def _save_session_settings(self, target: ExactBindingTarget, revisions: tuple[int, int, int],
+                                     settings: SessionSettings) -> ThreadBinding:
+        return await self._management.configure_exact_binding(
+            target=target, expected_settings_revision=revisions[0], expected_context_revision=revisions[1],
+            expected_feedback_revision=revisions[2], settings=settings.turn_settings,
+            task_feedback=settings.task_feedback, message_context_mode=settings.message_context_mode)
+
 
     async def _session_generate_name(self, context: _RequestContext) -> Response:
         _payload, grant = self._redeem(
@@ -2525,7 +2547,7 @@ class AdminWebApplication:
                 "requestId": context.request.request_id,
                 "bindingId": stopped.binding.id,
                 "disposition": stopped.disposition.value,
-                "message": _stop_disposition_message(stopped.disposition),
+                "message": _stop_disposition_message(stopped.disposition, self._backend_policy.declaration),
             },
         )
 
@@ -2550,7 +2572,9 @@ class AdminWebApplication:
                 "requestId": context.request.request_id,
                 "bindingId": released.binding.id,
                 "disposition": released.disposition.value,
-                "message": _release_disposition_message(released.disposition),
+                "message": (close.result(released.disposition)
+                            if (close := self._backend_policy.declaration.close_on_release) is not None
+                            else _release_disposition_message(released.disposition)),
             },
         )
 
@@ -2848,6 +2872,9 @@ class AdminWebApplication:
                 if isinstance(result, ProjectDeletionResult) and not result.deleted:
                     terminal = "incomplete"
                     error_name = result.code
+                elif action_kind == "sessions.configure" and isinstance(result, dict) and result.get("failed"):
+                    terminal = "incomplete"
+                    error_name = str(result["failed"])
                 elif action_kind == "worktrees.delete" and isinstance(result, Mapping) and not result.get("deleted"):
                     terminal = "incomplete"
                     error_name = str(result.get("code", "outcome_unknown"))
@@ -3750,7 +3777,7 @@ _UPDATE_HTTP_ERRORS = {
 }
 
 
-def _map_error(error: BaseException) -> AdminWebError | None:
+def _map_error(error: BaseException, backend_name: str = CODEX_DECLARATION.display_name) -> AdminWebError | None:
     if isinstance(error, FileBrowseError):
         status = {"invalid_path": 400, "unsafe_path": 403, "permission_denied": 403,
             "not_found": 404, "root_changed": 409, "file_changed": 409,
@@ -3841,9 +3868,9 @@ def _map_error(error: BaseException) -> AdminWebError | None:
     if isinstance(error, BindingQueryTimeout):
         return AdminWebError(504, "query_timeout", "查询超时，请缩小筛选范围。")
     if isinstance(error, ThreadCatalogDeadlineExceeded):
-        return AdminWebError(504, "query_timeout", "Codex 会话查询超时。")
+        return AdminWebError(504, "query_timeout", f"{backend_name} 会话查询超时。")
     if isinstance(error, ThreadCatalogError):
-        return AdminWebError(503, "catalog_unavailable", "Codex 会话目录读取失败，请稍后刷新。")
+        return AdminWebError(503, "catalog_unavailable", f"{backend_name} 会话目录读取失败，请稍后刷新。")
     if isinstance(error, TimeoutError):
         return AdminWebError(504, "deadline_exceeded", "操作等待超时，请刷新对账。")
     if isinstance(

@@ -11,9 +11,10 @@ from types import SimpleNamespace
 
 from lark_channel import OutboundCard, SendResult
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.bindings import BindingStore
-from netizen_cli.channel_app import ChannelApplication
+from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.domain import FeishuScope, ScheduledOrigin, ScopeKind
 from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
 from netizen_cli.management import InstanceManagementService, ScopeCoordinator
@@ -88,9 +89,10 @@ class ScheduleScopeMatrixTest(unittest.IsolatedAsyncioTestCase):
             channel.get_chat_info = get_chat_info
             ordinary = CodexOrdinarySessions(runtime)
             management = InstanceManagementService(bindings=store, projects=projects,
+                **codex_read_providers(runtime),
                 runtime=ManagementRuntimePort(runtime, ordinary=ordinary), scope_coordinator=ScopeCoordinator(),
                 chat_directory=FakeChatTargetDirectory(channel))
-            app = ChannelApplication(app_id="app", channel=channel, runtime=runtime, ordinary=ordinary,
+            app = CodexTestChannel(app_id="app", channel=channel, runtime=runtime, ordinary=ordinary,
                 bindings=store, projects=projects, management=management)
             scheduler = Scheduler(store, runtime, "app", app.dispatch_scheduled_run)
             management.schedules.set_refresh_handler(scheduler.refresh)
@@ -205,7 +207,7 @@ class ScheduleScopeMatrixTest(unittest.IsolatedAsyncioTestCase):
                     old_scope = state.scope
                     await state.app.handle_message(self.message(state, "/cron", "om_old_open"))
                     listed = state.channel.replies[-1][1]
-                    form = await self.card_action(state, value=callback(listed, "新建定时任务"))
+                    form = await self.card_action(state, value=callback(listed, "新建独立话题任务"))
                     old_save = self.fill(form, name="old draft", instructions="old instructions")
 
                     # Public fetch now proves the original flat card became a
@@ -221,7 +223,7 @@ class ScheduleScopeMatrixTest(unittest.IsolatedAsyncioTestCase):
 
                     await state.app.handle_message(self.message(state, "/cron", "om_new_open"))
                     listed = state.channel.replies[-1][1]
-                    form = await self.card_action(state, value=callback(listed, "新建定时任务"))
+                    form = await self.card_action(state, value=callback(listed, "新建独立话题任务"))
                     await self.card_action(state, form=self.fill(form, name="new topic draft", instructions="new instructions"))
                     plans = (await state.store.schedules.list(app_id="app", chat_id=state.scope.chat_id))
                     self.assertEqual([(plan.name, plan.instructions) for plan in plans], [("new topic draft", "new instructions")])
@@ -234,7 +236,7 @@ class ScheduleScopeMatrixTest(unittest.IsolatedAsyncioTestCase):
             listed = state.channel.replies[-1][1]
             self.assertIsInstance(listed, OutboundCard)
             self.assertNotIn(state.decoy_id, str(listed.card))
-            form = await self.card_action(state, value=callback(listed, "新建定时任务"))
+            form = await self.card_action(state, value=callback(listed, "新建独立话题任务"))
             detail = await self.card_action(state, form=self.fill(form, name=state.label, instructions="check resource"))
             plans = (await state.store.schedules.list(app_id="app", chat_id=state.scope.chat_id))
             self.assertEqual(len(plans), 1)

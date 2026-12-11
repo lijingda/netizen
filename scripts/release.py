@@ -282,7 +282,7 @@ def skill_package_rules(path: str, source: str) -> object:
         return {(package, pattern) for package, patterns in settings.get("exclude-package-data", {}).items()
                 for pattern in patterns
                 if "skills" in package or (package in {"*", "netizen_cli"} and
-                    ("skills" in pattern or fnmatchcase("resources/skills/netizen-lark/SKILL.md", pattern)))}
+                    ("skills" in pattern or fnmatchcase("resources/skill-root/.agents/skills/netizen-lark/SKILL.md", pattern)))}
     rules = [line.partition("#")[0].split() for line in source.splitlines()]
     return [rule for rule in rules if any("skills" in part for part in rule)
             or (rule[:1] in (["global-include"], ["global-exclude"])

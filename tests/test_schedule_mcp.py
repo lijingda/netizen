@@ -91,6 +91,23 @@ class ScheduleMcpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({result["structuredContent"]["thread_id"] for result in results}, {"thread-a", "thread-b"})
         self.assertEqual({thread for _, thread in self.requests}, {"thread-a", "thread-b"})
 
+    async def test_backend_decoder_selects_the_caller_per_schedule_call(self):
+        from types import SimpleNamespace
+        from netizen_cli.mcp_callers import CallerIdentity
+
+        def decode(meta, use):
+            self.assertEqual(use, "schedule")
+            return CallerIdentity(meta.get("session"))
+        runner = ScheduleMcpRunner(decode_caller=decode)
+        async def manage(request, session):
+            return {"caller": session}
+        runner.attach(manage)
+        runner._admission = True
+        params = SimpleNamespace(name="cron_manage", arguments={"mode": "list"})
+        for session in ("one", None, "two"):
+            ctx = SimpleNamespace(meta={"session": session, "threadId": "unrelated"})
+            self.assertEqual((await runner._call_tool(ctx, params)).structured_content, {"caller": session})
+
     async def test_explicit_parameters_work_without_binding_metadata(self):
         self.runner.open_admission()
         request = {"mode": "create", "name": "daily", "instructions": "Check the service.",

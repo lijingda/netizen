@@ -46,7 +46,7 @@ Adapter 的两类门禁与 Activity/Side 降级见[SDK 边界](design.md#sdk-适
 ```text
 <selected-python-environment>/
   .../site-packages/netizen_cli/               # 程序、Admin 静态资源
-    resources/skills/                         # 内置 Skills
+    resources/skill-root/.agents/skills/      # 内置 Skills
     resources/config.example.yaml
   bin/netizen                                 # console entry point
 <NETIZEN_ROOT>/                                # 默认有效账号 ~/.netizen
@@ -96,6 +96,8 @@ purge 删除 Channel 数据库后受管工作区登记也消失；磁盘目录�
 不是 wheel 自动安装的全局 Skill。
 
 ## 前置门禁
+
+Antigravity 实例先在服务账号下安装并登录 agy 1.5.26 或更高版本，确保登录 shell 的 PATH 可找到 `agy`，再运行 `netizen setup --backend agy`。setup 核验 ACP 握手；登录由 agy 自己管理。该实例只供所有者使用：飞书应用可用范围只含本人，不在有其他成员的群聊中启用。turbo 使用服务账号的文件权限，会自动批准 `ask`，限制操作请配置 `deny`。
 
 Codex 实例先在将运行 Netizen 的账户中，通过 Codex CLI 或 Codex App 完成登录。若选择 CLI，可以
 独立确认：
@@ -339,6 +341,8 @@ LaunchAgent 安装、启动和 ready 冒烟，不能用 CI 代替。
 修改 SDK Gap Adapter、相关原生生命周期、模型提供方、飞书租户能力或服务环境时，
 只运行受影响的 phase。没有触及这些边界的迭代无需
 运行 live probe。
+
+修改 agy 适配器或其 ACP 接入时，按 [ADR 0116 §11](adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md#11-实施顺序与验收) 选择受影响的实时项目。用已登录的服务账号在 CI 外运行 `.venv/bin/python -m scripts.probe_agy_adapter --live --phase steer --evidence ./agy-steer.jsonl`（此例检查追加输入，证据路径须尚不存在）。探针在临时实例根和工作目录中创建、关闭和删除测试会话，证据仅记录脱敏结果。turbo 下显式 `ask` 已实测会自动批准，审批卡答复另由合成测试覆盖。单纯的 agy 原生版本更新不触发逐版验收。
 
 修改飞书过程消息适配层、固定的 `lark-channel-sdk` / `lark-oapi` 版本或过程消息展示时，
 在获准使用的实例和测试群运行 [ADR 0107](adr/0107-present-process-in-feishu-process-messages.md) 专项。
@@ -1595,7 +1599,7 @@ purge 继续按精确清单处理旧文件。
 HTTP，不得把端口直接暴露到不受信网络。正式链路的真人和平台验收状态见
 [专项验收](#admin-飞书登录与管理员维护验收)。
 
-首次 setup 将后端固定在 `<root>/config.yaml` 的 `instance.backend`。当前支持 `codex`，历史配置缺少该键时也使用 Codex。启动时校验后端，遇到未知值在准备和迁移数据库前退出。
+首次 setup 将后端固定在 `<root>/config.yaml` 的 `instance.backend`。可选 `codex` 或 `agy`，历史配置缺少该键时使用 Codex。启动时校验后端，遇到未知值在准备和迁移数据库前退出。
 
 已有 Claude 实例使用它绑定的程序环境管理，新程序不能启动该实例。按 root 执行 `status`、`stop` 和不带 `--purge` 的 `remove` 遵循原有语义：配置、应用凭据和数据库等持久数据保留，锁、就绪标记和服务身份等临时状态随操作更新。
 

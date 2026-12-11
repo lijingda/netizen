@@ -13,9 +13,8 @@ from lark_channel import (
     OutboundCard,
     SendOpts,
 )
-from openai_codex import ExternalMessage, InvalidRequestError
 
-from ..backends import OperationId
+from ..backends import CapabilityItem, OperationId
 from ..bindings import (
     BindingNotFound,
     BindingTurnSettings,
@@ -23,7 +22,8 @@ from ..bindings import (
     ProjectNotFound,
     ThreadBinding,
 )
-from ..codex_runtime import CodexRuntime
+from ..ordinary_sessions import BackgroundActivity, OrdinarySessionPort
+from .modules import GoalPort, required
 from .topics import TopicMessage, TopicPublishError, complete_fresh_topic, send_topic_message
 from ..feishu_links import topic_open_url
 from ..runtime.contracts import (
@@ -60,7 +60,6 @@ from ..message_history import (
 from ..sdk_gap_adapter import SkillCatalogError
 from ..sdk_gap_adapter import GoalControlError
 from ..schedules.service import iso_minutes
-from ..delegation_envelope import SIDE_SOURCE_NOTICE, delegated_prompt
 from ..sessions.errors import SessionToolError
 from ..sessions.sources import SessionSource, resolve_session_source
 
@@ -75,13 +74,17 @@ from .forks import ForkChannel
 logger = logging.getLogger(CHANNEL_LOGGER_NAME)
 
 
-def _current_reply_turn(runtime: CodexRuntime, binding_id: str, thread_id: str, turn_id: str) -> str | None:
-    if runtime.lifecycle_state(binding_id) is not None:
+def _current_reply_turn(
+    ordinary: OrdinarySessionPort, goals: GoalPort | None, binding_id: str, thread_id: str, turn_id: str,
+) -> str | None:
+    if ordinary.reply_blocked_by_lifecycle(binding_id):
         return None
-    ordinary = runtime.turn_activity(binding_id, thread_id=thread_id, turn_id=turn_id)
-    if ordinary is not None and ordinary.state is ActiveState.RUNNING:
-        return ordinary.turn_id
-    goal = runtime.goal_activity(binding_id, thread_id=thread_id)
+    activity = ordinary.turn_activity(binding_id, thread_id=thread_id, turn_id=turn_id)
+    if isinstance(activity, BackgroundActivity):
+        return None
+    if activity is not None and activity.state is ActiveState.RUNNING:
+        return activity.turn_id
+    goal = goals.goal_activity(binding_id, thread_id=thread_id) if goals is not None else None
     if goal is not None and goal.physical_turn_id == turn_id and goal.state is GoalOperationState.RUNNING:
         return goal.logical_turn_id
     return None
@@ -91,7 +94,7 @@ class SessionToolChannel(ForkChannel):
     """Session collaboration tool entries and reply suppression."""
 
     async def report_run_outcome(self, *, source_thread_id: str, source_turn_id: str, outcome: str) -> dict[str, Any]:
-        if not self._policy.allows(OperationId.SCHEDULE):
+        if not self._policy.allows(OperationId.SCHEDULE) or not self._policy.supports(CapabilityItem.SCHEDULE_TOPIC):
             return {"error": {"code": "backend_unsupported", "message": self._policy.refusal("定时任务")}}
         binding = self._bindings.find_by_native_thread_id(source_thread_id)
         if binding is None or self._bindings.get_scope(binding.scope_key).app_id != self._app_id:
@@ -102,8 +105,10 @@ class SessionToolChannel(ForkChannel):
             return {"error": {"code": "not_scheduled_topic", "message": "No scheduled task owns this topic. Do not retry in this session."}}
         if run.binding_removed:
             return {"error": {"code": "run_unavailable", "message": "The scheduled task session was deleted. Do not retry in this session."}}
-        if _current_reply_turn(self._runtime, binding.id, source_thread_id, source_turn_id) is None:
-            return {"error": {"code": "invalid_call_context", "message": "Only the current physical Turn may report. Do not retry in this session."}}
+        current = _current_reply_turn(self._ordinary, self._modules.goals, binding.id, source_thread_id, source_turn_id)
+        refusal = required(self._modules.scheduling).handoff.assessment_refusal(run, source_turn_id, current)
+        if refusal:
+            return {"error": {"code": "invalid_call_context", "message": refusal}}
         plan = schedules.get(run.plan_id, include_deleted=True)
         timezone = plan.schedule.timezone if plan.schedule else "UTC"
         if not schedules.record_self_reported_outcome(run.id, binding.id, outcome):
@@ -115,18 +120,21 @@ class SessionToolChannel(ForkChannel):
                            "Result delivery is unchanged. Report again if your assessment changes.",
         }
 
+    def handle_input_received(self, thread_id: str, reply_turn_id: str, physical_turn_id: str) -> None:
+        self._reply_suppression.discard_physical_turn(thread_id, reply_turn_id, physical_turn_id)
+
     async def suppress_reply(self, *, source_thread_id: str, source_turn_id: str) -> dict[str, Any]:
         """Record a caller's exact physical Turn choice without changing execution."""
-        if not self._policy.allows(OperationId.COLLABORATION):
-            return {"error": {"code": "backend_unsupported", "message": self._policy.refusal("会话协作")}}
+        if not self._policy.supports(CapabilityItem.SILENCE):
+            return {"error": {"code": "backend_unsupported", "message": self._policy.refusal("结果静默")}}
         source = resolve_session_source(
-            self._bindings, self._runtime, self._app_id, source_thread_id,
+            self._bindings, self._modules.sides, self._app_id, source_thread_id,
         )
         reply_turn_id = None
         if isinstance(source, ThreadBinding):
-            reply_turn_id = _current_reply_turn(self._runtime, source.id, source_thread_id, source_turn_id)
+            reply_turn_id = _current_reply_turn(self._ordinary, self._modules.goals, source.id, source_thread_id, source_turn_id)
         else:
-            side = self._runtime.side_turn_activity(
+            side = required(self._modules.sides).side_turn_activity(
                 source.side_id, thread_id=source_thread_id, turn_id=source_turn_id,
             )
             if side is not None and side.state is ActiveState.RUNNING:
@@ -175,8 +183,10 @@ class SessionToolChannel(ForkChannel):
         if isinstance(source, ThreadBinding):
             source_title = source.short_id
             try:
-                metadata = await self._runtime.thread_summary(source.native_thread_id)
-                source_title = _normalized_thread_text(metadata.name, max_chars=120) or source_title
+                read = self._management.directory.summary_exact
+                if self._policy.supports(CapabilityItem.SESSION_SUMMARY) and read is not None and source.native_thread_id:
+                    metadata = await read(source.native_thread_id)
+                    source_title = _normalized_thread_text(metadata.name, max_chars=120) or source_title
             except Exception:
                 pass
             content = (
@@ -193,18 +203,6 @@ class SessionToolChannel(ForkChannel):
             "header": {"title": {"tag": "plain_text", "content": title or "会话协作来信"}},
             "body": {"elements": [{"tag": "div", "text": {"tag": "plain_text", "content": content}}]},
         })
-
-    @staticmethod
-    def _session_message(source: SessionSource, prompt: str, *, tool_name: str) -> ExternalMessage:
-        if isinstance(source, ThreadBinding):
-            thread_id = source.native_thread_id
-        else:
-            thread_id = source.thread_id
-            prompt = SIDE_SOURCE_NOTICE + prompt
-        return ExternalMessage(
-            namespace="codex_tui", tool_name=tool_name,
-            content=delegated_prompt(thread_id, prompt),
-        )
 
     def _session_receipt(self, binding: ThreadBinding, scope: FeishuScope, submission: Submission) -> dict[str, Any]:
         result: dict[str, Any] = {"threadId": submission.thread_id, "turnId": submission.turn_id, "netizen": {
@@ -281,7 +279,7 @@ class SessionToolChannel(ForkChannel):
         known_rejection = isinstance(error, (
             SessionToolError, RuntimeClosed, SteerRace, ThreadStopping, ThreadCompacting,
             ThreadOccupied, ThreadGoalActive, ThreadLifecycleError, ModelCatalogError,
-            SkillCatalogError, SkillReferenceError, InvalidRequestError,
+            SkillCatalogError, SkillReferenceError,
             ProjectConflict, ProjectNotFound, BindingNotFound, GoalStateUnknown,
             WorktreeError, WorktreeConflict,
         )) or type(error) is GoalControlError
@@ -331,26 +329,33 @@ class SessionToolChannel(ForkChannel):
         model: str | None = None,
     ) -> dict[str, Any]:
         """Create an ordinary sibling topic after the session tool's admission."""
-        if not self._policy.allows(OperationId.COLLABORATION):
+        if not self._policy.supports(CapabilityItem.COLLABORATION_CREATE):
             return {"error": {"code": "backend_unsupported", "message": self._policy.refusal("会话协作")}}
         group_rule, _ = self._group_access.snapshot()
         binding = root = destination = card = None
         submission_attempted = False
         try:
             source, source_scope = self._session_tool_binding(source_thread_id)
+            if source.message_context_mode is MentionContextMode.CATCH_UP:
+                self._policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
             if title is not None:
+                self._policy.require_item(CapabilityItem.RENAME, "会话命名")
                 title = " ".join(title.split())
                 if not title or len(title) > 120:
                     raise SessionToolError("invalid_title", "会话名称必须为 1 到 120 个字符。")
-            selected_model = model or await self._runtime.native_thread_model(source.id)
-            catalog = await self._runtime.model_catalog()
-            option = next((item for item in catalog.models if selected_model in {item.id, item.model}), None)
-            if option is None:
-                raise SessionToolError("invalid_model", "指定或继承的模型当前不可用。")
-            settings = source.turn_settings
-            if settings is None or settings.model_id != option.id:
-                settings = BindingTurnSettings(option.id, option.default_effort_id, option.default_service_tier_id)
-            catalog.resolve(model_id=settings.model_id, effort_id=settings.effort_id, service_tier_id=settings.service_tier_id)
+            if model is not None or source.turn_settings is not None:
+                self._policy.require_item(CapabilityItem.MODEL_INTENT, "保存模型设置")
+            settings = None
+            if self._policy.supports(CapabilityItem.MODEL_INTENT):
+                selected_model = model or await required(self._modules.collaboration).native_thread_model(source.id)
+                catalog = await required(self._management.stored_models).model_catalog()
+                option = next((item for item in catalog.models if selected_model in {item.id, item.model}), None)
+                if option is None:
+                    raise SessionToolError("invalid_model", "指定或继承的模型当前不可用。")
+                settings = source.turn_settings
+                if settings is None or settings.model_id != option.id:
+                    settings = BindingTurnSettings(option.id, option.default_effort_id, option.default_service_tier_id)
+                catalog.resolve(model_id=settings.model_id, effort_id=settings.effort_id, service_tier_id=settings.service_tier_id)
             project = self._bindings.get_project(source.project_alias)
             self._bindings.require_project_not_deleting(project.alias)
             if not project.enabled:
@@ -367,14 +372,15 @@ class SessionToolChannel(ForkChannel):
                                        {"netizen": {"accepted": False}})
             card = await self._session_agent_card(source, prompt, title=title)
             call_id = uuid.uuid4().hex
-            async with self._runtime.track_topic_creation(project.alias):
+            collaboration = required(self._modules.collaboration)
+            async with collaboration.track_topic_creation(project.alias):
                 self._session_tool_binding(source_thread_id)
                 self._bindings.worktrees.require_binding_not_deleting(source.id)
-                self._runtime.require_topic_creation_open(project.alias)
+                collaboration.require_topic_creation_open(project.alias)
                 root = await send_topic_message(self._channel, source_scope.chat_id, card,
                     SendOpts(receive_id_type="chat_id", uuid=call_id))
                 def require_seed_creation() -> None:
-                    self._runtime.require_topic_creation_open(project.alias)
+                    collaboration.require_topic_creation_open(project.alias)
                     if not self._bindings.get_project(project.alias).enabled:
                         raise ProjectConflict("Project 已停用，本次未启动。")
                 published = await complete_fresh_topic(
@@ -391,7 +397,7 @@ class SessionToolChannel(ForkChannel):
                     context_mode is MentionContextMode.CATCH_UP
                 ) else None
                 async with self._scope_coordinator.hold(destination.key):
-                    self._runtime.require_topic_creation_open(project.alias)
+                    collaboration.require_topic_creation_open(project.alias)
                     binding = self._bindings.create_channel_binding(
                         scope=destination, project_alias=project.alias,
                         creator_id="session_agent:" + source.id,
@@ -407,11 +413,11 @@ class SessionToolChannel(ForkChannel):
                 origin = SessionAgentOrigin(self._app_id, destination.chat_id, published.message_id,
                     ChatConversation(destination.chat_id, target.chat_kind, destination.topic_id),
                     source.id, source_thread_id, binding.id, call_id, root_id=root.message_id)
-                self._runtime.require_topic_creation_open(project.alias)
+                collaboration.require_topic_creation_open(project.alias)
                 submission_attempted = True
-                submission = await self._runtime.submit_external(
+                submission = await collaboration.submit_external(
                     binding=binding, cwd=cwd,
-                    message=self._session_message(source, prompt, tool_name="create_thread"),
+                    source=source, prompt=prompt, tool_name="create_thread",
                     owner_id="session_agent:" + source.id, origin=origin, title=title,
                 )
                 await self._present_session_submission(submission, origin)
@@ -427,10 +433,10 @@ class SessionToolChannel(ForkChannel):
         model: str | None = None,
     ) -> dict[str, Any]:
         """Deliver an admitted session tool call to its still-current exact Thread."""
-        if not self._policy.allows(OperationId.COLLABORATION):
+        if not self._policy.supports(CapabilityItem.COLLABORATION_SEND):
             return {"error": {"code": "backend_unsupported", "message": self._policy.refusal("会话协作")}}
         group_rule, _ = self._group_access.snapshot()
-        source = resolve_session_source(self._bindings, self._runtime, self._app_id, source_thread_id)
+        source = resolve_session_source(self._bindings, self._modules.sides, self._app_id, source_thread_id)
         if isinstance(source, ThreadBinding):
             source_binding_id, source_side_id = source.id, None
             owner_id = "session_agent:" + source.id
@@ -444,7 +450,8 @@ class SessionToolChannel(ForkChannel):
         submission_attempted = False
         try:
             if model is not None:
-                catalog = await self._runtime.model_catalog()
+                self._policy.require_item(CapabilityItem.MODEL_APPLY, "模型设置")
+                catalog = await required(self._modules.collaboration).model_catalog()
                 if not any(model in {item.id, item.model} for item in catalog.models):
                     raise SessionToolError("invalid_model", "指定模型当前不可用。")
             cwd = self._binding_creation_cwd(binding)
@@ -478,9 +485,9 @@ class SessionToolChannel(ForkChannel):
                 source_binding_id, source_thread_id, binding.id, call_id, source_side_id, root_id=sent.root_id)
             binding, scope = self._require_session_target(target_thread_id)
             submission_attempted = True
-            submission = await self._runtime.submit_external(
+            submission = await required(self._modules.collaboration).submit_external(
                 binding=binding, cwd=cwd,
-                message=self._session_message(source, prompt, tool_name="send_message_to_thread"),
+                source=source, prompt=prompt, tool_name="send_message_to_thread",
                 owner_id=owner_id, origin=origin, model=model,
             )
             await self._present_session_submission(submission, origin)

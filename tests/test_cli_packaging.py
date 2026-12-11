@@ -70,7 +70,7 @@ class BuiltArtifactTests(unittest.TestCase):
             names = set(wheel.namelist())
             for path in (ROOT / "skills").rglob("*"):
                 if path.is_file():
-                    target = "netizen_cli/resources/" + path.relative_to(ROOT).as_posix()
+                    target = "netizen_cli/resources/skill-root/.agents/" + path.relative_to(ROOT).as_posix()
                     self.assertEqual(wheel.read(target), path.read_bytes())
             self.assertEqual(wheel.read("netizen_cli/resources/config.example.yaml"),
                              (ROOT / "config.example.yaml").read_bytes())
@@ -108,9 +108,19 @@ class BuiltArtifactTests(unittest.TestCase):
             check=True, capture_output=True, text=True,
         )
         self.assertEqual(json.loads(result.stdout), [
-            str(installation / "netizen_cli/resources/skills"),
+            str(installation / "netizen_cli/resources/skill-root/.agents/skills"),
             str(installation / "netizen_cli/resources/config.example.yaml"),
         ])
+
+    def test_editable_build_creates_the_physical_root_for_its_imported_source(self) -> None:
+        self._build(self.source, "build_editable")
+        from netizen_cli.builtin_skills import builtin_skill_root
+
+        installed = builtin_skill_root(package_file=self.source / "netizen_cli/builtin_skills.py")
+        self.assertEqual(installed, self.source / "build/editable/netizen_cli/resources/skill-root/.agents/skills")
+        for path in (self.source / "skills").rglob("*"):
+            if path.is_file():
+                self.assertEqual((installed / path.relative_to(self.source / "skills")).read_bytes(), path.read_bytes())
 
     def test_sdist_rebuild_has_the_same_resource_bytes(self) -> None:
         self._build(self.source, "build_sdist")
@@ -121,6 +131,11 @@ class BuiltArtifactTests(unittest.TestCase):
             # This archive was just produced from the private synthetic checkout.
             source.extractall(extracted)
         source_root = next(extracted.iterdir())
+        self.assertFalse((source_root / "skills").exists())
+        packaged = source_root / "netizen_cli/resources/skill-root/.agents/skills"
+        for path in (ROOT / "skills").rglob("*"):
+            if path.is_file():
+                self.assertEqual((packaged / path.relative_to(ROOT / "skills")).read_bytes(), path.read_bytes())
         self._build(source_root, "build_wheel")
         rebuilt = next((source_root / "dist").glob("*.whl"))
         with zipfile.ZipFile(self.wheel) as direct, zipfile.ZipFile(rebuilt) as indirect:

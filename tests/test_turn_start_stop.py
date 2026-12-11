@@ -9,13 +9,15 @@ from unittest.mock import patch
 
 from openai_codex import ExternalMessage, InvalidRequestError
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback
-from netizen_cli.channel_app import ChannelApplication
+from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.codex_runtime import CodexRuntime, RuntimeClosed, StopDisposition, SubmitDisposition, TurnStartFailed
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.management import CurrentBindingTarget, InstanceManagementService, ManagementRuntimePort, ScopeCoordinator
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.contracts import ModelProviderRejected
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from tests.support.channel_cards import _card_button_value, direct_card_event
@@ -86,11 +88,12 @@ class StopCase:
         self.cwd = cwd
         ordinary = CodexOrdinarySessions(self.runtime)
         self.management = InstanceManagementService(
+            **codex_read_providers(self.runtime),
             bindings=store, projects=projects, runtime=ManagementRuntimePort(self.runtime, ordinary=ordinary),
             scope_coordinator=ScopeCoordinator(),
         )
         self.channel = FakeChannel()
-        self.app = ChannelApplication(
+        self.app = CodexTestChannel(
             app_id="app", channel=self.channel, bindings=store, projects=projects, runtime=self.runtime,
             ordinary=ordinary, management=self.management,
         )
@@ -162,6 +165,49 @@ async def stop_case(outcome="success", call=1):
 
 
 class TurnStartStopTest(unittest.IsolatedAsyncioTestCase):
+    async def test_first_scheduled_receipt_with_terminal_or_lost_confirmation(self):
+        for outcome in ("success", "rejected", "unknown", "cancelled"):
+            with self.subTest(outcome=outcome):
+                async with stop_case(outcome) as (case, tasks):
+                    run_id, _, binding = case.scheduled_start()
+
+                    async def submit():
+                        try:
+                            return await case.runtime.submit_initial(
+                                run_id=run_id, binding=binding, cwd=case.cwd, input="first",
+                                owner_id="scheduled_plan", origin=FakeMessage("first", message_id="seed"),
+                            )
+                        except (TurnStartFailed, ModelProviderRejected):
+                            return None
+
+                    pending = tasks.create_task(submit())
+                    await case.held.entered.wait()
+                    current = case.store.schedules.get_run(run_id)
+                    self.assertEqual((current.phase, current.initial_turn_id), ("starting_turn", None))
+                    start = case.runtime.capture_turn_start(binding.id)
+                    self.assertIsNotNone(start)
+                    if outcome == "success":
+                        case.codex.handles[0].complete(response="early terminal")
+                    if outcome == "cancelled":
+                        pending.cancel()
+                    case.held.release.set()
+                    if outcome == "cancelled":
+                        with self.assertRaises(asyncio.CancelledError):
+                            await pending
+                    else:
+                        receipt = await pending
+                    current = case.store.schedules.get_run(run_id)
+                    if outcome == "success":
+                        self.assertEqual((await start.confirmed_target()).turn_id, receipt.turn_id)
+                        self.assertEqual(current.initial_turn_id, receipt.turn_id)
+                        receipt.release_receipt_attempt()
+                    else:
+                        with self.assertRaises(TurnStartFailed):
+                            await start.confirmed_target()
+                        self.assertIsNone(current.initial_turn_id)
+                        self.assertEqual(current.error_code, "input_rejected" if outcome == "rejected"
+                                         else "initial_start_unknown")
+
     async def test_shutdown_interrupts_each_accepted_turn_once(self):
         for scheduled, late in itertools.product((False, True), repeat=2):
             with self.subTest(scheduled=scheduled, late=late):

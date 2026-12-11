@@ -26,7 +26,11 @@ from mcp.types import (
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 
-from ..mcp_transport import ProcessMcpRunner, native_thread_id as _native_thread_id
+from ..backends import BackendPolicy, CapabilityItem
+from ..mcp_callers import CallerDecoder
+from ..mcp_tools import McpToolNames
+from ..runtime.codex_mcp import codex_caller
+from ..mcp_transport import ProcessMcpRunner
 from ..mcp_transport import MAX_BODY_BYTES  # noqa: F401 - re-exported with the schedule MCP limits
 from ..worktrees.policy import WorkspacePolicy, WorkspacePolicyError
 
@@ -206,7 +210,7 @@ class _Arguments(BaseModel):
         return self
 
 
-def _tool_schema() -> dict[str, Any]:
+def _tool_schema(policy: BackendPolicy = BackendPolicy("codex")) -> dict[str, Any]:
     schema = _Arguments.model_json_schema()
     # Keep the advertised conditional requirements identical to validation.
     schema["allOf"] = [
@@ -225,6 +229,30 @@ def _tool_schema() -> dict[str, Any]:
         "if": {"required": ["target_kind"], "properties": {"target_kind": {"const": "binding"}}},
         "then": {"properties": {"workspace": False, "expected_project_revision": False, "auto_archive": False}},
     })
+    fields = schema["properties"]
+    topic = policy.supports(CapabilityItem.SCHEDULE_TOPIC)
+    binding = policy.supports(CapabilityItem.SCHEDULE_BINDING)
+    if not (binding and topic):
+        fields["target_kind"] = {"const": "binding" if binding else "new_topic"}
+        if binding:
+            schema["allOf"].append({"if": {"properties": {"mode": {"const": "create"}}}, "then": {"required": ["target_kind"]}})
+        for key in (("session_settings", "auto_archive", "workspace") if binding else ("target_binding_id", "binding_query")):
+            fields.pop(key, None)
+    if not policy.supports(CapabilityItem.ARCHIVE):
+        fields.pop("auto_archive", None)
+    if not policy.supports(CapabilityItem.WORKTREES):
+        fields.pop("workspace", None)
+    settings = schema["$defs"]["_SessionSettingsArguments"]["properties"]
+    if not policy.supports(CapabilityItem.MODEL_INTENT):
+        settings.pop("turn_settings")
+        schema["$defs"].pop("_TurnSettingsArguments", None)
+        if "session_settings" in fields:
+            fields["session_settings"].pop("description", None)
+    elif not policy.supports(CapabilityItem.SPEED):
+        settings["turn_settings"]["description"] = "Omit to keep the saved model, null to inherit native settings. Use the model and effort from options with the standard tier."
+        schema["$defs"]["_TurnSettingsArguments"]["properties"]["service_tier_id"] = {"const": "default"}
+    if not policy.supports(CapabilityItem.CATCH_UP):
+        settings["message_context_mode"] = {"const": "current-only"}
     return schema
 
 
@@ -277,7 +305,7 @@ _FIELD_HINTS = {
 }
 
 
-def _invalid_arguments(arguments: Any, error: ValidationError) -> CallToolResult:
+def _invalid_arguments(arguments: Any, error: ValidationError, policy: BackendPolicy) -> CallToolResult:
     # Never serialize Pydantic's input, message or context: unknown field names
     # and literal/type errors can themselves contain credentials or task text.
     fields: dict[str, str] = {}
@@ -286,7 +314,14 @@ def _invalid_arguments(arguments: Any, error: ValidationError) -> CallToolResult
         path = ".".join(str(part) for part in location[:3]) if location[:1] == ("session_settings",) else ".".join(str(part) for part in location[:2]) if location[:1] == ("schedule",) else str(location[0]) if location else "arguments"
         if path not in _FIELD_HINTS:
             path = location[0] if location[:1] in (("schedule",), ("session_settings",)) else "arguments"
-        fields[path] = _FIELD_HINTS[path]
+        if path.startswith("session_settings.turn_settings") and not policy.supports(CapabilityItem.MODEL_INTENT):
+            fields[path] = "Omit turn_settings. This backend uses its native model configuration."
+        elif path == "session_settings" and not policy.supports(CapabilityItem.MODEL_INTENT):
+            fields[path] = "Use only the session settings listed in the tool schema."
+        elif path.startswith("session_settings.turn_settings") and not policy.supports(CapabilityItem.SPEED):
+            fields[path] = "Use null to inherit or supply model_id and effort_id from options with service_tier_id set to default."
+        else:
+            fields[path] = _FIELD_HINTS[path]
     if isinstance(arguments, dict):
         mode = arguments.get("mode")
         for field in _REQUIRED_FIELDS.get(mode, ()) if isinstance(mode, str) else ():
@@ -332,22 +367,33 @@ def _error(code: str, message: str) -> CallToolResult:
 class ScheduleMcpRunner(ProcessMcpRunner):
     """The scheduled-plan adapter over the shared process MCP transport."""
 
-    def __init__(self) -> None:
+    def __init__(self, policy: BackendPolicy = BackendPolicy("codex"), *, decode_caller: CallerDecoder = codex_caller) -> None:
+        self._decode_caller = decode_caller
+        self._policy = policy
+        tools = McpToolNames.from_policy(policy).schedules
+        full = policy.supports(CapabilityItem.SCHEDULE_TOPIC, CapabilityItem.SCHEDULE_BINDING, CapabilityItem.ARCHIVE,
+                               CapabilityItem.MODEL_INTENT, CapabilityItem.CATCH_UP, CapabilityItem.WORKTREES)
+        guidance = "Use cron_manage to manage saved plans. Follow its schema. Use the saved revision and reuse request_id on retry."
+        self._description = TOOL_DESCRIPTION if full else guidance
         super().__init__(name="Netizen scheduled tasks", namespace_prefix="netizen_scheduler",
-                         env_prefix="NETIZEN_SCHEDULE_MCP_TOKEN", instructions=INSTRUCTIONS,
-                         tool_names=("cron_manage",))
+                         env_prefix="NETIZEN_SCHEDULE_MCP_TOKEN", instructions=(INSTRUCTIONS if full else guidance) if tools else "",
+                         tool_names=tools)
 
     @property
     def _http_timeout(self) -> float:
         return HTTP_TIMEOUT_SECONDS
 
     async def _list_tools(self, ctx: ServerRequestContext, params: PaginatedRequestParams | None) -> ListToolsResult:
+        if not self._tool_names:
+            return ListToolsResult(tools=[])
         return ListToolsResult(tools=[Tool(
-            name="cron_manage", description=TOOL_DESCRIPTION,
-            input_schema=_tool_schema(), annotations=ToolAnnotations(read_only_hint=False),
+            name="cron_manage", description=self._description,
+            input_schema=_tool_schema(self._policy), annotations=ToolAnnotations(read_only_hint=False),
         )])
 
     async def _call_tool(self, ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
+        if not self._tool_names:
+            return _error("backend_unsupported", "This tool is unavailable.")
         if params.name != "cron_manage":
             return _error("unknown_tool", "Only cron_manage is available.")
         if not self._admission or self._callback is None:
@@ -358,9 +404,9 @@ class ScheduleMcpRunner(ProcessMcpRunner):
             if "schedule" in request:
                 request["schedule"] = {key: value for key, value in request["schedule"].items() if value is not None}
         except ValidationError as error:
-            return _invalid_arguments(params.arguments, error)
+            return _invalid_arguments(params.arguments, error, self._policy)
         try:
-            native_thread_id = _native_thread_id(ctx.meta)
+            native_thread_id = self._decode_caller(ctx.meta, "schedule").session_id
         except (ValueError, TypeError):
             return _error("invalid_call_context", "Native Thread metadata is malformed or conflicting.")
         task = asyncio.current_task()

@@ -9,9 +9,10 @@ from .bindings import BindingTaskFeedback, ThreadBinding
 from .file_evidence import FileEvidence
 from .partial_answers import PartialAnswer
 from .prompt_inputs import PreparedPrompt as PreparedPrompt, PromptImage as PromptImage
+from .runtime.admission import InputWrite
 from .runtime.turn_start import StartedTurn, TurnStartAttempt
 from .runtime.contracts import (
-    ActiveTurnSnapshot, ContextCursorCommit, StopAcknowledger, StopDisposition, Submission, SubmissionAdmission,
+    ActiveTurnSnapshot, ContextCursorCommit, StopAcknowledger, StopDisposition, SubmissionAdmission,
     TurnActivitySnapshot, TurnObservationUnavailableOutcome,
 )
 
@@ -38,6 +39,7 @@ class OrdinaryConclusion:
     cwd: Path | None = None
     file_evidence: Callable[[], FileEvidence] = FileEvidence
     execution_unknown: bool = False
+    terminal_notice: str | None = None
 
     def __post_init__(self) -> None:
         if self.feedback_revision < 1:
@@ -50,8 +52,25 @@ class OrdinaryConclusion:
             raise ValueError("Turn outcome activity belongs to another Turn")
 
 
+class BackgroundActivity(TurnActivitySnapshot):
+    """Activity opened by the agent without a Run or a result destination."""
+
+    __slots__ = ()
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.partial_answers:
+            raise ValueError("background text belongs to Activity")
+
+
 OrdinaryEvent = OrdinaryConclusion | TurnObservationUnavailableOutcome
 OrdinaryCompletionHandler = Callable[[OrdinaryEvent], Awaitable[None]]
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionHostGone:
+    """Positive proof the owned runtime generation can no longer execute."""
+    generation: object
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,10 +79,15 @@ class StopPreview:
 
     acknowledgement: str
     start: TurnStartAttempt | None = None
+    precondition: tuple[int, str | None] | None = None
 
 
 class OrdinarySessionPort(Protocol):
     """Admission, submission and exact activity for an ordinary Binding."""
+
+    async def resolve_binding_cwd(self, binding_id: str, *, default_cwd: Path) -> Path: ...
+
+    def active_turn(self, binding_id: str) -> ActiveTurnSnapshot | None: ...
 
     async def capture_submission_admission(self, binding_id: str) -> SubmissionAdmission: ...
 
@@ -71,7 +95,7 @@ class OrdinarySessionPort(Protocol):
         self, *, binding: ThreadBinding, cwd: Path | None, input: PreparedPrompt, owner_id: str,
         origin: object, admission: SubmissionAdmission, context_commit: ContextCursorCommit | None,
         skill_names: tuple[str, ...],
-    ) -> Submission: ...
+    ) -> InputWrite: ...
 
     def turn_activity(
         self, binding_id: str, *, thread_id: str, turn_id: str,

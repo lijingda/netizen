@@ -1,7 +1,13 @@
 "use strict";
 
 const unavailableOperations = new Set((document.body.dataset.unavailable || "").split(" "));
-const inheritedModel = unavailableOperations.has("model");
+const missingItems = new Set((document.body.dataset.missingItems || "").split(" "));
+const backendName = document.body.dataset.backendName || "Codex";
+const nativeIdLabel = `${backendName} 会话 ID`;
+const noCreationTime = new Set((document.body.dataset.noCreationTime || "").split(" "));
+const inheritedModelLabel = document.body.dataset.inheritedModel || `继承 ${document.body.dataset.backendName || "Codex"}`;
+const speedAvailable = !missingItems.has("speed");
+const inheritedModel = unavailableOperations.has("stored_model");
 const replyCardUnavailable = unavailableOperations.has("reply_card");
 const progressUnavailable = unavailableOperations.has("progress");
 function hideProviderElement(node) {
@@ -10,9 +16,21 @@ function hideProviderElement(node) {
 }
 for (const [operation, id] of [
   ["side", "nav-temporary"], ["schedule", "nav-schedules"], ["progress", "nav-progress-card"],
-  ["questions", "nav-question-notifications"], ["collaboration", "nav-session-tools"],
+  ["worktrees", "nav-worktrees"], ["questions", "nav-question-notifications"], ["collaboration", "nav-session-tools"],
 ]) {
   if (unavailableOperations.has(operation)) hideProviderElement(document.getElementById(id));
+}
+for (const [item, selector] of [
+  ["archived-directory", "#session-archived-option, #schedule-session-archived-option"],
+  ["directory-search", "#session-search, #schedule-session-search, #session-search-help, #session-search-explanation"],
+  ["schedule-binding", "#schedule-target-kind input[value=binding]"],
+  ["schedule-topic", "#schedule-target-kind input[value=new_topic]"],
+  ["collaboration-create", "#session-collaboration-access-note"],
+]) {
+  if (missingItems.has(item)) for (const node of document.querySelectorAll(selector)) {
+    node.disabled = true;
+    hideProviderElement(node.tagName === "INPUT" ? node.closest("label") : node);
+  }
 }
 const state = {
   tab: "projects",
@@ -187,6 +205,8 @@ function renderInstanceDiagnostics(data, error = null) {
     document.querySelector(`#diagnostics-${key}`).textContent = data
       ? data.binding?.[key] || "未绑定" : "无法确认";
   }
+  const homeRow = document.querySelector("#diagnostics-codex-binding");
+  if (data?.binding) homeRow.hidden = !Object.hasOwn(data.binding, "codexHome");
   document.querySelector("#diagnostics-codex-home").textContent = !data ? "无法确认"
     : !data.binding ? "未绑定" : data.binding.codexHome || "未显式指定，随服务环境确定";
   if (data) document.querySelector("#diagnostics-checked-at").textContent =
@@ -628,7 +648,7 @@ async function saveProject(event) {
   }
 }
 
-const materializedDeleteWarning = "Codex 会话、派生会话、Codex App/CLI 历史和 Netizen 中的会话记录都会永久消失，无法恢复。";
+const materializedDeleteWarning = document.body.dataset.deleteWarning;
 
 function confirmMaterializedDelete(session) {
   const name = session.nativeTitle || "未命名会话";
@@ -1407,7 +1427,8 @@ function formQuery(form, defaultPageSize = "25", refreshRelativeTime = true) {
   }
   if (form.id === "session-filter") {
     const search = query.get("searchTerm")?.trim();
-    if (search) query.set("searchTerm", search); else query.delete("searchTerm");
+    if (search && !missingItems.has("directory-search")) query.set("searchTerm", search); else query.delete("searchTerm");
+    if (noCreationTime.has(query.get("inventoryState"))) clearCreatedRange(query);
     // Exact links remain targeted while the user changes state or date filters.
     const identity = new URLSearchParams(sessionLists.session.appliedQuery() || "").get("identity");
     if (identity) query.set("identity", identity);
@@ -1503,7 +1524,7 @@ function catalogStateLabel(value) {
     archived: "已归档",
     lazy: "未开始",
     unknown: "状态未确认",
-    missing: "Codex 会话缺失",
+    missing: `${backendName} 会话缺失`,
   }, value);
 }
 
@@ -1639,8 +1660,7 @@ function sessionIdentityCell(row, session) {
   const summary = document.createElement("summary");
   summary.textContent = "会话标识";
   details.append(summary);
-  const nativeIdLabel = `${document.body.dataset.backendName || "Codex"} 会话 ID`;
-  const collaboration = !unavailableOperations.has("collaboration");
+  const collaboration = !missingItems.has("collaboration-read");
   for (const [label, value] of [["飞书聊天 ID（位置）", session.chatId], ["飞书话题 ID（位置）", session.topicId],
     ["Netizen 会话编号（管理与切换）", session.bindingId],
     [collaboration ? `${nativeIdLabel}（Thread ID，跨会话工具）` : nativeIdLabel, session.nativeThreadId]]) {
@@ -1728,11 +1748,14 @@ function moveListPage(tab, direction) {
 }
 
 function updateSessionDateFilters() {
-  const lazy = document.querySelector("#session-inventory-state").value === "lazy";
-  document.querySelector("#session-search").disabled = lazy;
+  const inventory = document.querySelector("#session-inventory-state").value;
+  const lazy = inventory === "lazy";
+  document.querySelector("#session-search").disabled = lazy || missingItems.has("directory-search");
   for (const root of document.querySelector("#session-filter").querySelectorAll("[data-time-range]")) {
-    if (lazy) window.NetizenTimeRange.controllerFor(root)?.cancel({ restoreFocus: false });
-    root.disabled = lazy;
+    const noDate = noCreationTime.has(inventory) && root.dataset.timeRangeId === "session-created";
+    if (lazy || noDate) window.NetizenTimeRange.controllerFor(root)?.cancel({ restoreFocus: false });
+    root.disabled = lazy || noDate;
+    root.hidden = noDate;
   }
 }
 
@@ -1804,7 +1827,7 @@ function wireSessionActions(actions, session) {
     const button = actionButton("配置", () => openSessionSettingsEditor(session, button));
     actions.append(button);
   }
-  if (a.stop) actions.append(actionButton("停止", async () => await window.NetizenConfirm.ask({ body: "停止这个会话的当前运行？", danger: false }) && mutate("/api/v1/sessions/stop", a.stop)));
+  if (a.stop) actions.append(actionButton("停止", async () => await window.NetizenConfirm.ask({ body: document.body.dataset.stopConfirmation || "停止这个会话的当前运行？", danger: false }) && mutate("/api/v1/sessions/stop", a.stop)));
   if (a.activate) {
     actions.append(actionButton("设为当前", () => mutate("/api/v1/sessions/activate", a.activate)));
   }
@@ -1817,7 +1840,7 @@ function wireSessionActions(actions, session) {
   if (a.unarchiveCurrent) actions.append(actionButton("恢复并设为当前", () => mutate("/api/v1/sessions/unarchive", a.unarchiveCurrent, { actionKind: a.unarchiveCurrent.actionKind })));
   if (a.deleteLazy) secondary.append(actionButton("删除未开始的会话", async () => await window.NetizenConfirm.ask({ body: "永久删除这个尚未开始的会话？", danger: true }) && mutate("/api/v1/sessions/delete-lazy", a.deleteLazy), true));
   if (a.deleteMaterialized) secondary.append(actionButton("删除", async () => await confirmMaterializedDelete(session) && mutate("/api/v1/sessions/delete-materialized", a.deleteMaterialized), true));
-  if (a.release) secondary.append(actionButton("释放订阅", async () => await window.NetizenConfirm.ask({ body: "释放本进程订阅？历史不会删除。", danger: false }) && mutate("/api/v1/sessions/release", a.release)));
+  if (a.release) secondary.append(actionButton(document.body.dataset.releaseLabel || "释放订阅", async () => await window.NetizenConfirm.ask({ body: document.body.dataset.releaseConfirm || "释放本进程订阅？历史不会删除。", danger: false }) && mutate("/api/v1/sessions/release", a.release)));
   const primary = [...actions.children];
   for (const button of primary.slice(3)) secondary.append(button);
   if (secondary.children.length) actions.append(window.NetizenMenu.create([...secondary.children], `更多操作 · ${session.shortId}`));
@@ -2028,25 +2051,60 @@ async function saveSessionName(event) {
 let sessionSettingsEditor = null;
 const sessionSettingsInput = (name) => document.querySelector(`#session-settings-${name}`);
 
+class SessionSettingsControls {
+  static install() {
+    sessionSettingsInput("editor").addEventListener("submit", saveSessionSettings);
+  }
+
+  changed(editor) {
+    return sessionSettingsFingerprint(editor.settings) !== sessionSettingsFingerprint(editor.base);
+  }
+
+  async load(editor, current) {
+    if (inheritedModel) return;
+    const data = await api("/api/v1/sessions/options");
+    if (!current()) return;
+    editor.models = data.models;
+    editor.catalogError = data.model_catalog_error || "";
+  }
+
+  firstInput() {
+    return sessionSettingsInput(inheritedModel ? "save" : "model");
+  }
+
+  render(editor) {
+    const busy = editor.loading || editor.saving;
+    sessionSettingsInput("model-help").hidden = inheritedModel;
+    if (!speedAvailable) sessionSettingsInput("model-help").textContent = `只影响之后由 Netizen 启动的任务。选择${inheritedModelLabel}时，沿用原生配置。`;
+    sessionSettingsInput("fields").disabled = busy;
+    sessionSettingsInput("save").disabled = busy || !editor.action || Boolean(progressCardSettingsError(editor.settings));
+    const notes = [editor.loading ? "正在读取模型目录…" : "", editor.catalogError, editor.error];
+    if (!inheritedModel && editor.settings.turn_settings && !editor.models.some((model) => model.id === editor.settings.turn_settings.model_id)) {
+      notes.push(`已保存的模型当前不可用，原选择保持不变；可调整其他配置，或显式选择${inheritedModelLabel}。`);
+    }
+    sessionSettingsInput("note").textContent = notes.filter(Boolean).join(" ");
+  }
+
+  submit(editor) {
+    if (!progressCardSettingsError(editor.settings)) {
+      return postSessionSettings(editor, { sessionSettings: structuredClone(editor.settings) },
+        () => "会话配置已保存，但会话列表刷新失败，请手动刷新。");
+    }
+  }
+}
+
+
 function renderSessionSettingsEditor() {
   const editor = sessionSettingsEditor;
   if (!editor) return;
-  renderSessionSettingsFields(sessionSettingsInput, editor.settings, editor.models, editor.contextAvailable);
-  sessionSettingsInput("fields").disabled = editor.loading || editor.saving;
-  sessionSettingsInput("context-field").hidden = editor.privateChat;
-  sessionSettingsInput("context").disabled = editor.privateChat;
-  sessionSettingsInput("context-note").hidden = editor.privateChat;
+  renderSessionSettingsFields(sessionSettingsInput, editor.settings, editor.models, editor.contextAvailable, editor.privateChat);
+  editor.controls.render(editor);
+  sessionSettingsInput("context-note").hidden = sessionSettingsInput("context-field").hidden;
+  sessionSettingsInput("model-heading").hidden = inheritedModel;
   sessionSettingsInput("context-note").textContent = editor.contextAvailable
     ? "补齐未读上下文会在下次 @ 时带入同一位置未 @ 机器人的成员消息。关闭后，请到飞书 /config 重新开启。"
     : "开启补齐未读上下文，请到飞书 /config 设置。";
-  const notes = [editor.loading ? "正在读取模型目录…" : "", editor.catalogError, editor.error];
-  if (!inheritedModel && editor.settings.turn_settings && !editor.models.some((model) => model.id === editor.settings.turn_settings.model_id)) {
-    notes.push("已保存的模型当前不可用，原选择保持不变；可调整其他配置，或显式选择继承 Codex。");
-  }
-  sessionSettingsInput("note").textContent = notes.filter(Boolean).join(" ");
   sessionSettingsInput("note").classList.toggle("error", Boolean(editor.error));
-  sessionSettingsInput("save").disabled = editor.loading || editor.saving || !editor.action
-    || Boolean(progressCardSettingsError(editor.settings));
   sessionSettingsInput("save").textContent = editor.saving ? "保存中…" : "保存";
   sessionSettingsInput("cancel").disabled = editor.saving;
   sessionSettingsInput("close").disabled = editor.saving;
@@ -2061,10 +2119,7 @@ async function loadSessionSettingsOptions() {
   renderSessionSettingsEditor();
   const progressRead = !progressUnavailable && editor.settings.progress_card_settings === null ? window.NetizenProgressCard.read() : null;
   try {
-    const data = await api("/api/v1/sessions/options");
-    if (sessionSettingsEditor !== editor || serial !== editor.optionsSerial) return;
-    editor.models = data.models;
-    editor.catalogError = data.model_catalog_error || "";
+    await editor.controls.load(editor, () => sessionSettingsEditor === editor && serial === editor.optionsSerial);
   } catch (error) {
     if (sessionSettingsEditor !== editor || serial !== editor.optionsSerial) return;
     editor.models = [];
@@ -2086,7 +2141,7 @@ async function openSessionSettingsEditor(session, returnFocus) {
   const base = structuredClone(session.sessionSettings);
   const privateChat = session.scopeKind === "direct" || session.chatMode === "p2p";
   sessionSettingsEditor = { session, returnFocus, settings: structuredClone(base), base,
-    action: session.actions.configure, models: [], catalogError: "", error: "",
+    action: session.actions.configure, controls: new SessionSettingsControls(), models: [], catalogError: "", error: "",
     privateChat, contextAvailable: !privateChat && base.message_context_mode === "catch-up",
     loading: true, saving: false, optionsSerial: 0 };
   sessionSettingsInput("editor").hidden = false;
@@ -2098,7 +2153,7 @@ async function openSessionSettingsEditor(session, returnFocus) {
   const editor = sessionSettingsEditor;
   loadSessionSettingsOptions().then(() => {
     if (sessionSettingsEditor === editor && document.activeElement === sessionSettingsInput("close")) {
-      sessionSettingsInput("model").focus();
+      editor.controls.firstInput().focus();
     }
   });
 }
@@ -2121,8 +2176,7 @@ async function closeSessionSettingsEditor({ saved = false, confirmed = false, ex
 }
 
 function sessionSettingsHasChanges() {
-  return Boolean(sessionSettingsEditor && sessionSettingsFingerprint(sessionSettingsEditor.settings)
-    !== sessionSettingsFingerprint(sessionSettingsEditor.base));
+  return Boolean(sessionSettingsEditor && sessionSettingsEditor.controls.changed(sessionSettingsEditor));
 }
 
 function changeSessionSettings(field) {
@@ -2137,10 +2191,13 @@ function changeSessionSettings(field) {
   renderSessionSettingsEditor();
 }
 
-async function saveSessionSettings(event) {
+function saveSessionSettings(event) {
   event.preventDefault();
   const editor = sessionSettingsEditor;
-  if (!editor || editor.loading || editor.saving || !editor.action || progressCardSettingsError(editor.settings)) return;
+  if (editor && !editor.loading && !editor.saving && editor.action) return editor.controls.submit(editor);
+}
+
+async function postSessionSettings(editor, change, refreshFailure) {
   const action = editor.action;
   editor.action = null;
   sessionLists.session.updateActions(editor.session, { configure: null });
@@ -2151,7 +2208,7 @@ async function saveSessionSettings(event) {
   let result;
   try {
     result = await api("/api/v1/sessions/configure", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(actionPayload(action, { sessionSettings: structuredClone(editor.settings) })) });
+      body: JSON.stringify(actionPayload(action, change)) });
   } catch (error) {
     editor.error = `${error.message} 请关闭表单，刷新会话后重新打开配置。`;
     setStatus(editor.error, true);
@@ -2168,7 +2225,7 @@ async function saveSessionSettings(event) {
       Array.from(row?.querySelectorAll("button") || []).find((button) => button.textContent === "配置")?.focus();
     }
   } else {
-    setStatus("会话配置已保存，但会话列表刷新失败，请手动刷新。", true);
+    setStatus(refreshFailure(result), true);
   }
 }
 
@@ -2404,9 +2461,8 @@ function renderDefaultSettings() {
   if (!editor) return;
   const settings = editor.settings;
   const turn = settings.turn_settings;
-  const model = renderSessionSettingsFields(defaultsInput, settings, editor.models, editor.contextAvailable);
-  defaultsInput("context-field").hidden = editor.kind === "chat"
-    && chatTarget("defaults").kind() === "p2p" && settings.message_context_mode === "current-only";
+  const model = renderSessionSettingsFields(defaultsInput, settings, editor.models, editor.contextAvailable,
+    editor.kind === "chat" && chatTarget("defaults").kind() === "p2p" && settings.message_context_mode === "current-only");
   renderDefaultWorkspace();
   const notes = [editor.loading ? "正在读取配置…" : "", editor.sourceNote, editor.error, editor.catalogError];
   if (turn && !model) notes.push("已保存的模型当前不可用，选择保持不变；可显式选择其他模型。");
@@ -2892,6 +2948,8 @@ function schedulePlanState(plan) {
   return `启停：${plan.enabled ? "已启用" : "已暂停"}\n结束：${plan.lifecycle.ended ? "已结束" : "未结束"}`;
 }
 
+const inactiveScheduleTarget = missingItems.has("archive") ? "原会话已切走" : "原会话已切走或归档";
+
 function scheduleRunStatus(status) {
   return { completed: "已完成", failed: "失败", interrupted: "已停止", inProgress: "执行中",
     starting: "启动中", unknown: "结果待确认", unavailable: "结果暂不可用",
@@ -2909,7 +2967,7 @@ function scheduleRunStatus(status) {
     scope_conflict: "话题已有会话，未启动", dispatch_rejected: "未启动",
     input_started: "已启动新一轮", input_steered: "已追加当前任务", input_unknown: "输入接收情况待确认",
     input_rejected: "输入被拒绝", anchor_failed: "触发消息发送失败", anchor_unknown: "触发消息发送结果待确认",
-    target_inactive: "原会话已切走或归档，本次未执行", target_missing: "原会话不可用",
+    target_inactive: inactiveScheduleTarget + "，本次未执行", target_missing: "原会话不可用",
     target_mismatch: "原会话位置不匹配" }[status] || "结果暂不可用";
 }
 
@@ -2947,7 +3005,7 @@ function scheduleExecutionLabel(execution) {
 
 function scheduleBlockedLabel(plan) {
   const primary = { blocked_unknown: "执行结果待确认", project_disabled: "Project 已停用",
-    project_unavailable: "Project 不可用", target_inactive: "原会话已切走或归档，自动暂停",
+    project_unavailable: "Project 不可用", target_inactive: inactiveScheduleTarget + "，自动暂停",
     target_missing: "原会话不可用", target_mismatch: "原会话位置不匹配" }[plan.blocked_reason] || "";
   const workspace = workspaceErrorMessage(plan.workspace_error)
     || ([plan.blocked_reason, plan.suspended_reason].includes("workspace_unavailable") ? "worktree 不可用" : "");
@@ -2966,7 +3024,7 @@ function scheduleInheritedWorkspace(plan) {
     : "工作目录尚未登记"];
   if (workspace.worktree_id) labels.push(`worktree：${workspace.worktree_id}`);
   labels.push(workspace.native_cwd_unresolved
-    ? "实际目录由原会话确定，本次未查询 Codex 中的工作目录。" : "执行时沿用原会话的工作目录。");
+    ? `实际目录由原会话确定，本次未查询 ${backendName} 中的工作目录。` : "执行时沿用原会话的工作目录。");
   return labels.join(" · ");
 }
 
@@ -3129,8 +3187,11 @@ function renderScheduleTarget() {
   scheduleInput("chat-target").hidden = binding;
   if (binding) { scheduleInput("chat").required = false; chatTarget("schedule").close(); }
   scheduleInput("session-settings").hidden = binding;
-  scheduleInput("auto-archive-field").hidden = binding;
-  scheduleInput("auto-archive").disabled = binding;
+  const archiveUnavailable = missingItems.has("archive");
+  scheduleInput("auto-archive-field").hidden = binding || archiveUnavailable;
+  scheduleInput("auto-archive").disabled = binding || archiveUnavailable;
+  if (archiveUnavailable) scheduleInput("target-inactive").textContent = "切走后自动暂停，切回后继续；";
+  if (missingItems.has("archived-directory")) scheduleInput("auto-archive-help").textContent = "首轮正常结束且结果送达后归档。";
   renderScheduleWorkspace();
   const target = editor.targetSession;
   const selected = editor.plan?.target_binding_id || target?.bindingId || "";
@@ -3204,9 +3265,9 @@ function scheduleEditorHasChanges() {
 function scheduleSessionQuery() {
   const inventory = scheduleInput("session-state").value;
   const query = new URLSearchParams({ inventoryState: inventory, pageSize: "20",
-    sortBy: inventory === "lazy" ? "createdAt" : "updatedAt", sortDirection: "desc" });
+    ...(inventory === "lazy" || !missingItems.has("directory-sort") ? {sortBy: inventory === "lazy" ? "createdAt" : "updatedAt", sortDirection: "desc"} : {}) });
   const search = scheduleInput("session-search").value.trim();
-  if (search && inventory !== "lazy") query.set("searchTerm", search);
+  if (search && inventory !== "lazy" && !missingItems.has("directory-search")) query.set("searchTerm", search);
   const project = scheduleInput("session-project").value;
   if (project) query.set("project", project);
   const chat = scheduleSessionChatPicker?.getSelection();
@@ -3307,13 +3368,12 @@ async function chooseScheduleSession() {
   });
   scheduleSessionChatPicker.reset();
   scheduleInput("session-search").value = "";
-  scheduleInput("session-search").disabled = false;
   scheduleInput("session-state").value = "active";
-  scheduleInput("session-help").textContent = "不限更新时间。搜索匹配名称、标题或预览中的连续文字，英文区分大小写。";
+  renderScheduleSessionSearch();
   scheduleSelectOptions(scheduleInput("session-project"), [["", "全部"],
     ...scheduleProjects.map((project) => [project.alias, project.enabled ? project.alias : `${project.alias}（已停用）`])], "");
   renderScheduleTarget();
-  scheduleInput("session-search").focus();
+  scheduleInput(scheduleInput("session-search").disabled ? "session-state" : "session-search").focus();
   const reading = loadScheduleSessionPage();
   // The Sessions row entry has not necessarily loaded the schedule Project options.
   if (!scheduleProjects.length) {
@@ -3458,13 +3518,13 @@ function messageContextLabel(value) {
 function sessionConfigurationSummary(settings, models = []) {
   const turn = settings.turn_settings;
   const context = messageContextLabel(settings.message_context_mode);
-  if (inheritedModel) return `${context} · ${document.body.dataset.inheritedModel}`;
-  if (!turn) return `${context} · 继承 Codex`;
+  if (inheritedModel) return [context, inheritedModelLabel].filter(Boolean).join(" · ");
+  if (!turn) return `${context} · ${inheritedModelLabel}`;
   const model = models.find((item) => item.id === turn.model_id);
   const effort = model?.efforts?.find((item) => item.id === turn.effort_id);
   const tier = model?.service_tiers?.find((item) => item.id === turn.service_tier_id);
   return `${context} · ${turn.model_id} · 推理 ${effort ? catalogChoiceLabel(effort) : turn.effort_id}`
-    + ` · 速度 ${tier ? catalogChoiceLabel(tier) : turn.service_tier_id}`;
+    + (speedAvailable ? ` · 速度 ${tier ? catalogChoiceLabel(tier) : turn.service_tier_id}` : "");
 }
 
 function progressCardSourceLabel(settings) {
@@ -3516,7 +3576,10 @@ function scheduleSelectOptions(node, choices, selected) {
   node.value = selected || "";
 }
 
-function renderSessionSettingsFields(input, settings, models, contextAvailable) {
+function renderSessionSettingsFields(input, settings, models, contextAvailable, hideContext) {
+  const contextHidden = hideContext || missingItems.has("catch-up");
+  input("context-field").hidden = contextHidden;
+  input("context").disabled = contextHidden;
   input("context").value = settings.message_context_mode;
   for (const option of input("context").querySelectorAll("option")) {
     option.disabled = option.value === "catch-up" && contextAvailable === false;
@@ -3526,12 +3589,13 @@ function renderSessionSettingsFields(input, settings, models, contextAvailable) 
   if (inheritedModel) {
     for (const field of ["model", "effort", "tier"]) hideProviderElement(input(field).closest("label"));
   } else {
-    scheduleSelectOptions(input("model"), [["", "继承 Codex"],
+    scheduleSelectOptions(input("model"), [["", inheritedModelLabel],
       ...models.map((item) => [item.id, item.display_name])], turn?.model_id);
     scheduleSelectOptions(input("effort"), (model?.efforts || []).map((item) => [item.id, catalogChoiceLabel(item)]), turn?.effort_id);
     scheduleSelectOptions(input("tier"), (model?.service_tiers || []).map((item) => [item.id, catalogChoiceLabel(item)]), turn?.service_tier_id);
     input("effort").disabled = !model;
-    input("tier").disabled = !model;
+    input("tier").disabled = !model || !speedAvailable;
+    if (!speedAvailable) hideProviderElement(input("tier").closest("label"));
   }
   input("reactions").checked = settings.reaction_pulse_enabled;
   input("completion-mention").checked = settings.completion_mention_enabled;
@@ -3554,10 +3618,10 @@ function changeSessionSettingsField(input, settings, models, field, baseTurn = n
     const selected = models.find((item) => item.id === id);
     if (!id) settings.turn_settings = null;
     else if (selected) settings.turn_settings = { model_id: selected.id,
-      effort_id: selected.default_effort_id, service_tier_id: selected.default_service_tier_id };
+      effort_id: selected.default_effort_id, service_tier_id: speedAvailable ? selected.default_service_tier_id : "default" };
     else if (id === baseTurn?.model_id) settings.turn_settings = structuredClone(baseTurn);
   } else if (field === "effort" && settings.turn_settings) settings.turn_settings.effort_id = input("effort").value;
-  else if (field === "tier" && settings.turn_settings) settings.turn_settings.service_tier_id = input("tier").value;
+  else if (field === "tier" && speedAvailable && settings.turn_settings) settings.turn_settings.service_tier_id = input("tier").value;
   else if (field === "context") settings.message_context_mode = input("context").value;
   else if (field === "reactions") settings.reaction_pulse_enabled = input("reactions").checked;
   else if (field === "process") settings.process_enabled = input("process").checked;
@@ -3579,9 +3643,8 @@ function renderScheduleSessionSettings() {
   if (!editor) return;
   const settings = editor.sessionDraft;
   const current = settings.turn_settings;
-  const model = renderSessionSettingsFields(scheduleInput, settings, editor.models, editor.contextAvailable);
-  scheduleInput("context-field").hidden = chatTarget("schedule").kind() === "p2p"
-    && settings.message_context_mode === "current-only";
+  const model = renderSessionSettingsFields(scheduleInput, settings, editor.models, editor.contextAvailable,
+    chatTarget("schedule").kind() === "p2p" && settings.message_context_mode === "current-only");
   scheduleInput("session-summary").textContent = scheduleSessionSummary(settings, editor.models);
   const notes = [];
   if (editor.catalogMessage) notes.push(editor.catalogMessage);
@@ -3850,7 +3913,7 @@ function openScheduleEditor(plan = null, source = {}) {
   scheduleInput("editor-title").textContent = plan ? `编辑计划 · ${plan.name}` : "创建计划";
   scheduleInput("name").value = plan?.name || "";
   for (const input of scheduleInput("target-kind").querySelectorAll("input")) {
-    input.checked = input.value === (source.targetSession ? "binding" : plan?.target_kind || "new_topic");
+    input.checked = input.value === (source.targetSession ? "binding" : plan?.target_kind || (missingItems.has("schedule-topic") ? "binding" : "new_topic"));
   }
   scheduleInput("binding").value = plan?.target_binding_id || source.targetSession?.bindingId || "";
   scheduleInput("project").value = plan?.project_alias || "";
@@ -3958,7 +4021,7 @@ async function saveSchedule(event) {
   } else {
     definition.project = scheduleInput("project").value.trim();
     definition.chat_id = scheduleInput("chat").value.trim();
-    definition.auto_archive = scheduleInput("auto-archive").checked;
+    if (!missingItems.has("archive")) definition.auto_archive = scheduleInput("auto-archive").checked;
     if (scheduleWorkspaceChanged()) {
       definition.workspace = structuredClone(editor.workspace);
       if (editor.workspaceOptions?.projectAlias === definition.project) {
@@ -4250,7 +4313,7 @@ async function showSchedule(planId, returnFocus = document.activeElement) {
       : scheduleSessionSummary(data.plan.session_settings || defaultScheduleSessionSettings());
     scheduleInput("detail-settings").textContent += ` · ${data.plan.target_kind === "binding"
       ? scheduleInheritedWorkspace(data.plan) : workspacePolicySummary(data.plan.workspace, { scheduled: true })}`;
-    if (data.plan.target_kind !== "binding") {
+    if (data.plan.target_kind !== "binding" && !missingItems.has("archive")) {
       scheduleInput("detail-settings").textContent += ` · 成功后自动归档：${data.plan.auto_archive ? "开启" : "关闭"}`;
     }
     scheduleInput("detail-rule").textContent = scheduleRuleLabel(data.plan.schedule);
@@ -4381,6 +4444,10 @@ async function confirmPageNavigation(route, targetIndex) {
   }
 }
 
+function clearCreatedRange(query) {
+  for (const key of ["createdFrom", "createdBefore", "createdRange"]) query.delete(key);
+}
+
 function pageQuery(tab, sessionTab, raw = "") {
   if (tab === "items") return window.NetizenWorkItems.urlQuery(raw);
   const input = new URLSearchParams(raw);
@@ -4396,6 +4463,9 @@ function pageQuery(tab, sessionTab, raw = "") {
     if (sessionTab === "ordinary") {
       if (!["active", "archived", "lazy"].includes(query.get(field))) query.set(field, "active");
       else query.set(field, query.get(field));
+      if (query.get(field) === "archived" && missingItems.has("archived-directory")) query.set(field, "active");
+      if (missingItems.has("directory-search")) query.delete("searchTerm");
+      if (noCreationTime.has(query.get(field))) clearCreatedRange(query);
       if (query.get(field) === "lazy") {
         query.delete("searchTerm");
         for (const key of ["createdFrom", "createdBefore", "createdRange", "updatedFrom", "updatedBefore", "updatedRange"]) query.delete(key);
@@ -4416,6 +4486,10 @@ function pageQuery(tab, sessionTab, raw = "") {
     if (!query.has("pageSize")) query.set("pageSize", "20");
     if (!query.has("sortBy")) query.set("sortBy", "updatedAt");
     if (!query.has("sortDirection")) query.set("sortDirection", "desc");
+    if (sessionTab === "ordinary" && query.get(field) !== "lazy" && missingItems.has("directory-sort")) {
+      query.delete("sortBy");
+      query.delete("sortDirection");
+    }
   }
   if (tab === "schedules" && !query.has("ended")) query.set("ended", "false");
   return query;
@@ -4493,7 +4567,10 @@ function readPageLocation() {
     query.set("identity", query.get("binding_id"));
     if (!query.has("updatedFrom") && !query.has("updatedBefore")) query.set("updatedRange", "all");
   }
-  return { tab, sessionTab, query: pageQuery(tab, sessionTab, query) };
+  const restored = pageQuery(tab, sessionTab, query);
+  const discardedCreation = tab === "sessions" && sessionTab === "ordinary" && noCreationTime.has(restored.get("inventoryState"))
+    && ["createdFrom", "createdBefore", "createdRange"].some((key) => query.has(key));
+  return { tab, sessionTab, query: restored, discardedCreation };
 }
 
 function restoreSessionFilterControls(kind, query) {
@@ -4521,6 +4598,7 @@ function restorePageFilters(route) {
   if (tab === "items") window.NetizenWorkItems.restore(query);
   else if (tab === "sessions") {
     const kind = sessionTab === "temporary" ? "side" : "session";
+    document.querySelector("#session-created-filter-notice").hidden = !route.discardedCreation;
     sessionLists[kind].restore(query);
   } else if (tab === "schedules") {
     for (const [name, filter] of scheduleFilters) filter.setValues(query.getAll(name).filter((value) => value !== "all"));
@@ -4841,7 +4919,7 @@ sessionSettingsInput("drawer").addEventListener("cancel", (event) => {
   event.preventDefault();
   closeSessionSettingsEditor();
 });
-sessionSettingsInput("editor").addEventListener("submit", saveSessionSettings);
+SessionSettingsControls.install();
 for (const field of ["model", "effort", "tier", "context", "reactions", "progress", "process", "completion-mention",
   ...progressCardFields.map((name) => `progress-${name}`)]) {
   sessionSettingsInput(field).addEventListener("change", () => changeSessionSettings(field));
@@ -4932,12 +5010,15 @@ scheduleInput("session-search").addEventListener("keydown", (event) => {
     loadScheduleSessionPage();
   }
 });
-scheduleInput("session-state").addEventListener("change", () => {
+function renderScheduleSessionSearch() {
   const lazy = scheduleInput("session-state").value === "lazy";
-  scheduleInput("session-search").disabled = lazy;
-  scheduleInput("session-help").textContent = lazy ? "未开始的会话不支持名称搜索，按登记时间排序。"
-    : "不限更新时间。搜索匹配名称、标题或预览中的连续文字，英文区分大小写。";
-});
+  const searchable = !missingItems.has("directory-search");
+  scheduleInput("session-search").disabled = lazy || !searchable;
+  scheduleInput("session-help").textContent = lazy
+    ? (searchable ? "未开始的会话不支持名称搜索，按登记时间排序。" : "未开始的会话按登记时间排序。")
+    : (searchable ? "不限更新时间。搜索匹配名称、标题或预览中的连续文字，英文区分大小写。" : "不限更新时间。");
+}
+scheduleInput("session-state").addEventListener("change", renderScheduleSessionSearch);
 scheduleInput("session-retry").addEventListener("click", () => loadScheduleSessionPage(scheduleEditor?.picker?.retryPage));
 for (const direction of ["previous", "next"]) {
   scheduleInput(`session-${direction}`).addEventListener("click", () => {

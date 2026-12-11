@@ -88,7 +88,6 @@ from netizen_cli.codex_runtime import (
     ThreadOccupied,
 )
 from netizen_cli.domain import GoalStatus, MentionContextMode, ScopeKind
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
 from netizen_cli.runtime.contracts import ThreadCatalogError
 from netizen_cli.session_settings import BindingTaskFeedback, SessionSettings
 from netizen_cli.progress_card_settings import ProgressCardSettings
@@ -1849,6 +1848,17 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("结果未确认", message)
                 delete.assert_awaited_once()
 
+    async def test_stop_grant_reports_unconfirmed_delivery(self) -> None:
+        self.runner.open_admission()
+        session = await self.login()
+        _, _, page = await self.json_get("/api/v1/sessions?inventoryState=active", session)
+        binding = next(item for item in page["items"] if item["bindingId"] == "binding-native")
+        outcome = StopDisposition.SENT_UNCONFIRMED
+        with patch.object(self.management, "stop_exact_binding", return_value=StoppedBinding(self.management.native, outcome)) as stop:
+            status, _, payload = await self.json_post("/api/v1/sessions/stop", session, _action_payload(binding["actions"]["stop"]))
+        stop.assert_awaited_once()
+        self.assertEqual((status, payload["disposition"], payload["message"]), (200, outcome.value, outcome.unconfirmed_notice))
+
     async def test_all_session_and_side_mutation_routes_are_reachable(self) -> None:
         self.runner.open_admission()
         session = await self.login()
@@ -2340,10 +2350,9 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
 
             native = object.__new__(CodexRuntime)
             native.thread_conversation = AsyncMock()
-            port = ManagementRuntimePort(native, ordinary=CodexOrdinarySessions(native))
 
             async def exact_read(binding_id, **kwargs):
-                return await port.thread_conversation_exact(**kwargs)
+                return await native.thread_conversation_exact(**kwargs)
 
             read.side_effect = exact_read
             for error, expected in (

@@ -7,7 +7,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from enum import Enum
 
-from .backends import BackendPolicy, OperationId, OPERATIONS, command_operation
+from .backends import BackendPolicy, CapabilityItem, OperationId, OPERATIONS, command_operation
 from .domain import (
     ChannelInteraction,
     ControlIntent,
@@ -79,7 +79,7 @@ COMMAND_SPECS = (
         ControlName.CONFIG,
         CommandOwner.NATIVE_THREAD,
         "/config",
-        "调整当前会话的模型、思考强度、速度、任务反馈和群聊消息范围，后续新任务生效",
+        "{config_fields}",
         group=CommandGroup.START,
     ),
     CommandSpec(
@@ -133,14 +133,14 @@ COMMAND_SPECS = (
         ControlName.STATUS,
         CommandOwner.HYBRID,
         "/status",
-        "查看当前项目、Git 分支、会话、任务状态和上下文用量",
+        "查看当前项目、Git 分支、会话、任务状态{context_usage}",
     ),
     CommandSpec(
         "stop",
         ControlName.STOP,
         CommandOwner.HYBRID,
         "/stop",
-        "中断当前任务，并请求清理已登记的后台终端；不保证前台工具进程退出",
+        "{stop_scope}",
     ),
     CommandSpec(
         "side",
@@ -232,7 +232,7 @@ COMMAND_SPECS = (
         ControlName.DELETE,
         CommandOwner.HYBRID,
         "/delete",
-        "永久删除当前会话及其 Codex 历史",
+        "永久删除当前会话及其 {backend} 历史",
         group=CommandGroup.SESSION,
     ),
     CommandSpec(
@@ -241,9 +241,7 @@ COMMAND_SPECS = (
         CommandOwner.NATIVE_THREAD,
         "/plan [prompt]",
         "切换 Codex Plan 模式",
-        unavailable_reason=(
-            "当前锁定的 openai-codex 高层 SDK 缺少 collaboration mode / plan 控制"
-        ),
+        unavailable_reason="飞书中不提供 Plan 模式切换",
     ),
     CommandSpec(
         "apps",
@@ -251,9 +249,7 @@ COMMAND_SPECS = (
         CommandOwner.NATIVE_THREAD,
         "/apps",
         "发现并选择 Codex App",
-        unavailable_reason=(
-            "当前锁定的 openai-codex 高层 SDK 缺少 Apps discovery 的公开能力"
-        ),
+        unavailable_reason="飞书中不提供 App 选择器",
     ),
     CommandSpec(
         "copy",
@@ -261,7 +257,7 @@ COMMAND_SPECS = (
         CommandOwner.HOST,
         "/copy",
         "复制宿主界面的最新输出",
-        unavailable_reason="这是 Codex CLI/App 宿主界面命令，飞书中不适用",
+        unavailable_reason="请使用飞书的复制功能",
     ),
     CommandSpec(
         "vim",
@@ -269,7 +265,7 @@ COMMAND_SPECS = (
         CommandOwner.HOST,
         "/vim",
         "切换 CLI 输入模式",
-        unavailable_reason="这是 Codex CLI 宿主界面命令，飞书中不适用",
+        unavailable_reason="飞书中不提供终端输入模式",
     ),
     CommandSpec(
         "theme",
@@ -277,7 +273,7 @@ COMMAND_SPECS = (
         CommandOwner.HOST,
         "/theme",
         "设置宿主界面主题",
-        unavailable_reason="这是 Codex CLI/App 宿主界面命令，飞书中不适用",
+        unavailable_reason="飞书中不提供终端主题设置",
     ),
     CommandSpec(
         "exit",
@@ -286,7 +282,7 @@ COMMAND_SPECS = (
         "/exit",
         "退出宿主应用",
         aliases=("quit",),
-        unavailable_reason="这是 Codex CLI/App 宿主生命周期命令，飞书中不适用",
+        unavailable_reason="飞书命令不能退出宿主应用",
     ),
 )
 
@@ -411,8 +407,10 @@ def parse_message(
         )
     if not spec.has_capability(policy, capabilities):
         assert spec.unavailable_reason is not None
+        close = policy.declaration.close_on_release if spec.intent is ControlName.RELEASE else None
+        reason = close.unavailable_reason if close is not None else spec.unavailable_reason
         raise InvalidInteraction(
-            f"/{spec.name} 尚未开放：{spec.unavailable_reason}，本条消息未执行。"
+            f"/{spec.name} 尚未开放：{reason}，本条消息未执行。"
         )
     name = spec.intent
     assert name is not None
@@ -532,11 +530,31 @@ def command_help(
         "",
         "**已有会话？** 发送 `/sessions` 查看并切换，继续之前的工作。",
     ]
+    fields: list[str] = []
+    if policy.supports(CapabilityItem.MODEL_APPLY) or policy.supports(CapabilityItem.MODEL_INTENT):
+        fields.extend(("模型", "思考强度"))
+    if policy.supports(CapabilityItem.SPEED):
+        fields.append("速度")
+    fields.append("任务反馈")
+    if policy.supports(CapabilityItem.CATCH_UP):
+        fields.append("群聊消息范围")
+    config = "调整当前会话的" + "、".join(fields[:-1]) + ("和" if len(fields) > 1 else "") + fields[-1]
+    if policy.supports(CapabilityItem.MODEL_INTENT):
+        config += "，后续新任务生效"
     for group in CommandGroup:
         entries = tuple(spec for spec in available if spec.group is group)
         if entries:
             lines.extend(("", "---", "", f"### {group.value}", ""))
-            lines.extend(f"- `{spec.usage}` — {spec.summary}" for spec in entries)
+            for spec in entries:
+                usage = spec.usage
+                summary = spec.summary.format(backend=policy.display_name, config_fields=config,
+                    stop_scope=policy.declaration.stop_scope.summary,
+                    context_usage="和上下文用量" if policy.supports(CapabilityItem.CONTEXT_USAGE) else "")
+                if spec.intent is ControlName.SESSIONS and not policy.supports(CapabilityItem.ARCHIVED_DIRECTORY):
+                    usage, summary = "/sessions", "列出当前聊天或话题的普通会话"
+                if spec.intent is ControlName.RELEASE and policy.declaration.close_on_release is not None:
+                    summary = policy.declaration.close_on_release.summary
+                lines.append(f"- `{usage}` — {summary}")
     lines.extend(
         (
             "",
@@ -545,16 +563,16 @@ def command_help(
             "### 使用提示",
             "",
             "- **群聊**：群主线和群话题中的每条消息都需要 @机器人；单聊及单聊话题无需 @。",
-            "- **补充任务**：普通任务执行中继续发消息，会补充到当前任务，不会排队成下一轮。",
+            *(("- **补充任务**：普通任务执行中继续发消息，会补充到当前任务，不会排队成下一轮。",) if policy.supports(CapabilityItem.STEER) else ()),
             "- **发送斜杠**：用 `//` 开头可把首个 `/` 作为普通消息发送。",
-            "- **发送图片**：普通图片和富文本图片可直接发送，也可随逐条引用一起交给 Codex。",
+            *((f"- **发送图片**：普通图片和富文本图片可直接发送，也可随逐条引用一起交给 {policy.display_name}。",) if policy.supports(CapabilityItem.IMAGE_INPUT) else ()),
         )
     )
     return "\n".join(lines)
 
 
 def side_command_help(
-    *, requires_mention: bool,
+    *, requires_mention: bool, policy: BackendPolicy = BackendPolicy("codex"),
     available_capabilities: Collection[NativeCapability] = (),
 ) -> str:
     lines = [
@@ -573,7 +591,7 @@ def side_command_help(
         "- `/admin` — 查看当前实例的管理地址和根目录",
         *(
             ["- `/usage` — 查看共享 Codex 账号的剩余额度和重置时间"]
-            if NativeCapability.ACCOUNT_RATE_LIMITS in available_capabilities else []
+            if policy.allows(OperationId.USAGE) and NativeCapability.ACCOUNT_RATE_LIMITS in available_capabilities else []
         ),
         "- `/help` 或 `/` — 显示本帮助",
         "",

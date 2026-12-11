@@ -8,9 +8,13 @@ import logging
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from lark_channel import OutboundCard, new_card
+
+if TYPE_CHECKING:
+    from ..ordinary_sessions import TerminalStatus
+    from ..runtime.contracts import SideTurnActivitySnapshot, TurnActivitySnapshot
 
 from ..completion_mention import valid_completion_mention_user_id
 from ..file_citations import citation_code, rewrite_file_citations
@@ -643,6 +647,20 @@ def turn_progress_card(
     ))
 
 
+def background_activity_card(
+    snapshot: TurnActivitySnapshot | SideTurnActivitySnapshot | None, *, title: str = "后台活动",
+    terminal_status: TerminalStatus | None = None, final_response: str | None = None,
+) -> OutboundCard:
+    """Render the background Activity and, on inferred idle, its Result."""
+    activity = ReplyCardActivityModule(
+        progress=_turn_progress_manifest(snapshot), terminal_status=terminal_status,
+        hidden_steps=max(0, len(snapshot.steps) - _TURN_PROGRESS_MAX_STEPS),
+    ) if snapshot is not None else None
+    result = ReplyCardResultModule(final_response) if final_response else None
+    projection = ReplyCardProjection(activity=activity, result=result)
+    return _render_reply_card_page(_normalize_reply_projection(projection), title_override=title)
+
+
 def _turn_progress_manifest(
     snapshot: _TurnActivitySnapshotLike,
 ) -> TurnProgressManifest:
@@ -720,7 +738,7 @@ def _turn_progress_manifest(
     )
 
 
-def _render_reply_card_page(projection: ReplyCardProjection) -> OutboundCard:
+def _render_reply_card_page(projection: ReplyCardProjection, *, title_override: str | None = None) -> OutboundCard:
     """Pure single-page renderer; callers validate every page atomically."""
 
     title, subtitle, template, summary = _reply_card_chrome(projection)
@@ -732,7 +750,7 @@ def _render_reply_card_page(projection: ReplyCardProjection) -> OutboundCard:
             summary={"content": summary},
         )
         .header(
-            title,
+            title_override or title,
             subtitle=subtitle,
             template=template,
             icon={"tag": "standard_icon", "token": "todo_colorful"},

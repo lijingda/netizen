@@ -21,11 +21,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from ..bindings import BindingNotFound, BindingQuery, BindingQueryBusy, BindingQueryClosed, BindingQueryTimeout, BindingStore, ProjectConflict, ProjectDeleting, ProjectDisabled, ProjectNotFound, ScopeNotFound
 from ..channel.messages import public_chat_kind
 from ..chat_targets import ChatTargetError, ChatTargetValidator
-from ..model_settings import ModelCatalog, ModelCatalogError, STANDARD_SERVICE_TIER_ID
+from ..model_settings import ModelCatalog, ModelCatalogError, STANDARD_SERVICE_TIER_ID, StoredModelSettings
+from ..backends import BackendPolicy, BackendUnsupported, CapabilityItem, OperationId
+from ..skill_references import InvalidSkillReference, parse_skill_references
 from ..session_settings import SessionSettings, SessionSettingsError
 from ..worktrees.errors import WorktreeError
 from ..worktrees.models import WorktreeNotFound
 from ..worktrees.policy import WorkspacePolicy, WorkspacePolicyError
+from .port import ScheduledTurnReader, SchedulingPort
 from .models import MutationResult, Plan, Run, ScheduleError, ScheduleNotFound, ScheduleRule, plan_lifecycle
 
 if TYPE_CHECKING:
@@ -77,18 +80,49 @@ def local_timezone() -> str | None:
     return None
 
 
+def require_schedule_inputs(policy: BackendPolicy, kind: str, *, instructions: str = "", auto_archive: bool = False,
+                            settings: Mapping[str, Any] | None = None, workspace_mode: str = "project") -> None:
+    item = CapabilityItem.SCHEDULE_BINDING if kind == "binding" else CapabilityItem.SCHEDULE_TOPIC
+    policy.require_item(item, "定时原会话输入" if kind == "binding" else "定时新话题")
+    if auto_archive:
+        policy.require(OperationId.ARCHIVE)
+    if workspace_mode != "project":
+        policy.require(OperationId.WORKTREES)
+    if not policy.supports(CapabilityItem.EXPLICIT_SKILL):
+        try:
+            explicit_skills = bool(parse_skill_references(instructions))
+        except InvalidSkillReference:
+            explicit_skills = True
+        if explicit_skills:
+            policy.require(OperationId.SKILLS)
+    if settings:
+        if settings.get("turn_settings") is not None:
+            policy.require(OperationId.STORED_MODEL)
+        if settings.get("message_context_mode") == "catch-up":
+            policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
+
+
+def require_plan(policy: BackendPolicy, plan: Plan) -> None:
+    require_schedule_inputs(policy, plan.target_kind, instructions=plan.instructions, auto_archive=plan.auto_archive,
+                            settings=plan.session_settings.to_dict() if plan.session_settings else None,
+                            workspace_mode=plan.workspace.mode if plan.workspace else "project")
+
+
 class ScheduleService:
     def __init__(
-        self, *, bindings: BindingStore, runtime: Any, app_id: str,
+        self, *, bindings: BindingStore, app_id: str, runtime: Any = None, reader: ScheduledTurnReader | None = None,
         chat_info: Any = None, wall_clock: Callable[[], float] = time.time,
         default_timezone: str | None = None,
         chat_target_validator: ChatTargetValidator | None = None,
         worktrees: Callable[[], WorktreeService | None] | None = None,
+        policy: BackendPolicy = BackendPolicy("codex"), stored_models: StoredModelSettings | None = None,
     ) -> None:
+        self._policy = policy
         self.app_id = app_id
         self._bindings = bindings
         self._store = bindings.schedules
-        self._runtime = runtime
+        self._runtime: ScheduledTurnReader = reader if reader is not None else runtime or SchedulingPort()
+        self._stored_models: StoredModelSettings | None = stored_models or (runtime if policy.allows(OperationId.STORED_MODEL) else None)
         self._chat_info = chat_info
         self._chat_target_validator = chat_target_validator
         self._worktrees = worktrees
@@ -133,6 +167,8 @@ class ScheduleService:
         scope_key: str | None = None, source: str = "mcp",
     ) -> dict[str, Any]:
         try:
+            if not self._policy.declares(OperationId.SCHEDULE):
+                raise BackendUnsupported("定时任务")
             if not self._accepting:
                 raise _InputError("unavailable", "服务正在停止，暂不接受定时任务管理。")
             if not isinstance(request, Mapping):
@@ -201,6 +237,7 @@ class ScheduleService:
                         "default_timezone": self.default_timezone}
             if mode == "create":
                 target_kind = _target_kind(data.get("target_kind", "new_topic"))
+                self._require_request(target_kind, data)
                 target_binding_id = None
                 if target_kind == "binding":
                     self._reject_binding_overrides(data)
@@ -274,6 +311,7 @@ class ScheduleService:
                 raise ScheduleError("修改、删除或立即运行必须提供当前 expected_revision。")
             request_id = _text(data.get("request_id"), "request_id")
             if mode == "run_now":
+                require_plan(self._policy, plan)
                 if self._run_now is None:
                     raise _InputError("unavailable", "调度服务尚未就绪，暂不能立即运行。")
                 if plan.target_kind == "new_topic":
@@ -289,6 +327,7 @@ class ScheduleService:
                 self._wake()
                 return {"ok": True, "plan_id": result.plan_id, "revision": result.revision,
                         "inflight": inflight, "replayed": result.replayed}
+            self._require_request(plan.target_kind, data)
             self._validate_target_update(data, plan)
             changes = {key: data[key] for key in ("name", "instructions", "chat_id", "enabled", "auto_archive") if key in data}
             if "enabled" in changes:
@@ -324,7 +363,7 @@ class ScheduleService:
                 result, now,
                 checked_workspace=(project, workspace) if checked_project_revision is not None else None,
             )
-        except (ScheduleError, SessionSettingsError, BindingNotFound, ScopeNotFound, ProjectNotFound, ProjectConflict) as error:
+        except (BackendUnsupported, InvalidSkillReference, ScheduleError, SessionSettingsError, BindingNotFound, ScopeNotFound, ProjectNotFound, ProjectConflict) as error:
             return _failure(error)
 
     async def preview(self, request: Mapping[str, Any], *, native_thread_id: str | None = None, scope_key: str | None = None) -> dict[str, Any]:
@@ -337,6 +376,7 @@ class ScheduleService:
             if plan is not None and plan.app_id != self.app_id:
                 raise ScheduleNotFound("当前应用下没有这个定时计划。")
             target_kind = _target_kind(request.get("target_kind", plan.target_kind if plan else "new_topic"))
+            self._require_request(target_kind, request)
             if plan is not None:
                 self._validate_target_update(request, plan)
             if target_kind == "binding":
@@ -364,8 +404,17 @@ class ScheduleService:
                     "auto_archive": auto_archive,
                     "session_settings": settings.to_dict() if settings is not None else None,
                     "effective_session_settings": effective, "default_timezone": self.default_timezone}
-        except (ScheduleError, SessionSettingsError, BindingNotFound, ScopeNotFound, ProjectNotFound, ProjectConflict) as error:
+        except (BackendUnsupported, InvalidSkillReference, ScheduleError, SessionSettingsError, BindingNotFound, ScopeNotFound, ProjectNotFound, ProjectConflict) as error:
             return _failure(error)
+
+    def _require_request(self, kind: str, data: Mapping[str, Any]) -> None:
+        workspace = data.get("workspace")
+        settings = data.get("session_settings")
+        instructions = data.get("instructions")
+        require_schedule_inputs(self._policy, kind, instructions=instructions if isinstance(instructions, str) else "",
+                                auto_archive=data.get("auto_archive") is True,
+                                settings=settings if isinstance(settings, Mapping) else None,
+                                workspace_mode=workspace.get("mode", "project") if isinstance(workspace, Mapping) else "project")
 
     @staticmethod
     def _reject_binding_overrides(request: Mapping[str, Any]) -> None:
@@ -437,11 +486,14 @@ class ScheduleService:
 
     async def model_catalog_options(self) -> tuple[ModelCatalog | None, dict[str, str] | None]:
         """Load only model choices when an existing form draft is redrawn."""
+        if not self._policy.supports(CapabilityItem.SCHEDULE_TOPIC) or not self._policy.allows(OperationId.STORED_MODEL):
+            return None, None
         try:
             async with asyncio.timeout(5):
-                return await self._runtime.model_catalog(), None
+                assert self._stored_models is not None
+                return await self._stored_models.model_catalog(), None
         except Exception:
-            return None, {"code": "model_catalog_unavailable", "message": "Codex 模型目录暂不可用；可保留已有模型设置或选择继承 Codex，稍后再选择新模型。"}
+            return None, {"code": "model_catalog_unavailable", "message": f"{self._policy.display_name} 模型目录暂不可用；可保留已有模型设置或选择{self._policy.inherited_model_label}，稍后再选择新模型。"}
 
     async def _resolve_session_settings(self, request: Mapping[str, Any], *, binding: Any = None,
                                         previous: SessionSettings | None = None, chat_kind: str | None = None) -> SessionSettings:
@@ -459,6 +511,7 @@ class ScheduleService:
         else:
             base = SessionSettings.new_defaults(None)
         settings = base.merge(patch)
+        self._require_request("new_topic", {"session_settings": settings.to_dict()})
         if chat_kind == "p2p" and settings.message_context_mode.value == "catch-up":
             if "message_context_mode" in patch:
                 raise SessionSettingsError("私聊目标只支持 current-only；请将 message_context_mode 设为 current-only。")
@@ -506,6 +559,8 @@ class ScheduleService:
                            project: str | None = None, expected_project_revision: int | None = None) -> tuple[dict[str, Any], ModelCatalog | None]:
         """Load independent presentation inputs without losing editable defaults."""
         try:
+            if not self._policy.declares(OperationId.SCHEDULE):
+                raise BackendUnsupported("定时任务")
             if binding_query is not None:
                 if not isinstance(binding_query, str) or len(binding_query) > 200:
                     raise ScheduleError("binding_query 须为最多 200 字符的查询文本。")
@@ -526,6 +581,8 @@ class ScheduleService:
                     return None, _failure(error)["error"]
 
             async def binding_options():
+                if not self._policy.supports(CapabilityItem.SCHEDULE_BINDING):
+                    return [], False, None
                 try:
                     targets, truncated = await self._binding_options(chat=chat, binding=binding, search=binding_query)
                     return targets, truncated, None
@@ -533,7 +590,7 @@ class ScheduleService:
                     return [], False, {"code": "binding_options_unavailable", "message": "Agent 会话选项暂不可用，请稍后重试。"}
 
             async def workspace_options():
-                if project is None:
+                if project is None or not self._policy.supports(CapabilityItem.SCHEDULE_TOPIC, CapabilityItem.WORKTREES):
                     return None, None
                 return await self.workspace_catalog_options(project, expected_project_revision)
 
@@ -551,15 +608,15 @@ class ScheduleService:
             settings = SessionSettings.from_binding(binding) if binding else SessionSettings.new_defaults(catalog)
             if kind == "p2p":
                 settings = settings.merge({"message_context_mode": "current-only"})
-            return {"ok": True, "session_settings": settings.to_dict(), "models": _models(catalog),
+            return {"ok": True, "session_settings": settings.to_dict(), "models": _models(catalog, speed=self._policy.supports(CapabilityItem.SPEED)),
                     "workspace_options": workspaces, "workspace_options_error": workspace_error,
                     "source_binding_id": binding.id if binding else None,
                     "binding_targets": targets, "bindings_truncated": truncated,
                     "binding_options_error": binding_error,
                     "chat_info_error": chat_error,
-                    "context_mode_available": kind != "p2p" if kind is not None else None,
+                    "context_mode_available": self._policy.supports(CapabilityItem.CATCH_UP) and (kind != "p2p" if kind is not None else None),
                     "model_catalog_error": error}, catalog
-        except (ScheduleError, SessionSettingsError, BindingNotFound, ScopeNotFound) as error:
+        except (BackendUnsupported, InvalidSkillReference, ScheduleError, SessionSettingsError, BindingNotFound, ScopeNotFound) as error:
             return _failure(error), None
 
     async def _binding_options(self, *, chat: str | None, binding: Any, search: str | None) -> tuple[list[dict[str, Any]], bool]:
@@ -931,7 +988,7 @@ def _agent_self_assessment(run: Run) -> str | None:
     return run.self_reported_outcome or "unreported"
 
 
-def _models(catalog: ModelCatalog | None) -> list[dict[str, Any]]:
+def _models(catalog: ModelCatalog | None, *, speed: bool) -> list[dict[str, Any]]:
     if catalog is None:
         return []
     return [{
@@ -941,7 +998,7 @@ def _models(catalog: ModelCatalog | None) -> list[dict[str, Any]]:
         "efforts": [{"id": effort.id, "description": effort.description} for effort in model.efforts],
         "service_tiers": [{"id": STANDARD_SERVICE_TIER_ID, "name": "Standard", "description": "Codex 标准服务层"},
                           *[{"id": tier.id, "name": tier.name, "description": tier.description}
-                            for tier in model.service_tiers if tier.id != STANDARD_SERVICE_TIER_ID]],
+                            for tier in model.service_tiers if tier.id != STANDARD_SERVICE_TIER_ID]] if speed else [],
     } for model in catalog.models]
 
 

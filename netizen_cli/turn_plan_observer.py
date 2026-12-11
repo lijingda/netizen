@@ -32,12 +32,12 @@ from .partial_answers import PartialAnswer
 from .progress_card_settings import ProgressCardSettings
 from .terminal_cleanup import _source_tree_fingerprint
 from .user_questions import QuestionRequest
+from .runtime.codex_activity import project_turn_activity_notification
 from .turn_activity import (
     TurnActivityEvent,
     TurnActivityProjectionUnavailable,
     TurnPlanStepSnapshot,
     TurnPlanStepState,  # noqa: F401 - re-exported with the observer contract
-    project_turn_activity_notification,
 )
 
 

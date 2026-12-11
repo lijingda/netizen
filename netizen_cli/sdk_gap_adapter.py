@@ -27,11 +27,12 @@ from openai_codex.models import Notification
 from pydantic import ValidationError
 
 from .domain import GoalStatus
+from .runtime.contracts import ThreadDeleteRejected as ThreadDeleteRejected
 from .progress_card_settings import ProgressCardSettings
+from .runtime.codex_activity import project_turn_activity_notification
 from .turn_activity import (
     TurnActivityNotificationProjection,
     TurnActivityProjectionUnavailable,
-    project_turn_activity_notification,
 )
 
 
@@ -91,10 +92,6 @@ class GoalMutationStateUnknown(GoalControlError):
 
 class ThreadDeleteStateUnknown(RuntimeError):
     """The exact native Thread delete may have taken effect."""
-
-
-class ThreadDeleteRejected(RuntimeError):
-    """The server returned a delete error, possibly after shutting down activity."""
 
 
 class SideBoundaryStateUnknown(RuntimeError):
@@ -315,6 +312,9 @@ class AppServerSkillRoots:
         _require_model_fields(
             self._response_model, capability=capability, aliases={}
         )
+
+    async def prepare_root(self, skills_directory: Path) -> None:
+        await self.set_roots((skills_directory,))
 
     async def set_roots(self, roots: tuple[Path, ...]) -> None:
         canonical: list[str] = []

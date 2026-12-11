@@ -18,7 +18,7 @@
     <rect x="57" y="146" width="268" height="98" rx="9" fill="#f1f5ff"/>
     <text x="73" y="179" font-size="16" fill="#30425f">梳理这个项目的结构，</text>
     <text x="73" y="205" font-size="16" fill="#30425f">生成一份入门说明。</text>
-    <text x="58" y="281" font-size="13" fill="#63708a">选择项目，开始原生 Codex 会话</text>
+    <text x="58" y="281" font-size="13" fill="#63708a">选择项目，开始原生会话</text>
     <circle cx="420" cy="114" r="15" fill="#edf2ff"/>
     <text x="420" y="120" text-anchor="middle" font-size="16" font-weight="650" fill="#2458e6">2</text>
     <text x="446" y="120" font-size="18" font-weight="650" fill="#18243e">执行中补充要求</text>

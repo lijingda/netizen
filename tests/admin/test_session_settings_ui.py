@@ -21,6 +21,7 @@ class SessionSettingsUiTest(unittest.TestCase):
             "index.html", None, before, after,
         )
         for case in (
+            "stored_model_without_speed",
             "localized_presentation",
             "entry_and_complete_save",
             "progress_card_configuration",

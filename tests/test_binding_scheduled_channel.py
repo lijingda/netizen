@@ -5,15 +5,17 @@ import json
 import tempfile
 import unittest
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from uuid import UUID
 
-from lark_channel import Identity, OutboundPost
+from lark_channel import Identity, Mention, OutboundPost, TextContent
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback, BindingTurnSettings
-from netizen_cli.channel_app import ChannelApplication
+from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.codex_runtime import CodexRuntime
 from netizen_cli.domain import (
     FeishuScope,
@@ -23,6 +25,9 @@ from netizen_cli.domain import (
     ScopeKind,
 )
 from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.admission import PendingInput
+from netizen_cli.runtime.turn_start import StartedTurn
+from netizen_cli.runtime.contracts import InputRejected, InputResultUnknown, Submission, SubmitDisposition
 from netizen_cli.management import (
     InstanceManagementService,
     ManagementRuntimePort,
@@ -38,6 +43,8 @@ from netizen_cli.projects import ProjectRegistry, UnknownProject
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.group_access import GroupAccessRule, GroupAccessService
 from netizen_cli.schedules.models import ScheduleRule
+from netizen_cli.worktrees.policy import WorkspacePolicy
+from tests.support.codex_contract import assert_reference
 from tests.support.channel_cards import elements
 from tests.support.channel_messages import FakeChannel, FakeMessage, FakeMessageHistory
 from tests.support.channel_results import sent_result
@@ -72,10 +79,11 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         )
         ordinary = CodexOrdinarySessions(self.runtime)
         self.management = InstanceManagementService(
+            **codex_read_providers(self.runtime),
             bindings=self.store, projects=self.projects,
             runtime=ManagementRuntimePort(self.runtime, ordinary=ordinary), scope_coordinator=ScopeCoordinator(),
         )
-        self.app = ChannelApplication(
+        self.app = CodexTestChannel(
             app_id="app", channel=self.channel, runtime=self.runtime, ordinary=ordinary,
             bindings=self.store, projects=self.projects, management=self.management,
             message_history=self.history,
@@ -213,9 +221,114 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
             parent_id="om_existing_root" if scope.topic_id else None,
         ))
 
+    async def test_each_run_waits_for_its_own_acceptance_on_the_same_execution(self):
+        scope, binding = self.binding()
+        writes = asyncio.Queue()
+
+        async def dispatch(**kwargs):
+            pending = PendingInput(self.runtime._admission, StartedTurn(binding.id, binding.native_thread_id, "execution"))
+            writes.put_nowait(pending)
+            return pending
+
+        with patch.object(self.app._ordinary, "submit", dispatch), patch.object(
+            self.app, "_present_receipt", new_callable=AsyncMock,
+        ) as present:
+            async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+                runs = []
+                for i in range(4):
+                    claim = self.claim(binding)
+                    self.queue_anchor(scope, f"om_{i}")
+                    task = group.create_task(self.app.dispatch_scheduled_run(claim))
+                    write = await writes.get()
+                    runs.append((claim.run.id, write, task))
+                for run_id, _, task in runs:
+                    run = self.store.schedules.get_run(run_id)
+                    self.assertEqual((run.phase, run.initial_turn_id, task.done()), ("starting_turn", None, False))
+                present.assert_not_called()
+                receipt = Submission(SubmitDisposition.STEERED, binding.id, binding.native_thread_id, "execution")
+                cancelled_id, late, cancelled_task = runs[3]
+                cancelled_task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await cancelled_task
+                self.assertEqual(self.store.schedules.get_run(cancelled_id).error_code, "input_unknown")
+                with self.assertRaisesRegex(ValueError, "another execution"):
+                    late.resolve(replace(receipt, turn_id="successor"))
+                released = asyncio.Event()
+                late.resolve(replace(receipt, disposition=SubmitDisposition.STARTED, release_receipt_attempt=released.set))
+                self.assertTrue(released.is_set())
+                confirmed = self.store.schedules.get_run(cancelled_id)
+                self.assertEqual((confirmed.initial_turn_id, confirmed.error_code), ("execution", None))
+                for i, result, code in ((2, InputResultUnknown("lost proof"), "input_unknown"),
+                                        (1, receipt, None), (0, InputRejected("declined"), "input_rejected")):
+                    run_id, write, task = runs[i]
+                    write.resolve(result)
+                    run = self.store.schedules.get_run(run_id)
+                    self.assertEqual((run.barrier, run.error_code), ("released", code))
+                    self.assertEqual(run.initial_turn_id, "execution" if code is None else None)
+                    await task
+            self.assertEqual(present.await_count, 1)
+            self.assertEqual(present.await_args.args[1].run_id, runs[1][0])
+
     async def finish(self, response="检查完成"):
         self.codex.handles[-1].complete(response=response)
         self.assertTrue(await self.runtime.wait_idle(timeout=1))
+
+    async def test_decoded_schedule_handoffs(self):
+        # Give the two plans, Runs and publication requests distinct stable IDs.
+        ids = iter(UUID(int=i) for i in range(1, 12))
+        self.enterContext(patch("netizen_cli.schedules.store.uuid", SimpleNamespace(uuid4=ids.__next__)))
+        self.enterContext(patch.object(self.store, "_id_factory", return_value="binding"))
+        mount = {"mcp_servers.outcome_fixture": {"enabled_tools": ["report_run_outcome"]}}
+        self.enterContext(patch.object(self.runtime, "_outcome_thread_config", return_value=mount))
+        topic = FeishuScope("app", "oc_group", ScopeKind.TOPIC, "omt_existing")
+        created = self.store.schedules.create(workspace=WorkspacePolicy(), name="Topic", instructions="inspect",
+            project_alias="work", app_id=topic.app_id, chat_id=topic.chat_id,
+            schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100), request_id="topic", now=100)
+        first = self.next_claim(created.plan_id, due=160)
+        self.channel.send_results.append(sent_result("om_existing_root", chat_id=topic.chat_id,
+            thread_id=topic.topic_id, root_id="om_existing_root"))
+        await self.app.dispatch_scheduled_run(first)
+
+        def read(claim):
+            return asdict(self.store.schedules.get_run(claim.run.id))
+
+        started = read(first)
+        binding = self.store.active_binding(topic.key)
+        follow = self.claim(binding, "follow up")
+        self.queue_anchor(topic, "om_follow")
+        await self.app.dispatch_scheduled_run(follow)
+        joined = read(follow)
+        handle, = self.codex.handles
+        await self.app.report_run_outcome(source_thread_id=handle.thread_id, source_turn_id=handle.id, outcome="succeeded")
+        self.channel.reply_results.append(sent_result("om_result", chat_id=topic.chat_id, thread_id=topic.topic_id))
+        await self.finish()
+
+        def decoded_input(value, tag):
+            text, envelope = value.split(f"\n\n<{tag}>\n")
+            return [text, json.loads(envelope.removesuffix(f"\n</{tag}>"))]
+
+        self.assertEqual(self.codex.start_kwargs, [{"cwd": str(self.cwd.resolve()), "config": mount}])
+        captured = {
+            "topic": [asdict(first.run), started, read(first)], "existing": [asdict(follow.run), joined, read(follow)],
+            "turns": [[thread, decoded_input(prompt, "scheduled_plan"), opts] for thread, prompt, opts in self.codex.turn_calls],
+            "steers": [decoded_input(prompt, "scheduled_plan") for prompt in handle.steers],
+            "completions": [[o.thread_id, o.turn_id, asdict(o.origin), o.final_response] for o in self.outcomes],
+            "destinations": [[target, opts.uuid] for target, _, opts in self.channel.send_calls],
+            "reactions": self.channel.reactions.copy(), "replies": self.channel.replies.copy(),
+        }
+        # A new human Turn in this topic can assess the original Run under Codex.
+        mention = Mention(key="@_user_2", open_id="ou_peer", name="Peer", is_bot=True)
+        await self.app.handle_message(FakeMessage("ask @Peer", message_id="om_human", chat_id=topic.chat_id,
+            chat_type="group", thread_id=topic.topic_id, mentions=[mention], content=TextContent(raw={"text": "ask @_user_2"})))
+        first_handle, later_handle = self.codex.handles
+        for key, turn in (("previousTurn", first_handle), ("laterTurn", later_handle)):
+            captured[key] = await self.app.report_run_outcome(source_thread_id=turn.thread_id, source_turn_id=turn.id,
+                                                             outcome="failed")
+        captured["humanInput"] = decoded_input(self.codex.turn_inputs[-1][1], "feishu_current_message_context")
+        captured["resumes"] = self.codex.resume_calls
+        await self.finish("follow-up complete")
+        captured["finalAssessment"] = read(first)["self_reported_outcome"]
+        assert_reference(self, "schedule_handoffs", captured)
 
     def history_window(self, lower, upper, *candidates):
         self.history.window = MessageHistoryWindow(

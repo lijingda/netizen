@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 import subprocess
@@ -10,14 +11,18 @@ import unittest
 from unittest.mock import patch
 
 
+from netizen_cli.session_providers import SessionDirectory, StatusSource
 from netizen_cli.admin.port_config import ConfigFileSnapshot
-from netizen_cli.bindings import BindingNotFound, BindingStore
+from netizen_cli.bindings import BindingNotFound, BindingStore, SideTopicState
+from netizen_cli.backends import BackendPolicy, BackendDeclaration, CapabilityItem
+from netizen_cli.session_handoffs import SessionHandoffs
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.management import InstanceManagementService, ScopeCoordinator
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.worktrees.errors import WorktreeError
 from netizen_cli.worktrees.git import GitError, WorktreeState
 from netizen_cli.worktrees.models import WorktreeConflict
+from netizen_cli.worktrees.removal import IdleWorktreeRemoval
 from netizen_cli.worktrees.settings import WorktreeSettings, WorktreeSettingsService
 
 
@@ -77,7 +82,7 @@ class WorktreeServiceTest(unittest.IsolatedAsyncioTestCase):
         self.projects = ProjectRegistry(store=self.store, project_root=self.root, projects={"repo": self.repo})
         self.runtime = WorktreeRuntime(self.store)
         self.management = InstanceManagementService(bindings=self.store, projects=self.projects,
-            runtime=self.runtime, scope_coordinator=ScopeCoordinator())
+            runtime=self.runtime, directory=SessionDirectory(), status_source=StatusSource(self.fail), scope_coordinator=ScopeCoordinator())
         self.service = self.management.enable_worktrees(settings=WorktreeSettingsService(default_root=self.root / "managed"))
         self.scope = FeishuScope("app", "chat", ScopeKind.DIRECT)
 
@@ -266,6 +271,7 @@ class WorktreeServiceTest(unittest.IsolatedAsyncioTestCase):
         resource = await self.resource(origin_binding_id=origin.id)
         first = await self.binding(resource, "native-one")
         second = await self.binding(resource)
+        self.runtime.busy.add(first.id)  # Default removal delegates selected sessions to native delete.
         preview = await self.service.preview_delete(resource["id"], delete_sessions=True)
         result = await self.service.delete(resource["id"], delete_sessions=True,
                                           expected_fingerprint=preview["fingerprint"])
@@ -320,6 +326,76 @@ class WorktreeServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.deleted_worktree_count, 1)
         self.assertFalse(Path(second["root"]).exists())
         self.assertTrue(Path(resource["root"]).is_dir())
+
+    async def test_attached_usage_blocks_worktree_and_project_before_first_session_write(self):
+        await self.management.close()
+        attached = set()
+        held = False
+        associated = []
+        async def read_usage(binding_id):
+            binding = self.store.get(binding_id)
+            if held:
+                for candidate in associated:
+                    with self.assertRaises(WorktreeConflict):
+                        self.store.worktrees.require_binding_not_deleting(candidate.id)
+            return {"cwd": binding.working_cwd or str(self.repo), "status": "unknown" if binding_id in attached else "idle"}
+
+        unbound = set()
+        handoffs = SessionHandoffs(workspace=SimpleNamespace(worktree_usage=read_usage),
+                                    removal=partial(IdleWorktreeRemoval, unbound_usage=unbound.__contains__))
+        declaration = BackendDeclaration("sample", "Sample", frozenset({CapabilityItem.WORKTREES, CapabilityItem.PROJECT_DELETE, CapabilityItem.DELETE}))
+        self.management = InstanceManagementService(bindings=self.store, projects=self.projects, runtime=self.runtime,
+            directory=SessionDirectory(), status_source=StatusSource(self.fail), scope_coordinator=ScopeCoordinator(), handoffs=handoffs, policy=BackendPolicy("sample", declaration=declaration))
+        self.service = self.management.enable_worktrees(settings=WorktreeSettingsService(default_root=self.root / "managed"))
+        creator = self.store.create_channel_binding(scope=self.scope, creator_id="user", project_alias="repo")
+        first = await self.resource()
+        second = await self.resource(origin_binding_id=creator.id)
+        unused = await self.service.preview_delete(first["id"], delete_sessions=True)
+        self.assertEqual(unused["bindings"], [])
+        unbound.add(Path(first["root"]))
+        with self.assertRaises(WorktreeError) as blocked:
+            await self.service.delete(first["id"], delete_sessions=True, expected_fingerprint=unused["fingerprint"])
+        self.assertEqual(blocked.exception.code, "unsafe_delete")
+        self.assertTrue(Path(first["root"]).exists())
+        unbound.clear()
+        associated.extend([await self.binding(first, "one"), await self.binding(second, "two")])
+        nested = self.store.create_channel_binding(scope=self.scope, creator_id="user", project_alias="repo",
+                                                  working_cwd=str(Path(second["root"]) / "sub"))
+        route = self.store.create_side_topic(app_id="app", chat_id="chat", source_message_id="message",
+            parent_binding_id=associated[0].id, creator_id="user", requires_mention=False)
+        self.store.set_side_topic_root(route.id, "root")
+        self.store.open_side_topic(route.id, "topic")
+        async def preview_project():
+            return await self.management.preview_project_delete(alias="repo", expected_revision=self.store.get_project("repo").revision,
+                deadline=asyncio.get_running_loop().time() + 10, delete_worktrees=True)
+
+        grant = await preview_project()
+        one = await self.service.preview_delete(second["id"], delete_sessions=True)
+        for binding in (associated[1], creator, nested):
+            attached.add(binding.id)
+            self.assertFalse((await self.service.preview_delete(second["id"], delete_sessions=True))["safe"])
+            with self.assertRaises(WorktreeError):
+                await preview_project()
+            with self.assertRaises(WorktreeError) as caught:
+                await self.service.delete(second["id"], delete_sessions=True, expected_fingerprint=one["fingerprint"])
+            self.assertEqual(caught.exception.code, "unsafe_delete")
+            attached.clear()
+        attached.add(associated[1].id)
+        held = True
+        result = await self.management.delete_project(alias="repo", expected_revision=grant.project.revision,
+            expected_inventory_fingerprint=grant.fingerprint, delete_worktrees=True)
+        self.assertEqual((result.code, result.deleted_session_count, result.deleted_worktree_count), ("unsafe_delete", 0, 0))
+        self.assertEqual(self.runtime.delete_calls, [])
+        self.assertEqual(self.store.get_side_topic(route.id).state, SideTopicState.OPEN)
+        for binding in associated:
+            self.store.worktrees.require_binding_not_deleting(binding.id)
+        held = False
+        attached.clear()  # The owner explicitly released the native attachment.
+        grant = await preview_project()
+        result = await self.management.delete_project(alias="repo", expected_revision=grant.project.revision,
+            expected_inventory_fingerprint=grant.fingerprint, delete_worktrees=True)
+        self.assertEqual((result.code, result.deleted_worktree_count), ("deleted", 2))
+        self.assertEqual(self.store.get_side_topic(route.id).state, SideTopicState.EXPIRED)
 
     async def test_lazy_admission_is_checked_under_delete_reservation(self):
         resource = await self.resource()

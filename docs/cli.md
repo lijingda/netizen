@@ -29,7 +29,7 @@ netizen status --root /absolute/path/to/.netizen
 
 单实例操作的 root 选择顺序为 `--root`、`NETIZEN_ROOT`、有效账号的 `~/.netizen`；
 `doctor` 未显式传 `--root` 时改为列出全部受管实例，见下文。包安装只安装程序、
-依赖和资源，不生成实例、注册服务或迁移数据库。首次 setup 检查共享 Codex 登录，通过
+依赖和资源，不生成实例、注册服务或迁移数据库。首次 setup 检查所选后端，通过
 官方飞书浏览器流程准备应用凭据并校验权限，再确认当前应用的首位管理员，初始化数据、
 注册服务，但不默认启动。无 TTY 也可用浏览器完成；agent 应逐次转交验证 URL 并保留
 同一进程，不索取 App Secret。应用绑定和首管理员身份确认可能分别要求一次授权；
@@ -38,7 +38,9 @@ netizen status --root /absolute/path/to/.netizen
 可用范围和机器人入群仍需用户完成。应用需开通 user 类型 `component:selector`、
 `offline_access`，新 Admin 登录也统一请求这两项授权。首次可用 `--admin-port` 指定端口。
 
-首次 setup 可显式指定 `--backend codex`。后端按 root 固定；省略参数时沿用已有配置，缺少 `instance.backend` 时使用 Codex。
+首次 setup 默认使用 Codex，也可运行 `netizen setup --backend agy` 选择 Antigravity。后端按 root 固定，重做 setup 沿用已有选择，历史配置缺少 `instance.backend` 时使用 Codex。
+
+选择 agy 前，用服务账号安装并登录 agy 1.5.26 或更高版本。setup 检查可执行文件、ACP 版本和所需能力。此实例只供所有者本人使用：飞书应用的可用范围只设本人，不在有其他成员的群聊中启用。
 
 本机受信操作者也可手填当前应用下的 Open ID，支持人和 Agent 的非交互流程：
 
@@ -77,7 +79,7 @@ schema 没变化不会重复迁移或无条件备份。status/help/version 不�
 ## 实例、程序与服务绑定
 
 一份 CLI 安装可以服务多个 root。实例保留配置、凭据、SQLite、日志和恢复材料，程序
-与内置 Skills 属于 Python 安装。Project 工作目录不搬动，Codex 登录和用户状态保持
+与内置 Skills 属于 Python 安装。Project 工作目录不搬动，所选后端的登录和用户状态保持
 原生共享；默认不为每个实例配置独立 CODEX_HOME。
 
 服务定义固定绝对 Python 入口、环境身份和 canonical root。终端换 venv 不改已有
@@ -190,7 +192,7 @@ netizen remove --root /absolute/path/to/.netizen --purge -y
 
 两者都先展示准确目录、服务和删除／保留范围，再停止并确认退出、移除服务及自启。
 默认保留配置、凭据、数据库和日志；--purge 只删除经过校验的精确实例文件，不递归
-删除整个 root／home，不删未知文件、Project 或共享 Codex 数据，也不删云端飞书应用。
+删除整个 root／home，不删未知文件、Project 或共享的原生会话数据，也不删云端飞书应用。
 清理不可自动恢复，应预先备份。非交互未给 -y 时不默认同意；-y 不能绕过归属与停服
 检查。中断后按剩余状态报告，不承诺跨文件删除事务。
 若中断已删除数据库或配置，后续清理可能因无法核实 Project 保护范围而拒绝继续；
@@ -216,7 +218,7 @@ netizen remove --root /absolute/path/to/.netizen --purge -y
 
 卸载程序交给原包管理器。先处理该环境全部关联服务（包括停止的），remove 或按上述
 方式转移，再从准确环境卸载 netizen-cli。原生 pip／uv 卸载不会替 Netizen 停服或清理
-服务；程序卸载不删除保留的实例数据、用户 Python 或共享 Codex 状态。
+服务；程序卸载不删除保留的实例数据、用户 Python 或共享的后端用户状态。
 
 ## Admin 管理
 

@@ -1118,6 +1118,18 @@ class ScheduleServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(history["runs"][0]["due_local"], detail["plan"]["execution"]["due_local"])
         self.assertTrue(history["runs"][0]["is_last"])
 
+    async def test_historical_run_without_native_reader_is_unavailable_even_after_delivery(self):
+        from netizen_cli.schedules.port import SchedulingPort
+
+        plan, run_id, binding = await self.run_fixture()
+        self.store.release_scheduled_initial_turn(binding.id, "initial-turn")
+        self.store.schedules.set_run(run_id, delivery_state="sent")
+        self.store.schedules.record_self_reported_outcome(run_id, binding.id, "succeeded")
+        service = ScheduleService(bindings=self.store, app_id="app", reader=SchedulingPort())
+        value = (await service.manage({"mode": "runs", "plan_id": plan["id"]}))["runs"][0]
+        self.assertEqual((value["status"], value["delivery_state"], value["agent_self_assessment"]),
+                         ("unavailable", "sent", "succeeded"))
+
     async def test_list_keeps_filter_snapshot_when_normal_completion_arrives_during_read(self):
         plan, run_id, binding = await self.run_fixture(schedule={"kind": "once", "at": "2026-09-08T08:01+00:00"})
 

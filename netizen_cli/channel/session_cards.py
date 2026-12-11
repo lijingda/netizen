@@ -4,19 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from collections.abc import Mapping, Sequence
 
 from lark_channel import (
     OutboundCard,
 )
 
-from ..session_views import Availability, ModelStatusFields, SessionField
+from .modules import required
 from ..bindings import (
     BindingTaskFeedback,
     BindingTurnSettings,
     ThreadBinding,
 )
+from ..backends import OperationId
 from ..cards import (
     ArchivedSessionCardItem,
     CardActionError,
@@ -36,11 +36,11 @@ from ..domain import (
     FeishuScope,
     MessageContextAnchor,
     MentionContextMode,
-    NativeCapability,
 )
 from ..worktrees.errors import WorktreeError
-from ..model_settings import ModelCatalogError, TurnModelSettings
+from ..model_settings import TurnModelSettings
 from ..management import (
+    BindingStatusProjection,
     RuntimePrecondition,
     SessionInventoryState,
 )
@@ -51,13 +51,13 @@ from .base import (
     _session_title,
     _session_card_cursor,
 )
-from .questions import QuestionChannel
+from .blocking_requests import BlockingRequestChannel
 
 
 logger = logging.getLogger(CHANNEL_LOGGER_NAME)
 
 
-class SessionCardChannel(QuestionChannel):
+class SessionCardChannel(BlockingRequestChannel):
     """Session, project and new-binding cards."""
 
     async def _resolve_card_model_settings(
@@ -71,7 +71,7 @@ class SessionCardChannel(QuestionChannel):
         assert intent.model_id is not None
         assert intent.effort_id is not None
         assert intent.service_tier_id is not None
-        return await self._runtime.resolve_model_settings(
+        return await required(self._management.stored_models).resolve_model_settings(
             model_id=intent.model_id,
             effort_id=intent.effort_id,
             service_tier_id=intent.service_tier_id,
@@ -110,7 +110,7 @@ class SessionCardChannel(QuestionChannel):
         except Exception as error:
             if strict:
                 raise ThreadLifecycleError(
-                    "无法读取指定 Codex 会话的信息，请稍后重试。"
+                    f"无法读取指定 {self._policy.display_name} 会话的信息，请稍后重试。"
                 ) from error
             # Titles are useful display metadata, never an admission or
             # correctness signal. Keep read-only controls available if the
@@ -133,7 +133,7 @@ class SessionCardChannel(QuestionChannel):
         if page and session_cursor is None:
             raise CardActionError("会话分页已过期，请重新发送 /sessions。")
         try:
-            navigation = SessionCardPage.decode(session_cursor, scope)
+            navigation = SessionCardPage.decode(session_cursor, scope, page_size_bound=self._management.directory.page_size_bound)
         except ValueError as error:
             raise CardActionError(str(error)) from error
         if navigation.state == "archived":
@@ -154,14 +154,14 @@ class SessionCardChannel(QuestionChannel):
             items = (*items, current)
         else:
             current = None
-        projections = await self._management.binding_statuses_exact(
-            binding_ids=tuple(item.record.binding.id for item in items),
-            catalog_states={
-                item.record.binding.id: item.native.state if item.native else None
-                for item in items
-            },
-            deadline=deadline,
-        )
+        projections: list[BindingStatusProjection] = []
+        for start in range(0, len(items), 50):
+            batch = items[start:start + 50]
+            projections.extend(await self._management.binding_statuses_exact(
+                binding_ids=tuple(item.record.binding.id for item in batch),
+                catalog_states={item.record.binding.id: item.native.state if item.native else None for item in batch},
+                deadline=deadline,
+            ))
         sessions: list[SessionCardItem] = []
         for item, projection in zip(items, projections, strict=True):
             binding = item.record.binding
@@ -180,7 +180,9 @@ class SessionCardChannel(QuestionChannel):
                 turn_id=snapshot.turn.turn_id if snapshot.turn is not None else None,
             ))
         current_session = sessions.pop() if current is not None else None
+        active_page = self._management.directory.active_page
         return sessions_card(
+            ordered_fields=active_page.ordered_fields if active_page else frozenset(),
             scope=scope, sessions=tuple(sessions), current=current_session,
             native_delete_available=self._management.native_delete_available,
             policy=self._policy,
@@ -203,7 +205,7 @@ class SessionCardChannel(QuestionChannel):
         notice_is_error: bool = False,
     ) -> OutboundCard:
         try:
-            navigation = SessionCardPage.decode(session_cursor, scope, state="archived")
+            navigation = SessionCardPage.decode(session_cursor, scope, state="archived", page_size_bound=self._management.directory.page_size_bound)
             if navigation.state != "archived":
                 raise ValueError("归档列表分页已过期，请重新发送 /sessions archived。")
         except ValueError as error:
@@ -224,8 +226,10 @@ class SessionCardChannel(QuestionChannel):
         )
         previous = navigation.previous()
         return archived_sessions_card(
+            backend=self._policy.declaration,
             scope=scope, sessions=sessions,
-            native_delete_available=NativeCapability.DELETE in self._runtime.available_capabilities,
+            allow_restore=self._policy.allows(OperationId.UNARCHIVE),
+            native_delete_available=self._management.native_delete_available,
             page=navigation.page, session_cursor=_session_card_cursor(navigation, scope),
             previous_cursor=_session_card_cursor(previous, scope) if previous is not None else None,
             next_cursor=(
@@ -234,43 +238,6 @@ class SessionCardChannel(QuestionChannel):
             ),
             notice=notice, notice_is_error=notice_is_error,
         )
-
-    async def _binding_model_status(
-        self,
-        binding: ThreadBinding,
-    ) -> ModelStatusFields:
-        configured = binding.turn_settings
-
-        def fields(model: str | None, effort: str | None, speed: str | None, configuration: str, source: str) -> ModelStatusFields:
-            read_at = time.time()
-
-            def observed(value: str | None, origin: str) -> SessionField:
-                availability = Availability.UNOBSERVED if value is None else Availability.OBSERVED
-                return SessionField(availability, origin, value, read_at)
-
-            return ModelStatusFields(observed(model, source), observed(effort, source), observed(speed, source),
-                                     observed(configuration, "Binding settings"))
-
-        if configured is None:
-            return fields(None, None, None, "inherited", "Binding settings")
-
-        try:
-            catalog = await self._runtime.model_catalog()
-        except Exception as error:
-            logger.warning("native model catalog unavailable for /status Binding settings",
-                           extra={"error_type": type(error).__name__})
-            return fields(configured.model_id, configured.effort_id, configured.service_tier_id,
-                          "catalog-unavailable", "Binding settings")
-
-        try:
-            settings = catalog.resolve(
-                model_id=configured.model_id, effort_id=configured.effort_id, service_tier_id=configured.service_tier_id,
-            )
-        except ModelCatalogError:
-            return fields(configured.model_id, configured.effort_id, configured.service_tier_id,
-                          "selection-invalid", "Binding settings")
-        return fields(settings.model, settings.effort_id, settings.service_tier_name,
-                      "configured", "Codex model catalog")
 
     async def _create_binding(
         self,
@@ -315,12 +282,12 @@ class SessionCardChannel(QuestionChannel):
         catalog_error = None
         try:
             if self._session_form.model_editable:
-                catalog = await self._runtime.model_catalog()
+                catalog = await required(self._management.stored_models).model_catalog()
         except Exception as error:
             logger.warning("native model catalog unavailable for /new settings",
                            extra={"error_type": type(error).__name__})
-            catalog_error = "Model / Effort / Speed 暂不可用。"
-        worktrees = self._management.worktrees
+            catalog_error = self._session_form.catalog_error
+        worktrees = self._management.worktrees if self._policy.allows(OperationId.WORKTREES) else None
         workspace_options = None
         workspace_error = None
         if worktrees is not None and initial_project_alias is not None:

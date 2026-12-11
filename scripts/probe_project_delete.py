@@ -26,6 +26,7 @@ from openai_codex import AsyncCodex, CodexConfig
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.bindings import (
     BindingNotFound, BindingStore, BindingTurnSettings, SideTopicState,
 )
@@ -102,6 +103,7 @@ async def _scenario(
         on_completion=on_completion,
     )
     service = InstanceManagementService(
+        **codex_read_providers(runtime),
         bindings=store,
         projects=projects,
         runtime=ManagementRuntimePort(runtime, ordinary=CodexOrdinarySessions(runtime)),

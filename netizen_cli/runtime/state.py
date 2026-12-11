@@ -25,20 +25,18 @@ from ..account_rate_limits import (
 from ..bindings import (
     BindingStore,
     BindingTaskFeedback,
-    ThreadBinding,
 )
 from ..domain import (
     ActiveState,
     GoalOperationState,
     NativeCapability,
 )
-from ..external_calls import external_call
 from ..model_settings import TurnModelSettings
 from ..partial_answers import PartialAnswer
 from ..activity_accumulator import ActivityAccumulator
 from ..progress_card_settings import ProgressCardSettings
 from .thread_naming import ThreadNamer
-from .turn_start import TurnStartAttempt
+from .turn_start import TurnStartAttempt, acknowledge_stop
 from .codex_contracts import RuntimeOutcome, CompletionHandler
 from .contracts import (
     StopAcknowledger,
@@ -47,19 +45,15 @@ from .contracts import (
     NativeCodex,
     ThreadOccupied,
     SteerRace,
-    ContextBoundaryCommitFailed,
     ThreadLifecycleError,
     TurnObservationUnavailable,
-    ScheduledInitialStartConflict,
     ThreadLifecycleStateUnknown,
     ThreadArchived,
     ThreadResumeNotFound,
-    ThreadActivityChanged,
     ThreadLifecycleState,
     SideSessionState,
     ThreadSubscriptionState,
     ContextWindowUsage,
-    ContextCursorCommit,
 )
 from ..sdk_gap_adapter import (
     GoalControl,
@@ -68,10 +62,10 @@ from ..sdk_gap_adapter import (
     GoalSnapshot,
     GoalStreamTerminal,
     SideBoundaryControl,
-    SkillCatalog,
     ThreadDeleteControl,
     ThreadSubscriptionControl,
 )
+from ..skill_references import ExplicitSkillSelection
 from ..terminal_cleanup import BackgroundTerminalInspector, TerminalCleanup
 from ..user_questions import (
     BindingQuestionTarget,
@@ -80,6 +74,7 @@ from ..user_questions import (
     SideQuestionTarget,
 )
 
+from .admission import OrdinaryAdmission
 from . import limits
 from .native_values import (
     _model_provider_rejection,
@@ -105,15 +100,7 @@ class _TurnResumeRequired(_TurnViewUnverified):
 
 
 async def _acknowledge_stop(acknowledge: StopAcknowledger | None, **identity: str) -> None:
-    if acknowledge is None:
-        return
-    try:
-        async with asyncio.timeout(limits.STOP_ACK_ATTEMPT_TIMEOUT_SECONDS):
-            await external_call(acknowledge())
-    except TimeoutError:
-        logger.warning("stop acknowledgement timed out; continuing native stop", extra=identity)
-    except Exception:
-        logger.warning("stop acknowledgement failed; continuing native stop", extra=identity, exc_info=True)
+    await acknowledge_stop(acknowledge, logger, **identity)
 
 
 async def _ignore_completion(_outcome: RuntimeOutcome) -> None:
@@ -135,6 +122,7 @@ class _ActiveTurn:
     interrupt_succeeded: bool = False
     cleanup_required: bool = False
     cleanup_succeeded: bool = False
+    opening_run_id: str | None = None
     terminal_observed: bool = False
     cleanup_ready: asyncio.Event = field(default_factory=asyncio.Event)
     start_stop_receipts: set[asyncio.Event] = field(default_factory=set)
@@ -317,7 +305,7 @@ class RuntimeState:
     _outcome_thread_config: Callable[[str], dict[str, object] | None] | None
     _bindings: BindingStore
     _terminal_cleanup: TerminalCleanup
-    _skill_catalog: SkillCatalog | None
+    _skill_selection: ExplicitSkillSelection | None
     _account_rate_limits: AccountRateLimits | None
     _goal_control: GoalControl | None
     _side_boundary_control: SideBoundaryControl | None
@@ -339,7 +327,7 @@ class RuntimeState:
     _subscriptions: dict[str, _ThreadSubscription]
     _sides: dict[str, _SideSession]
     _locks: WeakValueDictionary[str, asyncio.Lock]
-    _admission_revisions: dict[str, int]
+    _admission: OrdinaryAdmission
     _tasks: set[asyncio.Task[None]]
     _name_generation_requests: dict[str, asyncio.Event]
     _accepting: bool
@@ -431,7 +419,7 @@ class RuntimeState:
         capabilities: set[NativeCapability] = set()
         if self._account_rate_limits is not None:
             capabilities.add(NativeCapability.ACCOUNT_RATE_LIMITS)
-        if self._skill_catalog is not None:
+        if self._skill_selection is not None:
             capabilities.add(NativeCapability.SKILLS)
         if self._goal_control is not None:
             capabilities.add(NativeCapability.GOAL)
@@ -472,8 +460,7 @@ class RuntimeState:
             self._thread_namer.invalidate(binding_id)
 
     def _guard_no_scheduled_initial(self, binding_id: str) -> None:
-        if self._bindings.scheduled_initial_reservation(binding_id) is not None:
-            raise ScheduledInitialStartConflict("定时任务正在启动，请稍后重发。")
+        self._admission.require_scheduled_access(binding_id)
 
     def _scheduled_load_kwargs(self, binding_id: str) -> dict[str, object]:
         if self._outcome_thread_config is None:
@@ -613,34 +600,11 @@ class RuntimeState:
     def _owns_turn_observation(self, active: _ActiveTurn) -> bool:
         return self._active.get(active.binding_id) is active or self._is_retiring_turn(active)
 
-    def _commit_context_cursor_locked(
-        self,
-        *,
-        binding: ThreadBinding,
-        commit: ContextCursorCommit | None,
-    ) -> None:
-        if commit is None:
-            return
-        try:
-            self._bindings.commit_context_anchor(
-                binding_id=binding.id,
-                expected_context_revision=commit.expected_context_revision,
-                anchor=commit.anchor,
-            )
-        except BaseException as error:
-            self.close_admission()
-            raise ContextBoundaryCommitFailed(
-                "任务已被 Codex 接受，但 @ 上下文边界未能持久化；"
-                "服务已停止接收新任务，请重启后对账。"
-            ) from error
-
     def _admission_revision(self, binding_id: str) -> int:
-        return self._admission_revisions.get(binding_id, 0)
+        return self._admission.revision(binding_id)
 
     def _advance_admission_revision(self, binding_id: str) -> None:
-        self._admission_revisions[binding_id] = (
-            self._admission_revision(binding_id) + 1
-        )
+        self._admission.advance(binding_id)
 
     def _require_turn_activity_precondition_locked(
         self,
@@ -649,17 +613,11 @@ class RuntimeState:
         expected_activity_revision: int,
         expected_turn_id: str | None,
     ) -> None:
-        if expected_activity_revision != self._admission_revision(binding_id):
-            raise ThreadActivityChanged(
-                "会话运行状态已经变化，本次操作未执行；请刷新 /sessions。"
-            )
         active = self._active.get(binding_id)
-        actual_turn_id = active.handle.id if active is not None else None
-        if actual_turn_id != expected_turn_id:
-            raise ThreadActivityChanged(
-                "会话当前的任务已经变化，本次操作未执行；"
-                "请刷新 /sessions。"
-            )
+        self._admission.stop_target_matches(
+            binding_id, revision=expected_activity_revision, captured=expected_turn_id,
+            current=active.handle.id if active is not None else None,
+        )
 
     def _mark_stopping(self, active: _ActiveTurn) -> None:
         if active.state is not ActiveState.STOPPING:

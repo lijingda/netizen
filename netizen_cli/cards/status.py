@@ -9,9 +9,10 @@ from typing import Any
 
 from lark_channel import OutboundCard
 
+from ..backends import BackendDeclaration, CapabilityItem, CODEX_DECLARATION
 from ..domain import ControlIntent, ControlName, FeishuScope
 from .callbacks import (
-    CardActionError, _builder, _button_row, _repeatable_callback_button, _plain,
+    CardActionError, _builder, _button_row, _repeatable_callback_button, _plain, session_stop_button,
     _plain_text, _required_string,
 )
 from ..session_views import Availability, ContextUsageField, ModelStatusFields, SessionField, SessionStatusView
@@ -41,11 +42,11 @@ class StatusCommandAction:
     command: ControlIntent
     snapshot: dict[str, Any]
 
-    def card(self) -> OutboundCard:
+    def card(self, backend: BackendDeclaration = CODEX_DECLARATION) -> OutboundCard:
         """Renew transport nonces while preserving the original display snapshot."""
         if self.target_kind == "side":
             return side_status_card(scope=self.command.scope, side_id=self.target_id, **self.snapshot)
-        return session_status_card(scope=self.command.scope, binding_id=self.target_id, **self.snapshot)
+        return session_status_card(scope=self.command.scope, binding_id=self.target_id, backend=backend, **self.snapshot)
 
 
 def is_status_command(value: Any) -> bool:
@@ -115,17 +116,20 @@ def _decode_snapshot(target_kind: str, value: Any) -> dict[str, Any]:
 
 def _command_buttons(
     scope: FeishuScope, target_kind: str, target_id: str, snapshot: dict[str, Any],
+    backend: BackendDeclaration = CODEX_DECLARATION,
 ) -> dict[str, Any]:
     commands = _SIDE_COMMANDS if target_kind == "side" else _BINDING_COMMANDS
-    return _button_row(*(
-        _repeatable_callback_button(label=label, value={
-            "v": 1, "intent": _STATUS_COMMAND, "scope": scope.key,
-            "target_kind": target_kind, "target_id": target_id,
-            "command": command.value,
-            "snapshot": snapshot,
-        })
-        for label, command, _arguments in commands
-    ), equal_width=False)
+    buttons = []
+    for label, command, _arguments in commands:
+        if command is ControlName.ARCHIVE and CapabilityItem.ARCHIVE not in backend.items:
+            continue
+        value = {"v": 1, "intent": _STATUS_COMMAND, "scope": scope.key, "target_kind": target_kind,
+                 "target_id": target_id, "command": command.value, "snapshot": snapshot}
+        if command is ControlName.STOP and target_kind == "binding":
+            buttons.append(session_stop_button(backend.stop_scope, value, repeatable=True))
+        else:
+            buttons.append(_repeatable_callback_button(label=label, value=value))
+    return _button_row(*buttons, equal_width=False)
 
 
 def _status_card(card: dict[str, Any]) -> OutboundCard:
@@ -138,6 +142,7 @@ def _status_card(card: dict[str, Any]) -> OutboundCard:
 
 def session_status_card(
     *,
+    backend: BackendDeclaration = CODEX_DECLARATION,
     scope: FeishuScope,
     binding_id: str,
     short_id: str,
@@ -159,15 +164,15 @@ def session_status_card(
                     subscription_line=subscription_line)
     view = SessionStatusView(
         project_alias=project_alias, state=state, state_label=state, metadata_lines=metadata_lines,
-        workspace_lines=git_branch_lines, model_rows=((model_lines[0],), (model_lines[1], model_lines[2]), (model_lines[3],)),
-        context_lines=(context_window_line, *context_mode_lines), progress_lines=progress_lines,
-        identity_lines=session_identity_lines(short_id=short_id, native_thread_id=native_thread_id),
-        subscription_lines=(subscription_line,),
+        workspace_lines=git_branch_lines, model_rows=tuple(tuple(line for line in row if line) for row in (model_lines[:1], model_lines[1:3], model_lines[3:]) if any(row)),
+        context_lines=tuple(line for line in (context_window_line, *context_mode_lines) if line), progress_lines=progress_lines,
+        identity_lines=session_identity_lines(short_id=short_id, native_thread_id=native_thread_id, backend=backend),
+        subscription_lines=(subscription_line,) if subscription_line else (),
     )
-    return render_session_status(view, (_command_buttons(scope, "binding", binding_id, snapshot),))
+    return render_session_status(view, (_command_buttons(scope, "binding", binding_id, snapshot, backend),))
 
 
-def codex_context_line(field: ContextUsageField) -> str:
+def context_usage_line(field: ContextUsageField) -> str:
     if field.usage is None:
         if field.availability is Availability.NOT_APPLICABLE:
             return "上下文窗口：暂无（首条消息后生成）"
@@ -180,20 +185,20 @@ def codex_context_line(field: ContextUsageField) -> str:
     return f"{label}：{usage.used_tokens:,} / {usage.context_window_tokens:,} tokens（{percent:.1f}% 已用）"
 
 
-def codex_model_lines(model: ModelStatusFields) -> tuple[str, str, str, str]:
+def model_status_lines(model: ModelStatusFields, backend_name: str) -> tuple[str, str, str, str]:
     def value(field: SessionField) -> str:
         return str(field.value) if field.availability is Availability.OBSERVED else field.availability.value
 
-    configuration = value(model.configuration)
+    configuration = value(model.configuration) if model.configuration is not None else ""
 
     def selection(field: SessionField) -> str:
-        return "继承 Codex" if configuration == "inherited" else value(field)
+        return f"继承 {backend_name}" if configuration == "inherited" else value(field)
 
-    config_label = {"inherited": "Codex", "catalog-unavailable": "Netizen 会话配置（模型目录暂不可用）",
+    config_label = {"inherited": backend_name, "catalog-unavailable": "Netizen 会话配置（模型目录暂不可用）",
                     "selection-invalid": "Netizen 会话配置（已失效，请使用 /config 更新）",
                     "configured": "Netizen 会话配置"}.get(configuration, configuration)
-    return (f"Model：{selection(model.model)}", f"Effort：{selection(model.effort)}",
-            f"Speed：{selection(model.speed)}", f"配置来源：{config_label}")
+    return (f"Model：{selection(model.model)}", f"Effort：{selection(model.effort)}" if model.effort else "",
+            f"Speed：{selection(model.speed)}" if model.speed else "", f"配置来源：{config_label}" if configuration else "")
 
 
 def render_session_status(view: SessionStatusView, controls: tuple[dict[str, Any], ...]) -> OutboundCard:
@@ -216,7 +221,7 @@ def render_session_status(view: SessionStatusView, controls: tuple[dict[str, Any
         builder.raw(_plain("\n".join(view.progress_lines[1:])))
 
     builder.raw({
-        "tag": "collapsible_panel", "expanded": False, "header": {"title": _plain_text("会话详情与订阅")},
+        "tag": "collapsible_panel", "expanded": False, "header": {"title": _plain_text("会话详情与订阅" if view.subscription_lines else "会话详情")},
         "elements": [_plain("\n".join((*view.identity_lines, *view.subscription_lines)))],
     })
     for button in controls:

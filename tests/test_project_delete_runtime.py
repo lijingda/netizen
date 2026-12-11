@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.bindings import BindingStore, ProjectConflict, SideTopicState
 from netizen_cli.codex_runtime import (
     CodexRuntime,
@@ -274,6 +275,7 @@ class ProjectDeleteSideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.runtime.project_side_snapshots("test")[0].side_id, created.side_id)
         projects = ProjectRegistry(store=self.store, project_root=self.cwd, projects={})
         service = InstanceManagementService(
+            **codex_read_providers(self.runtime),
             bindings=self.store,
             projects=projects,
             runtime=ManagementRuntimePort(self.runtime, ordinary=CodexOrdinarySessions(self.runtime)),

@@ -10,20 +10,25 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
-
-from ..runtime.codex_session_reads import CodexSessionReads
+from typing import TYPE_CHECKING, Any, Protocol
 
 from ..bindings import BindingCursor, BindingNotFound, BindingQuery, BindingStore, ProjectNotFound, ScopeNotFound
 from .location import session_location
-from ..thread_history import ThreadHistory
-from ..session_inventory import NativeSessionCursor, query_native_sessions
+from ..session_inventory import NATIVE_SESSION_PAGE_SIZE, NativeSessionCursor
+from ..session_providers import SessionDirectory
+from ..session_handoffs import SessionWorkspace
+from ..session_views import SessionInventoryState, SessionQuery
 from ..worktrees.errors import WorktreeError
+from ..backends import BackendPolicy, CapabilityItem
+from ..mcp_tools import McpToolNames
 from .errors import SessionToolError
 from .policy import SessionAccessPolicy, SessionPolicyService
 from .presentation import fit_result, result_bytes, truncate, turn_summary
-from .schema import validate_arguments
-from .sources import SIDE_SESSION_TOOLS, resolve_session_source
+from .schema import TOOL_ITEMS, validate_arguments
+from .sources import SIDE_SESSION_TOOLS, SideLookup, resolve_session_source
+
+if TYPE_CHECKING:
+    from ..thread_history import ThreadHistory
 
 logger = logging.getLogger(__name__)
 _READ_SECONDS = 10.0
@@ -48,20 +53,39 @@ def _fit_worktree_result(value: dict[str, Any]) -> dict[str, Any]:
     return minimal
 
 
+class SessionReads(Protocol):
+    async def read_metadata(self, thread_id: str) -> dict[str, Any]: ...
+    async def read_turn_page(self, thread_id: str, *, cursor: str | None,
+                             limit: int) -> tuple[list[dict[str, Any]], str | None]: ...
+    async def read_wait_snapshot(self, thread_id: str) -> dict[str, Any]: ...
+
+
 class SessionService:
-    def __init__(self, *, bindings: BindingStore, runtime: Any, codex: Any = None, app_id: str,
-                 policy: SessionPolicyService, create_thread: Callable[..., Awaitable[dict[str, Any]]],
-                 send_message: Callable[..., Awaitable[dict[str, Any]]],
-                 reads: CodexSessionReads | None = None, history: ThreadHistory | None = None, worktrees: Any = None,
+    def __init__(self, *, bindings: BindingStore, runtime: Any = None, codex: Any = None, app_id: str,
+                 policy: SessionPolicyService, create_thread: Callable[..., Awaitable[dict[str, Any]]] | None = None,
+                 send_message: Callable[..., Awaitable[dict[str, Any]]] | None = None,
+                 reads: SessionReads | None = None, history: ThreadHistory | None = None, worktrees: Any = None,
+                 directory: SessionDirectory | None = None, sides: SideLookup | None = None, workspace: SessionWorkspace | None = None,
+                 backend_policy: BackendPolicy = BackendPolicy("codex"),
                  suppress_reply: Callable[..., Awaitable[dict[str, Any]]] | None = None) -> None:
-        if (reads is None) == (codex is None):
-            raise TypeError("SessionService requires exactly one of reads or codex")
-        if reads is not None and history is not None:
-            raise TypeError("history cannot be supplied with reads")
-        self._bindings, self._runtime = bindings, runtime
+        if codex is not None:
+            if reads is not None:
+                raise TypeError("Supply only one collaboration read source")
+            from ..runtime.codex_session_reads import CodexSessionReads
+            reads = CodexSessionReads(codex, history)
+        elif history is not None or (reads is None and backend_policy.supports(CapabilityItem.COLLABORATION_READ)):
+            raise TypeError("A native read source is required for collaboration history")
+        self._bindings = bindings
+        self._sides: SideLookup | None = runtime if sides is None else sides
+        self._workspace: SessionWorkspace | None = runtime if workspace is None else workspace
+        if directory is None and runtime is not None:
+            directory = SessionDirectory.ordered_catalog(lambda **kw: runtime.thread_catalog_page(**kw), None)
+        self._directory = directory or SessionDirectory()
+        self._tools = McpToolNames.from_policy(backend_policy).sessions
+        self._backend_policy = backend_policy
         self._app_id, self._policy = app_id, policy
         self._create, self._send = create_thread, send_message
-        self._reads = reads if reads is not None else CodexSessionReads(codex, history)
+        self._reads = reads
         self._worktrees = worktrees
         self._suppress_reply = suppress_reply
 
@@ -102,7 +126,9 @@ class SessionService:
         fit = _fit_worktree_result if tool_name in _WORKTREE_TOOLS else fit_result
         invoked = False
         try:
-            data = validate_arguments(tool_name, arguments)
+            if tool_name in TOOL_ITEMS and tool_name not in self._tools:
+                raise SessionToolError("backend_unsupported", "This tool is unavailable.")
+            data = validate_arguments(tool_name, arguments, self._backend_policy)
             if tool_name == "suppress_reply":
                 if any(not isinstance(value, str) or not value.strip() for value in (native_thread_id, source_turn_id)):
                     raise SessionToolError("invalid_call_context", "Native per-call Thread and physical Turn IDs are required.")
@@ -113,7 +139,7 @@ class SessionService:
                 invoked = True
                 return fit(await self._suppress_reply(source_thread_id=native_thread_id, source_turn_id=source_turn_id))
             if tool_name in SIDE_SESSION_TOOLS:
-                resolve_session_source(self._bindings, self._runtime, self._app_id, native_thread_id)
+                resolve_session_source(self._bindings, self._sides, self._app_id, native_thread_id)
             else:
                 source, source_scope = self._binding(native_thread_id, source=True)
             # Admin edits apply to the next call. An admitted operation keeps
@@ -124,7 +150,7 @@ class SessionService:
                     self._authorize(policy, source_scope.chat_id)
                 elif not policy.discovery.allows(source_scope.chat_id):
                     raise SessionToolError("access_denied", "Worktree discovery is disabled for the caller's chat.")
-                if self._worktrees is None:
+                if self._worktrees is None or (tool_name == "create_worktree" and self._workspace is None):
                     raise SessionToolError("unavailable", "Managed worktree tools are not ready.")
                 project = self._bindings.get_project(source.project_alias)
                 if not project.enabled:
@@ -134,7 +160,8 @@ class SessionService:
                         value = await self._worktrees.query(project_alias=project.alias, cursor=data.get("cursor"), limit=data["limit"])
                 else:
                     async with asyncio.timeout(_READ_SECONDS):
-                        cwd = await self._runtime.resolve_binding_cwd(source.id, default_cwd=Path(project.cwd))
+                        assert self._workspace is not None
+                        cwd = await self._workspace.resolve_binding_cwd(source.id, default_cwd=Path(project.cwd))
                     invoked = True
                     # Leave the application's 120-second budget time to
                     # return a known registration receipt before the MCP
@@ -153,11 +180,15 @@ class SessionService:
             elif tool_name == "wait_threads":
                 value = await self._wait(data, native_thread_id, policy)
             elif tool_name == "create_thread":
+                if self._create is None:
+                    raise SessionToolError("unavailable", "Session creation is not ready.")
                 self._authorize(policy, source_scope.chat_id)
                 invoked = True
                 value = await self._create(source_thread_id=source.native_thread_id, prompt=data["prompt"],
                                            title=data.get("title"), model=data.get("model"))
             else:
+                if self._send is None:
+                    raise SessionToolError("unavailable", "Session message delivery is not ready.")
                 target, scope = self._target(data["threadId"], policy)
                 if scope.active_binding_id != target.id:
                     raise SessionToolError("target_not_current", "The target is no longer its chat/topic's current session. No input was sent.",
@@ -197,7 +228,9 @@ class SessionService:
     async def _list(self, data: dict[str, Any], policy: SessionAccessPolicy, revision: str, *, archived: bool) -> dict[str, Any]:
         search = data.get("searchTerm", "").strip().casefold()
         identity = [self._app_id, archived, search, revision]
-        position = _decode_cursor(data.get("cursor"), identity)
+        read = self._directory.archived_page if archived else self._directory.active_page
+        offset_limit = read.max_page_size if read is not None else NATIVE_SESSION_PAGE_SIZE
+        position = _decode_cursor(data.get("cursor"), identity, offset_limit=offset_limit)
         if policy.discovery.mode == "disabled" or (policy.discovery.mode == "only" and not policy.discovery.chat_ids):
             return self._list_result([], None, archived)
         if archived and position["phase"] != "native":
@@ -236,14 +269,15 @@ class SessionService:
             return True
 
         if position["phase"] == "native":
-            page = await query_native_sessions(
-                bindings=self._bindings, read_page=self._runtime.thread_catalog_page,
-                query=BindingQuery(app_id=self._app_id), archived=archived,
-                cursor=NativeSessionCursor(position["cursor"], position["offset"]),
-                limit=data["limit"], deadline=deadline, match=matches,
+            if read is None:
+                raise SessionToolError("unavailable", "Session directory is unavailable.")
+            page = await read.query(
+                self._bindings, SessionQuery(local=BindingQuery(app_id=self._app_id),
+                             inventory_state=SessionInventoryState.ARCHIVED if archived else SessionInventoryState.ACTIVE),
+                NativeSessionCursor(position["cursor"], position["offset"], offset_limit), data["limit"], deadline, match=matches,
             )
             for item in page.items:
-                if not append(project(item.record, item.metadata)):
+                if len(selected) == data["limit"] or not append(project(item.record, item.metadata)):
                     break
                 position = _native_position(item.next_cursor, archived)
             else:
@@ -279,7 +313,9 @@ class SessionService:
         # this bounded page, without loading/resuming or changing any Thread.
         slots = asyncio.Semaphore(4)
         async def enrich(value: dict[str, Any]) -> None:
-            if value["id"] is not None:
+            if value["id"] is not None and self._reads is None:
+                value["netizen"].update(statusUnavailable=True, cwdUnavailable=True)
+            elif value["id"] is not None and self._reads is not None:
                 try:
                     async with slots:
                         thread = await self._reads.read_metadata(value["id"])
@@ -314,6 +350,7 @@ class SessionService:
                 "pinnedThreads": [], "threads": threads, "unavailableHosts": [], "unavailableSources": [], "nextCursor": cursor}
 
     async def _read(self, data: dict[str, Any]) -> dict[str, Any]:
+        assert self._reads is not None
         thread = await self._reads.read_metadata(data["threadId"])
         selected, next_cursor = await self._reads.read_turn_page(
             data["threadId"], cursor=data.get("cursor"), limit=data["turnLimit"],
@@ -349,6 +386,7 @@ class SessionService:
                 try:
                     self._binding(thread_id)
                     async with asyncio.timeout_at(target_deadline):
+                        assert self._reads is not None
                         thread = await self._reads.read_wait_snapshot(thread_id)
                     binding, scope = self._binding(thread_id)
                     poll, reason = _poll(thread, target.get("afterCursor"))
@@ -449,7 +487,7 @@ def _encode_cursor(position: dict[str, Any], identity: object) -> str:
     return base64.urlsafe_b64encode(json.dumps([position, _fingerprint(identity)]).encode()).decode().rstrip("=")
 
 
-def _decode_cursor(value: str | None, identity: object) -> dict[str, Any]:
+def _decode_cursor(value: str | None, identity: object, *, offset_limit: int | None = NATIVE_SESSION_PAGE_SIZE) -> dict[str, Any]:
     if value is None:
         return {"phase": "native", "cursor": None, "offset": 0}
     try:
@@ -458,7 +496,7 @@ def _decode_cursor(value: str | None, identity: object) -> dict[str, Any]:
         if fingerprint != _fingerprint(identity) or not isinstance(position, dict):
             raise ValueError
         if position.get("phase") == "native" and set(position) == {"phase", "cursor", "offset"}:
-            NativeSessionCursor(position["cursor"], position["offset"])
+            NativeSessionCursor(position["cursor"], position["offset"], offset_limit)
         elif position.get("phase") == "lazy" and set(position) == {"phase", "cursor"}:
             raw = position["cursor"]
             if raw is not None:

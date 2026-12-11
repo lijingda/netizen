@@ -44,6 +44,7 @@ from .contracts import (
     ThreadLifecycleSnapshot,
 )
 
+from ..session_handoffs import WorkspaceUsage
 from . import limits
 from .native_values import (
     _enum_value,
@@ -190,7 +191,7 @@ class NativeQueryRuntime(ForkRuntime):
             binding_id=binding_id, thread_id=thread.id, native_cwd=cwd,
         )
 
-    async def worktree_usage(self, binding_id: str) -> dict[str, str | None]:
+    async def worktree_usage(self, binding_id: str) -> WorkspaceUsage:
         """Read deletion evidence after waiting for exact in-flight admission.
 
         The caller reserves the resource's delete intent before this read. Its
@@ -298,7 +299,7 @@ class NativeQueryRuntime(ForkRuntime):
         except JsonRpcError as error:
             if isinstance(error, InvalidRequestError) and "cursor" in error.message.lower():
                 raise ConversationReadError("invalid_cursor") from error
-            raise ConversationReadError("rpc_unavailable") from error
+            raise ConversationReadError("rpc_unavailable", message="会话历史暂时不可读取，可能已删除或不可用。") from error
         except (CodexError, ThreadHistoryUnavailable) as error:
             raise ConversationReadError("unavailable") from error
 

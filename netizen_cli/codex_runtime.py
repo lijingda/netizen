@@ -140,6 +140,8 @@ from .terminal_cleanup import BackgroundTerminalInspector, TerminalCleanup
 from .turn_plan_observer import TurnActivityObserver
 
 from .runtime import limits
+from .runtime.admission import OrdinaryAdmission
+from .runtime.native_inputs import CodexSkillSelection
 from .runtime.state import (
     QuestionHandler,
     InputReceivedHandler,
@@ -290,13 +292,14 @@ class CodexRuntime(ShutdownRuntime):
         self._bindings = bindings
         self._outcome_thread_config = outcome_thread_config
         self._terminal_cleanup = terminal_cleanup
-        self._skill_catalog = skill_catalog
+        self._skill_selection = CodexSkillSelection(skill_catalog) if skill_catalog is not None else None
         self._account_rate_limits = account_rate_limits
         self._goal_control = goal_control
         self._side_boundary_control = side_boundary_control
         self._thread_subscription_control = thread_subscription_control
         self._background_terminal_inspector = background_terminal_inspector
         self._thread_delete_control = thread_delete_control
+        self.session_deletion = self._build_session_deletion()
         self._progress_card_defaults = progress_card_defaults
         self._on_completion = on_completion
         self._on_question: QuestionHandler | None = None
@@ -314,7 +317,7 @@ class CodexRuntime(ShutdownRuntime):
         self._subscriptions: dict[str, _ThreadSubscription] = {}
         self._sides: dict[str, _SideSession] = {}
         self._locks = WeakValueDictionary()
-        self._admission_revisions: dict[str, int] = {}
+        self._admission = OrdinaryAdmission(bindings, self.close_admission, "Codex")
         self._tasks: set[asyncio.Task[None]] = set()
         self._init_subscription_state(ordinary_thread_idle_seconds=ordinary_thread_idle_seconds)
         self._init_fork_state()

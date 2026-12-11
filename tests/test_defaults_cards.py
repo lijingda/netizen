@@ -12,7 +12,7 @@ from netizen_cli.cards.defaults import defaults_card, decode_defaults_action, is
 from netizen_cli.domain import FeishuScope, MentionContextMode, ScopeKind
 from netizen_cli.model_settings import EffortOption, ModelCatalog, ModelOption, ServiceTierOption
 from netizen_cli.projects import Project
-from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettings
+from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionFormView, SessionSettings
 from tests.support.channel_cards import callback, elements, form_controls, form_values, option_value
 
 
@@ -48,6 +48,15 @@ class DefaultsCardsTest(unittest.TestCase):
         metadata = {**option_value(result[name]), **updates}
         result[name] = base64.urlsafe_b64encode(json.dumps(metadata).encode()).decode().rstrip("=")
         return result
+
+    def test_defaults_keep_model_and_effort_without_a_speed_control(self):
+        view = SessionFormView(speed=False)
+        card = self.card(form_view=view)
+        fields = form_values(card)
+        self.assertIn("defaults_session_effort", fields)
+        self.assertNotIn("defaults_session_speed", fields)
+        saved = decode_defaults_action(self.scope, {}, fields, form_view=view)
+        self.assertEqual(saved["session_settings"]["turn_settings"]["service_tier_id"], "default")
 
     def test_exact_form_roundtrips_settings_and_chat_identity(self):
         card = self.card()

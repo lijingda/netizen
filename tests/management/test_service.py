@@ -10,6 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from netizen_cli.runtime.contracts import NativeConversationPage
+from netizen_cli.session_providers import ExactThreadRecords, SessionDirectory, StatusSource
 from netizen_cli.bindings import (
     BindingContextRevisionConflict,
     BindingFeedbackRevisionConflict,
@@ -21,7 +23,7 @@ from netizen_cli.bindings import (
     SideTopicQuery,
     SideTopicInventoryRecord,
 )
-from netizen_cli.channel_app import ChannelApplication
+from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.codex_runtime import (
     ActiveGoalSnapshot,
     ActiveTurnSnapshot,
@@ -78,7 +80,7 @@ from netizen_cli.management import (
 from netizen_cli.management.chat_directory import AvailableChat, AvailableChatPage, ChatDirectoryError
 from netizen_cli.chat_targets import ValidatedChatTarget
 from netizen_cli.projects import ProjectRegistry
-from netizen_cli.model_settings import ModelCatalogError
+from netizen_cli.model_settings import ModelCatalogError, TurnModelSettings
 from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettingsError
 from netizen_cli.sdk_gap_adapter import GoalControlError, GoalSnapshot
 from netizen_cli.management.service import _project_binding_status
@@ -98,6 +100,7 @@ class FakeManagementRuntime:
         self.archive_entered: asyncio.Event | None = None
         self.archive_release: asyncio.Event | None = None
         self.side_missing = False
+        self.thread_conversation_exact = AsyncMock(return_value=NativeConversationPage("native"))
         self.active_metadata: dict[str, NativeThreadMetadata] = {}
         self.archived_metadata: dict[str, NativeThreadMetadata] = {}
         self.summary_metadata: dict[str, NativeThreadMetadata] = {}
@@ -111,13 +114,22 @@ class FakeManagementRuntime:
         self.goal_snapshot_concurrency = 0
         self.goal_snapshot_max_concurrency = 0
 
+    def read_providers(self):
+        return dict(
+            directory=SessionDirectory.ordered_catalog(lambda **kw: self.thread_catalog_page(**kw),
+                                                       lambda thread: self.thread_summary(thread)),
+            status_source=StatusSource(lambda binding_id: self.runtime_snapshot_exact(binding_id)),
+            conversation_records=ExactThreadRecords(lambda thread, **kw: self.thread_conversation_exact(thread, **kw)),
+        )
+
     async def configure_context_exact(self, **values):
         self.calls.append(("configure", values["binding_id"]))
         return self.store.set_configuration(**values)
 
-    async def resolve_turn_settings(self, **values):
+    async def resolve_model_settings(self, **values):
         self.calls.append(("resolve-settings", values))
-        return BindingTurnSettings(**values)
+        return TurnModelSettings(values["model_id"], "wire-model", values["effort_id"], values["effort_id"],
+                                 values["service_tier_id"], "native tier")
 
     async def activate_exact(self, binding_id: str, *, context_anchor=None):
         self.calls.append(("activate", binding_id))
@@ -263,13 +275,13 @@ class FakeManagementRuntime:
     async def binding_pointer_changed(self, previous, current) -> None:
         self.calls.append(("pointer", previous, current))
 
-    async def thread_summary_exact(self, thread_id: str):
+    async def thread_summary(self, thread_id: str):
         self.calls.append(("summary", thread_id))
         if thread_id not in self.summary_metadata:
             raise RuntimeError("summary unavailable")
         return self.summary_metadata[thread_id]
 
-    async def thread_catalog_page_exact(
+    async def thread_catalog_page(
         self, *, archived: bool, cursor=None, limit=20, sort_key="updated_at",
         sort_direction="desc", deadline: float,
     ):
@@ -392,9 +404,10 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         self.runtime = FakeManagementRuntime(self.store)
         self.coordinator = ScopeCoordinator()
         self.service = InstanceManagementService(
+            **self.runtime.read_providers(),
             bindings=self.store,
             projects=self.projects,
-            runtime=self.runtime,  # type: ignore[arg-type]
+            runtime=self.runtime, stored_models=self.runtime,  # type: ignore[arg-type]
             scope_coordinator=self.coordinator,
         )
         self.scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
@@ -412,6 +425,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         directory = SimpleNamespace(query=AsyncMock(return_value=page), validate=AsyncMock(return_value=chat),
                                     validate_target=AsyncMock(return_value=target))
         service = InstanceManagementService(
+            **self.runtime.read_providers(),
             bindings=self.store, projects=self.projects, runtime=self.runtime,
             scope_coordinator=self.coordinator, chat_directory=directory,
         )
@@ -584,7 +598,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         binding = self.store.create_channel_binding(
             scope=self.scope, project_alias="test", creator_id="ou_user", turn_settings=settings,
         )
-        with patch.object(self.runtime, "resolve_turn_settings", AsyncMock(side_effect=ModelCatalogError("unavailable"))) as resolve:
+        with patch.object(self.runtime, "resolve_model_settings", AsyncMock(side_effect=ModelCatalogError("unavailable"))) as resolve:
             configured = await self._configure_binding(binding, task_feedback=BindingTaskFeedback(True, True, False))
             resolve.assert_not_called()
             with self.assertRaises(ModelCatalogError):
@@ -990,7 +1004,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         self.store.assign_native_thread_id(binding.id, "native-match")
         matching = NativeThreadMetadata("native-match", "SDK upgrade", "", updated_at=20)
         unowned = NativeThreadMetadata("other-instance", "SDK discussion", "", updated_at=30)
-        with patch.object(self.runtime, "thread_catalog_page_exact", side_effect=[
+        with patch.object(self.runtime, "thread_catalog_page", side_effect=[
             NativeThreadCatalogPage((unowned,), "next"),
             NativeThreadCatalogPage((matching,), None),
         ]) as read:
@@ -1104,7 +1118,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             return NativeThreadMetadata(thread_id, "title", "preview")
 
-        self.runtime.thread_summary_exact = AsyncMock(side_effect=read)
+        self.runtime.thread_summary = AsyncMock(side_effect=read)
         self.runtime.thread_conversation_exact = AsyncMock(return_value=NativeConversationPage("native"))
         self.service._summary_read_limiter = asyncio.Semaphore(1)
         summary = asyncio.create_task(self.service._read_thread_summary("native", deadline=asyncio.get_running_loop().time() + 10))
@@ -1133,7 +1147,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(self.store, "query_bindings", side_effect=AssertionError("local inventory scan")),
-            patch.object(self.runtime, "thread_summary_exact", side_effect=AssertionError("unexpected exact read")),
+            patch.object(self.runtime, "thread_summary", side_effect=AssertionError("unexpected exact read")),
         ):
             page = await self.service.query_sessions(
                 limit=20, deadline=asyncio.get_running_loop().time() + 1,
@@ -1314,7 +1328,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         self.store.assign_native_thread_id(legacy.id, "legacy")
         self.runtime.active_metadata["indexed"] = NativeThreadMetadata("indexed", "Known", "preview", updated_at=10)
         self.runtime.summary_metadata["legacy"] = NativeThreadMetadata("legacy", "Readable", "", updated_at=100)
-        with patch.object(self.runtime, "thread_summary_exact", side_effect=AssertionError("legacy backfill")):
+        with patch.object(self.runtime, "thread_summary", side_effect=AssertionError("legacy backfill")):
             page = await self.service.query_sessions(deadline=asyncio.get_running_loop().time() + 1)
         self.assertEqual([item.record.binding.id for item in page.items], [indexed.id])
         self.assertIsNone(page.next_cursor)
@@ -1407,7 +1421,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         binding = await self._create()
         self.store.assign_native_thread_id(binding.id, "mine")
         metadata = NativeThreadMetadata("mine", None, "preview", updated_at=20)
-        with patch.object(self.runtime, "thread_catalog_page_exact", side_effect=[
+        with patch.object(self.runtime, "thread_catalog_page", side_effect=[
             NativeThreadCatalogPage((metadata,), "more"),
             ThreadCatalogError("unavailable"),
         ]):
@@ -1432,6 +1446,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             )
         labels = FakeChatLabels()
         service = InstanceManagementService(
+            **self.runtime.read_providers(),
             bindings=self.store,
             projects=self.projects,
             runtime=self.runtime,  # type: ignore[arg-type]
@@ -1488,6 +1503,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         self._side_record(active)
         provider = FakeChatLabels()
         service = InstanceManagementService(
+            **self.runtime.read_providers(),
             bindings=self.store, projects=self.projects, runtime=self.runtime,
             scope_coordinator=self.coordinator, chat_labels=provider,
         )
@@ -1561,7 +1577,9 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         self.store.assign_native_thread_id(outside.id, "outside")
         self.runtime.active_metadata["outside"] = NativeThreadMetadata("outside", None, "", updated_at=20)
         self.store.activate(scope_key=self.scope.key, binding_id=bindings[0].id)
-        self.runtime.summary_metadata["native-0"] = self.runtime.active_metadata["native-0"]
+        self.runtime.summary_metadata["native-0"] = NativeThreadMetadata(
+            "native-0", None, "exact preview", updated_at=7, created_at=3,
+        )
         self.runtime.calls.clear()
         first = await self.service.query_scope_sessions(
             scope=self.scope, limit=2, deadline=asyncio.get_running_loop().time() + 1,
@@ -1579,6 +1597,11 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             ["cross-project", "native-3", "native-2", "native-1", "native-0"],
         )
         self.assertTrue(all(page.current.record.binding.id == bindings[0].id for page in (first, second, third)))
+        for page in (first, second):
+            self.assertIsNone(page.current.native.state)
+            self.assertEqual(page.current.native.metadata, self.runtime.summary_metadata["native-0"])
+        self.assertIs(third.current, third.items[-1])
+        self.assertEqual(third.current.native.metadata, self.runtime.active_metadata["native-0"])
         self.assertIsNone(third.next_cursor)
         self.assertTrue(all(item.inventory_state is SessionInventoryState.ACTIVE for page in (first, second, third) for item in page.items))
         self.assertFalse(any(call[0] in {"catalog", "metadata"} for call in self.runtime.calls))
@@ -1615,7 +1638,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(page.current.native.metadata.name, "Known ID")
         for archived in (False, True):
             with self.subTest(archived=archived), patch.object(
-                self.runtime, "thread_catalog_page_exact", side_effect=ThreadCatalogError("unavailable"),
+                self.runtime, "thread_catalog_page", side_effect=ThreadCatalogError("unavailable"),
             ):
                 with self.assertRaises(ThreadCatalogError):
                     await self.service.query_scope_sessions(
@@ -1701,7 +1724,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             finally:
                 concurrency -= 1
 
-        with patch.object(self.runtime, "thread_summary_exact", side_effect=read):
+        with patch.object(self.runtime, "thread_summary", side_effect=read):
             queries = [asyncio.create_task(self.service.binding_metadata_exact(
                 binding.id, deadline=asyncio.get_running_loop().time() + 5,
             )) for binding in bindings]
@@ -1730,7 +1753,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
                 cancelled = True
                 raise
 
-        with patch.object(self.runtime, "thread_summary_exact", side_effect=read) as reader:
+        with patch.object(self.runtime, "thread_summary", side_effect=read) as reader:
             query = asyncio.create_task(self.service.completion_thread_name("completed-exact-thread"))
             try:
                 await asyncio.wait_for(entered.wait(), 2)
@@ -1805,7 +1828,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
                 return metadata
 
             with self.subTest(wait_result=wait_result), patch.object(
-                self.runtime, "thread_summary_exact", side_effect=read,
+                self.runtime, "thread_summary", side_effect=read,
             ):
                 query = asyncio.create_task(self.service.binding_metadata_exact(
                     binding.id, deadline=loop.time() + (0.5 if wait_result == "deadline" else 5),
@@ -1844,7 +1867,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("summary unavailable")
             return NativeThreadMetadata(thread_id, "Healthy summary", "")
 
-        with patch.object(self.runtime, "thread_summary_exact", side_effect=read):
+        with patch.object(self.runtime, "thread_summary", side_effect=read):
             healthy, failed = await asyncio.gather(*(self.service.binding_metadata_exact(
                 binding.id, deadline=asyncio.get_running_loop().time() + 2,
             ) for binding in bindings))
@@ -1874,7 +1897,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
 
         queries = []
         try:
-            with patch.object(self.runtime, "thread_summary_exact", side_effect=read):
+            with patch.object(self.runtime, "thread_summary", side_effect=read):
                 queries = [asyncio.create_task(self.service.binding_metadata_exact(
                     binding.id, deadline=loop.time() + 3,
                 )) for binding in bindings[:4]]
@@ -1908,7 +1931,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             reads.append(thread_id)
             return await asyncio.to_thread(blocking_read, thread_id)
 
-        with patch.object(self.runtime, "thread_summary_exact", side_effect=read):
+        with patch.object(self.runtime, "thread_summary", side_effect=read):
             # Request expiry is covered separately; keep it outside the
             # bounded event waits that establish this shutdown scenario.
             query = asyncio.create_task(
@@ -2520,7 +2543,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             return NativeThreadMetadata(thread_id, "Parent", "")
 
-        with patch.object(self.runtime, "thread_summary_exact", side_effect=read):
+        with patch.object(self.runtime, "thread_summary", side_effect=read):
             task = asyncio.create_task(self.service.query_side_topics(
                 limit=100, deadline=asyncio.get_running_loop().time() + 0.3,
             ))
@@ -2678,7 +2701,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
 
         runtime = RuntimeWithCompletion(self.store)
 
-        application = ChannelApplication(
+        application = CodexTestChannel(
             app_id="cli_test",
             channel=object(),  # type: ignore[arg-type]
             runtime=runtime,  # type: ignore[arg-type]

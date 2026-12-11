@@ -11,6 +11,7 @@ from typing import Any
 
 from lark_channel import new_card
 
+from ..backends import SessionStopScope
 from ..domain import (
     CardControlName,
     FeishuScope,
@@ -276,7 +277,7 @@ def _native_thread_reference(thread_id: str) -> str:
 def _decode_native_thread_reference(value: str) -> str:
     match = _NATIVE_THREAD_REFERENCE.fullmatch(value)
     if match is None:
-        raise CardActionError("Codex 会话引用无效，请重新发送 /delete。")
+        raise CardActionError("会话引用无效，请重新发送 /delete。")
     return match.group(1)
 
 
@@ -304,7 +305,7 @@ def _turn_reference(turn_id: str) -> str:
 def _decode_turn_reference(value: str) -> str:
     match = _TURN_REFERENCE.fullmatch(value)
     if match is None:
-        raise CardActionError("Codex 任务引用无效，请重新执行任务。")
+        raise CardActionError("任务引用无效，请重新执行任务。")
     return match.group(1)
 
 
@@ -498,6 +499,12 @@ def _repeatable_callback_button(
     )
 
 
+def session_stop_button(scope: SessionStopScope, value: dict[str, Any], *, repeatable: bool = False) -> dict[str, Any]:
+    button = _repeatable_callback_button if repeatable else _callback_button
+    confirm = ("停止任务", scope.confirmation) if scope.confirmation else None
+    return button(label="停止", value=value, confirm=confirm)
+
+
 def _callback_button(
     *,
     label: str,
@@ -542,6 +549,14 @@ def _notice(message: str, *, error: bool = False) -> dict[str, Any]:
             }
         ],
     }
+
+
+def card_element_count(value: Any) -> int:
+    if isinstance(value, Mapping):
+        return int("tag" in value) + sum(card_element_count(item) for item in value.values())
+    if isinstance(value, list):
+        return sum(card_element_count(item) for item in value)
+    return 0
 
 
 def _plain(content: str) -> dict[str, Any]:

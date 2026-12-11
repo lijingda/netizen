@@ -9,20 +9,16 @@ from ..bindings import (
     ThreadBinding,
 )
 from ..domain import (
-    ActiveState,
     GoalOperationState,
     GoalStatus,
 )
 from .contracts import (
     NativeThread,
     RuntimeClosed,
-    ThreadStopping,
-    ThreadRunningConfiguration,
     ThreadCompacting,
     ThreadGoalActive,
     ExternalGoalActive,
     GoalStateUnknown,
-    TurnObservationUnavailable,
     ThreadReleaseError,
     ThreadReleaseStateUnknown,
     ThreadSubscriptionState,
@@ -33,6 +29,7 @@ from ..sdk_gap_adapter import (
     GoalSnapshot,
 )
 
+from ..session_handoffs import require_release_idle
 from . import limits
 from .native_values import (
     _enum_value,
@@ -53,54 +50,47 @@ class BindingOccupancyRuntime(ThreadSubscriptionRuntime):
     ) -> ReleaseDisposition:
         """Release only this process's subscription to one exact Binding."""
 
-        if not self._accepting:
-            raise RuntimeClosed("服务正在停止，暂不能释放会话订阅。")
-        if (
-            self._thread_subscription_control is None
-            or self._background_terminal_inspector is None
-        ):
-            raise ThreadReleaseError("当前 Thread 订阅释放能力不可用。")
-        async with self._lock(binding_id):
+        def require_open() -> None:
             if not self._accepting:
                 raise RuntimeClosed("服务正在停止，暂不能释放会话订阅。")
+
+        require_open()
+        if self._thread_subscription_control is None or self._background_terminal_inspector is None:
+            raise ThreadReleaseError("当前 Thread 订阅释放能力不可用。")
+        async with self._lock(binding_id):
+            require_open()
             self._guard_no_lifecycle_locked(binding_id)
             binding = self._bindings.get(binding_id)
             if binding.native_thread_id is None:
                 return ReleaseDisposition.NOT_MATERIALIZED
-            if binding.id in self._compacting:
+            if binding_id in self._compacting:
                 raise ThreadCompacting("当前会话正在压缩上下文，不能释放订阅。")
-            if binding.id in self._goals:
-                raise self._goal_slot_error(self._goals[binding.id])
-            active = self._active.get(binding.id)
-            if active is not None:
-                if active.state is ActiveState.STOPPING:
-                    raise ThreadStopping("当前 Turn 正在停止，不能释放订阅。")
-                if active.state is ActiveState.OBSERVATION_UNAVAILABLE:
-                    raise TurnObservationUnavailable(
-                        "当前 Turn 观测不可用，不能释放订阅；请重新检查或停止。"
-                    )
-                raise ThreadRunningConfiguration(
-                    "当前 Turn 正在执行，不能释放订阅。"
-                )
-            await self._guard_no_goal_locked(binding)
-            if binding.id in self._goals:
-                raise self._goal_slot_error(self._goals[binding.id])
-            record = self._subscriptions.get(binding.id)
-            if record is None or record.state is ThreadSubscriptionState.RELEASED:
-                return ReleaseDisposition.NOT_SUBSCRIBED
-            if record.thread_id != binding.native_thread_id:
-                self.close_admission()
-                raise ThreadReleaseStateUnknown(
-                    "本进程记录的 Thread 订阅与当前会话不一致；"
-                    "服务已停止接收新任务。"
-                )
-            self._cancel_subscription_idle(record)
-            record.generation += 1
-            return await self._attempt_subscription_release_locked(
-                binding,
-                record,
-                explicit=True,
+            if binding_id in self._goals:
+                raise self._goal_slot_error(self._goals[binding_id])
+            active = self._active.get(binding_id)
+            require_release_idle(active.state if active is not None else None)
+            return await self._release_idle_locked(binding)
+
+    async def _release_idle_locked(self, binding: ThreadBinding) -> ReleaseDisposition:
+        await self._guard_no_goal_locked(binding)
+        if binding.id in self._goals:
+            raise self._goal_slot_error(self._goals[binding.id])
+        record = self._subscriptions.get(binding.id)
+        if record is None or record.state is ThreadSubscriptionState.RELEASED:
+            return ReleaseDisposition.NOT_SUBSCRIBED
+        if record.thread_id != binding.native_thread_id:
+            self.close_admission()
+            raise ThreadReleaseStateUnknown(
+                "本进程记录的 Thread 订阅与当前会话不一致；"
+                "服务已停止接收新任务。"
             )
+        self._cancel_subscription_idle(record)
+        record.generation += 1
+        return await self._attempt_subscription_release_locked(
+            binding,
+            record,
+            explicit=True,
+        )
 
     async def _guard_no_goal_locked(self, binding: ThreadBinding) -> None:
         await self._recheck_goal_observation_locked(binding)

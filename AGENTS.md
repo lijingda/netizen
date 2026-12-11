@@ -2,7 +2,7 @@
 
 Netizen is a Feishu/Lark Channel for native agents. Each instance has one long-lived
 Python service, one `FeishuChannel`, one Channel database, and one backend fixed at setup.
-Codex is the only supported backend. Its Bindings share one official `AsyncCodex` client.
+Codex Bindings share one official `AsyncCodex` client per instance. Antigravity (`agy`) Bindings share one ACP process per instance.
 
 The Channel SDK owns messaging. ADR 0107 permits three typed Feishu process-message
 writes through the instance's pinned `lark-oapi` client. Netizen owns SDK requests,
@@ -79,8 +79,7 @@ The usage guides are not implementation guides.
   parallel paths; existing direct Codex calls move behind ports as ADR 0111 §6 describes.
   The shared presentation event vocabulary and its single delivery policy change only
   by ADR. Guarantees rest on native facts pinned by gates, never on measured timing.
-  New modules are defined in Netizen terms so any backend, including Codex, can
-  implement them.
+  Define modules in Netizen terms. In review, [apply the withdrawal test](docs/adr/0111-define-an-extensible-backend-contract.md#5-结构规则): removing a backend may change only its wiring, setup, packaging and whole exclusive units outside its own code.
 - Delegate native-owned semantics (ADR 0112). First check host-owned state (owner
   gate, capability items, Scope/Binding identity, captured version, cursor, stop,
   lifecycle and unknown occupancy) and reject before writing if any fails. Then, for
@@ -108,8 +107,8 @@ The usage guides are not implementation guides.
   isolated read-only Git commands with lazy fetch and transports disabled; viewing
   must never execute repository-configured programs.
 - Preserve exact Scope/Binding-to-native-session identity. Never queue an input
-  or convert it into a later Turn. On Codex, running input steers the exact Turn.
-  Stop the exact current Turn.
+  or convert it into a later Turn. On Codex, steer and stop the exact physical Turn.
+  On agy, running input joins the current session-stream segment. Stop targets the session’s current activity.
   Only the verified session-tool entry uses native ExternalMessage start/join
   (ADR 0081); it does not change ordinary input admission. On Codex, human
   messages, question-card answers and scheduled inputs retain exact-Turn admission.
@@ -149,8 +148,8 @@ The usage guides are not implementation guides.
   [ADR 0080](docs/adr/0080-authenticate-admins-with-feishu-identities.md).
 - Preserve each adapter's documented gate: cleanup and Activity retain exact
   version/fingerprint checks; the other adapters use capability shape,
-  synthetic, and live harnesses. Delete also requires disposable live coverage
-  and exact native-response handling (ADR 0078), without catalog reconciliation.
+  synthetic, and live harnesses. Delete requires disposable live coverage. Codex trusts its exact native response (ADR 0078).
+  For agy, restrict [CLI deletion](docs/adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md#7-删除使用-cli有移除条件的例外) and [Admin transcript reads](docs/adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md#8-admin-对话记录读取原生记录文件有移除条件的例外修订-adr-0096) to their documented scope and removal triggers.
   Model upgrades do not replace these gates.
 - Every materialized persisted non-ephemeral Codex Thread retains archive/delete
   controls. Delegate shutdown to App Server after reserving exact lifecycle
@@ -169,10 +168,12 @@ The usage guides are not implementation guides.
   Thread-level entry for a scheduled new-topic Run (ADR 0102).
   These public overrides must not write user configuration, replace user
   MCP entries, or override developer/base instructions. Fresh Codex Threads use the public SDK's `auto_review` default;
-  persistent forks retain native inherited permissions without client overrides.
+  persistent forks retain native inherited permissions without client overrides. Start agy with `--dangerously-skip-permissions`
+  (turbo), which auto-approves `ask` and honors `deny`. agy Bindings keep the same Model/Effort intent
+  and write it to the native session before each new segment, because agy keeps it only per process. Never write user configuration.
 - Work items describe work and link to Bindings (ADR 0114). They never start, stop or
   authorize work. Only item creation auto-links the calling session. Derive caller identity
-  only from native call metadata. Subagents can't use the tools, and Sides have limited
+  for every MCP tool only from native call metadata (`_meta` on agy). Subagents can't use the tools, and Sides have limited
   read-only access. Keep the saved switch separate from whether this process loaded the
   tools, and never restart when saving it. Before changing the tool texts, evaluate them
   with real models as ADR 0114 requires.
@@ -185,8 +186,8 @@ The usage guides are not implementation guides.
 - Display is best effort and never changes native execution. Keep Reply Cards
   within the closed Activity/Partial Answer/Result/Files set. Goal management cards
   are separate. Outside Reply Cards, ADR 0107 permits process messages carrying only
-  the safe Activity projection. Never expose reasoning or raw tool arguments/output.
-  Files use exact Turn evidence, not workspace scans.
+  the safe Activity projection. Keep reasoning and raw tool data out of replies and process messages.
+  Only a separate [native approval card](docs/adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md#3-新模块原生阻塞请求) shows the request details needed for a decision. Files require exact Turn evidence, not workspace scans.
   Partial Answers use the existing observation/consumption chain independently of
   Progress Card, never signal completion, and never create database answer history.
   Preserve Goal's four-proof completion and exact final-Turn Result/Files handoff contract,

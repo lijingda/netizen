@@ -23,6 +23,8 @@ node --version
 make check
 ```
 
+内置 Skill 根的目录布局变更后，请重新执行上面的 `pip install -c requirements.lock -e .`。旧 editable 安装仍指向旧布局，实时检查会失败。
+
 `requirements-dev.lock` 精确固定门禁使用的 ruff 与 mypy；它们只用于开发和 CI，不是运行
 依赖，也不进入发行包。
 
@@ -202,7 +204,7 @@ Admin 是必备能力，不支持 `adminWeb.enabled`。管理员通过飞书登�
 运行服务使用的 editable 源码也会改变磁盘程序，先停止相关服务、完成修改与检查后再
 启动，不视为支持热更新。
 
-内置 Skills 从实际安装包加载；editable 从该 checkout 的 canonical `skills/` 加载，
+内置 Skills 从实际安装包加载；editable 使用安装时从该 checkout 的 `skills/` 构建的资源目录，
 不写全局 Codex Skills。NETIZEN_ROOT 仍作为当前实例上下文提供给工具；被用户原生
 环境过滤策略移除时，内置 Lark Skill 明确失败，不猜另一实例凭据。实际模型加载和
 双实例隔离见[对应验收](deployment.md#多实例与内置-skills-验收)。

@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import logging
 import re
+from pathlib import Path
 from typing import Any
 
 from lark_channel import (
@@ -13,7 +14,7 @@ from lark_channel import (
     SendOpts,
 )
 
-from .base import CHANNEL_LOGGER_NAME
+from .base import CHANNEL_LOGGER_NAME, _normalized_thread_text
 from ..bindings import (
     BindingNotFound,
     ProjectConflict,
@@ -50,6 +51,7 @@ from .app_values import (
     _CardReplyConversation,
     _CardReplyTarget,
 )
+from ..backends import CapabilityItem, OperationId
 from .sides import SideChannel
 
 
@@ -60,9 +62,12 @@ class ForkChannel(SideChannel):
     """Persistent fork cards and creation."""
 
     async def _fork_source_title(self, binding: ThreadBinding) -> str:
+        read = self._management.directory.summary_exact
+        if not self._policy.supports(CapabilityItem.SESSION_SUMMARY) or read is None or binding.native_thread_id is None:
+            return binding.short_id
         try:
             async with asyncio.timeout(3):
-                metadata = await self._runtime.thread_summary(binding.native_thread_id)
+                metadata = await read(binding.native_thread_id)
                 return metadata.name or binding.short_id
         except Exception:
             return binding.short_id
@@ -112,6 +117,8 @@ class ForkChannel(SideChannel):
             selected = await self._card_display_group(selected_id)
             chats[selected_id] = selected or AvailableChat(selected_id, selected_id, None, None)
         display = dict(
+            backend_name=self._policy.display_name,
+            allow_name=self._policy.supports(CapabilityItem.RENAME), allow_archive=self._policy.allows(OperationId.ARCHIVE),
             source_title=title, project_alias=binding.project_alias,
             avatar_keys=(await self._chat_avatars.prepare(tuple(chats.values()))
                          if chat_snapshot is None else chat_snapshot.avatar_keys),
@@ -170,7 +177,9 @@ class ForkChannel(SideChannel):
                 raise CardActionError("Side 话题不支持创建持久分支，请返回普通会话使用 /fork。")
             notice = None
             try:
-                request = decode_fork_action(scope, getattr(action, "value", None), getattr(action, "form_value", None))
+                request = decode_fork_action(scope, getattr(action, "value", None), getattr(action, "form_value", None),
+                                             allow_name=self._policy.supports(CapabilityItem.RENAME),
+                                             allow_archive=self._policy.allows(OperationId.ARCHIVE))
             except ForkFormValidationError as error:
                 request, notice = error.draft, str(error)
             source = self._require_fork_source(scope, request.source)
@@ -206,7 +215,9 @@ class ForkChannel(SideChannel):
         self, *, intent: ForkCardAction, scope: FeishuScope, source: ThreadBinding,
         source_title: str, message_id: str, sender_id: str,
     ) -> None:
-        assert intent.target_chat_id is not None and intent.name is not None
+        assert intent.target_chat_id is not None
+        if source.message_context_mode is MentionContextMode.CATCH_UP:
+            self._policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
         target_chat_id = intent.target_chat_id
         destination = None
         try:
@@ -253,7 +264,7 @@ class ForkChannel(SideChannel):
             raise ProjectConflict("Project 已停用，不能创建分支。")
         if project.revision != intent.source.project_revision:
             raise CardActionError("来源 Project 已变化，请重新发送 /fork。")
-        common = {"name": intent.name, "source_title": source_title, "project_alias": project.alias,
+        common = {"backend_name": self._policy.display_name, "name": intent.name, "source_title": source_title, "project_alias": project.alias,
                   "landing": intent.landing, "source_action": intent.source_action}
         fork = root = binding = None
         child_id = None
@@ -269,9 +280,15 @@ class ForkChannel(SideChannel):
                 await self._safe_update_card(message_id, fork_status_card(status="creating", **common))
                 async with self._scope_coordinator.hold(scope.key):
                     source = self._require_fork_source(scope, intent.source)
+                    source = await self._management.fork_workspace(source)
+                    self._require_fork_source(scope, intent.source)
                     fork = await provider.copy_fork(source, expected_project_revision=project.revision,
                                                     title=intent.name)
+                    if not fork.child_id or fork.child_id == source.native_thread_id or self._bindings.find_by_native_thread_id(fork.child_id) is not None:
+                        raise ThreadLifecycleError("原生分支标识无法确认为新的会话，未绑定分支。")
                     child_id = fork.child_id
+                    if source.working_cwd is None or fork.cwd != Path(source.working_cwd):
+                        raise ThreadLifecycleError("无法确认原生分支继承了来源工作目录，未绑定分支。")
                 provider.require_fork_creation_open(project.alias)
                 root = await send_topic_message(self._channel, target_chat_id,
                     fork_status_card(status="creating", **common),
@@ -300,7 +317,7 @@ class ForkChannel(SideChannel):
                 async with self._scope_coordinator.hold(destination.key):
                     provider.require_fork_creation_open(project.alias)
                     created = self._bindings.create_fork_binding(
-                        scope=destination, source=fork.source, native_thread_id=child_id,
+                        scope=destination, source=source, native_thread_id=child_id,
                         root_message_id=root.message_id, creator_id=sender_id,
                         expected_project_revision=project.revision, context_anchor=anchor,
                         target_chat_kind=target.chat_kind,
@@ -312,9 +329,13 @@ class ForkChannel(SideChannel):
                         if intent.landing == "main":
                             # The persisted pointer already changed, as with /new;
                             # reconcile subscriptions even if adoption failed.
-                            await self._runtime.binding_pointer_changed(previous_id, binding.id)
+                            await self._management.binding_pointer_changed(previous_id, binding.id)
                 status = "success"
-                if not named:
+                if intent.name is None:
+                    common["name"] = _normalized_thread_text(fork.native_title, max_chars=120)
+                    if not common["name"] and self._policy.supports(CapabilityItem.SESSION_SUMMARY):
+                        common["name"] = await self._fork_source_title(binding)
+                if intent.name is not None and not named:
                     detail = "会话已创建；Codex 名称更新未确认，可稍后使用 /rename 修改。"
             except asyncio.CancelledError:
                 raise
@@ -324,7 +345,7 @@ class ForkChannel(SideChannel):
                 if binding is not None:
                     detail = "本地会话已保存，但订阅交接未确认；请先核查会话，不要重新创建。" + detail
             finally:
-                if fork is not None and binding is None:
+                if fork is not None and child_id is not None and binding is None and self._bindings.find_by_native_thread_id(child_id) is None:
                     await fork.release_unbound()
             if previous_id is not None:
                 replaced_session = previous_id[:8]

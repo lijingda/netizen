@@ -9,6 +9,7 @@ from dataclasses import replace
 from typing import Any
 
 
+from .modules import required
 from ..bindings import (
     BindingContextRevisionConflict,
     BindingFeedbackRevisionConflict,
@@ -44,12 +45,11 @@ from ..domain import (
     CardControlIntent,
     CardControlName,
     MentionContextMode,
-    NativeCapability,
     SettingsSection,
     ScopeKind,
 )
 from ..error_messages import describe_error
-from ..model_settings import ModelCatalogError
+from ..model_settings import ModelCatalogError, TurnModelSettings
 from ..management import (
     ActivePointerChanged,
     CurrentBindingChanged,
@@ -176,7 +176,7 @@ class CardControlChannel(TurnFileChannel):
                 current = self._bindings.active_binding(intent.scope.key)
                 if (current is None or current.id != binding.id
                         or current.native_thread_id != binding.native_thread_id
-                        or self._runtime.lifecycle_state(binding.id) is not None):
+                        or self._ordinary.reply_blocked_by_lifecycle(binding.id)):
                     raise CardActionError("会话已切换或正在归档/删除，生成结果已失效；请重新发送 /rename。")
                 name = generated.name
             except (NoCurrentBinding, CurrentBindingChanged, BindingNotFound):
@@ -215,6 +215,7 @@ class CardControlChannel(TurnFileChannel):
             bool(intent.model_id or intent.effort_id or intent.service_tier_id),
             BindingTaskFeedback(progress_card_enabled=bool(intent.progress_card_enabled),
                                 progress_card_settings=intent.progress_card_settings),
+            intent.message_context_mode,
         )
         handler = self._card_control_handlers().get(intent.name)
         if handler is None:
@@ -415,7 +416,7 @@ class CardControlChannel(TurnFileChannel):
                 f"✅ 会话创建成功：已选择项目 `{project.alias}`，"
                 f"并创建、切换到会话 `{binding.short_id}`。"
                 f"{workspace_summary}"
-                f"Model 来源：{'继承 Codex' if settings is None else '显式配置'}；"
+                f"Model 来源：{self._session_form.inherited_source if settings is None else '显式配置'}；"
                 f"@ 时读取的消息范围："
                 f"{context_mode_display(binding.message_context_mode)}。"
                 f"执行中表情闪烁："
@@ -428,47 +429,9 @@ class CardControlChannel(TurnFileChannel):
             )
 
     async def _card_configure_binding(self, intent: CardControlIntent) -> None:
-        assert intent.binding_id is not None
-        assert intent.expected_settings_revision is not None
-        assert intent.expected_context_revision is not None
-        assert intent.feedback_revision is not None
-        assert intent.message_context_mode is not None
-        assert intent.reaction_pulse_enabled is not None
-        assert intent.progress_card_enabled is not None
-        assert intent.process_enabled is not None
-        assert intent.completion_mention_enabled is not None
         settings = await self._resolve_card_model_settings(intent)
-        before = self._bindings.get(intent.binding_id)
-        task_feedback = replace(
-            before.task_feedback,
-            reaction_pulse_enabled=bool(intent.reaction_pulse_enabled),
-            progress_card_enabled=bool(intent.progress_card_enabled),
-            process_enabled=intent.process_enabled,
-            completion_mention_enabled=bool(intent.completion_mention_enabled),
-        )
-        context_anchor = None
-        if (
-            before.message_context_mode is MentionContextMode.CURRENT_ONLY
-            and intent.message_context_mode is MentionContextMode.CATCH_UP
-        ):
-            context_anchor = await self._resolve_context_anchor(
-                intent.scope,
-                intent.source_id,
-            )
         try:
-            binding = await self._management.configure_current_binding(
-                target=CurrentBindingTarget(
-                    intent.scope.key,
-                    intent.binding_id,
-                ),
-                expected_settings_revision=intent.expected_settings_revision,
-                expected_context_revision=intent.expected_context_revision,
-                expected_feedback_revision=intent.feedback_revision,
-                settings=_binding_turn_settings(settings),
-                task_feedback=task_feedback,
-                message_context_mode=intent.message_context_mode,
-                context_anchor=context_anchor,
-            )
+            binding = await self._save_card_binding_settings(intent, settings)
         except NoCurrentBinding as error:
             raise CardActionError(
                 "当前 Scope 已没有 active 会话，请重新发送 /new。"
@@ -500,7 +463,7 @@ class CardControlChannel(TurnFileChannel):
             await self._safe_reply_to_card(
                 intent,
                 f"✅ 会话 `{binding.short_id}` 配置已保存："
-                f"Model 来源：{'继承 Codex' if settings is None else '显式配置'}；"
+                f"Model 来源：{self._session_form.inherited_source if settings is None else '显式配置'}；"
                 f"@ 时读取的消息范围："
                 f"{context_mode_display(binding.message_context_mode)}。"
                 f"执行中表情闪烁："
@@ -509,6 +472,45 @@ class CardControlChannel(TurnFileChannel):
                 f"结束时 @ 提醒：{'开启' if binding.task_feedback.completion_mention_enabled else '关闭'}。"
                 "会话后续每条新 Turn 都会应用。",
             )
+
+
+    async def _save_card_binding_settings(self, intent: CardControlIntent, settings: TurnModelSettings | None) -> ThreadBinding:
+        assert intent.binding_id is not None
+        assert intent.expected_settings_revision is not None
+        assert intent.expected_context_revision is not None
+        assert intent.feedback_revision is not None
+        assert intent.message_context_mode is not None
+        assert intent.reaction_pulse_enabled is not None
+        assert intent.progress_card_enabled is not None
+        assert intent.process_enabled is not None
+        assert intent.completion_mention_enabled is not None
+        before = self._bindings.get(intent.binding_id)
+        task_feedback = replace(
+            before.task_feedback,
+            reaction_pulse_enabled=bool(intent.reaction_pulse_enabled),
+            progress_card_enabled=bool(intent.progress_card_enabled),
+            process_enabled=intent.process_enabled,
+            completion_mention_enabled=bool(intent.completion_mention_enabled),
+        )
+        context_anchor = None
+        if (
+            before.message_context_mode is MentionContextMode.CURRENT_ONLY
+            and intent.message_context_mode is MentionContextMode.CATCH_UP
+        ):
+            context_anchor = await self._resolve_context_anchor(
+                intent.scope,
+                intent.source_id,
+            )
+        return await self._management.configure_current_binding(
+            target=CurrentBindingTarget(intent.scope.key, intent.binding_id),
+            expected_settings_revision=intent.expected_settings_revision,
+            expected_context_revision=intent.expected_context_revision,
+            expected_feedback_revision=intent.feedback_revision,
+            settings=_binding_turn_settings(settings),
+            task_feedback=task_feedback,
+            message_context_mode=intent.message_context_mode,
+            context_anchor=context_anchor,
+        )
 
     async def _card_generate_binding_name(self, intent: CardControlIntent) -> None:
         assert intent.binding_id is not None
@@ -622,7 +624,7 @@ class CardControlChannel(TurnFileChannel):
                 project_alias=deleted.project_alias,
                 message=(
                     (
-                        "✅ Codex 会话及 Netizen 中的会话记录已永久删除，"
+                        f"✅ {self._policy.display_name} 会话及 Netizen 中的会话记录已永久删除，"
                         "当前 Scope 已没有 active 会话。"
                         if deleted.native_thread_id is not None
                         else "✅ 当前 Lazy 会话已删除，当前 Scope 已没有 active 会话。"
@@ -749,22 +751,24 @@ class CardControlChannel(TurnFileChannel):
             raise BindingNotFound(intent.binding_id)
         if binding.native_thread_id != intent.expected_native_thread_id:
             raise CardActionError(
-                "会话的 Codex 历史已变化，请重新发送 /sessions 后再删除。"
+                f"会话的 {self._policy.display_name} 历史已变化，请重新发送 /sessions 后再删除。"
             )
+        if binding.native_thread_id is not None:
+            self._policy.require(OperationId.DELETE, "card")
         if (
             binding.native_thread_id is not None
-            and NativeCapability.DELETE
-            not in self._runtime.available_capabilities
+            and not self._management.native_delete_available
         ):
             raise ThreadDeleteUnavailable(
-                "当前 SDK/App Server 的 Thread Delete 兼容契约未通过；"
-                "本次未调用 Codex。"
+                f"{self._policy.declaration.deletion.unavailable_reason}；"
+                f"本次未调用 {self._policy.display_name}。"
             )
         metadata = await self._management.binding_metadata_exact(
             binding.id,
             deadline=asyncio.get_running_loop().time() + constants.SESSION_QUERY_TIMEOUT_SECONDS,
         )
         confirmation = sessions_delete_binding_card(
+            backend=self._policy.declaration,
             scope=intent.scope,
             binding_id=binding.id,
             short_id=binding.short_id,
@@ -804,12 +808,12 @@ class CardControlChannel(TurnFileChannel):
             )
         except ThreadDeleteTargetChanged as error:
             raise CardActionError(
-                "会话的 Codex 历史已变化，本次删除未执行；"
+                f"会话的 {self._policy.display_name} 历史已变化，本次删除未执行；"
                 "请重新发送 /sessions。"
             ) from error
         success_notice = (
             (
-                f"✅ 已永久删除 Codex 会话 {deleted.short_id}"
+                f"✅ 已永久删除 {self._policy.display_name} 会话 {deleted.short_id}"
                 f"（{deleted.project_alias}）及 Netizen 中的会话记录。"
             )
             if deleted.native_thread_id is not None
@@ -854,12 +858,6 @@ class CardControlChannel(TurnFileChannel):
             ) from error
         notices = {
             StopDisposition.NOT_RUNNING: "✅ 该会话的任务刚刚已经结束。",
-            StopDisposition.REQUESTED: (
-                "已请求中断这一轮 Codex 任务；确认终态前会话仍显示为停止中。"
-            ),
-            StopDisposition.STOPPING: (
-                "该会话正在停止；已再次尝试完成中断与终端清理。"
-            ),
             StopDisposition.GOAL_REQUESTED: (
                 "已请求暂停 Goal 并中断当前物理 Turn。"
             ),
@@ -871,7 +869,7 @@ class CardControlChannel(TurnFileChannel):
                 "这是外部 active Goal，当前无法安全重挂并暂停。"
             ),
         }
-        notice = notices[disposition]
+        notice = self._policy.declaration.stop_scope.notice(disposition) or notices[disposition]
         try:
             card = await self._sessions_card(scope=intent.scope, page=intent.page,
                                              session_cursor=intent.session_cursor, notice=notice)
@@ -934,18 +932,19 @@ class CardControlChannel(TurnFileChannel):
             raise BindingNotFound(intent.binding_id)
         if binding.native_thread_id != intent.expected_native_thread_id:
             raise CardActionError(
-                "归档会话的 Codex 历史已变化，请刷新后再删除。"
+                f"归档会话的 {self._policy.display_name} 历史已变化，请刷新后再删除。"
             )
-        if NativeCapability.DELETE not in self._runtime.available_capabilities:
+        if not self._management.native_delete_available:
             raise ThreadDeleteUnavailable(
-                "当前 SDK/App Server 的 Thread Delete 兼容契约未通过；"
-                "本次未调用 Codex。"
+                f"{self._policy.declaration.deletion.unavailable_reason}；"
+                f"本次未调用 {self._policy.display_name}。"
             )
         metadata = await self._management.binding_metadata_exact(
             binding.id,
             deadline=asyncio.get_running_loop().time() + constants.SESSION_QUERY_TIMEOUT_SECONDS,
         )
         confirmation = archived_sessions_delete_binding_card(
+            backend=self._policy.declaration,
             scope=intent.scope,
             binding_id=binding.id,
             short_id=binding.short_id,
@@ -984,11 +983,12 @@ class CardControlChannel(TurnFileChannel):
             )
         except ThreadDeleteTargetChanged as error:
             raise CardActionError(
-                "归档会话的 Codex 历史已变化，本次删除未执行；请刷新。"
+                f"归档会话的 {self._policy.display_name} 历史已变化，本次删除未执行；请刷新。"
             ) from error
         success_notice = (
             f"✅ 已永久删除归档会话 {deleted.short_id}"
-            f"（{deleted.project_alias}）、派生会话及 Netizen 中的会话记录。"
+            f"（{deleted.project_alias}）"
+            + ("、派生会话" if self._policy.declaration.deletion.descendants else "") + "及 Netizen 中的会话记录。"
         )
         try:
             refreshed = await self._safe_update_card(
@@ -1029,7 +1029,8 @@ class CardControlChannel(TurnFileChannel):
             if intent.name is CardControlName.GOAL_REFRESH:
                 await self._safe_update_card(intent.source_id, await self._goal_management_card(binding, intent.scope))
                 return
-            before = await self._runtime.goal_snapshot(binding)
+            goals = required(self._modules.goals)
+            before = await goals.goal_snapshot(binding)
             if (
                 before is None
                 or before.thread_id != binding.native_thread_id
@@ -1038,10 +1039,10 @@ class CardControlChannel(TurnFileChannel):
             ):
                 raise CardActionError("Goal 已变化，本卡片操作未执行；请刷新或重新发送 /goal。")
             if intent.name is CardControlName.GOAL_PAUSE:
-                await self._runtime.pause_goal(binding, expected_created_at=before.created_at)
+                await goals.pause_goal(binding, expected_created_at=before.created_at)
                 notice = "Goal 已暂停；不会中断正在执行的任务，后续不再自动续跑。"
             elif intent.name is CardControlName.GOAL_CLEAR:
-                await self._runtime.clear_goal(binding, expected_created_at=before.created_at)
+                await goals.clear_goal(binding, expected_created_at=before.created_at)
                 notice = "Goal 已结束；不会中断正在执行的任务。"
             else:
                 origin = _CardReplyTarget(
@@ -1052,7 +1053,7 @@ class CardControlChannel(TurnFileChannel):
                         chat_type="p2p" if intent.scope.kind is ScopeKind.DIRECT else "group",
                     ),
                 )
-                submission = await self._runtime.resume_goal(
+                submission = await goals.resume_goal(
                     binding=binding, owner_id=intent.sender_id, origin=origin,
                     expected_created_at=before.created_at,
                 )

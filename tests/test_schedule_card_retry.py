@@ -70,7 +70,7 @@ class ScheduleCardRetryTest(unittest.IsolatedAsyncioTestCase):
     async def test_binding_directory_failure_does_not_block_new_topic_form(self):
         manager = schedule_manager_card(self.scope, {"plans": []})
         with patch.object(self.fixture.store, "query_bindings", side_effect=BindingQueryBusy("busy")):
-            await self.push(value=callback(manager, "新建定时任务"))
+            await self.push(value=callback(manager, "新建独立话题任务"))
         form = self.restored_form()
         form[next(key for key in form if key.startswith("cron_name"))] = "独立话题计划"
         form.update(cron_kind="daily", cron_instructions="检查项目")
@@ -84,7 +84,7 @@ class ScheduleCardRetryTest(unittest.IsolatedAsyncioTestCase):
         other = AvailableChat("oc_other", "另一个群", "group", False)
         self.fixture.management.query_available_chats = AsyncMock(return_value=AvailableChatPage((current, other), None))
         manager = schedule_manager_card(self.scope, {"plans": []})
-        await self.push(value=callback(manager, "新建定时任务"))
+        await self.push(value=callback(manager, "新建独立话题任务"))
         opened = SimpleNamespace(card=self.fixture.channel.updates[-1][1])
         self.assertIn("查找群聊", [button["text"]["content"] for button in elements(opened.card, "button")])
         values = form_values(opened)

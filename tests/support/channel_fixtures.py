@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import itertools
 import tempfile
+from collections.abc import Callable
 from contextlib import AsyncExitStack, asynccontextmanager, closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from lark_channel import OutboundCard
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.worktrees.policy import WorkspacePolicy
+from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback
 from netizen_cli.cards import goal_card
-from netizen_cli.channel_app import ChannelApplication
+from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.domain import FeishuScope, NativeCapability, ScopeKind
 from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
 from netizen_cli.management import (
@@ -21,6 +24,9 @@ from netizen_cli.management import (
     ManagementRuntimePort,
     ScopeCoordinator,
 )
+from netizen_cli.model_settings import StoredModelSettings
+from netizen_cli.session_deletion import SessionDeletion
+from netizen_cli.session_handoffs import SessionHandoffs
 from netizen_cli.ordinary_sessions import OrdinarySessionPort
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.runtime.contracts import Submission, SubmitDisposition
@@ -42,7 +48,7 @@ class ChannelFixture:
     runtime: StubRuntime
     projects: ProjectRegistry
     management: InstanceManagementService
-    app: ChannelApplication
+    app: CodexTestChannel
     message_history: FakeMessageHistory | None
 
     async def new(self, *, message_id: str = "om_new") -> FakeMessage:
@@ -164,6 +170,9 @@ async def _assembled_channel(
     root: Path, project: Path, store: BindingStore, *, app_id: str,
     project_alias: str, fixture_type: type[ChannelFixture],
     history: FakeMessageHistory | None, ordinary: OrdinarySessionPort | None = None,
+    policy: BackendPolicy = BackendPolicy("codex"), stored_models: StoredModelSettings | None = None,
+    handoffs: SessionHandoffs | None = None,
+    deletion_factory: Callable[[BindingStore], SessionDeletion] | None = None,
 ):
     channel = FakeChannel()
     runtime = StubRuntime()
@@ -172,13 +181,14 @@ async def _assembled_channel(
         ordinary = CodexOrdinarySessions(runtime)
     projects = ProjectRegistry(store=store, project_root=root, projects={project_alias: project})
     management = InstanceManagementService(
+        **codex_read_providers(runtime, policy),
         bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
-        scope_coordinator=ScopeCoordinator(),
-        chat_directory=FakeChatTargetDirectory(channel),
+        scope_coordinator=ScopeCoordinator(), policy=policy, stored_models=stored_models,
+        handoffs=handoffs, deletions=deletion_factory(store) if deletion_factory else None, chat_directory=FakeChatTargetDirectory(channel),
     )
     async with AsyncExitStack() as resources:
         resources.push_async_callback(management.close)
-        app = ChannelApplication(
+        app = CodexTestChannel(
             app_id=app_id, channel=channel, runtime=runtime, ordinary=ordinary, bindings=store,
             projects=projects, management=management, message_history=history,
         )
@@ -188,7 +198,9 @@ async def _assembled_channel(
 
 
 @asynccontextmanager
-async def channel_fixture(*, ordinary: OrdinarySessionPort | None = None):
+async def channel_fixture(*, ordinary: OrdinarySessionPort | None = None, policy: BackendPolicy = BackendPolicy("codex"),
+                          stored_models: StoredModelSettings | None = None,
+                          handoffs: SessionHandoffs | None = None, deletion_factory: Callable[[BindingStore], SessionDeletion] | None = None):
     """The standard direct/group Channel fixture, including message history."""
     ids = iter((
         "11111111-0000-0000-0000-000000000001",
@@ -202,7 +214,7 @@ async def channel_fixture(*, ordinary: OrdinarySessionPort | None = None):
         project.mkdir()
         async with _assembled_channel(
             root, project, store, app_id="cli_test", project_alias="test",
-            fixture_type=ChannelFixture, history=FakeMessageHistory(), ordinary=ordinary,
+            fixture_type=ChannelFixture, history=FakeMessageHistory(), handoffs=handoffs, deletion_factory=deletion_factory, ordinary=ordinary, policy=policy, stored_models=stored_models,
         ) as fixture:
             yield fixture
 

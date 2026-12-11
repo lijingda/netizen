@@ -36,6 +36,11 @@ window.NetizenSessionLists = (() => {
       return { by: query.get("sortBy") || "updatedAt", direction: query.get("sortDirection") || "desc" };
     }
 
+    function nativeSortClosed(query) {
+      return kind === "session" && query.get("inventoryState") !== "lazy"
+        && (document.body?.dataset?.missingItems || "").split(" ").includes("directory-sort");
+    }
+
     function sessionFilterPage({ resetSort = false } = {}) {
       const query = options.draftQuery();
       const sort = resetSort ? { by: "updatedAt", direction: "desc" } : sessionSort();
@@ -118,19 +123,20 @@ window.NetizenSessionLists = (() => {
       const lazy = kind === "session" && applied.get("inventoryState") === "lazy";
       for (const button of document.querySelectorAll("[data-session-sort]")) {
         if (button.dataset.sessionSort !== kind) continue;
-        const selected = button.dataset.sortBy === sort.by;
+        const selected = !nativeSortClosed(applied) && button.dataset.sortBy === sort.by;
         const descending = selected && sort.direction === "desc";
         const label = button.dataset.sortBy === "createdAt" ? lazy ? "登记时间" : "创建时间" : "最近更新";
-        button.disabled = (lazy) && button.dataset.sortBy === "updatedAt";
+        button.disabled = nativeSortClosed(applied) || (lazy && button.dataset.sortBy === "updatedAt");
         const labelNode = button.querySelector(".sort-label");
         if (labelNode) {
           labelNode.textContent = label;
-          button.title = lazy ? "Netizen 登记时间；此时尚无 Codex 创建时间" : "Codex 会话创建时间，与创建时间筛选口径一致；按浏览器本地时区显示";
+          const name = document.body.dataset.backendName || "Codex";
+          button.title = lazy ? `Netizen 登记时间；此时尚无 ${name} 创建时间` : `${name} 会话创建时间，与创建时间筛选口径一致；按浏览器本地时区显示`;
         }
         button.parentElement.setAttribute("aria-sort", selected ? descending ? "descending" : "ascending" : "none");
         button.setAttribute("aria-label", `按${label}${descending ? "由远及近" : "由近及远"}排序`
           + (selected ? `（当前${descending ? "由近及远" : "由远及近"}）` : ""));
-        button.querySelector(".sort-indicator").textContent = selected ? descending ? "↓" : "↑" : "↕";
+        button.querySelector(".sort-indicator").textContent = button.disabled && !lazy ? "" : selected ? descending ? "↓" : "↑" : "↕";
       }
     }
 
@@ -224,8 +230,13 @@ window.NetizenSessionLists = (() => {
         const query = page.query == null
           ? options.draftQuery()
           : new URLSearchParams(page.query);
-        if (!query.has("sortBy")) query.set("sortBy", kind === "session" && query.get("inventoryState") === "lazy" ? "createdAt" : "updatedAt");
-        if (!query.has("sortDirection")) query.set("sortDirection", "desc");
+        if (nativeSortClosed(query)) {
+          query.delete("sortBy");
+          query.delete("sortDirection");
+        } else {
+          if (!query.has("sortBy")) query.set("sortBy", kind === "session" && query.get("inventoryState") === "lazy" ? "createdAt" : "updatedAt");
+          if (!query.has("sortDirection")) query.set("sortDirection", "desc");
+        }
         const candidate = { ...page, query: query.toString(), previousCursors: [...page.previousCursors] };
         // Options own their control-level failure handling, independently of this page.
         void options.loadProjectOptions(isCurrent);

@@ -92,7 +92,23 @@ class ThreadNotMaterialized(RuntimeError):
     pass
 
 
-class SteerRace(RuntimeError):
+class InputRejected(RuntimeError):
+    """A host check or native response proves this input was never delivered."""
+
+
+class InputRejectedWithResult(InputRejected):
+    """The execution's terminal already owns the failure notice at this input's destination."""
+
+
+class InputResultUnknown(RuntimeError):
+    """This write may have taken effect."""
+
+
+class InputResultUnknownWithResult(InputResultUnknown):
+    """The execution's unknown end owns the notice at the opening input's destination."""
+
+
+class SteerRace(InputRejected):
     pass
 
 
@@ -190,7 +206,7 @@ class ThreadResumeNotFound(ThreadLifecycleError):
     """Native resume explicitly found no restorable record for the exact ID."""
 
 
-class ModelProviderRejected(ThreadLifecycleError):
+class ModelProviderRejected(ThreadLifecycleError, InputRejected):
     """App Server rejected one resume or input before submitting it (ADR 0093).
 
     Its structured ``ModelProviderError`` proves that the request was not sent.
@@ -212,6 +228,10 @@ class ThreadRestoreRejected(ThreadLifecycleError):
 
 class ThreadNotArchived(ThreadLifecycleError):
     pass
+
+
+class ThreadDeleteRejected(RuntimeError):
+    """The native service rejected deletion, possibly after stopping activity."""
 
 
 class ThreadDeleteUnavailable(ThreadLifecycleError):
@@ -302,6 +322,13 @@ class StopDisposition(str, Enum):
     GOAL_REQUESTED = "goal-requested"
     GOAL_STOPPING = "goal-stopping"
     EXTERNAL_GOAL = "externally-active-goal"
+    SENT_UNCONFIRMED = "sent-unconfirmed"
+
+    @property
+    def unconfirmed_notice(self) -> str | None:
+        if self is StopDisposition.SENT_UNCONFIRMED:
+            return "已发送停止请求，子任务和后台工作也会一并停止，但无法确认是否已经停下。可以继续发送消息。"
+        return None
 
 
 class SideSessionState(str, Enum):
@@ -332,10 +359,26 @@ class Submission:
     release_receipt_attempt: Callable[[], None] | None = None
     task_feedback: BindingTaskFeedback = BindingTaskFeedback()
     feedback_revision: int = 1
+    activity_on_dispatch: bool = False
 
     def __post_init__(self) -> None:
         if self.feedback_revision < 1:
             raise ValueError("feedback revision must be positive")
+
+    async def wait_accepted(self, record: InputProofHandler | None = None) -> Submission:
+        """An already-confirmed native write satisfies the handoff immediately."""
+        if record is not None:
+            try:
+                record(self)
+            except BaseException:
+                if self.release_receipt_attempt is not None:
+                    self.release_receipt_attempt()
+                raise
+        return self
+
+
+InputProof = Submission | InputRejected | InputResultUnknown
+InputProofHandler = Callable[[InputProof], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -559,6 +602,7 @@ class NativeConversationPage:
     thread_id: str
     turns: tuple[NativeConversationTurn, ...] = ()
     next_cursor: str | None = None
+    cursor_reset: bool = False
 
 
 @dataclass(frozen=True, slots=True)

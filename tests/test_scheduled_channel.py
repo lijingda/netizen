@@ -28,7 +28,7 @@ from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.bindings import BindingTaskFeedback, BindingTurnSettings
 from netizen_cli.cards import decode_turn_file_action
 from netizen_cli.channel import reply_presenter
-from netizen_cli.channel_app import ChannelApplication
+from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.domain import (
     FeishuScope,
     ScopeKind,
@@ -41,13 +41,19 @@ from netizen_cli.domain import (
 from netizen_cli.runtime.contracts import (
     ActiveState,
     ActiveTurnSnapshot,
+    InputRejected, InputRejectedWithResult,
+    InputResultUnknown,
+    ScheduledInitialStartConflict,
     Submission,
     SubmitDisposition,
     SteerRace,
     TurnOutcome,
 )
+from netizen_cli.runtime.admission import OrdinaryAdmission, PendingInput
+from netizen_cli.runtime.turn_start import StartedTurn
 from netizen_cli.group_access import GroupAccessRule, GroupAccessService
-from netizen_cli.schedules.models import ScheduleRule
+from netizen_cli.schedules.deferred import DeferredRunHandoff
+from netizen_cli.schedules.models import ScheduleConflict, ScheduleRule
 from netizen_cli.session_settings import SessionSettings
 from netizen_cli.partial_answers import PartialAnswer
 from netizen_cli.activity_accumulator import ActivityAccumulator
@@ -120,6 +126,100 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.replies, [
             ("om_root", "定时任务本次未执行：准备本条消息期间会话配置已变化。可通过 /cron 查看记录或立即运行。"),
         ])
+
+    async def test_new_topic_failure_with_a_terminal_leaves_its_notice_to_the_terminal(self):
+        claim = self.claim()
+        self.queue_topic()
+
+        async def reject_initial(*, run_id, **kwargs):
+            self.store.schedules.release(run_id, error_code="input_rejected")
+            raise InputRejectedWithResult("declined")
+
+        with patch.object(self.runtime, "submit_initial", reject_initial):
+            await self.app.dispatch_scheduled_run(claim)
+        self.assertEqual(self.store.schedules.get_run(claim.run.id).error_code, "input_rejected")
+        self.assertEqual(self.channel.replies, [])
+
+    async def test_new_topic_dispatch_waits_for_first_write_proof(self):
+        handoff = DeferredRunHandoff(self.store)
+        self.app._modules = replace(self.app._modules, scheduling=replace(self.app._modules.scheduling, handoff=handoff))
+        admission = OrdinaryAdmission(self.store, lambda: self.fail("unexpected admission closure"), "native", handoff=handoff)
+        for i, failure in enumerate((None, InputRejected("declined"), InputResultUnknown("disconnected"), None)):
+            with self.subTest(failure=failure):
+                plan_id = self.fixture.manager_plan(f"plan-{i}")
+                claim = self.store.schedules.claim_due(plan_id, app_id="app", now=3700)
+                root, topic = f"om_{i}", f"omt_{i}"
+                self.channel.send_results.append(sent_result(root, chat_id="oc_group", thread_id=topic, root_id=root))
+                dispatched = asyncio.get_running_loop().create_future()
+                released = asyncio.Event()
+
+                async def start(*, binding, run_id, **kwargs):
+                    self.store.begin_scheduled_initial(run_id, binding.id)
+                    target = StartedTurn(binding.id, f"session-{i}", "execution")
+                    admission.register_target(binding.id, target.thread_id)
+                    write = PendingInput(admission, target, initial_run_id=run_id, handoff=handoff)
+                    receipt = Submission(SubmitDisposition.STARTED, binding.id, target.thread_id,
+                                         target.turn_id, released.set)
+                    dispatched.set_result((write, receipt))
+                    return write
+
+                with patch.object(self.runtime, "submit_initial", start):
+                    async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+                        task = group.create_task(self.app.dispatch_scheduled_run(claim))
+                        write, receipt = await dispatched
+                        run = self.store.schedules.get_run(claim.run.id)
+                        self.assertEqual((run.phase, run.barrier, run.initial_turn_id), ("starting_turn", "held", None))
+                        self.assertFalse(task.done() or released.is_set())
+                        # A human may join this opening execution while its own input proof is pending.
+                        with self.assertRaises(ScheduledInitialStartConflict):
+                            admission.require_scheduled_access(run.binding_id)
+                        with self.assertRaises(ScheduledInitialStartConflict):
+                            admission.require_scheduled_access(run.binding_id, joining_execution="later")
+                        admission.require_scheduled_access(run.binding_id, joining_execution=receipt.turn_id)
+                        joined = PendingInput(admission, StartedTurn(run.binding_id, receipt.thread_id, receipt.turn_id))
+                        joined.resolve(replace(receipt, disposition=SubmitDisposition.STEERED))
+                        self.assertEqual((await joined.wait_accepted()).turn_id, receipt.turn_id)
+                        # A terminal without an accepted opening cannot supply the missing receipt.
+                        self.store.release_scheduled_initial_turn(run.binding_id, "later")
+                        self.store.release_scheduled_initial_turn(run.binding_id, "execution")
+                        self.assertEqual(self.store.schedules.get_run(run.id), run)
+                        self.app._policy = replace(self.app._policy, declaration=replace(
+                            self.app._policy.declaration, opening_only_assessment=True))
+                        for execution in ("later", receipt.turn_id):
+                            self.runtime.turn_activity_values[run.binding_id] = turn_activity_snapshot(
+                                binding_id=run.binding_id, thread_id=receipt.thread_id, turn_id=execution)
+                            result = await self.app.report_run_outcome(
+                                source_thread_id=receipt.thread_id, source_turn_id=execution, outcome="failed")
+                            self.assertEqual(result.get("recorded", False), execution == receipt.turn_id)
+                        with self.assertRaises(ScheduleConflict):
+                            handoff.mark_started(self.store, run.id, run.binding_id, "later")
+                        with self.assertRaises(ValueError):
+                            write.resolve(replace(receipt, disposition=SubmitDisposition.STEERED))
+                        if i == 3:
+                            task.cancel()
+                            with self.assertRaises(asyncio.CancelledError):
+                                await task
+                            self.store.schedules.set_run(run.id, barrier="unknown", error_code="dispatch_timeout")
+                            admission.require_scheduled_access(run.binding_id, joining_execution=receipt.turn_id)
+                        write.resolve(failure or receipt)
+                        run = self.store.schedules.get_run(claim.run.id)
+                        if not task.cancelled():
+                            await task
+                if failure is None:
+                    self.assertEqual((run.phase, run.barrier, run.initial_turn_id), ("handed_off", "held", "execution"))
+                    self.assertIsNone(run.error_code)
+                    self.assertTrue(released.is_set())
+                    self.store.release_scheduled_initial_turn(run.binding_id, "execution")
+                    self.assertEqual(self.store.schedules.get_run(run.id).barrier, "released")
+                else:
+                    expected = ("released", "input_rejected") if isinstance(failure, InputRejected) else (
+                        "unknown", "initial_start_unknown")
+                    self.assertEqual((run.barrier, run.error_code), expected)
+                    self.assertIsNone(run.initial_turn_id)
+                    if isinstance(failure, InputResultUnknown):
+                        with self.assertRaises(ScheduledInitialStartConflict):
+                            admission.require_scheduled_access(run.binding_id, joining_execution=receipt.turn_id)
+                    self.assertFalse(released.is_set())
 
     async def test_group_access_rejects_new_topic_run_without_modifying_plan(self):
         claim = self.claim()
@@ -986,6 +1086,19 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("stable answer", self.channel.replies[-1][1])
         self.assertEqual(self.store.schedules.get_run(claim.run.id).delivery_state, "unknown")
 
+    async def test_later_execution_with_same_reply_anchor_cannot_write_delivery_or_archive(self):
+        claim, request = await self.completion_fixture()
+        outcome = TurnOutcome(
+            binding_id=request["binding"].id, thread_id="native-" + claim.run.id, turn_id="later",
+            owner_id=request["owner_id"], origin=replace(request["origin"], auto_archive=True),
+            result=completed_turn_result(final_response="follow up"),
+        )
+        with patch.object(self.app._management, "archive_exact_binding", new_callable=AsyncMock) as archive:
+            await self.app.handle_completion(outcome)
+            archive.assert_not_awaited()
+        self.assertIsNone(self.store.schedules.get_run(claim.run.id).delivery_state)
+        self.assertIn("follow up", self.channel.replies[-1][1])
+
     async def test_projection_failure_clears_suppression_and_marks_run_delivery_unknown(self):
         claim, request = await self.completion_fixture()
         outcome = TurnOutcome(
@@ -1293,7 +1406,7 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.store.schedules.release(ended_claim.run.id, error_code="recovery_no_start")
         await self.app.handle_message(FakeMessage("/cron", message_id="om_open", chat_id="oc_group", chat_type="group"))
         card = self.channel.replies[-1][1]
-        self.assertEqual(callback(card, "新建定时任务")["navigation"], {"filter": "current_enabled"})
+        self.assertEqual(callback(card, "新建独立话题任务")["navigation"], {"filter": "current_enabled"})
         self.assertIn("可执行任务", str(card.card))
         for hidden in ("暂停任务", "已结束任务", "刷新任务"):
             self.assertNotIn(hidden, str(card.card))
@@ -1365,7 +1478,7 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(callback(card, "编辑")["payload"]["plan_id"], plan_id)
             self.assertEqual(callback(card, "编辑")["navigation"]["plan_id"], plan_id)
         card = await self.card_action(form=manager_form(card, "cron_filter", option="all"))
-        self.assertNotIn("plan_id", callback(card, "新建定时任务")["navigation"])
+        self.assertNotIn("plan_id", callback(card, "新建独立话题任务")["navigation"])
         self.assertIn("其他会话任务", str(card.card))
         card = await self.card_action(form=manager_form(card, "cron_manage", plan_id=other))
         editor = await self.card_action(value=callback(card, "编辑"))
@@ -1397,14 +1510,14 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         scope = FeishuScope("app", "oc_group", ScopeKind.GROUP)
         card = await self.app._schedule_manager_card(scope, navigation={"filter": "current_enabled", "plan_id": plan_id})
         paused = await self.card_action(value=callback(card, "暂停"))
-        self.assertEqual(callback(paused, "新建定时任务")["navigation"], {"filter": "current_enabled"})
+        self.assertEqual(callback(paused, "新建独立话题任务")["navigation"], {"filter": "current_enabled"})
         self.assertFalse(self.store.schedules.get(plan_id).enabled)
         self.assertIn("不符合当前筛选", str(paused.card))
         paused = await self.card_action(form=manager_form(paused, "cron_filter", option="current_paused"))
         paused = await self.card_action(form=manager_form(paused, "cron_manage", plan_id=plan_id))
         deleted = await self.card_action(value=callback(paused, "删除计划"))
         self.assertTrue(self.store.schedules.get(plan_id, include_deleted=True).deleted)
-        self.assertEqual(callback(deleted, "新建定时任务")["navigation"], {"filter": "current_paused"})
+        self.assertEqual(callback(deleted, "新建独立话题任务")["navigation"], {"filter": "current_paused"})
         self.assertNotIn("唯一任务", str(deleted.card))
         # An old read-only selector refreshes the manager after external deletion.
         deleted = await self.card_action(value=callback(paused, "刷新任务"))
@@ -1417,9 +1530,9 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         scope = FeishuScope("app", "oc_group", ScopeKind.GROUP)
         card = await self.app._schedule_manager_card(scope)
         page_two = await self.card_action(value=callback(card, "下一页任务"))
-        self.assertIn("cursor", callback(page_two, "新建定时任务")["navigation"])
+        self.assertIn("cursor", callback(page_two, "新建独立话题任务")["navigation"])
         all_plans = await self.card_action(form=manager_form(page_two, "cron_filter", option="all"))
-        self.assertEqual(callback(all_plans, "新建定时任务")["navigation"], {"filter": "all"})
+        self.assertEqual(callback(all_plans, "新建独立话题任务")["navigation"], {"filter": "all"})
 
     async def test_form_save_survives_new_application_without_server_draft(self):
         from netizen_cli.cards.scheduled import decode_schedule_action, schedule_form_card
@@ -1433,7 +1546,7 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         saved_settings = decode_schedule_action(scope=scope, value=None, form=values).payload["session_settings"]
         self.assertEqual((await self.store.schedules.list(app_id="app")), ())
         await self.app.close()
-        self.app = ChannelApplication(app_id="app", channel=self.channel, runtime=self.runtime,
+        self.app = CodexTestChannel(app_id="app", channel=self.channel, runtime=self.runtime,
             bindings=self.store, projects=self.projects, management=self.management, message_history=self.history)
         self.addAsyncCleanup(self.app.close)
         result = await self.card_action(form=values)
@@ -1449,8 +1562,8 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         scope = FeishuScope("app", "oc_group", ScopeKind.GROUP)
         await self.app.handle_message(FakeMessage("/cron", message_id="om_open", chat_id="oc_group", chat_type="group"))
         listed = self.channel.replies[-1][1]
-        self.assertIn("新建定时任务", str(listed.card))
-        form_card = await self.card_action(value=callback(listed, "新建定时任务"))
+        self.assertIn("新建独立话题任务", str(listed.card))
+        form_card = await self.card_action(value=callback(listed, "新建独立话题任务"))
         form = form_values(form_card)
         form[next(key for key in form if key.startswith("cron_name"))] = "日报"
         form["cron_instructions"] = "检查明确资源"
@@ -1480,7 +1593,7 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         scope = FeishuScope("app", "oc_group", ScopeKind.DIRECT)
         await self.app.handle_message(FakeMessage("/cron", message_id="om_open_private", chat_id="oc_group", chat_type="p2p"))
         listed = self.channel.replies[-1][1]
-        form_card = await self.card_action(value=callback(listed, "新建定时任务"))
+        form_card = await self.card_action(value=callback(listed, "新建独立话题任务"))
         form = form_values(form_card)
         form[next(key for key in form if key.startswith("cron_name"))] = "私聊计划"
         form["cron_instructions"] = "回复验收成功"

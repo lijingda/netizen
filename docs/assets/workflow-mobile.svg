@@ -11,7 +11,7 @@
     <text x="64" y="107" font-size="17" font-weight="650" fill="#18243e">在飞书描述任务</text>
     <text x="34" y="138" font-size="16" fill="#30425f">梳理这个项目的结构，</text>
     <text x="34" y="162" font-size="16" fill="#30425f">生成一份入门说明。</text>
-    <text x="34" y="189" font-size="12" fill="#63708a">选择项目，开始原生 Codex 会话</text>
+    <text x="34" y="189" font-size="12" fill="#63708a">选择项目，开始原生会话</text>
     <rect x="18" y="220" width="324" height="132" rx="12" fill="#fff" stroke="#e0e6f0"/>
     <circle cx="43" cy="246" r="12" fill="#edf2ff"/>
     <text x="43" y="251" text-anchor="middle" font-size="15" font-weight="650" fill="#2458e6">2</text>

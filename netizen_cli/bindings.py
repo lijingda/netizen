@@ -607,7 +607,7 @@ class BindingStore(BindingReader):
                 worktree_id=source.worktree_id,
             )
         except sqlite3.IntegrityError as error:
-            raise BindingConflict("Codex 分支已绑定到其他会话，本次未覆盖。") from error
+            raise BindingConflict("原生分支已绑定到其他会话，本次未覆盖。") from error
 
     def _create_binding(
         self,
@@ -845,19 +845,17 @@ class BindingStore(BindingReader):
             return self.schedules._set_run(run_id, phase="starting_turn")
 
     def mark_scheduled_turn_started(self, run_id: str, binding_id: str, turn_id: str) -> Run:
-        with self._transaction():
-            run = self.schedules.get_run(run_id)
-            if run.target_kind != "new_topic" or run.binding_id != binding_id or run.phase not in {"starting_turn", "handed_off", "released"}:
-                raise ScheduleConflict("定时初轮交接不匹配。")
-            return self.schedules._set_run(run_id, initial_turn_id=turn_id, phase="handed_off")
+        return self.schedules.transition_run(run_id, lambda run: run.opening_receipt(binding_id, turn_id))
 
-    def release_scheduled_initial_turn(self, binding_id: str, turn_id: str) -> None:
+    def release_scheduled_initial_turn(
+        self, binding_id: str, turn_id: str, *, opening_run_id: str | None = None,
+    ) -> None:
         with self._transaction():
             row = self._connection.execute(
                 "SELECT run_id FROM schedule_runs WHERE binding_id=? AND barrier != 'released' "
                 "AND target_kind='new_topic' "
-                "AND (initial_turn_id=? OR (initial_turn_id IS NULL AND phase='starting_turn'))",
-                (binding_id, turn_id),
+                "AND (initial_turn_id=? OR (run_id=? AND initial_turn_id IS NULL AND phase='starting_turn'))",
+                (binding_id, turn_id, opening_run_id),
             ).fetchone()
             if row is not None:
                 run = self.schedules._set_run(row["run_id"], initial_turn_id=turn_id, barrier="released")
@@ -1199,7 +1197,7 @@ class BindingStore(BindingReader):
         with self._transaction():
             binding = self.get(binding_id)
             if binding.native_thread_id != expected_native_thread_id:
-                raise BindingConflict("Codex 会话身份已变化，本次未同步 worktree 关联。")
+                raise BindingConflict("原生会话身份已变化，本次未同步 worktree 关联。")
             self.worktrees.require_binding_not_deleting(binding_id)
             self.worktrees.require_cwd_not_deleting(working_cwd)
             project = self.get_project(binding.project_alias)

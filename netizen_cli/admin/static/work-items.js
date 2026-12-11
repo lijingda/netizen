@@ -433,7 +433,7 @@ window.NetizenWorkItems = (() => {
       meta.append(el("span", `Project　${loc.projectAlias}`), el("span", `最近活动　${activity}`));
       const location = el("span", "飞书　" + ([loc.chatId, loc.topicId].filter(Boolean).join(" / ") || "不可用"));
       const ids = el("div", null, "item-session-ids");
-      if (session.id) ids.append(el("span", "Thread　" + session.id));
+      if (session.id) ids.append(el("span", nativeIdLabel + "　" + session.id));
       ids.append(el("span", "Binding　" + loc.bindingId), location);
       const actions = el("div", null, "actions item-session-actions");
       let url;

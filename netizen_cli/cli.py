@@ -10,12 +10,12 @@ from pathlib import Path
 from typing import Sequence
 
 from . import __version__
-from .backends import KNOWN_BACKENDS
+from .backends import BackendPolicy, DEFAULT_BACKEND, KNOWN_BACKENDS
 from .instance import resolve_instance_root
 
 
 def parser() -> argparse.ArgumentParser:
-    result = argparse.ArgumentParser(prog="netizen", description="Manage Netizen instances and this Python installation.")
+    result = argparse.ArgumentParser(prog="netizen", description="Use your coding agent in Feishu. Manage Netizen instances and this Python installation.")
     result.add_argument("--version", action="version", version=f"netizen {__version__}")
     result.add_argument("--root", dest="global_root", help="instance data root (not valid for update)")
     result.add_argument("--json", dest="global_json", action="store_true", help="machine-readable result")
@@ -40,7 +40,9 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument("--purge", action="store_true", help="also delete the displayed owned instance data")
             command.add_argument("-y", "--yes", action="store_true", help="skip confirmation, not safety checks")
         if name == "setup":
-            command.add_argument("--backend", choices=KNOWN_BACKENDS, help="native backend, fixed at setup")
+            names = ", ".join(BackendPolicy(backend).display_name for backend in KNOWN_BACKENDS)
+            command.add_argument("--backend", choices=KNOWN_BACKENDS, help=(
+                f"native coding agent, fixed at setup ({names}; default: {BackendPolicy(DEFAULT_BACKEND).display_name})"))
             command.add_argument("--admin-port", type=_port)
             command.add_argument("--admin-open-id", help="first administrator's Open ID in this instance's bound app")
         if name == "logs":
@@ -136,7 +138,7 @@ def _confirm_removal(root: Path, status: object | None, inventory: Sequence[Path
     for path in inventory:
         print(f"Delete: {path}", file=sys.stderr)
     print("Preserve: instance data" if not purge else
-          "Preserve: root, ownership marker, unknown files, Projects and shared Codex state", file=sys.stderr)
+          "Preserve: root, ownership marker, unknown files, Projects and shared agent state", file=sys.stderr)
     if purge:
         print("Deleted data is not automatically recoverable. Back up anything you need first.", file=sys.stderr)
     if yes:
@@ -174,14 +176,16 @@ def _instance_command(args: argparse.Namespace, root: Path, *, json_output: bool
     from .deployment.restart_worker import assert_no_pending_restart
 
     if command == "setup":
-        from .cli_setup import (admin_binding_ready, prepare_configuration, require_codex_login,
+        from .cli_setup import (AGY_OWNER_NOTICE, admin_binding_ready, prepare_configuration, require_agy_available, require_codex_login,
                                 resolve_setup_backend)
 
         existing = manager.inspect(root)
         if existing is not None and (admin_binding_ready(root) or not (root / "config.yaml").exists()):
             backend = resolve_setup_backend(root, args.backend, already_registered=True)
+            if backend == "agy":
+                print(AGY_OWNER_NOTICE, file=sys.stderr)
             _emit({"phase": "setup", "status": "already_registered",
-                   **({"backend": backend} if json_output and backend is not None else {}),
+                   **({"backend": backend if json_output else BackendPolicy(backend).display_name} if backend else {}),
                    "instance": _status_value(existing, root),
                    "recommendation": (
                        "Existing binding and autostart setting retained; use start for this root to run it. "
@@ -197,7 +201,10 @@ def _instance_command(args: argparse.Namespace, root: Path, *, json_output: bool
                 "then rerun setup to authorize or supply --admin-open-id"
             )
         backend = resolve_setup_backend(root, args.backend)
-        if existing is None and backend == "codex":
+        if backend == "agy":
+            print(AGY_OWNER_NOTICE, file=sys.stderr)
+            require_agy_available()
+        elif existing is None and backend == "codex":
             require_codex_login()
         ensure_instance_root(root)
         with root_maintenance_lock(root) as maintenance_descriptor:
@@ -221,7 +228,7 @@ def _instance_command(args: argparse.Namespace, root: Path, *, json_output: bool
                     report.update(phase="register", completed=2)
                     manager.register(_current_binding(root), lifetime_descriptor=descriptor)
         _emit({"phase": "setup", "status": "prepared" if existing is None else "configured", "root": str(root),
-               **({"backend": backend} if json_output else {}),
+               "backend": backend if json_output else BackendPolicy(backend).display_name,
                "recommendation": f"Run netizen start --root {root}"}, json_output=json_output)
         return 0
 

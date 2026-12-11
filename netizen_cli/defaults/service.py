@@ -11,7 +11,7 @@ from ..bindings import BindingQueryBusy, BindingQueryClosed, BindingQueryTimeout
 from ..channel.messages import public_chat_kind
 from ..chat_targets import ChatTargetError, ChatTargetValidator
 from ..domain import MentionContextMode
-from ..model_settings import ModelCatalogError, STANDARD_SERVICE_TIER_ID
+from ..model_settings import ModelCatalogError, STANDARD_SERVICE_TIER_ID, StoredModelSettings
 from ..projects import Project, ProjectError, ProjectRegistry
 from ..worktrees.policy import WorkspacePolicy, WorkspacePolicyError
 from ..session_settings import SessionFormView, SessionSettings, SessionSettingsError
@@ -39,14 +39,14 @@ _FIELDS = {
 class SessionDefaultsService:
     def __init__(
         self, *, bindings: BindingStore, projects: ProjectRegistry,
-        runtime: Any, app_id: str, form_view: SessionFormView = SessionFormView(), chat_info: Any = None, blocking_io: Any = None,
+        runtime: StoredModelSettings | None, app_id: str, form_view: SessionFormView = SessionFormView(), chat_info: Any = None, blocking_io: Any = None,
         chat_target_validator: ChatTargetValidator | None = None,
         worktrees: Callable[[], WorktreeService | None] | None = None,
     ) -> None:
         self.app_id = app_id
         self._store = bindings.defaults
         self._projects = projects
-        self._runtime = runtime
+        self._stored_models = runtime
         self._form = form_view
         self._chat_info = chat_info
         self._chat_target_validator = chat_target_validator
@@ -95,7 +95,7 @@ class SessionDefaultsService:
     async def validate(self, rule: DefaultRule, *, expected_project_revision: int | None = None) -> Project:
         """Validate at use time; no Project revision or effective config is saved."""
         settings = rule.session_settings
-        self._form.validate(settings.turn_settings is not None, settings.task_feedback)
+        self._form.validate(settings.turn_settings is not None, settings.task_feedback, settings.message_context_mode)
         if rule.app_id != self.app_id:
             raise DefaultConfigurationError("当前应用下没有这个默认配置。", code="not_found")
         try:
@@ -120,7 +120,8 @@ class SessionDefaultsService:
             return project
         try:
             async with asyncio.timeout(5):
-                catalog = await self._runtime.model_catalog()
+                assert self._stored_models is not None
+                catalog = await self._stored_models.model_catalog()
                 rule.session_settings.validate_catalog(catalog)
         except ModelCatalogError as error:
             raise DefaultConfigurationError(f"默认配置的模型、思考强度或速度不可用：{error}", code="invalid_model_settings") from error
@@ -272,9 +273,10 @@ class SessionDefaultsService:
         try:
             async with asyncio.timeout(5):
                 if self._form.model_editable:
-                    catalog = await self._runtime.model_catalog()
+                    assert self._stored_models is not None
+                    catalog = await self._stored_models.model_catalog()
         except Exception:
-            error = "Codex 模型目录暂不可用；可以选择继承 Codex，稍后再选择模型。"
+            error = f"{self._form.backend_name} 模型目录暂不可用；可以选择{self._form.inherited_source}，稍后再选择模型。"
         workspace_options = None
         workspace_error = None
         if project is not None:
@@ -286,8 +288,8 @@ class SessionDefaultsService:
                 workspace_error = str(failure)
             except Exception:
                 workspace_error = "worktree 选项暂不可用，请稍后刷新。"
-        return {"models": _models(catalog), "session_settings": self._form.defaults(catalog).to_dict(),
-                "context_mode_available": kind != "p2p", "model_catalog_error": error,
+        return {"models": _models(catalog, speed=self._form.speed), "session_settings": self._form.defaults(catalog).to_dict(),
+                "context_mode_available": self._form.catch_up and kind != "p2p", "model_catalog_error": error,
                 "workspace_options": workspace_options, "workspace_options_error": workspace_error}
 
 
@@ -309,7 +311,7 @@ def _integer(value: Any, field: str, *, minimum: int = 1, maximum: int | None = 
     return value
 
 
-def _models(catalog: Any) -> list[dict[str, Any]]:
+def _models(catalog: Any, *, speed: bool) -> list[dict[str, Any]]:
     if catalog is None:
         return []
     return [{
@@ -319,5 +321,5 @@ def _models(catalog: Any) -> list[dict[str, Any]]:
         "efforts": [{"id": item.id, "description": item.description} for item in model.efforts],
         "service_tiers": [{"id": STANDARD_SERVICE_TIER_ID, "name": "Standard", "description": "Codex 标准服务层"},
                           *[{"id": item.id, "name": item.name, "description": item.description}
-                            for item in model.service_tiers if item.id != STANDARD_SERVICE_TIER_ID]],
+                            for item in model.service_tiers if item.id != STANDARD_SERVICE_TIER_ID]] if speed else [],
     } for model in catalog.models]

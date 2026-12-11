@@ -27,6 +27,7 @@ from openai_codex.types import (
     TurnError,
 )
 
+from netizen_cli.runtime.native_inputs import CodexSkillSelection
 from netizen_cli.bindings import (
     BindingConflict,
     BindingNotFound,
@@ -103,6 +104,8 @@ from netizen_cli.domain import (
     ScopeKind,
 )
 from netizen_cli.model_settings import ModelCatalogError
+from netizen_cli.runtime.codex_channel import codex_channel_modules
+from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
 from netizen_cli.channel_app import ChannelApplication
 from netizen_cli.channel.reply_suppression import ReplySuppression
 from netizen_cli.sdk_gap_adapter import (
@@ -160,7 +163,8 @@ def reply_suppression_app(runtime, store, app_id):
     suppression = ReplySuppression()
     runtime.set_input_received_handler(suppression.discard_physical_turn)
     return SimpleNamespace(
-        _runtime=runtime, _bindings=store, _app_id=app_id,
+        _modules=codex_channel_modules(runtime), _ordinary=CodexOrdinarySessions(runtime),
+        _bindings=store, _app_id=app_id,
         _reply_suppression=suppression, _policy=BackendPolicy("codex"),
     )
 
@@ -3063,7 +3067,6 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def check_retained_side_drain(self, *, fails):
         from netizen_cli.channel.codex_reply_events import CodexReplyEvents
         from netizen_cli.channel.reply_events import PresentationKey
-        from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
         from tests.support.channel_fixtures import channel_fixture
         from tests.support.channel_messages import FakeMessage
         from tests.support.process_transport import ProcessTransport
@@ -3095,7 +3098,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 "message_id": mid, "chat_id": self.scope.chat_id, "thread_id": record.topic_id,
                 "root_id": record.root_message_id, "parent_id": "in", "deleted": False,
             }]}}
-            opened = CodexReplyEvents(self.runtime, CodexOrdinarySessions(self.runtime)).opened(
+            opened = CodexReplyEvents(codex_channel_modules(self.runtime), CodexOrdinarySessions(self.runtime)).opened(
                 key, origin, BindingTaskFeedback(), root_message_id=record.root_message_id,
                 reply=AsyncMock(), reply_partial=AsyncMock())
             with patch.object(handle, "run", side_effect=held):
@@ -5553,14 +5556,13 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_goal_retains_the_observed_command_after_tap_loss_and_rejected_delete(self):
         from netizen_cli.channel.codex_reply_events import CodexReplyEvents
         from netizen_cli.channel.reply_events import PresentationKey
-        from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
         from tests.support.channel_fixtures import channel_fixture
         from tests.support.channel_messages import FakeMessage
         from tests.support.process_transport import ProcessTransport
 
         binding, handle, submission = await self.start_fake_goal()
         key = PresentationKey(binding.id, submission.thread_id, submission.logical_turn_id)
-        events = CodexReplyEvents(self.runtime, CodexOrdinarySessions(self.runtime))
+        events = CodexReplyEvents(codex_channel_modules(self.runtime), CodexOrdinarySessions(self.runtime))
         opened = events.opened(key, FakeMessage("go", message_id="in"), BindingTaskFeedback(), goal=True,
                                reply=AsyncMock(), reply_partial=AsyncMock())
         async with channel_fixture() as fx, asyncio.timeout(EXPECTED_PROGRESS_TIMEOUT):
@@ -5599,7 +5601,6 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_goal_rollover_reuses_one_wire_step_after_an_empty_poll(self):
         from netizen_cli.channel.codex_reply_events import CodexReplyEvents
         from netizen_cli.channel.reply_events import PresentationKey
-        from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
         from tests.support.channel_fixtures import channel_fixture
         from tests.support.channel_messages import FakeMessage
         from tests.support.process_transport import ProcessTransport
@@ -5607,7 +5608,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
         binding, handle, submission = await self.start_fake_goal()
         key = PresentationKey(binding.id, submission.thread_id, submission.logical_turn_id)
-        opened = CodexReplyEvents(self.runtime, CodexOrdinarySessions(self.runtime)).opened(
+        opened = CodexReplyEvents(codex_channel_modules(self.runtime), CodexOrdinarySessions(self.runtime)).opened(
             key, FakeMessage("go", message_id="in"), BindingTaskFeedback(), goal=True, reply=AsyncMock(), reply_partial=AsyncMock())
         plan = (TurnPlanStepSnapshot("Inspect", TurnPlanStepState.IN_PROGRESS),)
         clock = [1_800_000_000]
@@ -5654,7 +5655,6 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_held_goal_delete_can_first_show_only_previously_observed_rows(self):
         from netizen_cli.channel.codex_reply_events import CodexReplyEvents
         from netizen_cli.channel.reply_events import PresentationKey
-        from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
         from tests.support.channel_fixtures import channel_fixture
         from tests.support.channel_messages import FakeMessage
         from tests.support.process_transport import ProcessTransport
@@ -5662,7 +5662,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         binding, handle, submission = await self.start_fake_goal()
         key = PresentationKey(binding.id, submission.thread_id, submission.logical_turn_id)
         origin = FakeMessage("go", message_id="in")
-        opened = CodexReplyEvents(self.runtime, CodexOrdinarySessions(self.runtime)).opened(
+        opened = CodexReplyEvents(codex_channel_modules(self.runtime), CodexOrdinarySessions(self.runtime)).opened(
             key, origin, BindingTaskFeedback(), goal=True, reply=AsyncMock(), reply_partial=AsyncMock())
         entered, release, poll = asyncio.Event(), asyncio.Event(), asyncio.Event()
         async def reject(_):
@@ -5749,7 +5749,6 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_goal_terminal_uses_finished_checklist_rows_since_the_last_poll(self):
         from netizen_cli.channel.codex_reply_events import CodexReplyEvents
         from netizen_cli.channel.reply_events import PresentationKey
-        from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
         from tests.support.channel_fixtures import channel_fixture
         from tests.support.channel_messages import FakeMessage
         from tests.support.process_transport import ProcessTransport, check_pairs
@@ -5757,7 +5756,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         binding, handle, submission = await self.start_fake_goal()
         key = PresentationKey(binding.id, submission.thread_id, submission.logical_turn_id)
         origin = FakeMessage("go", message_id="in")
-        opened = CodexReplyEvents(self.runtime, CodexOrdinarySessions(self.runtime)).opened(
+        opened = CodexReplyEvents(codex_channel_modules(self.runtime), CodexOrdinarySessions(self.runtime)).opened(
             key, origin, BindingTaskFeedback(), goal=True, reply=AsyncMock(), reply_partial=AsyncMock())
         start = 1_800_000_000
         clock = [start]
@@ -6946,7 +6945,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_multiple_skills_compile_one_typed_new_turn(self) -> None:
         catalog = FakeSkillCatalog(fake_skills())
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         binding = self.binding()
 
         submission = await self.runtime.submit(
@@ -6975,7 +6974,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_skill_reference_preserves_native_multimodal_input(self) -> None:
         catalog = FakeSkillCatalog(fake_skills())
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         binding = self.binding()
         multimodal_input = [
             TextInput("inspect this image"),
@@ -7000,7 +6999,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_running_skill_message_steers_exact_turn_once(self) -> None:
         catalog = FakeSkillCatalog(fake_skills())
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         binding = self.binding()
         first = await self.submit(binding, "first")
 
@@ -7023,7 +7022,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_skill_resolution_failures_do_not_start_or_steer(self) -> None:
         catalog = FakeSkillCatalog(fake_skills())
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         binding = self.binding()
         with self.assertRaisesRegex(SkillReferenceError, "找不到"):
             await self.runtime.submit(
@@ -7060,7 +7059,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     ) -> None:
         catalog = FakeSkillCatalog(fake_skills())
         catalog.gate = asyncio.Event()
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         binding = self.binding()
         first = await self.submit(binding, "first")
         delayed = asyncio.create_task(
@@ -7147,7 +7146,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         origin = self.runtime._goals[binding.id].origin
         handle.rollover("physical-turn-2")
         catalog = FakeSkillCatalog(fake_skills())
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         inputs = [
             TextInput("$code-review inspect"),
             ImageInput("data:image/png;base64,AA=="),
@@ -7206,7 +7205,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         binding, handle, _ = await self.start_fake_goal()
         catalog = FakeSkillCatalog(fake_skills())
         catalog.gate = asyncio.Event()
-        self.runtime._skill_catalog = catalog
+        self.runtime._skill_selection = CodexSkillSelection(catalog)
         pending = asyncio.create_task(self.runtime.submit(
             binding=binding, cwd=self.cwd, input="$code-review delayed",
             owner_id="ou_user", origin=object(), skill_names=("code-review",),
@@ -10277,7 +10276,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_provider_resume_rejection_is_local_with_or_without_skills(self) -> None:
         binding = self.binding()
         self.store.assign_native_thread_id(binding.id, "native-existing")
-        self.runtime._skill_catalog = FakeSkillCatalog(fake_skills())
+        self.runtime._skill_selection = CodexSkillSelection(FakeSkillCatalog(fake_skills()))
         for skill_names in ((), ("code-review",)):
             with self.subTest(skill_names=skill_names):
                 self.codex.resume_errors.append(provider_error())
@@ -10419,7 +10418,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_verified_resume_rejections_are_local_with_or_without_skills(self) -> None:
         binding = self.binding()
         self.store.assign_native_thread_id(binding.id, "native-existing")
-        self.runtime._skill_catalog = FakeSkillCatalog(fake_skills())
+        self.runtime._skill_selection = CodexSkillSelection(FakeSkillCatalog(fake_skills()))
         for skill_names in ((), ("code-review",)):
             for message in (
                 "session native-existing is archived. Run `codex unarchive native-existing` to unarchive it first.",
@@ -12690,7 +12689,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
                     finally:
                         release_recovery.set()
                     self.assertEqual(sum(call.args == (2,) for call in sleep_mock.await_args_list), 1)
-                    release_initial.assert_called_once_with(binding.id, submission.turn_id)
+                    release_initial.assert_called_once_with(binding.id, submission.turn_id, opening_run_id=None)
                 self.assertEqual(len(self.outcomes), outcomes_before + 1)
                 self.assertEqual(self.outcomes[-1].turn_id, submission.turn_id)
                 self.assertEqual(self.outcomes[-1].status, "completed" if recovered_status == "inProgress" else recovered_status)
@@ -12883,7 +12882,6 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_parked_command_stays_running_until_the_typed_unknown_notice(self):
         from netizen_cli.channel.codex_reply_events import CodexReplyEvents
         from netizen_cli.channel.reply_events import PresentationKey
-        from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
         from tests.support.channel_fixtures import channel_fixture
         from tests.support.channel_messages import FakeMessage
         from tests.support.process_transport import ProcessTransport
@@ -12901,7 +12899,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(0)
             key = PresentationKey(binding.id, submission.thread_id, submission.turn_id)
             origin = FakeMessage("work", message_id="in")
-            events = CodexReplyEvents(self.runtime, CodexOrdinarySessions(self.runtime))
+            events = CodexReplyEvents(codex_channel_modules(self.runtime), CodexOrdinarySessions(self.runtime))
             opened = events.opened(key, origin, BindingTaskFeedback(), reply=AsyncMock(), reply_partial=AsyncMock())
             snapshot = opened.observe().snapshot
             self.assertEqual(snapshot.state, ActiveState.OBSERVATION_UNAVAILABLE)

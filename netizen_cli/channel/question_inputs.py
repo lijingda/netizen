@@ -9,6 +9,16 @@ from ..domain import ChatConversation
 from ..prompt_projection import PromptProjectionError, project_identity
 from ..user_questions import QuestionTarget
 from .ports import ReplyChannel
+from .messages import _nonempty_field, _object_field
+
+
+async def fetch_exact_card(channel: ReplyChannel, message_id: str) -> dict[str, Any] | None:
+    fetched = await channel.fetch_message(message_id)
+    items = _object_field(_object_field(fetched, "data"), "items")
+    if (_object_field(fetched, "code") != 0 or not isinstance(items, list)
+            or len(items) != 1 or _nonempty_field(items[0], "message_id") != message_id):
+        return None
+    return fetched
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,17 +36,21 @@ class CardAnswerOrigin:
         return self.message_id
 
 
+def card_operator_identity(operator: Any) -> dict[str, Any]:
+    sender = project_identity(operator)
+    if not sender.get("open_id"):
+        raise PromptProjectionError("卡片回调缺少回答者身份，本条回答未执行。")
+    return sender
+
+
 async def card_answer_sender(
     channel: ReplyChannel, chat_id: str, operator: Any,
 ) -> dict[str, Any]:
     """Resolve attribution for the callback operator, never the card's author."""
-    sender = project_identity(operator)
-    open_id = sender.get("open_id")
-    if not open_id:
-        raise PromptProjectionError("卡片回调缺少回答者身份，本条回答未执行。")
+    sender = card_operator_identity(operator)
     if "display_name" not in sender:
         members = await channel.get_chat_members(chat_id, id_type="open_id")
-        member = next((item for item in members if item.id == open_id), None)
+        member = next((item for item in members if item.id == sender["open_id"]), None)
         name = getattr(member, "name", None)
         if not isinstance(name, str) or not name.strip():
             raise PromptProjectionError(

@@ -1,0 +1,12 @@
+{
+  "protocolVersion": 1,
+  "agentInfo": {"name": "fixture", "version": "1.5.26"},
+  "agentCapabilities": {
+    "sessionCapabilities": {
+      "list": {}, "resume": {}, "close": {}, "fork": {}, "additionalDirectories": {}
+    },
+    "mcpCapabilities": {"http": true},
+    "promptCapabilities": {"image": true}
+  },
+  "authMethods": []
+}

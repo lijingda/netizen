@@ -13,6 +13,7 @@ import sys
 import time
 from typing import Any, Callable
 
+from ..backends import CODEX_DECLARATION
 from .blocking_io import BoundedBlockingIOExecutor
 from ..instance import resolve_instance_root
 from ..deployment.update_executor import UpdateExecutor, UpdateDispatchUnknown, UpdateExecutorError
@@ -65,7 +66,9 @@ class UpdateService:
                  current: InstalledPackage | None = None,
                  executor: UpdateExecutor | None = None,
                  binding_matches: Callable[[Path, InstalledPackage], bool] | None = None,
+                 binding_diagnostic_fields: frozenset[str] = CODEX_DECLARATION.binding_diagnostic_fields,
                  clock: Callable[[], float] = time.time) -> None:
+        self._binding_diagnostic_fields = binding_diagnostic_fields
         self.home = (home or Path(pwd.getpwuid(os.geteuid()).pw_dir)).resolve()
         self.product_root = resolve_instance_root(root, account_home=self.home)
         self._current = current or installed_package()
@@ -128,7 +131,8 @@ class UpdateService:
             "enabled": status.enabled if status is not None else None,
             "binding": {
                 "python": str(binding.python), "prefix": str(binding.prefix),
-                "codexHome": str(binding.codex_home) if binding.codex_home is not None else None,
+                **({"codexHome": str(binding.codex_home) if binding.codex_home is not None else None}
+                   if "codexHome" in self._binding_diagnostic_fields else {}),
             } if binding is not None else None,
         }
 

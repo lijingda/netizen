@@ -1,0 +1,9 @@
+{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"RUNNING","created_at":"2025-01-01T00:00:00Z","content":"<USER_REQUEST>\nfirst request\n</USER_REQUEST>\n<ADDITIONAL_METADATA>private-metadata</ADDITIONAL_METADATA>"}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"RUNNING","created_at":"2025-01-01T00:00:01Z","content":"preliminary","thinking":"hidden-thought","tool_calls":[{"name":"fixture","arguments":{"example":"hidden-argument"}}]}
+{"step_index":2,"source":"SYSTEM","type":"GENERIC","status":"RUNNING","created_at":"2025-01-01T00:00:02Z","content":"hidden-tool-result"}
+{"step_index":3,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"RUNNING","created_at":"2025-01-01T00:00:03Z","content":"<USER_REQUEST>\nsteer\n</USER_REQUEST>"}
+{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","status":"RUNNING","created_at":"2025-01-01T00:00:04Z","content":"first response"}
+{"step_index":5,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"RUNNING","created_at":"2025-01-01T00:00:05Z","content":"hidden-wake"}
+{"step_index":6,"source":"MODEL","type":"PLANNER_RESPONSE","status":"RUNNING","created_at":"2025-01-01T00:00:06Z","content":"latest response","error":{"message":"hidden-error"}}
+{"step_index":7,"source":"MODEL","type":"PLANNER_RESPONSE","status":"RUNNING","created_at":"2025-01-01T00:00:07Z","content":"","thinking":"hidden-thought"}
+{"step_index":8,"source":"OTHER","type":"NEW_STEP","status":"RUNNING","created_at":"2025-01-01T00:00:08Z","content":"hidden-future-type"}

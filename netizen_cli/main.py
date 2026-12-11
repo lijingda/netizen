@@ -28,11 +28,12 @@ import signal
 import stat
 import sys
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
+from functools import partial
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any, assert_never
+from typing import Any, Literal, Protocol, assert_never
 
 from lark_channel import (
     ChatQueueConfig,
@@ -60,19 +61,29 @@ from .worktrees.settings import WorktreeSettingsService
 from .admin.users import AdminIdentity, AdminUsers, AdminUsersError
 from .admin.feishu import FeishuClient
 from .cli_setup import require_admin_binding, SetupError
-from .backends import instance_backend
+from .backends import BackendPolicy, instance_backend
+from .domain import NativeCapability
+from .mcp_callers import CallerDecoder
+from .schedules.port import SchedulingPort
+from .runtime.agy.models import AgyStoredModels
+from .runtime.agy.ordinary import AgyOrdinarySessions
+from .runtime.agy.history import AgyConversationRecords
+from .runtime.agy.session_resources import AgySessionResources
 from .bindings import BindingStore, SideTopicRecord
-from .builtin_skills import builtin_skill_root
+from .builtin_skills import prepare_builtin_skills
 from .cli_data import (
     InstanceDataError,
     StartupRejected,
     acquire_lifetime_lock,
     prepare_instance,
 )
+from .channel.modules import ChannelModules
+from .runtime.codex_channel import attach_codex_channel, codex_channel_modules
 from .channel_app import ChannelApplication
 from .attachments import AttachmentStore
 from .chat_avatars import CHAT_AVATAR_HOSTS
 from .codex_runtime import CodexRuntime
+from .runtime.codex_status import codex_read_providers
 from .instance import resolve_instance_root
 from .management import (
     InstanceManagementService,
@@ -93,9 +104,11 @@ from .sdk_gap_adapter import (
     SdkGapCapabilityUnavailable,
 )
 from .settings import Settings
+from .mcp_transport import EmbeddedMcpRunner
 from .schedules.mcp import ScheduleMcpRunner
 from .schedules.outcome_mcp import OutcomeMcpRunner
 from .schedules.scheduler import Scheduler
+from .schedules.service import require_plan
 from .work_items.mcp import WorkItemMcpRunner
 from .work_items.service import WorkItemService
 from .work_items.settings import WorkItemConfigService
@@ -103,7 +116,13 @@ from .sessions.mcp import SessionMcpRunner
 from .sessions.policy import SessionPolicyService
 from .sessions.service import SessionService
 from .ordinary_sessions import OrdinarySessionPort, SessionShutdownPort
+from .runtime.codex_mcp import codex_caller
 from .runtime.codex_ordinary import CodexOrdinarySessions
+from .model_settings import StoredModelSettings
+from .session_deletion import SessionDeletion
+from .session_handoffs import SessionHandoffs
+from .management.service import codex_session_handoffs
+from .session_providers import ConversationRecords, SessionDirectory, StatusSource
 from .runtime.codex_session_reads import CodexSessionReads
 from .thread_history import AppServerThreadHistory
 from .terminal_cleanup import PinnedExperimentalTerminalCleanup
@@ -183,16 +202,33 @@ def build_channel(settings: Settings, store: BindingStore) -> FeishuChannel:
     )
 
 
+McpRole = Literal["schedule", "session", "work-item", "outcome"]
+
+
+class NativeTransport(Protocol):
+    async def close(self) -> None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class BackendAssembly:
     ordinary: OrdinarySessionPort
     shutdown: SessionShutdownPort
     management: ManagementRuntimePort
+    policy: BackendPolicy
+    modules: ChannelModules
+    directory: SessionDirectory
+    status_source: StatusSource
+    transport: NativeTransport | None = None
+    stored_models: StoredModelSettings | None = None
+    deletions: SessionDeletion | None = None
+    handoffs: SessionHandoffs | None = None
+    conversation_records: ConversationRecords | None = None
+    attach: Callable[[ChannelApplication, InstanceManagementService], None] | None = None
     expired_sides: tuple[SideTopicRecord, ...] = ()
     recovery_started_at: float | None = None
 
 
-BackendFactory = Callable[[ConfigFileEditor | None, ProgressCardConfigService], Awaitable[BackendAssembly]]
+BackendFactory = Callable[[SessionPolicyService, ProgressCardConfigService], Awaitable[BackendAssembly]]
 
 
 class ServiceCore:
@@ -213,15 +249,12 @@ class ServiceCore:
         self._projects = projects
         self._instance_root = instance_root.resolve()
         self._backend: BackendAssembly | None = None
-        self._codex: AsyncCodex | None = None
-        self._runtime: CodexRuntime | None = None
+        self._transport: NativeTransport | None = None
+        self._runtime: SessionShutdownPort | None = None
         self._management: InstanceManagementService | None = None
         self._feishu_read_client: Any | None = None
         self._admin: AdminWebRunner | None = None
-        self._schedule_mcp: ScheduleMcpRunner | None = None
-        self._item_mcp: WorkItemMcpRunner | None = None
-        self._session_mcp: SessionMcpRunner | None = None
-        self._outcome_mcp: OutcomeMcpRunner | None = None
+        self._mcp: dict[McpRole, EmbeddedMcpRunner] = {}
         self._session_service: SessionService | None = None
         self._session_policy: SessionPolicyService | None = None
         self._scheduler: Scheduler | None = None
@@ -230,46 +263,116 @@ class ServiceCore:
         self._closed = False
         self._start_loop: asyncio.AbstractEventLoop | None = None
 
-    def _outcome_thread_config(self, app_id: str) -> dict[str, object] | None:
-        if self._outcome_mcp is not None and app_id == self._settings.app_id:
-            return self._outcome_mcp.thread_config()
-        return None
+    async def _bind_mcp(self, role: McpRole, runner: EmbeddedMcpRunner, *, optional: bool = False) -> bool:
+        if role in self._mcp:
+            raise RuntimeError(f"{role} MCP server already registered")
+        self._mcp[role] = runner
+        try:
+            await runner.bind()
+        except Exception as error:
+            if not optional:
+                raise
+            del self._mcp[role]
+            label = "scheduled outcome" if role == "outcome" else role
+            logger.warning("%s MCP bind failed: %s", label, type(error).__name__[:80])
+            return False
+        return True
+
+    def _listeners(self, *roles: McpRole) -> Iterator[tuple[McpRole, EmbeddedMcpRunner]]:
+        for role in roles:
+            if (runner := self._mcp.get(role)) is not None:
+                yield role, runner
 
     def _backend_factory(self, users: AdminUsers) -> BackendFactory:
         backend = instance_backend({"backend": self._settings.backend})
+        if not users.has_admins:
+            raise SetupError("Admin administrator missing; run netizen setup --root for this instance")
         match backend:
+            case "agy":
+                return self._assemble_agy
             case "codex":
-                if not users.has_admins:
-                    raise SetupError("Admin administrator missing; run netizen setup --root for this instance")
                 return self._assemble_codex
             case _:
                 assert_never(backend)
 
 
+    async def _bind_backend_mcp(self, policy: BackendPolicy, decode_caller: CallerDecoder) -> tuple[
+        ScheduleMcpRunner, SessionMcpRunner, OutcomeMcpRunner | None, WorkItemMcpRunner | None,
+    ]:
+        schedule_mcp = ScheduleMcpRunner(policy, decode_caller=decode_caller)
+        await self._bind_mcp("schedule", schedule_mcp)
+        session_mcp = SessionMcpRunner(policy, decode_caller=decode_caller)
+        await self._bind_mcp("session", session_mcp)
+        outcome_mcp: OutcomeMcpRunner | None = OutcomeMcpRunner(policy, decode_caller=decode_caller)
+        if not await self._bind_mcp("outcome", outcome_mcp, optional=True):
+            outcome_mcp = None
+        item_mcp: WorkItemMcpRunner | None = None
+        if self._settings.work_items.enabled:
+            item_mcp = WorkItemMcpRunner(policy, decode_caller=decode_caller)
+            if not await self._bind_mcp("work-item", item_mcp, optional=True):
+                item_mcp = None
+
+        return schedule_mcp, session_mcp, outcome_mcp, item_mcp
+
+    async def _assemble_agy(
+        self, session_policy: SessionPolicyService, progress_card_config: ProgressCardConfigService,
+    ) -> BackendAssembly:
+        policy = BackendPolicy("agy")
+        # Listeners remain closed until attach and open_admission complete.
+        schedule, session, outcome, items = await self._bind_backend_mcp(policy, lambda meta, use: runtime.caller(meta, use))
+        resources = AgySessionResources(tuple(r.endpoint for r in (schedule, session, items) if r is not None),
+            outcome=(self._settings.app_id, outcome.endpoint) if outcome is not None else None)
+        runtime = AgyOrdinarySessions(self._store, defaults=lambda: progress_card_config.current, resources=resources)
+        self._runtime = runtime
+        await prepare_builtin_skills(resources)
+        await runtime.acquire_generation()
+        lifecycle = runtime.lifecycle
+
+        def attach(application: ChannelApplication, management: InstanceManagementService) -> None:
+            runtime.attach_channel(application)
+            management.conversation_records = AgyConversationRecords(runtime.process, management.file_reads, runtime.active_turn)
+            self._session_service = SessionService(bindings=self._store, app_id=self._settings.app_id,
+                policy=session_policy, backend_policy=policy, directory=runtime.directory,
+                worktrees=management.worktrees, workspace=lifecycle)
+            self._attach_mcp(application, management, self._session_service, schedule, session, outcome, items)
+
+        return BackendAssembly(ordinary=runtime, shutdown=runtime,
+            management=ManagementRuntimePort(None, ordinary=runtime, controls=runtime),
+            policy=policy, modules=ChannelModules(scheduling=SchedulingPort(initial=runtime, handoff=runtime.run_handoff), activity=runtime,
+                probes=lambda: frozenset({NativeCapability.DELETE, NativeCapability.RELEASE})),
+            stored_models=AgyStoredModels(runtime.process, self._instance_root / "model-catalog"), status_source=StatusSource(lifecycle.snapshot, model=runtime.model_status),
+            handoffs=lifecycle.handoffs, deletions=lifecycle.deletions, directory=runtime.directory, attach=attach)
+
+    @staticmethod
+    def _attach_mcp(application: ChannelApplication, management: InstanceManagementService,
+                    service: SessionService, schedule: ScheduleMcpRunner, session: SessionMcpRunner,
+                    outcome: OutcomeMcpRunner | None, items: WorkItemMcpRunner | None) -> None:
+        schedules = management.schedules
+        assert schedules is not None
+
+        async def manage_schedule(request: dict[str, Any], thread_id: str | None) -> dict[str, Any]:
+            return await schedules.manage(request, native_thread_id=thread_id)
+
+        schedule.attach(manage_schedule)
+        session.attach(service.call)
+        if items is not None:
+            items.attach(management.work_item_service().call)
+        if outcome is not None:
+            outcome.attach(application.report_run_outcome)
+
     async def _assemble_codex(
-        self, editor: ConfigFileEditor | None, progress_card_config: ProgressCardConfigService,
+        self, session_policy: SessionPolicyService, progress_card_config: ProgressCardConfigService,
     ) -> BackendAssembly:
         stage_started_at = time.monotonic()
-        self._session_policy = SessionPolicyService(self._settings.session_tools, config_editor=editor)
         # Bind the native MCP transport before App Server initializes its
         # catalog. Calls remain closed until the shared application is ready.
-        self._schedule_mcp = ScheduleMcpRunner()
-        await self._schedule_mcp.bind()
-        self._session_mcp = SessionMcpRunner()
-        await self._session_mcp.bind()
-        self._outcome_mcp = OutcomeMcpRunner()
-        try:
-            await self._outcome_mcp.bind()
-        except Exception as error:
-            logger.warning("scheduled outcome MCP bind failed: %s", type(error).__name__)
-            self._outcome_mcp = None
-        if self._settings.work_items.enabled:
-            self._item_mcp = WorkItemMcpRunner()
-            try:
-                await self._item_mcp.bind()
-            except Exception as error:
-                logger.warning("work-item MCP bind failed: %s", type(error).__name__[:80])
-                self._item_mcp = None
+        policy = BackendPolicy("codex")
+        schedule_mcp, session_mcp, outcome_mcp, item_mcp = await self._bind_backend_mcp(policy, codex_caller)
+
+        def outcome_thread_config(app_id: str) -> dict[str, object] | None:
+            if outcome_mcp is not None and app_id == self._settings.app_id:
+                return outcome_mcp.thread_config()
+            return None
         stage_started_at = _log_startup_timing("Schedule MCP listener", stage_started_at)
 
         expired_sides = self._store.expire_live_side_topics()
@@ -278,32 +381,33 @@ class ServiceCore:
                 "expired Side Topics from a previous process",
                 extra={"count": len(expired_sides)},
             )
-        self._codex = AsyncCodex(
+        client = AsyncCodex(
             CodexConfig(
                 config_overrides=(
                     *_CODEX_SERVICE_CONFIG_OVERRIDES,
-                    *self._schedule_mcp.config_overrides,
-                    *self._session_mcp.config_overrides,
-                    *(self._item_mcp.config_overrides if self._item_mcp else ()),
+                    *schedule_mcp.config_overrides,
+                    *session_mcp.config_overrides,
+                    *(item_mcp.config_overrides if item_mcp else ()),
                 ),
                 env={
                     **os.environ,
-                    **self._schedule_mcp.app_server_env,
-                    **self._session_mcp.app_server_env,
-                    **(self._item_mcp.app_server_env if self._item_mcp else {}),
-                    **(self._outcome_mcp.app_server_env if self._outcome_mcp else {}),
+                    **schedule_mcp.app_server_env,
+                    **session_mcp.app_server_env,
+                    **(item_mcp.app_server_env if item_mcp else {}),
+                    **(outcome_mcp.app_server_env if outcome_mcp else {}),
                     "NETIZEN_ROOT": str(self._instance_root),
                 },
             )
         )
-        await self._codex.__aenter__()
+        self._transport = client
+        await client.__aenter__()
         # Release-local Skills must be active before catalogs, recovery or
         # any native Thread can be reached. Failure closes this startup.
-        await AppServerSkillRoots(self._codex).set_roots((builtin_skill_root(),))
+        await prepare_builtin_skills(AppServerSkillRoots(client))
         recovery_started_at = _log_startup_timing("Codex connection", stage_started_at)
-        terminal_cleanup = PinnedExperimentalTerminalCleanup(self._codex)
+        terminal_cleanup = PinnedExperimentalTerminalCleanup(client)
         thread_subscription_control = AppServerThreadSubscriptionControl(
-            self._codex
+            client
         )
         skill_catalog = None
         account_rate_limits = None
@@ -312,32 +416,32 @@ class ServiceCore:
         thread_delete_control = None
         turn_plan_observer = None
         try:
-            skill_catalog = AppServerSkillCatalog(self._codex)
+            skill_catalog = AppServerSkillCatalog(client)
         except SdkGapCapabilityUnavailable as error:
             logger.warning("native Skills unavailable: %s", error)
         try:
-            account_rate_limits = AppServerAccountRateLimits(self._codex)
+            account_rate_limits = AppServerAccountRateLimits(client)
         except SdkGapCapabilityUnavailable as error:
             logger.warning("native account rate limits unavailable: %s", error)
         try:
-            goal_control = AppServerGoalControl(self._codex)
+            goal_control = AppServerGoalControl(client)
         except SdkGapCapabilityUnavailable as error:
             logger.warning("native Goal unavailable: %s", error)
         try:
-            side_boundary_control = AppServerSideBoundaryControl(self._codex)
+            side_boundary_control = AppServerSideBoundaryControl(client)
         except SdkGapCapabilityUnavailable as error:
             logger.warning("native Side unavailable: %s", error)
         try:
-            thread_delete_control = AppServerThreadDeleteControl(self._codex)
+            thread_delete_control = AppServerThreadDeleteControl(client)
         except SdkGapCapabilityUnavailable as error:
             logger.warning("native Thread Delete unavailable: %s", error)
         try:
-            turn_plan_observer = PinnedTurnActivityObserver(self._codex)
+            turn_plan_observer = PinnedTurnActivityObserver(client)
         except TurnActivityObservationUnavailable as error:
             logger.warning("native Turn activity observation unavailable: %s", error)
-        self._runtime = CodexRuntime(
-            codex=self._codex,
-            outcome_thread_config=self._outcome_thread_config if self._outcome_mcp else None,
+        runtime = CodexRuntime(
+            codex=client,
+            outcome_thread_config=outcome_thread_config if outcome_mcp else None,
             bindings=self._store,
             terminal_cleanup=terminal_cleanup,
             skill_catalog=skill_catalog,
@@ -350,10 +454,31 @@ class ServiceCore:
             turn_plan_observer=turn_plan_observer,
             progress_card_defaults=lambda: progress_card_config.current,
         )
-        ordinary = CodexOrdinarySessions(self._runtime)
+        self._runtime = runtime
+        ordinary = CodexOrdinarySessions(runtime)
+        management_port = ManagementRuntimePort(runtime, ordinary=ordinary)
+        reads = codex_read_providers(runtime, policy)
+
+        def attach(application: ChannelApplication, management: InstanceManagementService) -> None:
+            attach_codex_channel(runtime, application)
+            self._session_service = SessionService(
+                bindings=self._store,
+                sides=runtime,
+                app_id=self._settings.app_id,
+                policy=session_policy, backend_policy=policy,
+                create_thread=application.create_session_thread,
+                send_message=application.send_session_message,
+                suppress_reply=application.suppress_reply,
+                reads=CodexSessionReads(client, AppServerThreadHistory(client)), directory=reads["directory"],
+                worktrees=management.worktrees, workspace=management.handoffs.workspace,
+            )
+            self._attach_mcp(application, management, self._session_service, schedule_mcp, session_mcp, outcome_mcp, item_mcp)
+
         return BackendAssembly(
-            ordinary, self._runtime,
-            ManagementRuntimePort(self._runtime, ordinary=ordinary), expired_sides, recovery_started_at,
+            ordinary=ordinary, management=management_port, handoffs=codex_session_handoffs(management_port), deletions=runtime.session_deletion, stored_models=runtime,
+            **reads,
+            modules=codex_channel_modules(runtime), policy=policy, shutdown=runtime, transport=client,
+            attach=attach, expired_sides=expired_sides, recovery_started_at=recovery_started_at,
         )
 
     async def start(self) -> None:
@@ -388,8 +513,10 @@ class ServiceCore:
             )
             stage_started_at = _log_startup_timing("Admin listener", stage_started_at)
 
-            backend = await assemble(config_editor, progress_card_config)
+            self._session_policy = SessionPolicyService(self._settings.session_tools, config_editor=config_editor)
+            backend = await assemble(self._session_policy, progress_card_config)
             self._backend = backend
+            self._transport = backend.transport
             scope_coordinator = ScopeCoordinator()
             self._feishu_read_client = (
                 lark.Client.builder()
@@ -403,7 +530,9 @@ class ServiceCore:
             self._management = InstanceManagementService(
                 bindings=self._store,
                 projects=self._projects,
-                runtime=backend.management,
+                runtime=backend.management, policy=backend.policy, directory=backend.directory,
+                status_source=backend.status_source, conversation_records=backend.conversation_records,
+                stored_models=backend.stored_models, deletions=backend.deletions, handoffs=backend.handoffs,
                 scope_coordinator=scope_coordinator,
                 chat_labels=self._channel,
                 chat_directory=FeishuChatDirectory(self._feishu_read_client),
@@ -412,32 +541,18 @@ class ServiceCore:
                 progress_card_config=progress_card_config,
                 question_notification_config=question_notification_config,
             )
-            worktrees = self._management.enable_worktrees(settings=WorktreeSettingsService(
+            self._management.enable_worktrees(settings=WorktreeSettingsService(
                 self._settings.worktrees, default_root=self._instance_root / "worktrees",
                 config_editor=config_editor,
             ))
-            if self._schedule_mcp is not None:
-                schedules = self._management.enable_schedules(
-                    app_id=self._settings.app_id, chat_info=self._channel,
-                )
-            self._management.enable_defaults(
-                app_id=self._settings.app_id, chat_info=self._channel,
-            )
-
-            if self._schedule_mcp is not None:
-                async def manage_schedule(request: dict[str, Any], thread_id: str | None) -> dict[str, Any]:
-                    return await schedules.manage(request, native_thread_id=thread_id)
-
-                self._schedule_mcp.attach(manage_schedule)
             if self._admin is not None:
                 self._admin.attach_management(
                     self._management, session_policy=self._session_policy, group_access=group_access,
                 )
-            assert self._runtime is not None
             self.application = ChannelApplication(
                 app_id=self._settings.app_id,
                 channel=self._channel,
-                runtime=self._runtime, ordinary=backend.ordinary,
+                ordinary=backend.ordinary, modules=backend.modules,
                 bindings=self._store,
                 projects=self._projects,
                 process_messages=ProcessMessages.for_app(self._settings.app_id, self._settings.app_secret),
@@ -454,39 +569,25 @@ class ServiceCore:
                     AdminIdentity(app_id, open_id),
                 ) is not None,
             )
-            assert self._codex is not None and self._session_mcp is not None and self._session_policy is not None
-            self._session_service = SessionService(
-                bindings=self._store,
-                runtime=self._runtime,
-                app_id=self._settings.app_id,
-                policy=self._session_policy,
-                create_thread=self.application.create_session_thread,
-                send_message=self.application.send_session_message,
-                suppress_reply=self.application.suppress_reply,
-                reads=CodexSessionReads(self._codex, AppServerThreadHistory(self._codex)),
-                worktrees=worktrees,
-            )
-            self._session_mcp.attach(self._session_service.call)
-            items = WorkItemService(
+            self._management.work_items = WorkItemService(
                 self._store, self._settings.app_id,
-                WorkItemConfigService(self._settings.work_items, editor=config_editor, tools_loaded=self._item_mcp is not None),
-                self._session_policy, self._management.policy, self._runtime,
+                WorkItemConfigService(self._settings.work_items, editor=config_editor, tools_loaded="work-item" in self._mcp),
+                self._session_policy, self._management.policy, backend.modules.sides,
             )
-            self._management.work_items = items
-            if self._item_mcp is not None:
-                self._item_mcp.attach(items.call)
-            if self._outcome_mcp is not None:
-                self._outcome_mcp.attach(self.application.report_run_outcome)
-            self._scheduler = Scheduler(
-                bindings=self._store, runtime=self._runtime,
-                app_id=self._settings.app_id,
-                dispatch=self.application.dispatch_scheduled_run,
-            )
-            schedules.set_wake_handler(self._scheduler.wake)
-            schedules.set_refresh_handler(self._scheduler.refresh)
-            schedules.set_run_now_handler(self._scheduler.run_now)
-            self._management.set_schedule_creation_drain(self._scheduler.drain_project_creation)
-            await self._scheduler.recover()
+            if backend.attach is not None:
+                backend.attach(self.application, self._management)
+            schedules = self._management.schedules
+            if backend.modules.scheduling is not None and schedules is not None:
+                self._scheduler = Scheduler(
+                    bindings=self._store, runtime=backend.modules.scheduling,
+                    app_id=self._settings.app_id, handoff=backend.modules.scheduling.handoff,
+                    dispatch=self.application.dispatch_scheduled_run, validate_plan=lambda plan: require_plan(backend.policy, plan),
+                )
+                schedules.set_wake_handler(self._scheduler.wake)
+                schedules.set_refresh_handler(self._scheduler.refresh)
+                schedules.set_run_now_handler(self._scheduler.run_now)
+                self._management.set_schedule_creation_drain(self._scheduler.drain_project_creation)
+                await self._scheduler.recover()
             if backend.expired_sides:
                 await self.application.refresh_expired_side_cards(backend.expired_sides)
             self._started = True
@@ -500,16 +601,12 @@ class ServiceCore:
             raise RuntimeError("service core is not ready for admission")
         if self._admin is not None:
             self._admin.open_admission()
-        if self._schedule_mcp is not None:
-            self._schedule_mcp.open_admission()
-        if self._session_mcp is not None:
-            self._session_mcp.open_admission()
-        if self._outcome_mcp is not None:
-            self._outcome_mcp.open_admission()
+        for _, runner in self._listeners("schedule", "session", "outcome"):
+            runner.open_admission()
         if self._scheduler is not None:
             self._scheduler.start()
-        if self._item_mcp is not None:
-            self._item_mcp.open_admission()
+        if (item := self._mcp.get("work-item")) is not None:
+            item.open_admission()
 
     @property
     def _session_shutdown(self) -> SessionShutdownPort | None:
@@ -561,29 +658,12 @@ class ServiceCore:
                 "partial scheduled dispatch drain", lambda: self._scheduler.drain(deadline),
                 deadline=deadline, cap=10,
             )
-        if self._item_mcp is not None:
-            self._item_mcp.close_admission()
-            await _cleanup_with_budget("partial work-item MCP drain", lambda: self._item_mcp.drain(deadline),
-                                       deadline=deadline, cap=5)
-            await _cleanup_with_budget("partial work-item MCP close", self._item_mcp.close, deadline=deadline, cap=5)
-        if self._schedule_mcp is not None:
-            self._schedule_mcp.close_admission()
-            await _cleanup_with_budget(
-                "partial schedule MCP close", self._schedule_mcp.close,
-                deadline=deadline, cap=5,
-            )
-        if self._session_mcp is not None:
-            self._session_mcp.close_admission()
-            await _cleanup_with_budget(
-                "partial session MCP close", self._session_mcp.close,
-                deadline=deadline, cap=5,
-            )
-        if self._outcome_mcp is not None:
-            self._outcome_mcp.close_admission()
-            await _cleanup_with_budget(
-                "partial outcome MCP close", self._outcome_mcp.close,
-                deadline=deadline, cap=5,
-            )
+        for role, runner in self._listeners("work-item", "schedule", "session", "outcome"):
+            runner.close_admission()
+            if role == "work-item":
+                await _cleanup_with_budget("partial work-item MCP drain", partial(runner.drain, deadline),
+                                           deadline=deadline, cap=5)
+            await _cleanup_with_budget(f"partial {role} MCP close", runner.close, deadline=deadline, cap=5)
         if self._admin is not None:
             await _cleanup_with_budget(
                 "partial Admin listener close",
@@ -606,10 +686,10 @@ class ServiceCore:
                 cap=10,
             )
         await self._drain_native(deadline, partial_start=True)
-        if self._codex is not None:
+        if self._transport is not None:
             await _cleanup_with_budget(
-                "partial Codex transport close",
-                self._codex.close,
+                "partial native transport close",
+                self._transport.close,
                 deadline=deadline,
                 cap=10,
             )
@@ -625,14 +705,8 @@ class ServiceCore:
         try:
             if self._scheduler is not None:
                 self._scheduler.close_admission()
-            if self._schedule_mcp is not None:
-                self._schedule_mcp.close_admission()
-            if self._item_mcp is not None:
-                self._item_mcp.close_admission()
-            if self._session_mcp is not None:
-                self._session_mcp.close_admission()
-            if self._outcome_mcp is not None:
-                self._outcome_mcp.close_admission()
+            for _, runner in self._listeners("schedule", "work-item", "session", "outcome"):
+                runner.close_admission()
             if self._admin is not None:
                 self._admin.close_admission()
             try:
@@ -671,24 +745,9 @@ class ServiceCore:
                     deadline=deadline,
                     cap=_SHUTDOWN_BUDGET_SECONDS,
                 )
-            if self._schedule_mcp is not None:
-                await _cleanup_with_budget(
-                    "schedule MCP handler drain", lambda: self._schedule_mcp.drain(deadline),
-                    deadline=deadline, cap=10,
-                )
-            if self._session_mcp is not None:
-                await _cleanup_with_budget(
-                    "session MCP handler drain", lambda: self._session_mcp.drain(deadline),
-                    deadline=deadline, cap=10,
-                )
-            if self._item_mcp is not None:
-                await _cleanup_with_budget("work-item MCP handler drain", lambda: self._item_mcp.drain(deadline),
+            for role, runner in self._listeners("schedule", "session", "work-item", "outcome"):
+                await _cleanup_with_budget(f"{role} MCP handler drain", partial(runner.drain, deadline),
                                            deadline=deadline, cap=10)
-            if self._outcome_mcp is not None:
-                await _cleanup_with_budget(
-                    "outcome MCP handler drain", lambda: self._outcome_mcp.drain(deadline),
-                    deadline=deadline, cap=10,
-                )
             if self._scheduler is not None:
                 await _cleanup_with_budget(
                     "scheduled dispatch drain", lambda: self._scheduler.drain(deadline),
@@ -724,10 +783,10 @@ class ServiceCore:
                         )
             finally:
                 try:
-                    if self._codex is not None:
+                    if self._transport is not None:
                         await _cleanup_with_budget(
-                            "Codex transport close",
-                            self._codex.close,
+                            "native transport close",
+                            self._transport.close,
                             deadline=deadline,
                             cap=10,
                         )
@@ -741,24 +800,8 @@ class ServiceCore:
                         )
                     if self._admin is not None:
                         self._admin.close_auth()
-                    if self._schedule_mcp is not None:
-                        await _cleanup_with_budget(
-                            "schedule MCP transport close", self._schedule_mcp.close,
-                            deadline=deadline, cap=5,
-                        )
-                    if self._session_mcp is not None:
-                        await _cleanup_with_budget(
-                            "session MCP transport close", self._session_mcp.close,
-                            deadline=deadline, cap=5,
-                        )
-                    if self._item_mcp is not None:
-                        await _cleanup_with_budget("work-item MCP transport close", self._item_mcp.close,
-                                                   deadline=deadline, cap=5)
-                    if self._outcome_mcp is not None:
-                        await _cleanup_with_budget(
-                            "outcome MCP transport close", self._outcome_mcp.close,
-                            deadline=deadline, cap=5,
-                        )
+                    for role, runner in self._listeners("schedule", "session", "work-item", "outcome"):
+                        await _cleanup_with_budget(f"{role} MCP transport close", runner.close, deadline=deadline, cap=5)
                     await _cleanup_with_budget(
                         "Binding Store close",
                         self._store.aclose,

@@ -1,21 +1,38 @@
 """Exercise the same operation through the published Feishu and Admin entries."""
 
+import asyncio
 import json
 from collections import Counter
+from dataclasses import asdict, replace
+from datetime import datetime
 from html.parser import HTMLParser
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
+
+from openai_codex import InvalidRequestError
+from openai_codex.generated.v2_all import ThreadItemsListResponse, ThreadTurnsListResponse
 
 from netizen_cli.admin.auth import AdminAuth
 from netizen_cli.admin.transport import Request
 from netizen_cli.admin.users import AdminUsers
 from netizen_cli.admin.web import API_ROUTES, AdminWebApplication
-from netizen_cli.backends import CORE_API_ROUTES, CORE_COMMANDS, OPERATIONS, BackendPolicy, BackendUnsupported, Provider
-from netizen_cli.domain import CardControlName, ControlName, FeishuScope, ScopeKind
-from netizen_cli.experience import COMMAND_SPECS
-from netizen_cli.management import CurrentBindingTarget
-from netizen_cli.runtime.contracts import NativeThreadMetadata
+from netizen_cli.backends import (
+    CORE_API_ROUTES, CORE_COMMANDS, OPERATIONS, BackendDeclaration, BackendPolicy, BackendUnsupported,
+    CapabilityItem, OperationId, Provider, SessionCloseOnRelease, SessionStopScope,
+)
+from netizen_cli.domain import ActiveState, CardControlName, ControlName, FeishuScope, NativeCapability, ScopeKind
+from netizen_cli.experience import COMMAND_SPECS, InvalidInteraction, parse_message
+from netizen_cli.codex_runtime import CodexRuntime
+from netizen_cli.delegation_envelope import delegated_prompt
+from netizen_cli.management.blocking_io import BlockingIOExecutorSaturated
+from tests.support.codex_contract import assert_reference
+from netizen_cli.management import CurrentBindingTarget, ExactBindingTarget
+from netizen_cli.runtime.contracts import ActiveTurnSnapshot, NativeThreadMetadata
 from netizen_cli.schedules.models import ScheduleRule
+from netizen_cli.session_deletion import DeleteReservation, SessionDeletion
+from netizen_cli.session_handoffs import SessionHandoffs, SessionRelease, require_release_idle
+from netizen_cli.runtime.contracts import (ReleaseDisposition, StopDisposition, ThreadDeleteUnavailable, ThreadLifecycleError,
+    ThreadRunningConfiguration, ThreadStopping, TurnObservationUnavailable)
 from netizen_cli.session_providers import SessionNames
 from netizen_cli.session_settings import SessionFormView
 from netizen_cli.worktrees.policy import WorkspacePolicy
@@ -136,6 +153,298 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         return json.loads(response.body)["items"][0]["actions"]
 
+    async def test_decoded_admin_conversation(self):
+        runtime = CodexRuntime(codex=Mock(), bindings=self.fx.store, terminal_cleanup=Mock())
+        self.addAsyncCleanup(runtime.cancel_tasks)
+        history = AsyncMock()
+        history.list_turns.return_value = ThreadTurnsListResponse.model_validate({"nextCursor": "older", "data": [
+            {"id": "new", "status": "completed", "startedAt": 100, "completedAt": 102, "items": [
+                {"type": "agentMessage", "id": "answer", "phase": "final_answer", "text": "**final** <tag>"}]},
+            {"id": "old", "status": "failed", "error": {"message": "provider failed"}, "items": [
+                {"type": "userMessage", "id": "user", "content": [{"type": "text", "text": "inspect"}]}]},
+        ]})
+        delegation = {"type": "functionCallOutput", "id": "input", "name": "send_message_to_thread",
+                      "namespace": "codex_tui", "output": delegated_prompt("source-thread", "check")}
+        history.first_item.side_effect = lambda _, turn_id: ThreadItemsListResponse.model_validate(
+            {"data": [{"turnId": turn_id, "item": delegation}] if turn_id == "new" else []})
+        self.enterContext(patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history))
+        self.enterContext(patch.object(self.fx.runtime, "thread_conversation_exact", runtime.thread_conversation_exact, create=True))
+        path = f"/api/v1/sessions/conversation?bindingId={self.binding.id}&threadId=native"
+
+        async def get(url):
+            response = await self.request(url)
+            body = json.loads(response.body)
+            if "readAt" in body:
+                self.assertIsNotNone(datetime.fromisoformat(body["readAt"]).tzinfo)
+                body["readAt"] = "<read time>"
+            return [response.status, body]
+
+        preview = await get(path)
+        with patch.object(self.fx.management.file_reads, "submit", side_effect=BlockingIOExecutorSaturated):
+            raw = await get(path)
+        history.list_turns.side_effect = InvalidRequestError(-32600, "invalid cursor")
+        error = await get(path + "&cursor=expired")
+        assert_reference(self, "admin_conversation", {"preview": preview, "raw": raw, "expired": error,
+            "list": [[c.args, c.kwargs] for c in history.list_turns.await_args_list],
+            "firstItem": [c.args for c in history.first_item.await_args_list]})
+
+    async def test_decoded_probe_surfaces(self):
+        result = {}
+        probes = {name: Mock() for name in ("skill_catalog", "account_rate_limits", "thread_delete_control",
+                 "goal_control", "side_boundary_control", "thread_subscription_control", "background_terminal_inspector")}
+
+        def resolved(options):
+            runtime = CodexRuntime(codex=Mock(), bindings=self.fx.store, terminal_cleanup=Mock(), **options)
+            self.addAsyncCleanup(runtime.cancel_tasks)
+            return runtime.available_capabilities
+
+        for name, options in (("absent", {}), ("available", probes)):
+            capabilities = resolved(options)
+            self.fx.runtime.available_capabilities = capabilities
+            parsed = {}
+            for text in ("/delete", "/release", "/goal", "/side", "/usage", "$code-review inspect",
+                         "/sessions archived", "/fork", "/compact", "/config", "inspect"):
+                try:
+                    value = parse_message(scope=self.scope, message_id="origin", sender_id="owner", text=text,
+                                          available_capabilities=capabilities, policy=self.fx.management.policy)
+                except InvalidInteraction as error:
+                    parsed[text] = {"rejected": str(error)}
+                else:
+                    parsed[text] = asdict(value)
+            card = await self.command("/sessions")
+            actions = await self.actions()
+            result[name] = {"capabilities": sorted(c.value for c in capabilities), "inputs": parsed,
+                "buttons": [b["text"]["content"] for b in _elements(card.card, "button")],
+                "grants": {key: action["target"] for key, action in actions.items()}}
+        result["missingOne"] = {name: sorted(c.value for c in resolved(probes | {name: None})) for name in probes}
+        assert_reference(self, "probe_surfaces", result)
+
+    async def test_records_port_supplies_safe_diagnostic_to_admin(self):
+        from netizen_cli.management_errors import ConversationReadError
+
+        records = AsyncMock()
+        path = f"/api/v1/sessions/conversation?bindingId={self.binding.id}&threadId=native"
+        with patch.object(self.fx.management, "conversation_records", records):
+            for message in ("没有找到记录文件", "记录格式无法识别"):
+                records.read_page.side_effect = ConversationReadError("unavailable", message=message)
+                response = await self.request(path)
+                body = json.loads(response.body)
+                self.assertEqual((response.status, body["code"], body["message"]),
+                                 (503, "conversation_unavailable", message))
+        self.assertEqual(self.fx.runtime.thread_summary_calls, [])
+
+    async def test_sparse_declaration_closes_each_entry_before_execution(self):
+        from netizen_cli.sessions.mcp import SessionMcpRunner
+        from netizen_cli.schedules.mcp import ScheduleMcpRunner
+        from netizen_cli.work_items.mcp import WorkItemMcpRunner
+        from netizen_cli.schedules.outcome_mcp import OutcomeMcpRunner
+        from types import SimpleNamespace
+
+        declaration = BackendDeclaration("fixture", "Fixture", frozenset({CapabilityItem.SILENCE, CapabilityItem.ACTIVE_DIRECTORY}))
+        self.fx = await self.enterAsyncContext(channel_fixture(policy=BackendPolicy("fixture", declaration=declaration)))
+        policy = self.fx.management.policy
+        self.assertTrue(policy.allows(OperationId.NEW))
+        creation = await self.command("/new")
+        hint = next(row["content"] for row in _elements(creation.card, "markdown") if "默认设置" in row["content"])
+        self.assertIn(declaration.display_name, hint)
+        self.assertNotIn("/config", hint)
+        self.binding = self.fx.store.create_channel_binding(scope=self.scope, project_alias="test", creator_id="ou_owner")
+        self.fx.runtime.materialize(self.binding.id, "native", cwd=self.fx.project)
+        self.fx.runtime.thread_metadata_values["native"] = NativeThreadMetadata("native", "Before", "")
+        self.open_admin(self.fx.project_root, self.fx.management, "ou_admin")
+        self.fx.runtime.available_capabilities = frozenset(NativeCapability)
+        for command in ("/projects", "/sessions", "/status"):
+            with self.subTest(command=command):
+                card = await self.command(command)
+                text = str(card.card)
+                self.assertIn(declaration.display_name, text)
+                self.assertNotIn("Codex", text)
+        page = await self.request("/")
+        self.assertEqual(page.status, 200)
+        self.assertIn(f'title="{declaration.display_name} '.encode(), page.body)
+        help_text = await self.command("/help")
+        self.assertNotIn("/goal", str(help_text))
+        self.assertIn("不支持", str(await self.command("/archive")))
+        with patch.object(self.fx.app, "_handle_fork_card_action", new_callable=AsyncMock) as fork:
+            await self.fx.app.handle_card_action(direct_button_event({"kind": "netizen_fork"}))
+            fork.assert_not_awaited()
+        card = await self.request("/api/v1/sessions/archive", {})
+        self.assertEqual((card.status, json.loads(card.body)["code"]), (409, "backend_unsupported"))
+        with self.assertRaises(BackendUnsupported):
+            await self.fx.management.archive_current_binding(target=CurrentBindingTarget(self.scope.key, self.binding.id))
+        self.assertNotIn("archive", await self.actions())
+        self.assertEqual(self.fx.runtime.thread_summary_calls, [])
+        self.fx.runtime.thread_catalog_calls.clear()
+        for query in ("searchTerm=test", "sortBy=updatedAt", "inventoryState=archived"):
+            response = await self.request("/api/v1/sessions?" + query)
+            self.assertEqual((response.status, json.loads(response.body)["code"]), (409, "backend_unsupported"))
+        self.assertEqual(self.fx.runtime.thread_catalog_calls, [])
+        self.assertEqual(self.fx.runtime.submit_calls, [])
+        with self.assertRaises(BackendUnsupported):
+            await self.fx.app.dispatch_scheduled_run(Mock())
+        runner = SessionMcpRunner(policy)
+        self.assertEqual([t.name for t in (await runner._list_tools(None, None)).tools], ["suppress_reply"])
+        for mcp, name in ((runner, "create_thread"), (ScheduleMcpRunner(policy), "cron_manage"),
+                          (OutcomeMcpRunner(policy), "report_run_outcome"),
+                          (WorkItemMcpRunner(policy), "create_item")):
+            if mcp is not runner:
+                self.assertEqual((await mcp._list_tools(None, None)).tools, [])
+            mcp._callback, mcp._admission = AsyncMock(), True
+            result = await mcp._call_tool(None, SimpleNamespace(name=name, arguments={}))
+            self.assertTrue(result.is_error)
+            mcp._callback.assert_not_called()
+
+    async def test_delete_port_rechecks_grants_and_cards_without_native_summary_or_archive(self):
+        native = AsyncMock()
+        probe_open = True
+        lock = asyncio.Lock()
+        owner = None
+        reserved = []
+
+        def reserve(binding):
+            nonlocal owner
+            self.assertTrue(lock.locked())
+            self.assertIsNone(owner)
+            owner = binding
+            reserved.append(binding.id)
+
+            def finish():
+                nonlocal owner
+                self.assertTrue(lock.locked())
+                owner = None
+
+            return DeleteReservation(lambda: owner is binding, finish, finish, self.fail, lambda: AsyncMock())
+
+        def require_native():
+            if not probe_open:
+                raise ThreadDeleteUnavailable("Readiness gate closed.")
+            return native
+
+        def guard(binding_id):
+            self.assertTrue(lock.locked())
+            if owner is not None and owner.id == binding_id:
+                raise ThreadLifecycleError("Delete in progress")
+
+        def deletion_factory(store):
+            return SessionDeletion(store, lambda _: lock, lambda: None, guard, reserve, require_native, "Sample")
+
+        policy = BackendPolicy("sample", declaration=BackendDeclaration("sample", "Sample", frozenset({
+            CapabilityItem.ACTIVE_DIRECTORY, CapabilityItem.DELETE,
+        })))
+        self.fx = await self.enterAsyncContext(channel_fixture(policy=policy, deletion_factory=deletion_factory))
+        self.binding = self.fx.store.create_channel_binding(scope=self.scope, project_alias="test", creator_id="ou_user")
+        self.fx.runtime.materialize(self.binding.id, "exact", cwd=self.fx.project)
+        self.fx.runtime.thread_metadata_values["exact"] = NativeThreadMetadata("exact", None, "")
+        self.open_admin(self.fx.project_root, self.fx.management, "ou_admin")
+
+        # Feishu and Admin both use the installed deletion port, independent of the Codex SDK probe.
+        confirmation = await self.command("/delete")
+        self.assertIn("Sample 会话", str(confirmation.card))
+        self.assertNotIn("派生会话", str(confirmation.card))
+        self.assertNotIn("App/CLI", str(confirmation.card))
+        page = (await self.request("/")).body.decode()
+        self.assertIn('data-delete-warning="Sample 会话和 Netizen 中的会话记录都会永久消失，无法恢复。"', page)
+        self.assertNotIn('data-delete-running=', page)
+        confirm = _card_button_value(confirmation, "永久删除当前会话")
+        grant = (await self.actions())["deleteMaterialized"]
+        self.assertEqual(self.fx.runtime.thread_summary_calls, [])
+
+        direct_card_event(self.fx.channel, {})
+        for intent in ("binding.delete.archived.prepare", "binding.delete.archived"):
+            await self.fx.app.handle_card_action(direct_button_event(dict(confirm, intent=intent)))
+        target = ExactBindingTarget(self.scope.key, self.binding.id, self.binding.id)
+        with self.assertRaises(BackendUnsupported):
+            await self.fx.management.delete_archived_exact_binding(target=target, expected_native_thread_id="exact")
+        self.assertEqual(reserved, [])
+        native.delete.assert_not_awaited()
+
+        probe_open = False
+        self.assertNotIn("deleteMaterialized", await self.actions())
+        denied = await self.request("/api/v1/sessions/delete-materialized", self.payload(grant))
+        self.assertEqual((denied.status, json.loads(denied.body)["code"]), (409, "stale_or_conflict"))
+        await self.fx.app.handle_card_action(direct_button_event(confirm))
+        self.assertEqual(self.fx.store.active_binding(self.scope.key).id, self.binding.id)
+        self.assertEqual(reserved, [])
+        native.delete.assert_not_awaited()
+
+        async def exact_write(thread_id):
+            self.assertEqual(thread_id, "exact")
+            self.assertEqual(owner.id, self.binding.id)
+            async with asyncio.timeout(1), lock, self.fx.management._scope_coordinator.hold(self.scope.key):
+                self.assertEqual(self.fx.store.get(owner.id).native_thread_id, thread_id)
+            with self.assertRaisesRegex(ThreadLifecycleError, "Delete in progress"):
+                await self.fx.management.delete_exact_binding(target=target, expected_native_thread_id=thread_id)
+
+        native.delete.side_effect = exact_write
+        probe_open = True
+        await self.fx.app.handle_card_action(direct_button_event(confirm))
+        native.delete.assert_awaited_once_with("exact")
+        self.assertEqual(reserved, [self.binding.id])
+        self.assertIsNone(self.fx.store.active_binding(self.scope.key))
+        self.assertEqual(self.fx.runtime.delete_binding_calls, [])
+
+    async def test_explicit_close_survives_pointer_switch_and_uses_its_own_release_grant(self):
+        attached = set()
+        state = None
+        lock = asyncio.Lock()
+        closed = []
+        started = asyncio.Event()
+
+        async def release(binding_id):
+            started.set()
+            async with lock:
+                binding = self.fx.store.get(binding_id)
+                if binding.native_thread_id is None:
+                    return ReleaseDisposition.NOT_MATERIALIZED
+                require_release_idle(state)
+                if binding.id not in attached:
+                    return ReleaseDisposition.NOT_SUBSCRIBED
+                attached.remove(binding.id)
+                closed.append(binding.native_thread_id)
+                return ReleaseDisposition.RELEASED
+
+        handoffs = SessionHandoffs(workspace=Mock(), release=SessionRelease(release, lambda snapshot: snapshot.binding_id in attached))
+        declaration = BackendDeclaration("sample", "Sample", frozenset({CapabilityItem.RELEASE, CapabilityItem.ACTIVE_DIRECTORY}),
+                                         close_on_release=SessionCloseOnRelease())
+        self.fx = await self.enterAsyncContext(channel_fixture(handoffs=handoffs, policy=BackendPolicy("sample", declaration=declaration)))
+        self.fx.runtime.available_capabilities = frozenset({NativeCapability.RELEASE})
+        first = (await self.fx.management.create_current_binding(scope=self.scope, creator_id="owner", project_alias="test")).binding
+        self.fx.runtime.materialize(first.id, "first", cwd=self.fx.project)
+        self.fx.runtime.thread_metadata_values["first"] = NativeThreadMetadata("first", None, "")
+        attached.add(first.id)
+        second = (await self.fx.management.create_current_binding(scope=self.scope, creator_id="owner", project_alias="test")).binding
+        self.assertEqual(attached, {first.id})
+        self.assertEqual(self.fx.runtime.active_binding_change_calls, [])
+        self.open_admin(self.fx.project_root, self.fx.management, "ou_admin")
+        self.assertIn("停止其后台工作", str(await self.command("/help")))
+        self.assertIn("关闭当前会话连接会停止", (await self.request("/")).body.decode())
+        self.assertEqual(await self.command("/release"), declaration.close_on_release.result(ReleaseDisposition.NOT_MATERIALIZED))
+        self.assertEqual(closed, [])
+        self.assertIsNone((await self.fx.management.binding_status_exact(first.id)).subscription_state)
+        grant = (await self.actions())["release"]
+        for state, error in ((ActiveState.RUNNING, ThreadRunningConfiguration), (ActiveState.STOPPING, ThreadStopping),
+                             (ActiveState.OBSERVATION_UNAVAILABLE, TurnObservationUnavailable)):
+            with self.assertRaises(error):
+                await self.fx.management.release_exact_binding(target=ExactBindingTarget(self.scope.key, first.id, second.id))
+        self.assertEqual(attached, {first.id})
+        state = None
+        started.clear()
+        async with lock:
+            task = asyncio.create_task(self.request("/api/v1/sessions/release", self.payload(grant)))
+            async with asyncio.timeout(2):
+                await started.wait()
+            self.assertFalse(task.done())
+            self.assertEqual(closed, [])
+        response = await task
+        self.assertEqual(response.status, 200, response.body)
+        self.assertIn("后台工作已停止", json.loads(response.body)["message"])
+        self.assertNotIn("release", await self.actions())
+        self.fx.runtime.materialize(second.id, "second", cwd=self.fx.project)
+        attached.add(second.id)
+        self.assertIn("后台工作已停止", await self.command("/release"))
+        self.assertEqual(closed, ["first", "second"])
+        self.assertEqual(self.fx.store.get(first.id).native_thread_id, "first")
+
     def payload(self, grant, **extra):
         return {
             key: grant[key] for key in ("csrfToken", "actionToken", "target")
@@ -154,6 +463,48 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result.status, status, result.body)
         self.assertEqual(self.fx.runtime.rename_binding_calls, [(self.binding.id, "🦊" * 30)])
 
+
+    async def test_exact_stop_controls_confirm_scope_and_report_the_actual_disposition(self):
+        scope = SessionStopScope("正在停止任务和后台工作。", "任务和后台工作正在停止。", confirmation="停止任务和后台工作？")
+        declaration = replace(self.fx.management.policy.declaration, stop_scope=scope)
+        policy = BackendPolicy(declaration.id, declaration=declaration)
+        self.fx.runtime.active[self.binding.id] = ActiveTurnSnapshot(self.binding.id, "native", "turn", "owner", ActiveState.RUNNING)
+        with patch.object(self.admin, "_backend_policy", policy), patch.object(self.fx.app, "_policy", policy):
+            self.assertIn(f'data-stop-confirmation="{scope.confirmation}"', (await self.request("/")).body.decode())
+            for disposition in (StopDisposition.REQUESTED, StopDisposition.STOPPING, StopDisposition.SENT_UNCONFIRMED):
+                self.fx.runtime.stop_result = disposition
+                notice = disposition.unconfirmed_notice or (scope.already_stopping if disposition is StopDisposition.STOPPING else scope.acknowledgement)
+                card = await self.command("/sessions")
+                button = next(b for b in _elements(card.card, "button") if b["text"]["content"] == "停止")
+                self.assertEqual(button["confirm"]["text"]["content"], scope.confirmation)
+                direct_card_event(self.fx.channel, {})
+                await self.fx.app.handle_card_action(direct_button_event(button["behaviors"][0]["value"]))
+                self.assertIn(notice, str(self.fx.channel.updates[-1][1]))
+                grant = (await self.actions())["stop"]
+                result = await self.request("/api/v1/sessions/stop", self.payload(grant))
+                self.assertEqual((result.status, json.loads(result.body)["message"]), (200, notice))
+
+    async def test_stored_model_port_is_shared_by_new_defaults_and_scheduled_topics(self):
+        for stored in (True, False):
+            items = {CapabilityItem.SCHEDULE_TOPIC}
+            if stored:
+                items.add(CapabilityItem.MODEL_INTENT)
+            policy = BackendPolicy("sample", declaration=BackendDeclaration("sample", "Sample", frozenset(items)))
+            models = AsyncMock()
+            models.model_catalog.return_value = self.fx.runtime.catalog
+            async with channel_fixture(policy=policy, stored_models=models) as fx:
+                await fx.app.handle_message(FakeMessage("/new", message_id="picker"))
+                options = await fx.management.defaults.manage({"mode": "options"})
+                plan_catalog, error = await fx.management.schedules.model_catalog_options()
+                self.assertIsNone(error)
+                self.assertEqual(bool(options["models"]), stored)
+                self.assertEqual(plan_catalog, self.fx.runtime.catalog if stored else None)
+                self.assertEqual(models.model_catalog.await_count, 3 if stored else 0)
+                self.assertEqual(fx.runtime.model_catalog_calls, 0)
+                if not stored:
+                    with self.assertRaises(BackendUnsupported):
+                        await fx.management.resolve_turn_settings(model_id="stale", effort_id="high", service_tier_id="fast")
+                    models.resolve_model_settings.assert_not_awaited()
 
     def test_model_and_progress_authority_are_independent(self):
         for model_editable, progress_editable in ((True, False), (False, True)):
@@ -277,7 +628,8 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply.status, 404)
 
     async def test_protected_api_descendants_and_delete_grant(self):
-        policy = BackendPolicy("codex").bind(lambda provider: provider in {Provider.ORDINARY, Provider.HOST})
+        declaration = BackendDeclaration("sample", "Sample", frozenset())
+        policy = BackendPolicy("sample", declaration=declaration).bind(lambda p: p in {Provider.ORDINARY, Provider.HOST})
         with patch.object(self.admin, "_backend_policy", policy):
             for family in ("schedules", "side-topics", "session-tools", "session-tool-access", "progress-card",
                            "question-notifications", "sessions/conversation", "sessions/delete-materialized"):

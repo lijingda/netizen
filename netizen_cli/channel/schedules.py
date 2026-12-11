@@ -15,7 +15,8 @@ from lark_channel import (
     SendOpts,
 )
 
-from ..backends import OperationId
+from .modules import required
+from ..backends import CapabilityItem, OperationId
 from .base import CHANNEL_LOGGER_NAME
 from ..bindings import (
     BindingConflict,
@@ -29,7 +30,6 @@ from ..cards import (
     scope_from_fetched_card,
 )
 from ..group_access import GroupAccessRule, GroupNotEnabled
-from ..error_messages import describe_error
 from .messages import public_chat_kind as _public_chat_kind
 from .topics import TopicPublishError, complete_fresh_topic, send_topic_message
 from ..cards.scheduled import (
@@ -44,11 +44,11 @@ from ..cards.scheduled import (
     schedule_trigger_instructions,
 )
 from ..runtime.contracts import (
+    InputRejected,
     GoalNotFound,
     GoalNotMaterialized,
     RuntimeClosed,
     SkillReferenceError,
-    SteerRace,
     ThreadCompacting,
     ThreadGoalActive,
     ThreadLifecycleError,
@@ -76,6 +76,7 @@ from ..message_history import (
 )
 from ..sdk_gap_adapter import SkillCatalogError
 from ..skill_references import parse_skill_references
+from ..schedules.service import require_plan
 from ..schedules.models import Claim, ScheduleConflict, ScheduleError
 
 from . import constants
@@ -84,7 +85,6 @@ from .app_values import (
     _CardReplyTarget,
 )
 from .session_tools import SessionToolChannel
-from .replies import _scheduled_rejection_notice
 
 
 logger = logging.getLogger(CHANNEL_LOGGER_NAME)
@@ -96,6 +96,7 @@ class ScheduleChannel(SessionToolChannel):
     async def dispatch_scheduled_run(self, claim: Claim) -> None:
         """Publish one claimed occurrence and hand it to the ordinary Runtime."""
         self._policy.require(OperationId.SCHEDULE)
+        require_plan(self._policy, claim.plan)
         group_rule, _ = self._group_access.snapshot()
         if claim.run.target_kind == "binding":
             await self._dispatch_binding_input(claim, group_rule)
@@ -216,12 +217,13 @@ class ScheduleChannel(SessionToolChannel):
             }
             input_value = plan.instructions + "\n\n<scheduled_plan>\n" + json.dumps(projection, ensure_ascii=False) + "\n</scheduled_plan>"
             native_submission = True
-            submission = await self._runtime.submit_initial(
+            initial = required(required(self._modules.scheduling).initial)
+            write = await initial.submit_initial(
                 binding=binding, cwd=Path(workspace.cwd) if workspace is not None else project.cwd, input=input_value,
                 owner_id="scheduled_plan:" + plan.id, origin=origin,
                 run_id=run.id, skill_names=skill_names,
             )
-            await self._present_receipt(submission, origin)
+            await self._present_receipt(await write.wait_accepted(), origin)
         except BaseException as error:
             if publication_owned and not native_submission:
                 resource_reserved = store.get_run(run.id).worktree_id is not None
@@ -252,31 +254,7 @@ class ScheduleChannel(SessionToolChannel):
             if isinstance(error, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
                 raise
             if origin is not None:
-                notice_stage = "receipt_read"
-                try:
-                    async with asyncio.timeout(5):
-                        receipt = store.get_run(run.id)
-                        resource_note = (f" 关联 worktree：{receipt.worktree_id}，请在 Admin 检查；不会自动删除或重建。"
-                                         if receipt.worktree_id else "")
-                        notice_stage = "notice_send"
-                        notice = (
-                            _scheduled_rejection_notice(describe_error(error, limit=400))
-                            if receipt.error_code in {"initial_start_rejected", "input_rejected"}
-                            else f"定时任务未完成启动：{str(error)[:400]}。请通过 /cron 查看本次记录。"
-                        )
-                        await self._reply(origin, notice + resource_note)
-                except Exception as diagnostic_error:
-                    logger.warning(
-                        "scheduled start notice read or delivery failed",
-                        extra={
-                            "stage": notice_stage,
-                            "run_id": run.id,
-                            "chat_id": run.chat_id,
-                            "binding_id": run.binding_id,
-                            "turn_id": run.initial_turn_id,
-                            "error_type": type(diagnostic_error).__name__,
-                        },
-                    )
+                await self._report_input_error(origin, error, topic_run=run)
 
     async def _dispatch_binding_input(self, claim: Claim, group_rule: GroupAccessRule) -> None:
         """Give a saved input a real anchor and use ordinary message consumption."""
@@ -288,6 +266,8 @@ class ScheduleChannel(SessionToolChannel):
                 raise ScheduleError("计划所属飞书应用不一致。")
             store.require_binding_target(plan)
             binding = self._bindings.get(plan.target_binding_id)
+            if binding.message_context_mode is MentionContextMode.CATCH_UP:
+                self._policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
             scope_record = self._bindings.get_scope(binding.scope_key)
             scope = FeishuScope(scope_record.app_id, scope_record.chat_id,
                                 scope_record.kind, scope_record.topic_id)
@@ -360,7 +340,7 @@ class ScheduleChannel(SessionToolChannel):
             current_run = store.get_run(run.id)
             if current_run.barrier != "released":
                 rejected = isinstance(error, (
-                    RuntimeClosed, SteerRace, ThreadStopping, ThreadCompacting,
+                    InputRejected, RuntimeClosed, ThreadStopping, ThreadCompacting,
                     ThreadOccupied, ThreadGoalActive, ThreadLifecycleError,
                     ModelCatalogError, SkillCatalogError, SkillReferenceError,
                     GoalNotFound, GoalNotMaterialized, WorktreeConflict,
@@ -451,9 +431,10 @@ class ScheduleChannel(SessionToolChannel):
                  **({"cursor": runs_cursor} if runs_cursor else {})}, scope_key=scope.key, source="card",
             ))
         binding = self._bindings.active_binding(scope.key)
-        return schedule_manager_card(scope, listed, navigation=navigation, selected=selected,
-                                     runs=runs, notice=notice,
-                                     current_binding_id=binding.id if binding else None)
+        return schedule_manager_card(scope, listed, navigation=navigation, selected=selected, backend_name=self._policy.display_name,
+                                     runs=runs, notice=notice, archive=self._session_form.archive, speed=self._session_form.speed,
+                                     allow_new_topic=self._policy.supports(CapabilityItem.SCHEDULE_TOPIC),
+                                     current_binding_id=binding.id if binding and self._policy.supports(CapabilityItem.SCHEDULE_BINDING) else None)
 
     async def _handle_schedule_card_action(self, event: Any) -> None:
         message_id = str(getattr(event, "message_id", "") or "")
@@ -468,7 +449,7 @@ class ScheduleChannel(SessionToolChannel):
             topic_id = fetched_card_topic_id(callback_chat_id=chat_id, fetched_message=fetched)
             chat_kind = None if topic_id is not None else _public_chat_kind(await self._channel.get_chat_info(chat_id))
             scope = scope_from_fetched_card(app_id=self._app_id, callback_chat_id=chat_id, fetched_message=fetched, chat_type=chat_kind)
-            decoded = decode_schedule_action(scope=scope, value=getattr(action, "value", None), form=getattr(action, "form_value", None))
+            decoded = decode_schedule_action(scope=scope, form_view=self._session_form, value=getattr(action, "value", None), form=getattr(action, "form_value", None))
             payload = decoded.payload
             navigation = decoded.navigation
             service = self._management.schedules
@@ -483,6 +464,7 @@ class ScheduleChannel(SessionToolChannel):
                 target_binding_id = payload.get("target_binding_id") if decoded.action == "new" else None
                 target = (plan or {}).get("chat_id") or scope.chat_id
                 fixed_target_id = (plan or {}).get("target_binding_id") or target_binding_id
+                self._policy.require_item(CapabilityItem.SCHEDULE_BINDING if fixed_target_id else CapabilityItem.SCHEDULE_TOPIC, "定时任务目标")
                 fixed_display: dict[str, Any] = {}
                 if fixed_target_id is not None:
                     fixed_binding = self._bindings.get(fixed_target_id)
@@ -537,7 +519,7 @@ class ScheduleChannel(SessionToolChannel):
                     workspace_error=workspace_error.get("message") if workspace_error else None,
                     navigation=navigation,
                     **fixed_display)
-                card = schedule_form_card(scope, **form_options, **chat_options)
+                card = schedule_form_card(scope, form_view=self._session_form, **form_options, **chat_options)
             elif decoded.action in {"search_chats", "page_chats", "load_workspace"}:
                 # The draft is display state, not a create/update request.
                 # Search and failed saves share its renderer, not retry logic.
@@ -632,7 +614,7 @@ class ScheduleChannel(SessionToolChannel):
             catalog_error = None
             if scope is not None and getattr(action, "form_value", None):
                 catalog, catalog_error = await self._management.schedules.model_catalog_options()
-            display_scope, card = schedule_retry_card(app_id=self._app_id, chat_id=chat_id,
+            display_scope, card = schedule_retry_card(app_id=self._app_id, chat_id=chat_id, form_view=self._session_form,
                 value=getattr(action, "value", None), form=getattr(action, "form_value", None),
                 notice=notice, projects=self._projects.list(enabled_only=True), scope=scope,
                 catalog=catalog, catalog_error=catalog_error["message"] if catalog_error else None,

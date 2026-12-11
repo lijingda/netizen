@@ -1,4 +1,8 @@
 window.location = { pathname: "/schedules", search: "", assign() {} };
+if (process.argv[2] === "sparse") {
+  document.body.dataset.missingItems = "archived-directory archive directory-search";
+  document.body.dataset.noCreationTime = "active";
+}
 const sessionStorage = { getItem() {}, setItem() {}, removeItem() {} };
 const windowListeners = new Map();
 window.addEventListener = (name, callback) => windowListeners.set(name, callback);
@@ -177,6 +181,35 @@ async function chooseScheduleTarget(value) {
   await flush();
   await sessionLists.session.load({ ...firstSessionPage(), cursor: "sessions-page-three", number: 3 });
   await loadSchedules();
+  if (process.argv[2] === "sparse") {
+    window.location.pathname = "/sessions/ordinary";
+    window.location.search = "?createdFrom=2025-01-01&updatedFrom=2025-02-01&searchTerm=old";
+    const route = readPageLocation();
+    assert(!route.query.has("createdFrom") && !route.query.has("searchTerm"));
+    assert.equal(route.query.get("updatedFrom"), "2025-02-01");
+    restorePageFilters(route);
+    assert(!document.querySelector("#session-created-filter-notice").hidden);
+    const dates = document.querySelector("#session-filter").querySelectorAll("[data-time-range]");
+    assert(dates.find((node) => node.dataset.timeRangeId === "session-created").disabled);
+    assert(!dates.find((node) => node.dataset.timeRangeId === "session-updated").disabled);
+    assert(document.querySelector("#session-search-help").hidden && document.querySelector("#session-search-explanation").hidden);
+    await openNewScheduleEditor();
+    renderScheduleTarget();
+    assert(scheduleInput("auto-archive-field").hidden && scheduleInput("auto-archive").disabled);
+    assert(!scheduleRunStatus("target_inactive").includes("归档"));
+    assert(!scheduleBlockedLabel({ blocked_reason: "target_inactive" }).includes("归档"));
+    await chooseScheduleTarget("binding");
+    assert(scheduleInput("session-picker").hidden === false);
+    assert(scheduleInput("session-archived-option").disabled && scheduleInput("session-archived-option").hidden);
+    assert(scheduleInput("session-search").disabled && document.activeElement === scheduleInput("session-state"));
+    assert(!scheduleInput("session-help").textContent.includes("搜索"));
+    scheduleInput("session-search").value = "ignored";
+    assert(!new URLSearchParams(scheduleSessionQuery()).has("searchTerm"));
+    viewedPlan = { ...plans[0], auto_archive: true };
+    await showSchedule(viewedPlan.id);
+    assert(!scheduleInput("detail-settings").textContent.includes("归档"));
+    return;
+  }
   const rows = document.querySelector("#schedules-body").querySelectorAll("tr");
   assert.equal(rows.length, 1);
   assert(rows[0].textContent.includes("<b>Report</b>"));

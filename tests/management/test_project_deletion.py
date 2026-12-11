@@ -110,7 +110,7 @@ class ProjectDeletionServiceTest(unittest.IsolatedAsyncioTestCase):
         self.service = InstanceManagementService(
             bindings=self.store,
             projects=self.projects,
-            runtime=self.runtime,  # type: ignore[arg-type]
+            runtime=self.runtime, **self.runtime.read_providers(),  # type: ignore[arg-type]
             scope_coordinator=ScopeCoordinator(),
         )
         self.tasks: list[asyncio.Task[object]] = []

@@ -16,7 +16,9 @@ from netizen_cli.admin.users import AdminUsers
 from netizen_cli.admin.web import AdminWebApplication
 from netizen_cli.bindings import BindingNotFound, BindingQueryBusy, BindingQueryTimeout
 from netizen_cli.domain import FeishuScope, ScopeKind
+from netizen_cli.mcp_callers import CallerIdentity
 from netizen_cli.runtime.contracts import NativeThreadMetadata
+from netizen_cli.session_providers import SessionDirectory, StatusSource
 from netizen_cli.sessions.policy import SessionAccessRule, SessionPolicyService
 from netizen_cli.work_items.errors import WorkItemError
 from netizen_cli.work_items.models import RelationType, Status
@@ -211,18 +213,18 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
         config = WorkItemConfigService(WorkItemSettings(), editor=None, tools_loaded=True)
         tools = WorkItemService(self.env.store, "cli_test", config, SessionPolicyService(),
                                 self.management.policy, self.env.runtime)
-        meta = {"threadId": self.binding.native_thread_id}
+        caller = CallerIdentity(self.binding.native_thread_id, is_child=False)
         for raw, spelling, equivalent in [
             ("　展示　：　 Ａ   Ｂ ", "展示:A B", "展示 : a b"),
             ("Straße", "Straße", "ＳＴＲＡＳＳＥ"),
             ("　" + "ß" * 40 + "　", "ß" * 40, "ß" * 40),
         ]:
-            made = await tools.call("create_item", dict(title=spelling, requestId=spelling, labels=[raw]), meta)
+            made = await tools.call("create_item", dict(title=spelling, requestId=spelling, labels=[raw]), caller)
             self.assertEqual(made["item"]["labels"], [spelling])
             wanted = [{"label": spelling, "itemCount": 1}]
             for value in (raw, equivalent):
                 self.assertEqual((await self.storage.list_labels("cli_test", keyword=value))["labels"], wanted)
-                self.assertEqual((await tools.call("list_labels", {"keyword":value}, meta))["labels"], wanted)
+                self.assertEqual((await tools.call("list_labels", {"keyword":value}, caller))["labels"], wanted)
                 status, catalog = await self.request("/labels?" + urlencode(dict(keyword=value)))
                 self.assertEqual((status, catalog["labels"]), (200, wanted))
                 status, items = await self.request("?" + urlencode(dict(label=value)))
@@ -233,7 +235,7 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(WorkItemError):
                     await self.storage.list_labels("cli_test", keyword=raw)
                 with self.assertRaises(WorkItemError):
-                    await tools.call("list_labels", {"keyword":raw}, meta)
+                    await tools.call("list_labels", {"keyword":raw}, caller)
                 if not 0xd800 <= ord(raw[0]) <= 0xdfff:
                     self.assertEqual((await self.request("/labels?" + urlencode(dict(keyword=raw))))[0], 400)
 
@@ -241,7 +243,7 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
         config = WorkItemConfigService(WorkItemSettings(), editor=None, tools_loaded=True)
         tools = WorkItemService(self.env.store, "cli_test", config, SessionPolicyService(),
                                 self.management.policy, self.env.runtime)
-        meta = {"threadId": self.binding.native_thread_id}
+        caller = CallerIdentity(self.binding.native_thread_id, is_child=False)
         letters = " ".join(chr(0x4e00 + index) for index in range(100))
         longest = letters + " "
         self.assertEqual(len(longest), 200)
@@ -255,13 +257,13 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(keyword=keyword):
                 status, admin = await self.request("?" + urlencode(dict(keyword=keyword)))
                 self.assertEqual(status, 200)
-                agent = await tools.call("list_items", {"keyword":keyword}, meta)
+                agent = await tools.call("list_items", {"keyword":keyword}, caller)
                 for result in (admin, agent):
                     self.assertEqual(result["total"], len(wanted))
                     self.assertEqual([row["itemId"] for row in result["items"]], wanted)
         for oversized in (longest + " ", "常" * 201):
             with self.assertRaises(WorkItemError) as invalid:
-                await tools.call("list_items", {"keyword":oversized}, meta)
+                await tools.call("list_items", {"keyword":oversized}, caller)
             self.assertEqual(invalid.exception.code, "invalid_arguments")
             status, error = await self.request("?" + urlencode(dict(keyword=oversized)))
             self.assertEqual(status, 400)
@@ -326,8 +328,7 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
             self.storage.link_session("cli_test", self.binding.id, item, binding.id, link=True,
                                       read_send=SessionAccessRule("all"))
         uri = "/detail?itemId=" + item
-        port = self.management._runtime
-        with patch.object(type(port), "thread_summary_exact", wraps=port.thread_summary_exact) as summaries, patch.object(
+        with patch.object(self.env.runtime, "thread_summary", wraps=self.env.runtime.thread_summary) as summaries, patch.object(
             self.management, "binding_statuses_exact", wraps=self.management.binding_statuses_exact
         ) as statuses:
             status, first = await self.request(uri)
@@ -372,20 +373,22 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
             return None
 
         # Only these three native reads are available to the management port during enrichment.
-        port = Mock(spec_set=["thread_summary_exact", "goal_snapshot_exact", "runtime_snapshot_exact"])
-        port.thread_summary_exact = AsyncMock(side_effect=summary)
+        port = Mock(spec_set=["goal_snapshot_exact", "runtime_snapshot_exact"])
+        summaries = AsyncMock(side_effect=summary)
         port.goal_snapshot_exact = AsyncMock(side_effect=goal)
         self.env.runtime.compacting.add(failed)
         port.runtime_snapshot_exact = self.env.runtime.binding_runtime_snapshot
         loop = asyncio.get_running_loop()
-        with patch.object(self.management, "_runtime", port):
+        with (patch.object(self.management, "_runtime", port),
+              patch.object(self.management, "directory", SessionDirectory(summary_exact=summaries)),
+              patch.object(self.management, "status_source", StatusSource(port.runtime_snapshot_exact))):
             end = loop.time() + 0.8
             async with asyncio.timeout_at(end + 1):
                 result = await self.management.work_item_detail(item, relation_cursor=None, session_cursor=None, deadline=end)
             never.set()
             await asyncio.sleep(0)
-            self.assertEqual(port.thread_summary_exact.await_count, 20)
-            self.assertEqual({call.args[0] for call in port.thread_summary_exact.await_args_list}, {r["id"] for r in initial["sessions"]})
+            self.assertEqual(summaries.await_count, 20)
+            self.assertEqual({call.args[0] for call in summaries.await_args_list}, {r["id"] for r in initial["sessions"]})
         by_id = {r["netizen"]["bindingId"]: r for r in result["sessions"]}
         self.assertEqual(set(ids), set(by_id))
         for key, expected in [(slow, (None, None, "idle")), (failed, (None, None, "compacting")),

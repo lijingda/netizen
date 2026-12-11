@@ -6,7 +6,9 @@ import logging
 
 
 from ..activity_accumulator import ActivityAccumulator
-from ..partial_answers import PartialAnswer, partial_answers_from_items
+from ..partial_answers import PartialAnswer
+from .codex_activity import goal_reply_activity
+from .codex_partials import partial_answers_from_items
 from .codex_contracts import ActiveGoalSnapshot, BindingRuntimeSnapshot
 from .contracts import (
     SideSessionState,
@@ -316,6 +318,12 @@ class TurnActivityRuntime(NativeQueryRuntime):
             return None
         return self._goal_activity_snapshot(active)
 
+    def goal_reply_activity(
+        self, binding_id: str, *, thread_id: str, logical_turn_id: str
+    ) -> TurnActivitySnapshot | None:
+        snapshot = self.goal_activity(binding_id, thread_id=thread_id, logical_turn_id=logical_turn_id)
+        return goal_reply_activity(snapshot) if snapshot is not None else None
+
     def _goal_activity_snapshot(self, active: _ActiveGoal) -> GoalActivitySnapshot:
         handle = active.handle
         assert handle is not None and handle.id is not None
@@ -383,16 +391,19 @@ class TurnActivityRuntime(NativeQueryRuntime):
         if self._goal_activity_visible_state(active) != before:
             active.activity_revision += 1
 
-    def binding_runtime_snapshot(self, binding_id: str) -> BindingRuntimeSnapshot:
+    def binding_runtime_snapshot(
+        self, binding_id: str, *, include_goal: bool = True, include_compaction: bool = True,
+        include_subscription: bool = True, include_context: bool = True,
+    ) -> BindingRuntimeSnapshot:
         """Return all process-local management state without consuming native data."""
 
         return BindingRuntimeSnapshot(
             binding_id=binding_id,
             activity_revision=self._admission_revision(binding_id),
             turn=self.active_turn(binding_id),
-            goal=self.active_goal(binding_id),
-            compacting=self.is_compacting(binding_id),
+            goal=self.active_goal(binding_id) if include_goal else None,
+            compacting=include_compaction and self.is_compacting(binding_id),
             lifecycle=self.lifecycle_state(binding_id),
-            subscription=self.thread_subscription_snapshot(binding_id),
-            context_window_usage=self.context_window_usage(binding_id),
+            subscription=self.thread_subscription_snapshot(binding_id) if include_subscription else None,
+            context_window_usage=self.context_window_usage(binding_id) if include_context else None,
         )

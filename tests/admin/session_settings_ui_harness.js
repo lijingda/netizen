@@ -1,5 +1,9 @@
 window.location = { pathname: "/sessions/ordinary", search: "", assign() {} };
 const sessionStorage = { getItem() {}, setItem() {}, removeItem() {} };
+if (process.argv[2] === "stored_model_without_speed") {
+  document.body.dataset.backendName = "Antigravity";
+  document.body.dataset.missingItems = "speed catch-up";
+}
 let statusError = false;
 document.querySelector("#status").classList.toggle = (_name, value) => { statusError = value; };
 Object.defineProperty(document.querySelector("#sessions-body"), "rows", {
@@ -137,6 +141,22 @@ function assertPageRetained(page) {
   assert.equal(query.get("project"), "netizen");
 }
 const cases = {
+  async stored_model_without_speed() {
+    serverSessions[0].sessionSettings.turn_settings = null;
+    await loadSessions();
+    assert.match(document.querySelector("#sessions-body").textContent, /继承 Antigravity/);
+    await openFromList();
+    assert(!field("model").closest("label").hidden);
+    assert(field("tier").closest("label").hidden);
+    change("model", "model-two");
+    change("effort", "high");
+    await saveSessionSettings({preventDefault() {}});
+    assert.deepEqual(posts[0].body.sessionSettings.turn_settings,
+      {model_id: "model-two", effort_id: "high", service_tier_id: "default"});
+    const row = document.querySelector("#sessions-body").textContent;
+    assert.match(row, /model-two.*推理 high/);
+    assert(!row.includes("速度"));
+  },
   async localized_presentation() {
     const runtimeCell = document.createElement("td");
     for (const status of knownRuntimeStates) {

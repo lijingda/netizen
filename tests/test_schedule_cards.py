@@ -36,7 +36,7 @@ from netizen_cli.model_settings import (
     ServiceTierOption,
 )
 from netizen_cli.projects import Project
-from netizen_cli.session_settings import SessionSettings
+from netizen_cli.session_settings import SessionFormView, SessionSettings
 from tests.support.channel_cards import (
     callback,
     elements,
@@ -66,6 +66,29 @@ class ScheduleCardsTest(unittest.TestCase):
             "high", "priority", (EffortOption("low", "", "low"), EffortOption("high", "", "high")),
             (ServiceTierOption("priority", "Fast", ""),)),))
 
+    def test_archive_capability_controls_topic_and_existing_target_editors_and_details(self):
+        for archive in (True, False):
+            view = SessionFormView(archive=archive, archived_directory=archive)
+            for existing in (True, False):
+                with self.subTest(archive=archive, existing=existing):
+                    plan = dict(self.plan, blocked_reason="target_inactive")
+                    if existing:
+                        plan.update(target_kind="binding", target_binding_id="target")
+                    editor = schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC", plan=plan, form_view=view)
+                    self.assertEqual("cron_auto_archive" in form_values(editor), archive and not existing)
+                    self.assertEqual("归档" in str(editor.card), archive)
+                    detail = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan}, archive=archive)
+                    self.assertEqual("归档" in str(detail.card), archive)
+
+    def test_fallback_details_respect_archive_capability(self):
+        for projects, instructions in (([], "work"), ([self.project], "x" * 1001)):
+            for archive in (False, True):
+                with self.subTest(projects=bool(projects), archive=archive):
+                    card = schedule_form_card(self.scope, projects=projects, default_timezone="UTC",
+                        plan=dict(self.plan, instructions=instructions), form_view=SessionFormView(archive=archive))
+                    self.assertNotIn("cron_instructions", str(card.card))
+                    self.assertEqual("成功后自动归档" in str(card.card), archive)
+
     def test_one_form_selects_four_rules_and_decodes_directly_to_save(self):
         card = schedule_form_card(self.scope, projects=[self.project], default_timezone="Asia/Shanghai")
         original = form_values(card)
@@ -92,6 +115,29 @@ class ScheduleCardsTest(unittest.TestCase):
                 self.assertNotIn("sender_id", action.payload)
                 if kind == "once":
                     self.assertEqual(action.payload["schedule"]["at"], "2030-09-10T09:00+08:00")
+
+    def test_selected_plan_identifies_its_native_backend_for_both_target_kinds(self):
+        binding_plan = dict(self.plan, target_kind="binding", effective_workspace={"native_cwd_unresolved": True})
+        for plan in (self.plan, binding_plan):
+            card = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan}, backend_name="Sample")
+            self.assertIn("Sample", str(card.card))
+            self.assertNotIn("Codex", str(card.card))
+
+    def test_topic_plan_and_redraw_keep_a_model_and_effort_without_speed(self):
+        view = SessionFormView(speed=False)
+        catalog = ModelCatalog((ModelOption("a", "a", "Alpha", "", True, "low", "default",
+            (EffortOption("low", "", "low"),), ()),))
+        settings = SessionSettings.new_defaults(catalog)
+        plan = {**self.plan, "session_settings": settings.to_dict()}
+        card = schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC", plan=plan,
+                                  form_view=view, catalog=catalog)
+        values = form_values(card)
+        self.assertIn("cron_session_effort", values)
+        self.assertNotIn("cron_session_speed", values)
+        saved = decode_schedule_action(scope=self.scope, value=None, form=values, form_view=view)
+        self.assertEqual(saved.payload["session_settings"]["turn_settings"]["service_tier_id"], "default")
+        draft = read_schedule_form(self.scope, values, form_view=view)
+        self.assertNotIn("cron_session_speed", form_values(schedule_draft_card(draft, projects=[self.project], catalog=catalog)))
 
     def test_auto_archive_round_trips_as_plan_option_and_is_hidden_for_binding(self):
         for enabled in (False, True):
@@ -702,7 +748,7 @@ class ScheduleCardsTest(unittest.TestCase):
         self.assertNotEqual(retry["nonce"], value["nonce"])
 
     def test_empty_form_value_on_navigation_still_decodes_button(self):
-        value = callback(schedule_manager_card(self.scope, {"plans": []}), "新建定时任务")
+        value = callback(schedule_manager_card(self.scope, {"plans": []}), "新建独立话题任务")
         self.assertEqual(decode_schedule_action(scope=self.scope, value=value, form={}).action, "new")
 
     def test_once_picker_rejects_dst_gap_and_preserves_exact_overlap_on_edit(self):
@@ -1050,7 +1096,7 @@ class ScheduleCardsTest(unittest.TestCase):
             self.assertEqual(refresh.payload, {"plan_id": chosen["id"]})
             body = detail.card["body"]["elements"]
             self.assertEqual(body[-2]["tag"], "hr")
-            self.assertEqual(body[-1]["text"]["content"], "新建定时任务")
+            self.assertEqual(body[-1]["text"]["content"], "新建独立话题任务")
             self.assertEqual(body[-1]["type"], "primary_filled")
         self.assertNotEqual(callbacks[0], callbacks[2])
         self.assertEqual([option_value(next(iter(value.values())))["plan_id"] for value in callbacks],
@@ -1070,7 +1116,7 @@ class ScheduleCardsTest(unittest.TestCase):
                 {**chosen, **manager_form(card, "cron_filter")}):
             with self.subTest(values=values), self.assertRaises(CardActionError):
                 decode_schedule_action(scope=self.scope, value=None, form=values)
-        value = callback(card, "新建定时任务")
+        value = callback(card, "新建独立话题任务")
         for malformed in ({key: item for key, item in value.items() if key != "navigation"},
                 {**value, "v": 1}, {**value, "v": 2}, {**value, "navigation": {"filter": "bad"}},
                 {**value, "action": "list", "payload": {"all": True}},

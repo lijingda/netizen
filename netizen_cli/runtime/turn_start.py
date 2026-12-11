@@ -3,12 +3,27 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
 
-from .contracts import TurnStartFailed
+from ..external_calls import external_call
+from . import limits
+from .contracts import StopAcknowledger, TurnStartFailed
+
+
+async def acknowledge_stop(acknowledge: StopAcknowledger | None, logger: logging.Logger, **identity: str) -> None:
+    if acknowledge is None:
+        return
+    try:
+        async with asyncio.timeout(limits.STOP_ACK_ATTEMPT_TIMEOUT_SECONDS):
+            await external_call(acknowledge())
+    except TimeoutError:
+        logger.warning("stop acknowledgement timed out; continuing native stop", extra=identity)
+    except Exception:
+        logger.warning("stop acknowledgement failed; continuing native stop", extra=identity, exc_info=True)
 
 
 @dataclass(frozen=True, slots=True)

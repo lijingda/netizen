@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from lark_channel import OutboundCard
 
+from ..backends import CODEX_DECLARATION
 from ..domain import FeishuScope
 from .callbacks import (
     CardActionError,
@@ -177,7 +178,8 @@ def is_fork_card_action(value: Any, form: Any = None) -> bool:
     )
 
 
-def decode_fork_action(scope: FeishuScope, value: Any, form: Any = None) -> ForkCardAction:
+def decode_fork_action(scope: FeishuScope, value: Any, form: Any = None, *,
+                       allow_name: bool = True, allow_archive: bool = True) -> ForkCardAction:
     """Read public callback value and form_value; callers verify card Scope."""
     source, snapshot = _validate_state(scope, value)
     action = value["action"]
@@ -191,13 +193,17 @@ def decode_fork_action(scope: FeishuScope, value: Any, form: Any = None) -> Fork
         raise CardActionError("分支表单缺少字段或混入其他操作。")
     target_draft = read_chat_target(form, mode_field=_MODE_FIELD,
                                    choice_field=_TARGET_FIELD, id_field=_ID_FIELD)
-    landing, source_action = form.get(_LANDING_FIELD), form.get(_SOURCE_ACTION_FIELD)
+    landing, source_action = form.get(_LANDING_FIELD), form.get(_SOURCE_ACTION_FIELD, None if allow_archive else "keep")
     if not isinstance(landing, str) or landing not in {"topic", "main"}:
         raise CardActionError("请选择有效的分支落点。")
     if not isinstance(source_action, str) or source_action not in {"keep", "archive"}:
         raise CardActionError("请选择有效的来源会话处理方式。")
     name_input = form.get(_NAME_FIELD, "")
     name = _name("" if name_input is None else name_input, create=False)
+    if name and not allow_name:
+        raise CardActionError("当前实例不支持分支命名。")
+    if source_action == "archive" and not allow_archive:
+        raise CardActionError("当前实例不支持归档来源会话。")
     query_input = form.get(_QUERY_FIELD, "")
     query = _query("" if query_input is None else query_input)
     # Search must work with an empty selected target and preserve the name/ID
@@ -218,7 +224,7 @@ def decode_fork_action(scope: FeishuScope, value: Any, form: Any = None) -> Fork
         try:
             target = resolve_chat_target(target_draft, current_chat_id=scope.chat_id,
                                          choice_error="请选择创建位置。")
-            normalized_name = _name(name, create=True)
+            normalized_name = _name(name, create=True) if allow_name else None
         except CardActionError as error:
             raise ForkFormValidationError(str(error), draft) from None
         return ForkCardAction(
@@ -305,6 +311,8 @@ def fork_confirmation_card(scope: FeishuScope, intent: ForkCardAction, *,
 
 def fork_form_card(scope: FeishuScope, source: ForkSource, *, source_title: str,
                    project_alias: str, chats: Sequence[AvailableChat] = (),
+                   backend_name: str = CODEX_DECLARATION.display_name,
+                   allow_name: bool = True, allow_archive: bool = True,
                    avatar_keys: Mapping[str, str] | None = None,
                    name: str | None = None, target_chat_id: str | None = None,
                    target_mode: str | None = None, target_choice: str | None = None,
@@ -355,12 +363,12 @@ def fork_form_card(scope: FeishuScope, source: ForkSource, *, source_title: str,
         )
         builder = _builder("创建会话分支", _label(project_alias, 120))
         builder.raw(_plain(f"来源：{_label(source_title, 120)}\n"
-                           "新会话继承当前 Codex 上下文。两个会话共享项目文件，修改会相互可见。"))
+                           f"新会话继承当前 {backend_name} 上下文。两个会话共享项目文件，修改会相互可见。"))
         builder.raw(_notice(target_notice))
         fields = [
-            {"tag": "input", "name": _NAME_FIELD, "width": "fill",
-             "label": _plain_text("分支名称"), "default_value": draft_name,
-             "max_length": MAX_THREAD_NAME_CHARS},
+            *([{"tag": "input", "name": _NAME_FIELD, "width": "fill",
+                "label": _plain_text("分支名称"), "default_value": draft_name,
+                "max_length": MAX_THREAD_NAME_CHARS}] if allow_name else []),
             {"tag": "markdown", "content": "**分支位置**\n<font color='grey'>选择分支所在聊天</font>"},
             *chat_target_elements(
                 mode_field=_MODE_FIELD, choice_field=_TARGET_FIELD, id_field=_ID_FIELD,
@@ -372,11 +380,11 @@ def fork_form_card(scope: FeishuScope, source: ForkSource, *, source_title: str,
              "required": True, "initial_option": landing,
              "options": [{"text": _plain_text(label), "value": value}
                          for label, value in (("新话题", "topic"), ("主线", "main"))]},
-            _plain("创建后"),
+            *([_plain("创建后"),
             {"tag": "select_static", "name": _SOURCE_ACTION_FIELD, "width": "fill",
              "required": True, "initial_option": source_action,
              "options": [{"text": _plain_text(label), "value": value}
-                         for label, value in (("保留当前会话", "keep"), ("归档当前会话", "archive"))]},
+                         for label, value in (("保留当前会话", "keep"), ("归档当前会话", "archive"))]}] if allow_archive else []),
             _button(scope, source, "创建分支", "create"),
         ]
         builder.raw({"tag": "form", "name": "fork_form_v6", "elements": fields})
@@ -396,7 +404,8 @@ def fork_form_card(scope: FeishuScope, source: ForkSource, *, source_title: str,
     return card
 
 
-def fork_status_card(*, name: str, source_title: str, project_alias: str,
+def fork_status_card(*, name: str | None, source_title: str, project_alias: str,
+                     backend_name: str = CODEX_DECLARATION.display_name,
                      status: Literal["creating", "success", "failed"],
                      topic_url: str | None = None, detail: str | None = None,
                      native_thread_id: str | None = None,
@@ -405,7 +414,7 @@ def fork_status_card(*, name: str, source_title: str, project_alias: str,
                      archive_result: str | None = None) -> OutboundCard:
     """Status pages cannot resubmit; only the source receipt gets a topic URL."""
     titles = {"creating": "会话分支创建中", "success": "会话分支已创建", "failed": "会话分支创建未完成"}
-    title, subtitle = (name, titles[status]) if status == "success" else (titles[status], name)
+    title, subtitle = (name, titles[status]) if status == "success" and name else (titles[status], name or "")
     builder = _builder(title, subtitle, template="red" if status == "failed" else "blue")
     builder.raw(_plain(f"来源：{source_title}\nProject：{project_alias}"))
     if status == "creating":
@@ -422,11 +431,11 @@ def fork_status_card(*, name: str, source_title: str, project_alias: str,
                 "behaviors": [{"type": "open_url", "default_url": topic_url}]})
     elif native_thread_id is not None:
         builder.raw(_notice(
-            "Codex 分支和本地会话已保存，但创建交接未完成。请先核查，不要重新创建。"
-            if binding_saved else f"Codex 分支已创建，但{'主线' if landing == 'main' else '新话题'}会话绑定未完成或结果未确认。请先人工核查，不要直接重试。",
+            f"{backend_name} 分支和本地会话已保存，但创建交接未完成。请先核查，不要重新创建。"
+            if binding_saved else f"{backend_name} 分支已创建，但{'主线' if landing == 'main' else '新话题'}会话绑定未完成或结果未确认。请先人工核查，不要直接重试。",
             error=True,
         ))
-        builder.raw(_plain(f"Codex 会话：{native_thread_id}"))
+        builder.raw(_plain(f"{backend_name} 会话：{native_thread_id}"))
     if landing == "main" and replaced_session and (status == "success" or binding_saved):
         builder.raw(_plain(f"已替换当前会话：{replaced_session}。\n原会话保留，可通过 /sessions 切回。"))
     if detail:

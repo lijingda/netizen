@@ -110,7 +110,8 @@ window.NetizenConversation = (() => {
     const status = { completed: "已完成", interrupted: "已停止", failed: "失败", inProgress: "运行中" }[result.status] || "状态未知";
     const metadata = document.createElement("p");
     metadata.className = "conversation-turn-meta";
-    const labels = [status, `轮次 ${result.turnId.slice(0, 12)}`];
+    const labels = result.status == null ? [] : [status];
+    labels.push(`轮次 ${result.turnId.slice(0, 12)}`);
     if (result.startedAt != null) labels.push(`开始 ${dependencies.nativeSessionDateLabel(result.startedAt)}`);
     if (result.completedAt != null) labels.push(`完成 ${dependencies.nativeSessionDateLabel(result.completedAt)}`);
     metadata.textContent = labels.join(" · ");
@@ -152,7 +153,7 @@ window.NetizenConversation = (() => {
     const hasPreview = typeof result.markdownHtml === "string";
     window.NetizenContentPreview.renderMarkdown(preview, hasPreview ? result.markdownHtml : null);
     installConversationImages(view, preview, result.turnId, result.images, imageUrls);
-    if (result.status !== "inProgress") answer.append(preview, source);
+    if (result.status !== "inProgress" || result.answer) answer.append(preview, source);
     if (result.error || result.previewMessage) {
       const note = document.createElement("p");
       note.className = "conversation-turn-meta";
@@ -182,6 +183,7 @@ window.NetizenConversation = (() => {
       if (earlier) query.set("cursor", view.cursor);
       const result = await dependencies.api(`/api/v1/sessions/conversation?${query}`);
       if (!isCurrent()) return;
+      if (result.cursorReset) earlier = false;
       const position = captureConversationPosition(view, !earlier);
       const existing = new Set(earlier ? view.turns.map((turn) => turn.node.dataset.turnId) : []);
       const staged = { imageUrls: new Map() };

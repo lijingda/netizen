@@ -89,6 +89,8 @@ Project、worktree 使用方式与显式会话配置意图。配置属于聊天�
 **Question Card / 问题卡片**：Codex 向普通会话或 Side 话题参与者提出的结构化问题及其建议选项。
 卡片始终属于原回答目标，不要求原提问任务仍在运行。
 
+**Native Blocking Request / 原生阻塞请求**：原生会话在执行中暂停，等待人确认一次操作或填写一张表单。卡片上的选择只答复这一个仍在等待的请求。
+
 **Question Target / 回答目标**：问题所属的原 Binding 或 Side；回答不会改投当前新选中的
 会话或 Side 的 Parent。Binding 须仍是当前选中的会话，Side 须仍存活且可接收输入。
 

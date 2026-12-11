@@ -187,6 +187,17 @@ def render_question_card(
     return rendered
 
 
+def question_choices(labels: tuple[str, ...], *, free: bool) -> list[dict[str, Any]]:
+    choices = [{"text": _plain_text(f"选项 {index + 1}"), "value": str(index)} for index in range(len(labels))]
+    if free:
+        choices.append({"text": _plain_text(f"选项 {len(labels) + 1}（自行填写）"), "value": "free"})
+    return choices
+
+
+def numbered_suggestions(labels: tuple[str, ...]) -> list[str]:
+    return [f"{index + 1}. {option}" for index, option in enumerate(labels)]
+
+
 def render_question_context_card(
     context: QuestionCardContext,
     *,
@@ -202,20 +213,14 @@ def render_question_context_card(
     if notice:
         builder.raw(_notice(notice, error=True))
     builder.raw(_plain(context.question.title))
-    options = [
-        {"text": _plain_text(f"选项 {index + 1}"), "value": str(index)}
-        for index in range(len(context.question.options))
-    ]
-    options.append({
-        "text": _plain_text(f"选项 {len(options) + 1}（自行填写）"), "value": "free",
-    })
+    options = question_choices(context.question.options, free=True)
     initial_choice = context.choice if isinstance(context, QuestionAnswer) else "free"
     initial_text = context.answer if isinstance(context, QuestionAnswer) and context.choice == "free" else ""
     builder.raw({
         "tag": "form",
         "name": "netizen_question",
         "elements": [
-            *(_plain(f"{index + 1}. {option}") for index, option in enumerate(context.question.options)),
+            *(_plain(label) for label in numbered_suggestions(context.question.options)),
             {"tag": "input", "name": _TEXT, "required": False,
              "input_type": "text", "max_length": _MAX_ANSWER_CHARS,
              "label": _plain_text(f"{len(context.question.options) + 1}. 自行填写"),

@@ -1,0 +1,507 @@
+import asyncio
+from itertools import permutations
+from unittest.mock import Mock, patch
+
+from acp import schema
+
+from netizen_cli.bindings import BindingConflict, BindingStore
+from netizen_cli.domain import ActiveState, FeishuScope, ScopeKind
+from netizen_cli.ordinary_sessions import BackgroundActivity
+from netizen_cli.progress_card_settings import MAX_OPERATION_ROWS, ProgressCardSettings
+from netizen_cli.projects import ProjectRegistry
+from netizen_cli.prompt_inputs import PreparedPrompt, PromptImage
+from netizen_cli.runtime.admission import OrdinaryAdmission
+from netizen_cli.runtime.agy.sessions import AgySessions
+from netizen_cli.runtime.contracts import (
+    InputRejected, InputResultUnknown, StopDisposition, SubmitDisposition, ThreadStopping, TurnObservationUnavailable,
+)
+from netizen_cli.runtime.execution_host import HostedExecutions
+from netizen_cli.turn_activity import ACTIVITY_TEXT_HARD_LIMIT
+from tests.test_agy_process import ScriptedAcpTest
+
+
+def expect_prompt(name, session="s"):
+    return {"expect": "session/prompt", "as": name, "params": {"sessionId": session}}
+
+
+def text_update(text, session="s", kind="agent_message_chunk"):
+    return {"session": session, "update": {"sessionUpdate": kind, "content": {"type": "text", "text": text}}}
+
+
+def response(name, reason="end_turn"):
+    return {"reply": name, "result": {"stopReason": reason}}
+
+
+ERROR = {"code": -32603, "message": "synthetic rejection"}
+DAEMON = {"update": {"sessionUpdate": "tool_call", "toolCallId": "daemon", "title": "tool", "status": "in_progress"}}
+UNFINISHED_NOTE = "> 后台还有 {} 项工作未结束，完成后 agy 的后续回复会单独发到这里。"
+USAGE = {"update": {"sessionUpdate": "usage_update", "used": 1, "size": 2}}
+
+
+def update_batch(*updates):
+    return ({"expect": "session/list"},
+            {"batch": [*updates, {"reply": "session/list", "result": {"sessions": []}}]})
+
+
+class ExecutionTests(ScriptedAcpTest):
+    def setUp(self):
+        super().setUp()
+        self.store = BindingStore()
+        self.addCleanup(self.store.close)
+        ProjectRegistry(store=self.store, project_root=self.directory, projects={"project": self.directory})
+        self.binding = self.binding_for("chat")
+        self.outcomes = asyncio.Queue()
+        self.display_order = []
+        self.idle = asyncio.Event()
+        self.unknown = asyncio.Queue()
+        self.closed = Mock()
+        self.admission = OrdinaryAdmission(self.store, self.closed, "agy")
+        self.host = HostedExecutions(self.admission, self.gone)
+        self.runtime = self.runtime_start()
+
+    def runtime_start(self):
+        with self.environment():
+            runtime = AgySessions(self.store, self.admission, self.host, self, ProgressCardSettings,
+                                  self.resources, blocked_by_lifecycle=lambda _: False)
+        self.addAsyncCleanup(runtime.process.close)
+        return runtime
+
+    def binding_for(self, chat):
+        return self.store.create_channel_binding(scope=FeishuScope("app", chat, ScopeKind.DIRECT),
+                                                project_alias="project", creator_id="owner")
+
+    def opened(self, segment):
+        self.display_order.append(("open", segment.execution.target.turn_id, segment.execution.origin))
+
+    def superseded(self, event):
+        self.display_order.append(("supersede", event.key.turn_id))
+
+    def background_idle(self, turn, activity, answer):
+        self.display_order.append(("idle", turn.turn_id, answer))
+        self.idle.set()
+
+    def completed(self, conclusion, receipt_attempt):
+        self.display_order.append(("end", conclusion.turn_id))
+        self.outcomes.put_nowait((conclusion, receipt_attempt))
+
+    def unobserved(self, segment):
+        self.unknown.put_nowait((segment.execution.target, segment.execution.origin))
+
+    def opening_rejected(self, segment):
+        self.display_order.append(("rejected", segment.execution.target.turn_id))
+
+    async def next_outcome(self):
+        return await asyncio.wait_for(self.outcomes.get(), 4)
+
+    def gone(self, target, origin):
+        self.unknown.put_nowait((target, origin))
+
+    async def attach(self, binding=None):
+        bid = (binding or self.binding).id
+        async with self.runtime.lock(bid):
+            return await self.runtime.attach_locked(bid, self.directory)
+
+    async def dispatch(self, stream, origin):
+        posted = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(stream.prompt(PreparedPrompt("fixture"), "owner-" + origin, origin, posted.set_result))
+        return await asyncio.wait_for(posted, 4), task
+
+    def new_session(self, session="s"):
+        return ({"expect": "session/new", "params": {"cwd": str(self.directory)}},
+                {"reply": "session/new", "result": {"sessionId": session}})
+
+    async def test_last_response_and_coalesced_wake(self):
+        await self.check_wake_order(split=False)
+
+    async def test_last_response_and_split_wake(self):
+        await self.check_wake_order(split=True)
+
+    async def test_only_usage_without_an_outstanding_tool_can_end_a_wake(self):
+        tool = {"update": {"sessionUpdate": "tool_call", "toolCallId": "long", "title": "tool",
+                           "status": "in_progress"}}
+        end_tool = {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "long", "status": "completed"}}
+        other_tools = [dict(update={**tool["update"], "toolCallId": str(i), "status": "completed"})
+                       for i in range(MAX_OPERATION_ROWS)]
+        old_patch = {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "0", "title": "updated"}}
+        metadata = {"update": {"sessionUpdate": "session_info_update", "title": "fixture"}}
+        self.script(*self.new_session(), expect_prompt("one"), *update_batch(USAGE), response("one"),
+                    *update_batch(text_update("wake"), USAGE), *update_batch(tool, *other_tools, USAGE),
+                    *update_batch(end_tool, old_patch), *update_batch(USAGE, metadata),
+                    *update_batch(text_update("next")))
+        stream = await self.attach()
+        with patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 60):
+            write, task = await self.dispatch(stream, "first")
+            await stream.connection.client.list_sessions()
+            (await write.wait_accepted()).release_receipt_attempt()
+            await task
+            outcome, _ = await self.next_outcome()
+            self.assertEqual(self.display_order, [("open", outcome.turn_id, "first"), ("end", outcome.turn_id)])
+            await stream.connection.client.list_sessions()
+            wake = stream.segment
+            check = wake.idle_check
+            self.assertIsNotNone(check)
+            await stream.connection.client.list_sessions()
+            self.assertTrue(check.cancelled())
+            self.assertIsNone(wake.idle_check)  # An active tool can outlive every visible operation.
+            await stream.connection.client.list_sessions()
+            self.assertIsNone(wake.idle_check)  # Finishing the tool alone cannot infer idle.
+        with patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 0):
+            await stream.connection.client.list_sessions()
+            await asyncio.wait_for(self.idle.wait(), 4)
+        self.assertIsNone(stream.snapshot())
+        wake_id = wake.execution.target.turn_id
+        self.assertEqual(self.display_order[-2:], [("open", wake_id, None), ("idle", wake_id, "wake")])
+        self.assertTrue(self.outcomes.empty())
+        await stream.connection.client.list_sessions()
+        self.assertNotEqual(stream.snapshot().turn_id, wake_id)
+
+    async def test_text_thought_tool_and_plan_each_cancel_an_armed_check(self):
+        changes = [text_update("more"), text_update("thought", kind="agent_thought_chunk"),
+                   {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "one", "status": "failed"}},
+                   {"update": {"sessionUpdate": "plan", "entries": []}}]
+        steps = [step for change in changes for step in (*update_batch(USAGE), *update_batch(change))]
+        self.script(*self.new_session(), *update_batch(text_update("wake")), *steps)
+        stream = await self.attach()
+        await stream.connection.client.list_sessions()
+        with patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 60):
+            for change in changes:
+                with self.subTest(change=change):
+                    await stream.connection.client.list_sessions()
+                    check = stream.segment.idle_check
+                    self.assertIsNotNone(check)
+                    await stream.connection.client.list_sessions()
+                    self.assertTrue(check.cancelled())
+                    self.assertIsNone(stream.segment.idle_check)
+        self.assertEqual(self.display_order, [("open", stream.snapshot().turn_id, None)])
+
+    async def test_foreground_text_is_progress_at_a_boundary_or_an_unsuccessful_terminal(self):
+        tool = {"update": {"sessionUpdate": "tool_call", "toolCallId": "tool", "title": "tool"}}
+        tool_end = {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "tool", "status": "completed"}}
+        one = UNFINISHED_NOTE.format(1)
+        cases = (
+            ([tool], [tool_end], "cancelled", ["first"], ["first"], "first"),
+            ([tool], [text_update("final")], "end_turn", ["first"], ["first"], "final\n\n" + one),
+            ([tool], [], "end_turn", ["first"], ["first"], "first\n\n" + one),
+            ([tool], [tool_end], "end_turn", ["first"], ["first"], "first"),
+            ([tool], [], "cancelled", ["first"], ["first"], "first"),
+            ([tool], [], "error", ["first"], ["first"], "first"),
+            ([], [], "end_turn", [], [], "first"),
+            ([], [], "cancelled", [], ["first"], "first"),
+            ([], [], "error", [], ["first"], "first"),
+        )
+        sync = ({"expect": "session/list"}, {"reply": "session/list", "result": {"sessions": []}})
+        steps = []
+        for updates, following, reason, *_ in cases:
+            terminal = {"reply": "run", "error": ERROR} if reason == "error" else response("run", reason)
+            steps.extend((expect_prompt("run"), text_update("first"), *updates, *sync, *sync, *following, terminal))
+        self.script(*self.new_session(), *steps)
+        stream = await self.attach()
+        for updates, following, reason, live, final, answer in cases:
+            with self.subTest(updates=updates, following=following, reason=reason):
+                write, task = await self.dispatch(stream, "owner")
+                await stream.connection.client.list_sessions()
+                observed = stream.snapshot().commentary
+                self.assertEqual([row.text for row in observed], live)
+                await stream.connection.client.list_sessions()
+                await asyncio.wait_for(task, 4)
+                if reason == "error":
+                    with self.assertRaises(InputRejected):
+                        await write.wait_accepted()
+                else:
+                    (await write.wait_accepted()).release_receipt_attempt()
+                result, _ = await self.next_outcome()
+                self.assertEqual(([row.text for row in result.activity.commentary], result.final_response),
+                                 (final, answer))
+                self.assertEqual(result.activity.commentary[:len(observed)], observed)
+                self.assertEqual([row.text for row in result.activity.process_items if row.kind == "commentary"], final)
+
+    async def test_counts_distinct_unfinished_tools_after_activity_eviction_and_stop_suffix(self):
+        def start(tool_id, status):
+            return {"update": {"sessionUpdate": "tool_call", "toolCallId": tool_id, "title": "tool", "status": status}}
+
+        # The two unfinished tools leave the visible window. A title-only patch and a repeat
+        # status patch don't add work. A failed call is already finished.
+        steps = [start("one", "in_progress"), start("two", "in_progress"), start("failed", "in_progress"),
+                 {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "failed", "status": "failed"}},
+                 {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "one", "title": "updated"}},
+                 {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "two", "status": "in_progress"}},
+                 *(start(str(i), "completed") for i in range(MAX_OPERATION_ROWS))]
+        self.script(*self.new_session(), expect_prompt("run"), *steps, text_update("answer"), response("run", "max_tokens"))
+        stream = await self.attach()
+        write, task = await self.dispatch(stream, "owner")
+        (await write.wait_accepted()).release_receipt_attempt()
+        await task
+        result, _ = await self.next_outcome()
+        self.assertEqual(result.final_response, "answer\n\n已达到输出长度上限。\n\n" + UNFINISHED_NOTE.format(2))
+
+    async def check_wake_order(self, *, split):
+        usage = {"update": {"sessionUpdate": "usage_update", "used": 2, "size": 5}}
+        before = [text_update("\n\nfirst"), text_update(" phase"), usage, text_update("\n\nsecond phase  "),
+                  text_update("thought-sentinel", kind="agent_thought_chunk"),
+                  {"update": {"sessionUpdate": "tool_call", "toolCallId": "tool", "title": "title-sentinel",
+                              "kind": "execute", "rawInput": {"value": "input-sentinel"}}},
+                  {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "tool", "status": "completed",
+                              "rawOutput": "output-sentinel"}},
+                  {"update": {"sessionUpdate": "plan", "entries": [
+                      {"content": "plan", "priority": "medium", "status": "completed"}]}},
+                  text_update("\n\nfi"), usage, text_update("nal\n\n"), response("one")]
+        wake = [text_update("\n" * ACTIVITY_TEXT_HARD_LIMIT), text_update("\n\nwa"), usage, text_update("ke\n")]
+        batches = ([{"batch": before}, {"expect": "session/list"}, {"batch": wake},
+                    {"reply": "session/list", "result": {"sessions": []}}] if split
+                   else [{"batch": before + wake}])
+        self.script(*self.new_session(), expect_prompt("one"), *batches,
+                    {"expect": "session/cancel", "params": {"sessionId": "s"}},
+                    expect_prompt("next"), response("next"))
+        stream = await self.attach()
+        self.assertEqual(self.store.get(self.binding.id).native_thread_id, "s")
+        first, task = await self.dispatch(stream, "opener")
+        proof = await asyncio.wait_for(first.wait_accepted(), 4)
+        self.assertEqual(proof.disposition, SubmitDisposition.STARTED)
+        outcome, receipt = await self.next_outcome()
+        self.assertFalse(receipt.is_set())
+        proof.release_receipt_attempt()
+        self.assertTrue(receipt.is_set())
+        self.assertEqual((outcome.turn_id, outcome.origin, outcome.final_response),
+                         (proof.turn_id, "opener", "final"))
+        self.assertEqual([row.text for row in outcome.activity.commentary], ["first phase\n\nsecond phase"])
+        self.assertEqual([s.step for s in outcome.activity.steps], ["plan"])
+        self.assertEqual([(r.kind.value, r.status.value) for r in outcome.activity.operations], [("command", "completed")])
+        self.assertNotIn("sentinel", repr(outcome))
+        if split:
+            await stream.connection.client.list_sessions()
+        await task
+        background = stream.snapshot()
+        self.assertIsInstance(background, BackgroundActivity)
+        self.assertEqual([row.text for row in background.commentary], ["wake"])
+        self.assertNotEqual(background.turn_id, proof.turn_id)
+        self.assertEqual(await stream.stop(), StopDisposition.SENT_UNCONFIRMED)
+        second, task = await self.dispatch(stream, "next")
+        next_proof = await second.wait_accepted()
+        next_proof.release_receipt_attempt()
+        await task
+        self.assertEqual(self.display_order[-3:], [("supersede", background.turn_id),
+                         ("open", next_proof.turn_id, "next"), ("end", next_proof.turn_id)])
+        await self.next_outcome()
+
+    async def test_each_wire_position_of_update_and_two_proofs_assigns_it_to_exactly_one_segment(self):
+        orders = list(permutations(("open", "steer", "chunk")))
+        steps = []
+        for order in orders:
+            packets = {"open": response("first"), "steer": response("second"), "chunk": text_update("marker")}
+            steps.extend((expect_prompt("first"), expect_prompt("second"), {"batch": [packets[key] for key in order]},
+                          {"expect": "session/list"}, {"reply": "session/list", "result": {"sessions": []}}))
+        self.script(*self.new_session(), *steps)
+        stream = await self.attach()
+        for order in orders:
+            with self.subTest(order=order):
+                first, task = await self.dispatch(stream, "first")
+                join, joined = await self.dispatch(stream, "second")
+                receipt = await first.wait_accepted()
+                receipt.release_receipt_attempt()
+                self.assertEqual((await join.wait_accepted()).turn_id, receipt.turn_id)
+                await asyncio.gather(task, joined)
+                await stream.connection.client.list_sessions()
+                conclusion, _ = await self.next_outcome()
+                self.assertEqual((conclusion.turn_id, conclusion.origin), (receipt.turn_id, "first"))
+                if order[-1] == "chunk":
+                    self.assertIsNone(conclusion.final_response)
+                    wake = stream.snapshot()
+                    self.assertIsInstance(wake, BackgroundActivity)
+                    self.assertNotEqual(wake.turn_id, receipt.turn_id)
+                    self.assertEqual([row.text for row in wake.commentary], ["marker"])
+                else:
+                    self.assertEqual(conclusion.final_response, "marker")
+                    self.assertIsNone(stream.segment)
+                self.assertTrue(self.outcomes.empty())
+
+    async def test_mixed_sessions_out_of_order_replies_rejection_and_stop(self):
+        other = self.binding_for("other")
+        self.script(*self.new_session(), *self.new_session("b"), expect_prompt("first"), expect_prompt("join"),
+                    expect_prompt("rejected"), expect_prompt("other", "b"),
+                    {"batch": [text_update("alpha"), text_update("beta", "b"), response("join"),
+                               {"reply": "rejected", "error": ERROR}, response("other", "max_turn_requests")]},
+                    {"expect": "session/cancel", "params": {"sessionId": "s"}}, {"barrier": "release"},
+                    response("first", "cancelled"))
+        a, b = await self.attach(), await self.attach(other)
+        first, first_task = await self.dispatch(a, "first")
+        joined, join_task = await self.dispatch(a, "join")
+        rejected, reject_task = await self.dispatch(a, "rejected")
+        other_write, other_task = await self.dispatch(b, "other")
+        with self.assertRaisesRegex(InputRejected, "synthetic rejection"):
+            await asyncio.wait_for(rejected.wait_accepted(), 4)
+        steer = await joined.wait_accepted()
+        self.assertEqual(steer.disposition, SubmitDisposition.STEERED)
+        (await other_write.wait_accepted()).release_receipt_attempt()
+        outcome, _ = await self.next_outcome()
+        self.assertEqual((outcome.origin, outcome.status, outcome.final_response),
+                         ("other", "completed", "beta\n\n已达到本次请求次数上限。"))
+        self.assertEqual(await a.stop(), StopDisposition.REQUESTED)
+        await self.at_barrier()
+        self.assertEqual(a.snapshot().state, ActiveState.STOPPING)
+        with self.assertRaises(ThreadStopping):
+            await a.prompt(PreparedPrompt("fixture"), "late", "late", self.fail)
+        (self.directory / "release").touch()
+        receipt = await first.wait_accepted()
+        self.assertEqual(receipt.turn_id, steer.turn_id)
+        receipt.release_receipt_attempt()
+        await asyncio.gather(first_task, join_task, reject_task, other_task)
+        outcome, _ = await self.next_outcome()
+        self.assertEqual((outcome.origin, outcome.status, outcome.final_response), ("first", "interrupted", "alpha"))
+        self.assertIsNone(a.segment)
+
+    async def test_last_reason_including_rejection_and_empty_body(self):
+        cases = [("max_tokens", "completed", "已达到输出长度上限。"), ("refusal", "completed", "agy 拒绝继续执行。"),
+                 ("end_turn", "completed", None), (None, "failed", None)]
+        steps = [step for reason, _, _ in cases for step in (
+            expect_prompt("one"), response("one", reason) if reason else {"reply": "one", "error": ERROR})]
+        self.script(*self.new_session(), *steps)
+        stream = await self.attach()
+        for reason, status, text in cases:
+            write, task = await self.dispatch(stream, "owner")
+            await asyncio.wait_for(task, 4)
+            if reason:
+                (await write.wait_accepted()).release_receipt_attempt()
+            else:
+                with self.assertRaises(InputRejected):
+                    await write.wait_accepted()
+            result, receipt = await self.next_outcome()
+            self.assertEqual((result.status, result.final_response, receipt.is_set()), (status, text, True))
+
+    async def test_prompt_idle_stop_and_last_outstanding_prompt_fence(self):
+        cancel = {"expect": "session/cancel", "params": {"sessionId": "s"}}
+        metadata = [{"update": {"sessionUpdate": "available_commands_update", "availableCommands": []}},
+                    {"update": {"sessionUpdate": "usage_update", "used": 1, "size": 2}},
+                    {"update": {"sessionUpdate": "session_info_update", "title": "fixture"}}]
+        self.script(*self.new_session(), {"expect": "session/list"}, {"batch": [
+            *metadata, {"reply": "session/list", "result": {"sessions": []}}]}, cancel,
+            expect_prompt("one"), expect_prompt("two"), cancel, response("one"), {"barrier": "settle"},
+            {"reply": "two", "error": ERROR})
+        stream = await self.attach()
+        await stream.connection.client.list_sessions()
+        self.assertEqual(self.display_order, [])
+        self.assertEqual(await stream.stop(), StopDisposition.SENT_UNCONFIRMED)
+        first, first_task = await self.dispatch(stream, "one")
+        second, second_task = await self.dispatch(stream, "two")
+        self.assertEqual(await stream.stop(), StopDisposition.REQUESTED)
+        self.assertEqual(await stream.stop(), StopDisposition.STOPPING)
+        (await asyncio.wait_for(first.wait_accepted(), 4)).release_receipt_attempt()
+        self.assertEqual(stream.snapshot().state, ActiveState.STOPPING)
+        self.assertTrue(self.outcomes.empty())
+        with self.assertRaises(ThreadStopping):
+            await stream.prompt(PreparedPrompt("late"), "owner", "late", self.fail)
+        (self.directory / "settle").touch()
+        with self.assertRaises(InputRejected):
+            await second.wait_accepted()
+        await asyncio.gather(first_task, second_task)
+        outcome, _ = await self.next_outcome()
+        self.assertEqual((outcome.origin, outcome.status, outcome.error_detail),
+                         ("one", "failed", "synthetic rejection"))
+
+    async def test_live_eof_keeps_exact_occupancy_until_exit_then_resume_with_restart_safe_id(self):
+        self.script(*self.new_session(), expect_prompt("one"), DAEMON, "disconnect", {"barrier": "release"}, "exit")
+        stream = await self.attach()
+        write, task = await self.dispatch(stream, "first")
+        with self.assertRaises(InputResultUnknown):
+            await asyncio.wait_for(write.wait_accepted(), 4)
+        await task
+        old = self.host.current(self.binding.id)
+        self.assertEqual(stream.snapshot().state, ActiveState.OBSERVATION_UNAVAILABLE)
+        with self.assertRaises(TurnObservationUnavailable):
+            await stream.prompt(PreparedPrompt("second"), "owner", "second", self.fail)
+        self.assertTrue(self.unknown.empty())
+        (self.directory / "release").touch()
+        self.assertEqual(await asyncio.wait_for(self.unknown.get(), 4), (old.target, "first"))
+        self.assertTrue(self.outcomes.empty())
+        self.assertFalse(self.host.owns(old))
+        self.assertIsNone(self.host.current(self.binding.id))
+        await self.runtime.process.close()
+        self.runtime = self.runtime_start()  # Same persisted Binding, process generation and first segment.
+        cwd = self.directory / "verified"
+        self.script({"expect": "session/list"}, {"reply": "session/list", "result": {
+                    "sessions": [{"sessionId": "s", "cwd": str(cwd)}]}},
+                    {"expect": "session/resume", "params": {"cwd": str(cwd), "sessionId": "s"}},
+                    {"reply": "session/resume", "result": {}}, expect_prompt("two"), response("two"))
+        resumed = await self.attach()
+        self.assertEqual(resumed.cwd, cwd)
+        write, task = await self.dispatch(resumed, "second")
+        proof = await write.wait_accepted()
+        proof.release_receipt_attempt()
+        self.assertEqual(resumed.connection.generation, stream.connection.generation)
+        self.assertNotEqual(proof.turn_id, old.target.turn_id)
+        await task
+
+    async def test_cancelled_prompt_propagates_and_settles_only_its_segment_as_unknown(self):
+        self.script(*self.new_session(), expect_prompt("one"), {"barrier": "release"},
+                    {"expect": "$/cancel_request"}, response("one"),
+                    expect_prompt("next"), response("next"))
+        stream = await self.attach()
+        first, feeding = await self.dispatch(stream, "first")
+        target = stream.segment.execution.target
+        await self.at_barrier()
+        feeding.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await feeding
+        with self.assertRaises(InputResultUnknown):
+            await first.wait_accepted()
+        self.assertEqual(await asyncio.wait_for(self.unknown.get(), 4), (target, "first"))
+        self.assertIsNone(stream.segment)
+        (self.directory / "release").touch()
+        next_write, feed = await self.dispatch(stream, "next")
+        (await next_write.wait_accepted()).release_receipt_attempt()
+        await feed
+        self.assertTrue(self.unknown.empty())
+
+    async def test_late_callback_and_exit_from_previous_child_cannot_touch_resumed_execution(self):
+        process = self.runtime.process
+        callbacks = []
+        factory = process._client
+
+        def capture(number):
+            client = factory(number)
+            callbacks.append(client)
+            return client
+
+        self.script(*self.new_session(), expect_prompt("old"), "exit")
+        with patch.object(process, "_client", capture):
+            first = await self.attach()
+            write, task = await self.dispatch(first, "old")
+            with self.assertRaises(InputResultUnknown):
+                await write.wait_accepted()
+            await task
+            await asyncio.wait_for(self.unknown.get(), 4)
+        self.script({"expect": "session/list"}, {"reply": "session/list", "result": {
+            "sessions": [{"sessionId": "s", "cwd": str(self.directory)}]}},
+            {"expect": "session/resume"}, {"reply": "session/resume", "result": {}},
+            expect_prompt("current"), {"barrier": "settle"}, text_update("new"), response("current"))
+        current = await self.attach()
+        write, task = await self.dispatch(current, "current")
+        await self.at_barrier()
+        await callbacks[0].session_update("s", schema.AgentMessageChunk(content=schema.TextContentBlock(text="stale")))
+        await process._on_exit(first.connection.generation)
+        self.assertIs(self.runtime.attached["s"], current)
+        (self.directory / "settle").touch()
+        (await write.wait_accepted()).release_receipt_attempt()
+        await task
+        end, _ = await self.next_outcome()
+        self.assertEqual((end.origin, end.final_response), ("current", "new"))
+        self.assertTrue(self.unknown.empty())
+
+    async def test_conflicting_new_id_never_gets_an_input(self):
+        self.store.assign_native_thread_id(self.binding_for("conflict").id, "s")
+        self.script(*self.new_session())
+        with self.assertRaises(BindingConflict):
+            await self.attach()
+        self.assertIsNone(self.store.get(self.binding.id).native_thread_id)
+        self.assertEqual(self.runtime.attached, {})
+        self.closed.assert_called_once()
+
+    async def test_shared_prepared_image_uses_typed_acp_blocks(self):
+        self.script(*self.new_session(), {"expect": "session/prompt", "params": {"sessionId": "s", "prompt": [
+            {"type": "text", "text": "image"}, {"type": "image", "mimeType": "image/png", "data": "AA=="},
+            {"type": "text", "text": "fixture"}]}}, response("session/prompt"))
+        stream = await self.attach()
+        writes = []
+        await stream.prompt(PreparedPrompt("fixture", (PromptImage("image", "data:image/png;base64,AA=="),)),
+                            "owner", "one", writes.append)
+        (await writes[0].wait_accepted()).release_receipt_attempt()
+

@@ -48,6 +48,7 @@ QrRenderer = Callable[[str, IO[str]], None]
 
 
 _APP_DESCRIPTIONS = {
+    "agy": "Use native Antigravity sessions from Feishu or Lark.",
     "codex": "Use native Codex threads from Feishu or Lark.",
 }
 

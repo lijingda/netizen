@@ -46,11 +46,9 @@ class DistributionContractTest(unittest.TestCase):
         if operation == "build_sdist":
             members = {name: b"fixture" for name in (
                 "pyproject.toml", "_build.py", "config.example.yaml", "netizen_cli/cli.py",
-                "skills/netizen-lark/SKILL.md", "skills/netizen-user-guide/SKILL.md",
-                "skills/netizen-runtime-guidance/SKILL.md",
             )}
             members.update({name: b"fixture" for name in distribution.REQUIRED_WHEEL_FILES
-                            if name.startswith("netizen_cli/admin/static/")})
+                            if name.startswith(("netizen_cli/admin/static/", "netizen_cli/resources/skill-root/"))})
             members["PKG-INFO"] = FIXTURE_METADATA
             with tarfile.open(output / "netizen_cli-1.2.3.tar.gz", "w:gz") as archive:
                 for name, body in members.items():

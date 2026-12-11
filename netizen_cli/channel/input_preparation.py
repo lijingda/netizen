@@ -116,9 +116,9 @@ class MessageInputPreparer:
         if self._files is not None:
             await self._files.close()
 
-    async def discard_attachments(self, prepared: PreparedInput) -> None:
-        if prepared.attachments is not None and self._attachment_store is not None:
-            await self._attachment_store.discard_files(prepared.attachments)
+    async def discard_attachments(self, attachments: PreparedAttachments | None) -> None:
+        if attachments is not None and self._attachment_store is not None:
+            await self._attachment_store.discard_files(attachments)
 
     async def _attach_files(self, prepared: PreparedInput, *, source_message: InputSource,
                             current: MessageInputProjection, quoted: InboundMessage | None = None) -> PreparedInput:

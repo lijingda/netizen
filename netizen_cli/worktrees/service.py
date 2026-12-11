@@ -35,7 +35,6 @@ class WorktreeService:
         self._management = management
         self._bindings = management._bindings
         self._store = self._bindings.worktrees
-        self._runtime = management._runtime
         self._io = management._blocking_io
         self._settings = settings
         self._git = git or WorktreeGit()
@@ -351,7 +350,8 @@ class WorktreeService:
 
     async def _sides(self, record: WorktreeRecord, bindings, usage_bindings=()) -> tuple:
         parents = {binding.id for binding in bindings}
-        runtime_sides = self._runtime.worktree_side_snapshots(Path(record.root))
+        live = self._management.removal_sides
+        runtime_sides = live.worktree_side_snapshots(Path(record.root)) if live is not None else ()
         aliases = {record.project_alias, *(binding.project_alias for binding in usage_bindings)}
         extra = tuple(side.side_id for side in runtime_sides)
         selected, cursor = [], None
@@ -380,41 +380,17 @@ class WorktreeService:
 
     async def _usage_reasons(self, snapshot, sides, *, delete_sessions: bool,
                              project_deletion_bindings: frozenset[str] = frozenset(), usage_bindings=()) -> list[str]:
-        record, reasons = snapshot.record, []
+        reasons = await self._management.removal.reasons(snapshot, usage_bindings, delete_sessions=delete_sessions,
+                                                   project_deletion_bindings=project_deletion_bindings)
         associated = {binding.id for binding in snapshot.bindings}
-        for binding in snapshot.bindings:
-            usage = await self._runtime.worktree_usage(binding.id)
-            current = self._bindings.get(binding.id)
-            if current.native_thread_id != binding.native_thread_id:
-                reasons.append("关联会话已物化或身份发生改变，请重新预览。")
-            if usage.get("cwd") != record.cwd:
-                reasons.append("关联会话的实际目录已改变或无法确认，请先处理该会话。")
-            if not delete_sessions and usage.get("status") != "idle":
-                reasons.append("保留的关联会话正在使用目录或状态未知。")
-        for binding in usage_bindings:
-            if binding.id in project_deletion_bindings:
-                continue
-            usage = await self._runtime.worktree_usage(binding.id)
-            if usage.get("status") != "idle":
-                reasons.append("本实例另有已知会话使用此目录且仍活动或状态未知；它不属于级联删除清单。")
-        if (record.origin_binding_id is not None and record.origin_binding_id not in associated
-                and record.origin_binding_id not in project_deletion_bindings):
-            try:
-                self._bindings.get(record.origin_binding_id)
-            except BindingNotFound:
-                pass
-            else:
-                usage = await self._runtime.worktree_usage(record.origin_binding_id)
-                if usage.get("status") != "idle":
-                    reasons.append("创建来源会话仍活动或状态未知；它不会被级联删除。")
-        if any(side.state is SideTopicState.CREATING for side in sides):
+        if self._management.removal_sides is not None and any(side.state is SideTopicState.CREATING for side in sides):
             reasons.append("关联 Side 仍在创建，请完成后重新确认。")
         if sides and not delete_sessions:
             reasons.append("该 worktree 仍有关联 Side，请先结束 Side 或选择同时删除关联会话。")
         if any(side.parent_binding_id not in associated | project_deletion_bindings for side in sides):
             reasons.append("仍有非级联会话的 Side 使用此目录，请先结束该 Side。")
         if delete_sessions and any(binding.native_thread_id for binding in snapshot.bindings) and not self._management.native_delete_available:
-            reasons.append("Codex 会话删除能力不可用。")
+            reasons.append(f"{self._management.policy.display_name} 会话删除能力不可用。")
         return reasons
 
     async def _delete_check(self, record: WorktreeRecord) -> tuple[WorktreeState, list[str]]:
@@ -459,7 +435,7 @@ class WorktreeService:
 
     async def delete(self, worktree_id: str, *, delete_sessions: bool = False,
                      expected_fingerprint: str, deadline: float | None = None) -> dict[str, Any]:
-        from ..management.service import CurrentSideTarget, ExactBindingTarget
+        from ..management.service import ExactBindingTarget
 
         if self._closed:
             raise WorktreeError("unavailable", "服务正在关闭。")
@@ -495,10 +471,8 @@ class WorktreeService:
                     raise WorktreeError("unsafe_delete", "；".join(dict.fromkeys(reasons)))
                 if delete_sessions:
                     for side in sides:
-                        await self._management.close_side(target=CurrentSideTarget(
-                            side_id=side.id, app_id=side.app_id, chat_id=side.chat_id,
-                            topic_id=side.topic_id, root_message_id=side.root_message_id))
-                        if not self._bindings.get_side_topic(side.id).state.terminal or self._runtime.side_snapshot_exact(side.id):
+                        closed = await self._management.close_side_for_removal(side)
+                        if not closed.record.state.terminal or self._management.live_removal_side(side.id):
                             raise WorktreeError("in_use", "Side 尚未确认结束，目录保留。")
                     for binding in snapshot.bindings:
                         try:

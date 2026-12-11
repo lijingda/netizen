@@ -8,6 +8,7 @@ from enum import Enum
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from ..backends import CODEX_DECLARATION, BackendDeclaration, BackendPolicy, CapabilityItem
 from ..feishu_links import chat_open_url
 from ..feishu_links import topic_open_url as _topic_open_url  # noqa: F401 - re-exported for admin.web
 from ..runtime.contracts import (
@@ -74,13 +75,13 @@ def _jsonable(value: object) -> object:
     raise TypeError(f"unsupported JSON projection: {type(value).__name__}")
 
 
-def _runtime_binding_json(status: BindingStatusProjection) -> dict[str, object]:
+def _runtime_binding_json(status: BindingStatusProjection, policy: BackendPolicy) -> dict[str, object]:
     snapshot = status.snapshot
     turn = snapshot.turn
     goal = snapshot.goal
     lifecycle = snapshot.lifecycle
-    subscription = snapshot.subscription
-    usage = snapshot.context_window_usage
+    subscription = snapshot.subscription if policy.supports(CapabilityItem.SUBSCRIPTION_STATUS) else None
+    usage = snapshot.context_window_usage if policy.supports(CapabilityItem.CONTEXT_USAGE) else None
     return {
         "bindingId": snapshot.binding_id,
         "activityRevision": snapshot.activity_revision,
@@ -88,7 +89,7 @@ def _runtime_binding_json(status: BindingStatusProjection) -> dict[str, object]:
         "primaryStatusResolution": status.primary_status_resolution.value,
         "subscriptionState": (
             status.subscription_state.value
-            if status.subscription_state is not None
+            if policy.supports(CapabilityItem.SUBSCRIPTION_STATUS) and status.subscription_state is not None
             else None
         ),
         "turn": (
@@ -138,15 +139,9 @@ def _runtime_binding_json(status: BindingStatusProjection) -> dict[str, object]:
     }
 
 
-def _stop_disposition_message(disposition: StopDisposition) -> str:
-    return {
+def _stop_disposition_message(disposition: StopDisposition, backend: BackendDeclaration = CODEX_DECLARATION) -> str:
+    return backend.stop_scope.notice(disposition, admin=True) or {
         StopDisposition.NOT_RUNNING: "该会话当前没有运行任务。",
-        StopDisposition.REQUESTED: (
-            "已请求中断这一轮 Codex 任务；确认终态前仍会显示为停止中。"
-        ),
-        StopDisposition.STOPPING: (
-            "该会话正在停止；已再次尝试完成中断与终端清理。"
-        ),
         StopDisposition.COMPACTING: (
             "该会话正在压缩，当前没有已验证的安全取消能力。"
         ),

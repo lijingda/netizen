@@ -65,6 +65,7 @@ class Element {
     ]);
   }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  closest(selector) { return this.matches(selector) ? this : this.parentElement?.closest(selector) || null; }
   addEventListener(name, callback) {
     const callbacks = this.listeners.get(name) || [];
     callbacks.push(callback);

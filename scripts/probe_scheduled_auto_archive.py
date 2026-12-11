@@ -28,7 +28,9 @@ from openai_codex import AsyncCodex, AsyncThread, CodexConfig
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.bindings import BindingStore
+from netizen_cli.runtime.codex_channel import attach_codex_channel, codex_channel_modules
 from netizen_cli.channel_app import ChannelApplication
 from netizen_cli.codex_runtime import CodexRuntime
 from netizen_cli.domain import FeishuScope, ScopeKind
@@ -132,18 +134,20 @@ async def _case(root: Path, name: str, *, manual: bool, auto_archive: bool,
                 )
                 ordinary = CodexOrdinarySessions(runtime)
                 management = InstanceManagementService(
+                    **codex_read_providers(runtime),
                     bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
                     scope_coordinator=ScopeCoordinator(), chat_directory=channel,
                 )
                 application = ChannelApplication(
-                    app_id="probe", channel=channel, runtime=runtime, ordinary=ordinary, bindings=store,
+                    app_id="probe", channel=channel, modules=codex_channel_modules(runtime), ordinary=ordinary, bindings=store,
                     projects=projects, management=management,
                 )
+                completion = attach_codex_channel(runtime, application)
                 outcomes: asyncio.Queue[TurnOutcome | BaseException] = asyncio.Queue()
 
                 async def completed(outcome: object) -> None:
                     try:
-                        await application.handle_completion(outcome)
+                        await completion(outcome)
                     except BaseException as error:
                         outcomes.put_nowait(error)
                         raise

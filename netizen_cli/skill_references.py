@@ -2,7 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from pathlib import Path
 import re
+from typing import Protocol
+
+
+@dataclass(frozen=True, slots=True)
+class SelectedSkill:
+    name: str
+    path: str
+
+
+class ExplicitSkillSelection(Protocol):
+    async def select(self, cwd: Path, names: tuple[str, ...]) -> tuple[SelectedSkill, ...]: ...
 
 
 _SKILL_REFERENCE = re.compile(r"\$([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})(?=\s|$)")

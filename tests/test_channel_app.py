@@ -34,6 +34,7 @@ from openai_codex import ImageInput, TextInput
 from openai_codex.errors import InternalRpcError
 from openai_codex.types import ThreadItem, TurnError
 
+from netizen_cli.runtime.codex_status import codex_read_providers
 from tests.support.binding_inventory import scope_bindings
 from netizen_cli import channel_app
 from netizen_cli.channel.reply_events import PresentationKey
@@ -58,7 +59,8 @@ from netizen_cli.cards import (
     reply_card,
 )
 from netizen_cli.process_activity import ObservedProcessItem
-from netizen_cli.channel_app import ChannelApplication, SideTopicCreateFailed
+from netizen_cli.channel_app import SideTopicCreateFailed
+from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
 from netizen_cli.management import (
     InstanceManagementService,
@@ -547,13 +549,14 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         projects = ProjectRegistry(store=store, project_root=self.project_root, projects={})
         ordinary = CodexOrdinarySessions(runtime)
         management = InstanceManagementService(
+            **codex_read_providers(runtime),
             bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
             scope_coordinator=ScopeCoordinator(),
         )
         self.addAsyncCleanup(management.close)
         root = self.project_root / "team 中文"
         urls = ("http://192.0.2.15:8789/", "http://[2001:db8::1]:8789/")
-        app = ChannelApplication(
+        app = CodexTestChannel(
             app_id="cli_test", channel=self.channel, runtime=runtime, ordinary=ordinary, bindings=store,
             projects=projects, management=management, admin_urls=urls, instance_root=root,
         )
@@ -585,7 +588,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         root = self.project_root / "private"
         for urls in ((), ("http://127.0.0.1:8890/", "http://[::1]:8890/")):
             with self.subTest(urls=urls):
-                app = ChannelApplication(
+                app = CodexTestChannel(
                     app_id="cli_test", channel=self.channel, runtime=self.runtime,
                     bindings=self.store, projects=self.projects, management=self.management,
                     admin_urls=urls, instance_root=root,
@@ -612,7 +615,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
             (False, ("http://[::1]:8890/", "http://192.0.2.4:8890/"), False),
         ):
             with self.subTest(loopback_only=loopback_only, urls=urls):
-                app = ChannelApplication(
+                app = CodexTestChannel(
                     app_id="cli_test", channel=self.channel, runtime=self.runtime,
                     bindings=self.store, projects=self.projects, management=self.management,
                     admin_urls=urls, admin_loopback_only=loopback_only,
@@ -2356,13 +2359,14 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         restarted_runtime.binding_store = self.store
         ordinary = CodexOrdinarySessions(restarted_runtime)
         restarted_management = InstanceManagementService(
+            **codex_read_providers(restarted_runtime),
             bindings=self.store,
             projects=self.projects,
             runtime=ManagementRuntimePort(restarted_runtime, ordinary=ordinary),  # type: ignore[arg-type]
             scope_coordinator=ScopeCoordinator(),
         )
         self.addAsyncCleanup(restarted_management.close)
-        restarted_app = ChannelApplication(
+        restarted_app = CodexTestChannel(
             app_id="cli_test",
             channel=self.channel,
             runtime=restarted_runtime, ordinary=ordinary,  # type: ignore[arg-type]
@@ -2421,13 +2425,14 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         restarted_runtime.binding_store = self.store
         ordinary = CodexOrdinarySessions(restarted_runtime)
         restarted_management = InstanceManagementService(
+            **codex_read_providers(restarted_runtime),
             bindings=self.store,
             projects=self.projects,
             runtime=ManagementRuntimePort(restarted_runtime, ordinary=ordinary),  # type: ignore[arg-type]
             scope_coordinator=ScopeCoordinator(),
         )
         self.addAsyncCleanup(restarted_management.close)
-        restarted_app = ChannelApplication(
+        restarted_app = CodexTestChannel(
             app_id="cli_test", channel=self.channel,
             runtime=restarted_runtime, ordinary=ordinary,  # type: ignore[arg-type]
             bindings=self.store, projects=self.projects, management=restarted_management,
@@ -9018,7 +9023,7 @@ class SideChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         _, record = await self.open_direct_side()
         urls = ("http://netizen.example:8881/",)
         root = self.project.parent / "bot"
-        app = ChannelApplication(
+        app = CodexTestChannel(
             app_id="cli_test", channel=self.channel, runtime=self.runtime,
             bindings=self.store, projects=self.projects, management=self.management,
             admin_urls=urls, instance_root=root,

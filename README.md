@@ -5,11 +5,11 @@
 <a id="netizen"></a>
 <h1 align="center">Netizen</h1>
 
-<p align="center"><strong>在飞书里使用 Codex。</strong></p>
+<p align="center"><strong>在飞书里使用你的编程 Agent。</strong></p>
 
 <p align="center">
   在单聊、群聊和话题中发起任务、补充要求，接收结果与文件。<br>
-  运行在自己的 Linux 或 macOS 主机上，复用 Codex 登录、原生会话、Skills 与 MCP。
+  在自己的 Linux 或 macOS 主机上运行，复用所选后端的登录、原生会话、Skills 与 MCP。支持 Codex（默认）和 Antigravity。
 </p>
 
 <p align="center">
@@ -33,20 +33,19 @@
 
 ## 你可以用它做什么
 
-每个实例在部署时固定使用 Codex 后端。
+每个实例在部署时选定一个后端。后端特有的操作由该实例的 `/help` 列出。
 
-- **把任务交给 Codex。** 在飞书中阅读代码、修改项目、整理资料；任务由官方 Codex SDK
-  管理的原生会话执行，沿用运行主机上的工具和工作目录。
+- **把任务交给 Agent。** 在飞书中阅读代码、修改项目、整理资料。任务在原生会话中执行，沿用运行主机上的工具和工作目录。
 - **边做边沟通。** 普通任务执行时继续发消息，可以补充条件或调整方向；也可以开启
   [过程卡](skills/netizen-user-guide/references/feedback-and-files.md#飞书中的运行反馈)查看进展。
-- **带上文件、图片与讨论背景。** 支持图片、逐条引用，以及可选的群聊上下文；
+- **带上文件、图片与讨论背景。** 支持图片、逐条引用，以及 Codex 可选的群聊上下文；
   [文件附件](skills/netizen-user-guide/references/messages.md#图片与其他附件)先保存原件到本地，供 Agent 按需读取。
-- **取回本轮文件。** 完成后从回复卡片中按需发送有原生执行记录的文件；发送的是点击时
+- **取回本轮文件（仅 Codex）。** 完成后从回复卡片中按需发送有原生执行记录的文件；发送的是点击时
   的当前内容，详见[文件说明](skills/netizen-user-guide/references/feedback-and-files.md#查看和发送本轮文件)。
 - **保留上下文，另开一条讨论。** 用
   [持久分支](skills/netizen-user-guide/references/fork-side-goal.md#fork-持久分支)在当前聊天或其他群
   创建新话题或切到目标聊天主线，之后独立继续。
-- **展开临时讨论，推进持续目标。** 用
+- **展开临时讨论，推进持续目标（仅 Codex）。** 用
   [Side](skills/netizen-user-guide/references/fork-side-goal.md#side-临时话题)另开临时话题，或用
   [Goal](skills/netizen-user-guide/references/fork-side-goal.md#goal)让 Codex 围绕目标持续推进。
 - **让任务按时开始。** 用自然语言或 `/cron` 创建
@@ -54,7 +53,7 @@
 - **记录和跟踪跨会话的工作。** 用[事项](skills/netizen-user-guide/references/work-items.md)记录待办、依赖和参与的会话，
   并在 Admin 中查看看板或列表。事项默认开启；使用其他任务系统时，可以在 Admin 关闭。
 
-普通会话的历史由 Codex 保存，可在 Codex App/CLI 中继续使用；App/CLI 中新增的消息不会
+普通会话的历史由所选后端保存。Codex 会话也可在 Codex App/CLI 中继续使用，App/CLI 中新增的消息不会
 自动回填飞书。多个会话可以并行，同一项目的文件目录共享，修改会相互可见。
 
 <a id="安装升级与启停"></a>
@@ -67,10 +66,11 @@
 | --- | --- |
 | Linux 或 macOS | Linux 使用 systemd user；macOS 14+ 支持 Apple Silicon 与 Intel，需已登录桌面 |
 | Python 3.11–3.14 | 使用用户选定的环境，不捆绑 Python；生产运行不依赖 Node.js |
-| 有效的 Codex 登录 | 先在运行服务的同一账号下通过 Codex CLI 或 App 登录；不要求全局安装 CLI |
+| Codex 实例 | 先在运行服务的同一账号下通过 Codex CLI 或 App 登录；不要求全局安装 CLI |
+| Antigravity 实例 | 服务账号已安装并登录 agy 1.5.26 或更高版本，登录 shell 的 PATH 可找到 `agy` |
 | 飞书应用 | setup 引导创建或选择机器人应用；按租户要求完成授权、审批、发布和可用范围设置 |
 
-Netizen 面向一台主机上的受信用户，使用服务账号的 Codex 状态与工具权限。
+Netizen 使用服务账号的原生登录与工具权限。Codex 实例仅向受信用户开放。Antigravity 实例只供所有者本人使用，飞书应用可用范围只设本人，不在有其他成员的群里启用。
 Linux 注销后常驻需要 linger；macOS 服务随桌面登录启动、注销停止。
 [完整前置条件](docs/deployment.md#前置门禁)
 
@@ -87,6 +87,8 @@ netizen start
 netizen status
 ```
 
+上例创建默认的 Codex 实例。选择 Antigravity 时运行 `netizen setup --backend agy`，详见[使用 Antigravity](skills/netizen-user-guide/references/user-guide.md#使用-antigravity)。
+
 setup 准备配置、飞书应用、首位管理员和实例数据并注册服务，不默认启动。缺应用凭据或
 管理员时会输出浏览器验证链接；Agent 可运行 `netizen setup </dev/null`，逐次转交链接并
 保留同一进程，确认后自动保存。已有应用也可用 `netizen setup --admin-open-id ou_...`
@@ -96,7 +98,7 @@ start 等待服务真正就绪，每次实际启动均检查管理员配置、�
 
 默认实例数据集中在 `~/.netizen`；程序位于选定 Python 环境。用 `--root` 或 NETIZEN_ROOT
 选择其他实例，例如 `netizen setup --root "$HOME/work/.netizen" --admin-port 8890`。
-各实例共享原生 Codex 状态；服务固定注册时的 Python，终端换 venv 不改变已有绑定。
+同一系统账号下使用同一后端的实例共享该后端的用户状态；服务固定注册时的 Python，终端换 venv 不改变已有绑定。
 
 日常维护用 `netizen update` 更新当前环境并恢复原来运行的实例；它不接受 --root。
 Agent／脚本使用 `netizen update --json`：stdout 只输出最终 JSON，进度和包管理器输出
@@ -108,7 +110,8 @@ Agent／脚本使用 `netizen update --json`：stdout 只输出最终 JSON，进
 
 1. 打开机器人单聊；如需在群里使用，先将机器人加入目标群。
 2. 发送 `/projects`，创建或登记一个项目并启用。项目登记一个默认工作目录。
-3. 发送 `/new`，在卡片中选择项目。模型配置可选择“继承 Codex”；过程卡默认开启，可按需关闭。
+3. 发送 `/new`，在卡片中选择项目、模型和思考强度。过程卡默认开启，可按需关闭。
+   Codex 和 Antigravity 都可用 `/config` 修改当前会话的模型和思考强度，用 `/defaults` 设置聊天默认值，也可为新话题定时任务单独选择。速度和自动补充群聊讨论仅 Codex 提供。
 4. 直接发送任务，例如：**“梳理这个项目的结构，并生成一份入门说明。”**
 5. 收到回复后继续交流；如果出现“本轮文件”，点击“发送”取回需要的文件。
 
@@ -140,8 +143,8 @@ Git 项目可在 `/new` 中加载 worktree 选项，选择已有受管 worktree 
 | 查看并切换已有会话 | `/sessions` |
 | 从当前空闲会话创建持久分支，落到新话题或聊天主线 | `/fork` |
 | 调整模型、思考强度和过程卡 | `/config`，当前会话空闲时使用 |
-| 查看当前任务和上下文用量 | `/status` |
-| 查看共享 Codex 账号额度和重置时间 | `/usage` |
+| 查看当前任务（Codex 还显示上下文用量） | `/status` |
+| 查看账号额度和重置时间（仅 Codex） | `/usage` |
 | 中断当前任务 | `/stop`；不保证前台工具进程退出，见[停止说明](skills/netizen-user-guide/references/status-and-control.md#stop) |
 | 查找当前机器人的管理入口 | `/admin`；返回实际管理 URL 和实例根目录，不返回登录凭据 |
 | 管理定时任务 | `/cron`，也可以直接用自然语言描述计划 |
@@ -152,7 +155,7 @@ Git 项目可在 `/new` 中加载 worktree 选项，选择已有受管 worktree 
 
 ### 两个常见场景
 
-**另开一个临时讨论。** 当前会话已有对话后，发送：
+**另开一个临时讨论（仅 Codex）。** 当前会话已有对话后，发送：
 
 ```text
 /side 这个方案还有哪些边界情况需要考虑？
@@ -175,7 +178,7 @@ Side 会在同一聊天中新建话题，可继续多轮讨论。它与原会话
 ## 管理与维护
 
 实例管理员可以通过 **Admin Web** 集中管理项目、会话、Side 话题、会话默认配置和定时任务，
-会话列表支持关键词搜索、本页按项目分组和查看对话记录（每轮首条输入与最终回答）；
+会话列表支持本页按项目分组和查看对话记录（每轮输入与回答），Codex 还支持关键词搜索；
 “默认配置 → 提问通知”可配置提问时 @
 发起人（默认关闭），“资源 → 文件附件”可查看、逐个删除输入附件。“服务与诊断”提供安装信息和服务重启。
 发送 `/admin` 可获取当前实例的管理 URL
@@ -200,7 +203,7 @@ Admin 是实例必备能力；管理员可在“访问控制 → 管理员”中
   普通文件只提供附件描述。1.0 卡片尽力提取文字，并明确提示内容可能不完整；卡片未读部分会有说明。
   文件夹和音视频不作为直接输入读取。
   输入原件可在 Admin 清理，删除可能影响正在执行或后续任务读取。
-  输出文件按本轮原生记录发现，不扫描工作区补齐，也不自动上传。
+  Codex 的本轮文件按原生记录发现，不扫描工作区补齐，也不自动上传。
 - **Codex 能力有宿主差异。** 飞书复用原生会话和工具，但并非每个 App/CLI 控件都可用；
   全新会话采用 `auto_review`，持久分支沿用原生继承权限；不提供 App 的 Ask/Custom 选择器。
   [完整差异与当前限制](skills/netizen-user-guide/references/native-capabilities.md#与-codex-appcli-的差异)
@@ -209,8 +212,8 @@ Admin 是实例必备能力；管理员可在“访问控制 → 管理员”中
 
 也可以直接在飞书问 **“Netizen 怎么切换会话？”**。Python 安装包随版本提供
 [用户指南 Skill](skills/netizen-user-guide/SKILL.md)，支持自然语言咨询；
-需要显式调用时，发送 `$netizen-user-guide 你的问题`。内置 Skills 属于实例所绑定的
-Python 安装，只为该实例的 Codex 进程加载，不覆盖用户的全局 Skills。
+在 Codex 中需要显式调用时，发送 `$netizen-user-guide 你的问题`。内置 Skills 属于实例所绑定的
+Python 安装，只为该实例的后端进程加载，不覆盖用户的全局 Skills。
 
 ### 按需读取飞书历史
 

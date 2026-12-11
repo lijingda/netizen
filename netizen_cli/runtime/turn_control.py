@@ -64,8 +64,9 @@ class TurnControlRuntime(GoalRuntime):
                 )
             if start is not None:
                 active = self._active.get(binding_id)
-                if active is None or (active.handle.thread_id, active.handle.id) != (
-                    start.thread_id, start.turn_id,
+                if not self._admission.stop_target_matches(
+                    binding_id, captured=start,
+                    current=StartedTurn(binding_id, active.handle.thread_id, active.handle.id) if active else None,
                 ):
                     return StopDisposition.NOT_RUNNING
             # A stop attempt also cancels the validity of prompts still doing

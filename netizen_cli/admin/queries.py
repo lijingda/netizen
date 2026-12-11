@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from .errors import AdminWebError
 from ..bindings import BindingCursor, SideTopicCursor
 from ..domain import ScopeKind
+from ..session_inventory import NATIVE_SESSION_PAGE_SIZE
 from ..management import SessionInventoryState, SessionNativeCursor
 
 
@@ -326,6 +327,7 @@ def _decode_session_cursor(
     fingerprint: str,
     *,
     inventory_state: SessionInventoryState,
+    page_size_bound: int = NATIVE_SESSION_PAGE_SIZE,
 ) -> BindingCursor | SessionNativeCursor | None:
     if inventory_state is SessionInventoryState.LAZY:
         return _decode_binding_cursor(encoded, fingerprint)
@@ -336,10 +338,12 @@ def _decode_session_cursor(
     if (
         marker not in {"start", "next"}
         or marker == "start" and raw_cursor != "start"
-        or re.fullmatch(r"0|[1-9][0-9]?", raw_offset) is None
+        or len(raw_offset) > len(str(page_size_bound))
+        or re.fullmatch(r"0|[1-9][0-9]*", raw_offset) is None
+        or int(raw_offset) >= page_size_bound
     ):
         raise AdminWebError(400, "invalid_cursor", "分页游标无效。")
-    return SessionNativeCursor(None if marker == "start" else raw_cursor, int(raw_offset))
+    return SessionNativeCursor(None if marker == "start" else raw_cursor, int(raw_offset), page_size_bound)
 
 
 def _encode_side_cursor(

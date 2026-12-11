@@ -257,6 +257,23 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.scheduler.drain(asyncio.get_running_loop().time() + 1))
         self.assertEqual(len(self.dispatched), 2)
 
+    async def test_closed_schedule_target_never_claims_a_run(self):
+        from netizen_cli.backends import BackendPolicy, BackendDeclaration, BackendUnsupported, CapabilityItem
+        from netizen_cli.schedules.service import require_plan
+
+        policy = BackendPolicy("fixture", declaration=BackendDeclaration("fixture", "Fixture", frozenset({CapabilityItem.SCHEDULE_BINDING})))
+        self.scheduler = Scheduler(self.bindings, self.reader, "app", self.dispatch, lambda: self.now,
+                                   validate_plan=lambda plan: require_plan(policy, plan))
+        plan_id = self.plan()
+        await self.start()
+        self.now = 160
+        self.assertEqual(await self.scheduler.tick(), 0)
+        with self.assertRaises(BackendUnsupported):
+            self.scheduler.run_now(plan_id, 1, "closed", {})
+        self.assertEqual(self.store.list_runs(plan_id), ())
+        self.assertEqual(self.store.get(plan_id).next_due_at, 160)
+        self.assertEqual(self.dispatched, [])
+
     async def test_due_tasks_dispatch_concurrently_and_claim_only_once(self):
         self.plan()
         self.plan()
@@ -385,6 +402,20 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.get_run(rows["starting_turn"].id).barrier, "unknown")
         self.assertEqual(self.store.get_run(other_app.id).barrier, "held")
         self.assertEqual(self.reader.calls, [])
+
+    async def test_backend_without_historical_reader_preserves_unknown_barrier(self):
+        from netizen_cli.schedules.port import SchedulingPort
+
+        run = self.native(self.occurrence().id)
+        self.scheduler = Scheduler(self.bindings, SchedulingPort(), "app", self.dispatch, lambda: self.now)
+        self.now = 200
+        await self.start()
+        recovered = self.store.get_run(run.id)
+        self.assertEqual((recovered.barrier, recovered.initial_turn_id, recovered.error_code),
+                         ("unknown", run.initial_turn_id, "read_unavailable"))
+        self.now = 280
+        self.assertEqual(await self.scheduler.tick(), 0)
+        self.assertEqual(self.dispatched, [])
 
     async def test_recovered_initial_turn_is_rechecked_only_at_due_or_refresh(self):
         run = self.native(self.occurrence().id)
