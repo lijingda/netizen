@@ -278,6 +278,10 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.fx = await self.enterAsyncContext(channel_fixture(policy=BackendPolicy("fixture", declaration=declaration)))
         policy = self.fx.management.policy
         self.assertTrue(policy.allows(OperationId.NEW))
+        creation = await self.command("/new")
+        hint = next(row["content"] for row in _elements(creation.card, "markdown") if "默认设置" in row["content"])
+        self.assertIn(declaration.display_name, hint)
+        self.assertNotIn("/config", hint)
         self.binding = self.fx.store.create_channel_binding(scope=self.scope, project_alias="test", creator_id="ou_owner")
         self.fx.runtime.materialize(self.binding.id, "native", cwd=self.fx.project)
         self.fx.runtime.thread_metadata_values["native"] = NativeThreadMetadata("native", "Before", "")
@@ -640,6 +644,10 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(self.binding.id, binding.id)
         self.assertIsNone(binding.turn_settings)
         host_config = await self.command("/config")
+        for card in (picker, host_config):
+            hint = next(row["content"] for row in _elements(card.card, "markdown") if "默认设置" in row["content"])
+            self.assertIn("Sample", hint)
+            self.assertIn("/config", hint)
         event = direct_card_event(self.fx.channel, form_values(host_config))
         event.action.value = _card_button_value(host_config, "保存会话配置")
         event.action.form_value["config_task_reactions"] = "task-feedback:v2:on"
@@ -655,6 +663,12 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(plan["ok"], plan)
         self.assertIsNone(self.fx.store.schedules.get(plan["plan"]["id"]).session_settings.turn_settings)
         self.assertEqual((port.reads, port.writes, self.fx.runtime.model_catalog_calls), ([], [], 0))
+
+        self.fx.runtime.materialize(binding.id, "native", cwd=self.fx.project)
+        port.config = SessionModelOptions()
+        attached = await self.command("/config")
+        self.assertNotIn("首条消息", str(attached.card))
+        self.assertIn("config_task_reactions", form_values(attached))
 
     async def test_old_two_form_save_asks_to_reopen_instead_of_dropping_native_selections(self):
         port = await self.native_model_editor()

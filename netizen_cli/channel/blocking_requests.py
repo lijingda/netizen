@@ -14,7 +14,7 @@ from ..cards import CardActionError, scope_from_fetched_card
 from ..cards.blocking_requests import read_decision, request_card, submitted_card
 from .app_values import _CardReplyConversation, _CardReplyTarget, _message_id, _message_turn_owner_id
 from .messages import public_chat_kind
-from .question_inputs import CardAnswerOrigin, card_operator_identity, fetch_exact_card
+from .question_inputs import CardAnswerOrigin, card_answer_sender, card_operator_identity, fetch_exact_card
 from .questions import QuestionChannel
 from .topics import validate_topic_message
 
@@ -90,7 +90,7 @@ class BlockingRequestChannel(QuestionChannel):
             item = registry.lookup(value.get("token")) if registry is not None else None
             if not self._policy.supports(CapabilityItem.BLOCKING_REQUESTS) or registry is None:
                 raise CardActionError("当前实例不支持这类请求。")
-            async with asyncio.timeout(30):
+            async with asyncio.timeout(30) as verification:
                 fetched = await fetch_exact_card(self._channel, mid)
                 if fetched is None:
                     raise CardActionError("无法核实卡片的位置，请从原卡片提交。")
@@ -102,19 +102,29 @@ class BlockingRequestChannel(QuestionChannel):
                 topic = scope.topic_id
                 if item is None:
                     raise CardActionError(_EXPIRED)
-                if (scope != item.target.scope or kind not in {"group", "p2p"}
-                        or getattr(event, "app_id", self._app_id) != self._app_id):
+                if kind not in {"group", "p2p"} or getattr(event, "app_id", self._app_id) != self._app_id:
                     raise CardActionError("请回到原会话，从请求卡片提交。")
                 actor = card_operator_identity(event.operator)
-                if (registry.lookup(item.token) is not item or not self._owns_request(item)
-                        or not self._group_access.snapshot()[0].allows(chat, kind)):
-                    raise CardActionError(_EXPIRED)
-                binding = self._bindings.active_binding(scope.key)
-                if binding is None or binding.id != item.target.execution.binding_id:
-                    raise CardActionError("请通过 /sessions 切回发出请求的会话，再提交卡片。")
-                decision = read_decision(item.request, value, getattr(event.action, "form_value", None))
-                receipt = submitted_card(item.request, decision, actor.get("display_name") or actor["open_id"])
-                item.decision.set_result(decision)
+            name = actor.get("display_name")
+            if not name:
+                # Attribution uses the time left after verifying the original card.
+                try:
+                    async with asyncio.timeout_at(verification.when()):
+                        sender = await card_answer_sender(self._channel, chat, event.operator)
+                        name = sender.get("display_name")
+                except Exception:
+                    pass
+            if scope != item.target.scope:
+                raise CardActionError("请回到原会话，从请求卡片提交。")
+            if (registry.lookup(item.token) is not item or not self._owns_request(item)
+                    or not self._group_access.snapshot()[0].allows(chat, kind)):
+                raise CardActionError(_EXPIRED)
+            binding = self._bindings.active_binding(scope.key)
+            if binding is None or binding.id != item.target.execution.binding_id:
+                raise CardActionError("请通过 /sessions 切回发出请求的会话，再提交卡片。")
+            decision = read_decision(item.request, value, getattr(event.action, "form_value", None))
+            receipt = submitted_card(item.request, decision, name if name and name.strip() != actor["open_id"] else None)
+            item.decision.set_result(decision)
         except CardActionError as error:
             notice = str(error)
         except Exception as error:

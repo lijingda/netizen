@@ -1804,7 +1804,7 @@ function renderSessions(data, batchActions) {
     sessionState.append(runtime);
     cell(row, session.projectAlias);
     const settings = session.sessionSettings;
-    cell(row, [sessionConfigurationSummary(settings, [], session.observedModel || "原生会话配置"), progressUnavailable ? "" : progressCardSourceLabel(settings)].filter(Boolean).join(" · "));
+    cell(row, [sessionConfigurationSummary(settings, [], session.observedModel || ""), progressUnavailable ? "" : progressCardSourceLabel(settings)].filter(Boolean).join(" · "));
     cell(row, session.catalogState === "lazy" ? sessionDateLabel(session.registeredAt) : nativeSessionDateLabel(session.createdAt), "session-time");
     cell(row, sessionUpdatedAtLabel(session), "session-time");
     const actions = actionsCell(row);
@@ -3573,7 +3573,7 @@ function messageContextLabel(value) {
 function sessionConfigurationSummary(settings, models = [], nativeSource = document.body.dataset.inheritedModel) {
   const turn = settings.turn_settings;
   const context = messageContextLabel(settings.message_context_mode);
-  if (inheritedModel) return `${context} · ${nativeSource}`;
+  if (inheritedModel) return [context, nativeSource].filter(Boolean).join(" · ");
   if (!turn) return `${context} · 继承 Codex`;
   const model = models.find((item) => item.id === turn.model_id);
   const effort = model?.efforts?.find((item) => item.id === turn.effort_id);

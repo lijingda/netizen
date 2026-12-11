@@ -150,12 +150,18 @@ function assertPageRetained(page) {
 }
 const cases = {
   async native_models() {
-    serverSessions[0].sessionSettings.turn_settings = null;
+    const settings = serverSessions[0].sessionSettings;
+    settings.turn_settings = null;
+    const context = messageContextLabel(settings.message_context_mode);
+    const progress = progressCardSourceLabel(settings);
+    const configCell = () => rowByIdentity("#sessions-body", "bindingId", "binding-exact").querySelectorAll("td")[5].textContent;
+    assert(sessionConfigurationSummary(settings).includes(document.body.dataset.inheritedModel));
+    assert(scheduleSessionSummary(settings).includes(document.body.dataset.inheritedModel));
     await loadSessions();
-    assert.match(rowByIdentity("#sessions-body", "bindingId", "binding-exact").textContent, /原生会话配置/);
+    assert.equal(configCell(), [context, progress].join(" · "));
     serverSessions[0].observedModel = "Native A";
     await loadSessions();
-    assert.match(rowByIdentity("#sessions-body", "bindingId", "binding-exact").textContent, /Native A/);
+    assert.equal(configCell(), [context, "Native A", progress].join(" · "));
     await openFromList();
     const selects = field("native-fields").querySelectorAll("select");
     assert.equal(selects.length, 2);

@@ -41,7 +41,10 @@ class SessionFormView:
 
     def feedback_hint(self, context_allowed: bool) -> str:
         fields = "消息范围和执行中表情" if context_allowed and self.catch_up else "执行中表情"
-        return f"使用{self.inherited_source}；可调整{fields}。"
+        model = f"模型使用 {self.backend_name} 的默认设置"
+        if self.session_model_only:
+            model += "，首条消息后可通过 `/config` 修改"
+        return f"{model}；可调整{fields}。"
 
     def defaults(self, catalog: ModelCatalog | None) -> SessionSettings:
         settings = SessionSettings.new_defaults(catalog if self.model_editable else None)

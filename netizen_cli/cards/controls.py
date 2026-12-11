@@ -622,7 +622,7 @@ class MaterializedModelForm(BindingModelForm):
                 catalog_error: str | None, *, context_allowed: bool) -> None:
         if self.options is not None and self.options.unavailable_notice:
             builder.markdown(self.options.unavailable_notice)
-        elif self.options is None or not self.options.fields:
+        elif self.options is None:
             super().heading(builder, reference, catalog, turn_settings, catalog_error, context_allowed=context_allowed)
 
     def sections(self, model_fields: list[dict[str, Any]], model_notices: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:

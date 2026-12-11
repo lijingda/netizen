@@ -181,18 +181,44 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await task, Decision("selected", option_id="native-yes"))
 
     async def test_open_id_alone_can_submit_an_approval_or_form(self):
-        self.f.channel.get_chat_members = AsyncMock(return_value=[])
+        member = SimpleNamespace(id="ou_clicker", name="成员甲")
+        lookups = (
+            ([SimpleNamespace(id="ou_other", name="旁人"), member], "成员甲"),
+            ([], None),
+            ([SimpleNamespace(id="ou_clicker", name=" ")], None),
+            ([SimpleNamespace(id="ou_clicker", name=" ou_clicker ")], None),
+            (RuntimeError("member lookup unavailable"), None),
+        )
         for request, form, expected in (
             (APPROVAL, None, Decision("selected", option_id="native-yes")),
             (RequestForm.from_schema("问题", SCHEMA), {"choice1": "0"}, Decision("accept", answers={"second": "red"})),
         ):
-            task, mid, card, _ = await self.ask(request)
-            event = self.event(mid, card, form=form)
-            event.operator = SimpleNamespace(open_id="ou_clicker")
-            await self.f.app.handle_card_action(event)
-            self.assertEqual(await asyncio.wait_for(task, 2), expected)
-            self.assertIn("ou_clicker", str(self.f.channel.updates[-1][1]["header"]))
-        self.f.channel.get_chat_members.assert_not_awaited()
+            for result, name in lookups:
+                with self.subTest(request=type(request).__name__, result=result):
+                    self.f.channel.get_chat_members = AsyncMock(side_effect=[result])
+                    task, mid, card, _ = await self.ask(request)
+                    event = self.event(mid, card, form=form)
+                    event.operator = SimpleNamespace(open_id="ou_clicker")
+                    await self.f.app.handle_card_action(event)
+                    self.assertEqual(await asyncio.wait_for(task, 2), expected)
+                    self.f.channel.get_chat_members.assert_awaited_once_with("oc_direct", id_type="open_id")
+                    header = self.f.channel.updates[-1][1]["header"]
+                    self.assertEqual(header.get("subtitle", {}).get("content") or None, f"提交人：{name}" if name else None)
+                    self.assertNotIn("ou_clicker", str(self.f.channel.updates[-1][1]))
+
+    async def test_member_lookup_can_exhaust_the_remaining_callback_budget(self):
+        task, mid, card, _ = await self.ask()
+        event = self.event(mid, card)
+        event.operator = SimpleNamespace(open_id="ou_clicker")
+        async def members(chat, *, id_type):
+            await asyncio.Future()
+        self.f.channel.get_chat_members = AsyncMock(side_effect=members)
+        async with asyncio.timeout(2):
+            with patch("netizen_cli.channel.blocking_requests.asyncio.timeout", return_value=asyncio.timeout(0)):
+                await self.f.app.handle_card_action(event)
+            self.assertEqual(await task, Decision("selected", option_id="native-yes"))
+        self.f.channel.get_chat_members.assert_awaited_once()
+        self.assertNotIn("ou_clicker", str(self.f.channel.updates[-1][1]))
 
     async def test_location_operator_pointer_and_cancellation_after_lookup(self):
         task, mid, card, _ = await self.ask()
@@ -207,14 +233,13 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
             await self.f.app.handle_card_action(event)
         self.assertFalse(task.done())
         checked, proceed = asyncio.Event(), asyncio.Event()
-        get_chat_info = self.f.channel.get_chat_info
 
-        async def chat_info(chat):
+        async def members(chat, *, id_type):
             checked.set()
             await proceed.wait()
-            return await get_chat_info(chat)
+            return []
         event.operator = SimpleNamespace(open_id="ou_clicker")
-        self.f.channel.get_chat_info = chat_info
+        self.f.channel.get_chat_members = members
         async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
             click = tasks.create_task(self.f.app.handle_card_action(event))
             await checked.wait()
@@ -237,13 +262,12 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
         entered, release = asyncio.Event(), asyncio.Event()
         event = self.event(mid, card, chat=scope.chat_id)
         event.operator = SimpleNamespace(open_id="ou_clicker")
-        get_chat_info = self.f.channel.get_chat_info
 
-        async def chat_info(chat):
+        async def members(chat, *, id_type):
             entered.set()
             await release.wait()
-            return await get_chat_info(chat)
-        self.f.channel.get_chat_info = chat_info
+            return []
+        self.f.channel.get_chat_members = members
         async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
             click = tasks.create_task(self.f.app.handle_card_action(event))
             await entered.wait()

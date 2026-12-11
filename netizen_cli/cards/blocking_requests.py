@@ -90,7 +90,7 @@ def request_card(item: PendingRequest, *, mention: str | None, repost: bool) -> 
     return OutboundCard(card=card) if _fits(card) and card_element_count(card) <= 200 else None
 
 
-def submitted_card(request: Approval | RequestForm, decision: Decision, actor: str) -> OutboundCard:
+def submitted_card(request: Approval | RequestForm, decision: Decision, actor_name: str | None) -> OutboundCard:
     def clip(text: str, limit: int) -> str:
         return text if len(text) <= limit else text[:limit - 1] + "…"
 
@@ -109,7 +109,7 @@ def submitted_card(request: Approval | RequestForm, decision: Decision, actor: s
             else:
                 continue
             rows.append(f"{clip(field.label, 120)}：{clip(answer, 240)}")
-    builder = _builder("已提交", f"提交人：{clip(actor, 128)}", template="green")
+    builder = _builder("已提交", f"提交人：{clip(actor_name, 128)}" if actor_name else "", template="green")
     builder.raw(_plain(clip("\n".join(rows), 1600)))
     builder.raw(_plain("后续进展请查看会话消息。"))
     card = builder.to_dict()
