@@ -393,6 +393,20 @@ window.NetizenPathFiles.open = (target) => { openedAnswerFiles.push(target); };
   assert.equal(conversationNode("preview-note").textContent, "RAW PREVIEW");
   assert(!current().node.textContent.includes("RAW PREVIEW"), "page preview notice is not repeated within turns");
 
+  for (const [status, heading, empty] of [
+    ["completed", "最终回答", "暂无最终回答。"], ["inProgress", "本轮运行中", null],
+    ["interrupted", "本轮已中断", "这一轮没有回答。"], ["failed", "本轮失败", "这一轮没有回答。"],
+  ]) {
+    for (const answer of [null, "last text"]) {
+      conversationAnswer = () => pageOf([{ turnId: "status", status, answer, error: "native note" }]);
+      await clickConversationControl("refresh");
+      const section = current().node.querySelector(".conversation-answer");
+      assert.equal(section.children[0].textContent, heading);
+      assert.equal(current().source?.textContent ?? null, answer || empty);
+      assert.equal(section.children.at(-1).textContent, "native note");
+    }
+  }
+
   for (const imageData of [[], [{ id: "image-0", mime: "image/png", data: "!invalid!" }],
     [{ id: "image-0", mime: "image/svg+xml", data: "aW1hZ2U=" }]]) {
     conversationAnswer = () => pageOf([{ ...imageAnswer(), images: imageData }]);
