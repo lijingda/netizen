@@ -205,6 +205,24 @@ class AgyAssemblyTests(ScriptedAcpTest):
         await self.at_barrier()
         (self.directory / "canceled").touch()
 
+    async def test_terminal_during_shutdown_keeps_its_normal_card(self):
+        app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+            expect_prompt("opening"), {"expect": "session/cancel", "params": {"sessionId": "s"}}, response("opening", "cancelled"))
+        self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user",
+            task_feedback=BindingTaskFeedback(progress_card_enabled=True, completion_mention_enabled=False))
+        self.channel.reply_results.append(sent_result("running-card", chat_id="oc_direct"))
+        async with asyncio.timeout(8):
+            owner = asyncio.create_task(app.handle_message(FakeMessage("work", message_id="opening")))
+            while not self.channel.replies:
+                await asyncio.sleep(0.01)
+            await self.core.close()
+            await owner
+        (mid, card), = self.channel.updates
+        self.assertEqual(mid, "running-card")
+        self.assertIn("任务已中断", str(card))
+        self.assertNotIn("结果未知", str((self.channel.updates, self.channel.replies)))
+
     async def test_service_message_opens_and_delivers_and_closed_tools_cannot_write(self):
         app, runtime = await self.assembled({"expect": "session/new", "params": {"additionalDirectories": [str(self.skill_root)]}},
             {"reply": "session/new", "result": {"sessionId": "synthetic", "configOptions": configs()}},

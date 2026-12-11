@@ -647,15 +647,25 @@ def turn_progress_card(
     ))
 
 
+def _status_activity(snapshot: TurnActivitySnapshot | SideTurnActivitySnapshot | None,
+                     status: TerminalStatus | None) -> ReplyCardActivityModule | None:
+    return ReplyCardActivityModule(
+        progress=_turn_progress_manifest(snapshot), terminal_status=status,
+        hidden_steps=max(0, len(snapshot.steps) - _TURN_PROGRESS_MAX_STEPS),
+    ) if snapshot is not None else None
+
+
+def unknown_result_card(snapshot: TurnActivitySnapshot | SideTurnActivitySnapshot, *, reason: str) -> OutboundCard:
+    projection = ReplyCardProjection(activity=_status_activity(snapshot, "failed"))
+    return _render_reply_card_page(_normalize_reply_projection(projection), title_override=f"{reason}，结果未知")
+
+
 def background_activity_card(
     snapshot: TurnActivitySnapshot | SideTurnActivitySnapshot | None, *, title: str = "后台活动",
     terminal_status: TerminalStatus | None = None, final_response: str | None = None,
 ) -> OutboundCard:
     """Render the background Activity and, on inferred idle, its Result."""
-    activity = ReplyCardActivityModule(
-        progress=_turn_progress_manifest(snapshot), terminal_status=terminal_status,
-        hidden_steps=max(0, len(snapshot.steps) - _TURN_PROGRESS_MAX_STEPS),
-    ) if snapshot is not None else None
+    activity = _status_activity(snapshot, terminal_status)
     result = ReplyCardResultModule(final_response) if final_response else None
     projection = ReplyCardProjection(activity=activity, result=result)
     return _render_reply_card_page(_normalize_reply_projection(projection), title_override=title)

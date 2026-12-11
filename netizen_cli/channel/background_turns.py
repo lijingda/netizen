@@ -11,7 +11,7 @@ from lark_channel import FeishuChannelErrorCode, OutboundCard, SendOpts, SendRes
 
 from ..backends import OperationId
 from ..bindings import BindingTaskFeedback
-from ..cards.reply import background_activity_card, feishu_answer_text
+from ..cards.reply import background_activity_card, feishu_answer_text, unknown_result_card
 from ..domain import FeishuScope
 from ..ordinary_sessions import BackgroundActivity, TerminalStatus
 from ..runtime.turn_start import StartedTurn
@@ -35,6 +35,10 @@ class _BackgroundMessageRejected(Exception):
 
 class _BackgroundCardSession(_TurnProgressCardSession):
     """Finish just this background card when its initial POST is still in flight."""
+
+    shutdown_reason = "done"
+    shutdown_notice = None
+    shutdown_card = staticmethod(partial(background_activity_card, title="后台活动已停止更新", terminal_status="interrupted"))
 
     _publication: asyncio.Task[str | None] | None = None
 
@@ -161,11 +165,14 @@ class HostedTurnChannel(CompletionPresentationChannel):
     async def host_execution_unknown(self, turn: StartedTurn, origin: object | None, activity: Activity | None = None,
                                      *, reason: str = "执行进程已退出") -> None:
         key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)
+        if self._progress_cards.closed:
+            # The shutdown display already owns the unknown notice for open turns.
+            return
         self._progress_cards.process_result(key, "timeout", activity)
         self._reply_suppression.discard(turn.thread_id, turn.turn_id)
         if origin is not None:
             await self._reactions.stop(turn.turn_id)
-        render = partial(background_activity_card, title=f"{reason}，结果未知", terminal_status="failed")
+        render = partial(unknown_result_card, reason=reason)
         receipt = await self._progress_cards.finish(key=key, activity=activity, render=render)
         if origin is not None and (receipt is None or not receipt.updated):
             await self._reply_to_origin(origin, f"{reason}，本次执行的结果未知。")

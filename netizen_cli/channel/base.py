@@ -354,7 +354,7 @@ class ChannelState:
         finally:
             self._rename_name_generations.clear()
             try:
-                await self._progress_cards.close()
+                await self._progress_cards.close(self._reply_to_origin)
             finally:
                 try:
                     await self._reactions.close()

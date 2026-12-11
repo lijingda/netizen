@@ -392,6 +392,38 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         port.complete.assert_awaited_once_with("cot", "process", "done")
         self.assertEqual([body for _, body, _ in self.transport.send_calls], ["wake answer"])
 
+    async def check_shutdown_display(self, cards):
+        await self.channel(cards=cards)
+        port = SimpleNamespace(create=AsyncMock(return_value=Created("cot", "process")),
+                               update=AsyncMock(return_value=Ok()), complete=AsyncMock(return_value=Ok()))
+        self.app._progress_cards._process_port = port
+        self.app._progress_cards._poll_seconds = 0.01
+        self.script(*self.new_session(), expect_prompt("one"), DAEMON, {"barrier": "hold"})
+        owner = asyncio.create_task(self.message("one"))
+        try:
+            await self.at_barrier()
+            await self.until(lambda: self.transport.replies if cards else port.update.await_count)
+            self.runtime.close_admission()
+            await self.app.close()
+            self.assertIsNotNone(self.runtime.active_turn(self.binding.id))
+            if cards:
+                (mid, final), = self.transport.updates
+                self.assertEqual((mid, final["header"]["title"]["content"]), ("running-card", "服务正在停止，结果未知"))
+            else:
+                port.complete.assert_awaited_once_with("cot", "process", "timeout")
+            await self.runtime.close()
+            notices = [(mid, text) for mid, text in self.transport.replies if "结果未知" in str(text)]
+            self.assertEqual(notices, [("one", "服务正在停止，本次执行的结果未知。")])
+        finally:
+            await self.runtime.close()
+            await asyncio.gather(owner, return_exceptions=True)
+
+    async def test_shutdown_finishes_foreground_card(self):
+        await self.check_shutdown_display(True)
+
+    async def test_shutdown_finishes_foreground_process_message(self):
+        await self.check_shutdown_display(False)
+
     async def test_service_stop_retires_a_wake_and_late_output_cannot_reopen_it(self):
         await self.channel(cards=True)
         self.script(*self.new_session(), expect_prompt("one"), response("one"),

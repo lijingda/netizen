@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from functools import partial
 from time import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import ClassVar
 from weakref import WeakValueDictionary
 
 from lark_channel import OutboundCard, OutboundPost, SendResult
 
 from ..process_messages import PROCESS_OPERATION_TIMEOUT_SECONDS, ProcessMessages
 from ..cards import turn_progress_card
-from ..cards.reply import feishu_answer_text
+from ..cards.reply import feishu_answer_text, unknown_result_card
 from ..partial_answers import PartialAnswer
 from .process_presentation import ProcessLocation, ProcessPresentation, Reason
 from .reply_events import Activity, ActivityChanged, PresentationKey, ReplyTarget, TurnOpened, TurnResult
@@ -82,7 +84,12 @@ class _TurnProgressCardSession:
     confirmed_partials: set[tuple[str, str, str]] = field(default_factory=set)
     failed: bool = False
     task: asyncio.Task[None] | None = None
+    published: asyncio.Event = field(default_factory=asyncio.Event)
+    result_received: bool = False
 
+    shutdown_reason: ClassVar[Reason] = "timeout"
+    shutdown_notice: ClassVar[str | None] = "服务正在停止，本次执行的结果未知。"
+    shutdown_card = staticmethod(partial(unknown_result_card, reason="服务正在停止"))
 
     @staticmethod
     def running_card(snapshot: Activity) -> OutboundCard:
@@ -172,6 +179,8 @@ class _ReplyCardPresenter:
 
 
     def process_result(self, key: PresentationKey, reason: Reason, activity: Activity | None) -> None:
+        if session := self._sessions.get(key):
+            session.result_received = True
         self._process_tombstones.discard(key)
         state = self._process.get(key)
         if state is None or state.closing in ("done", "error"):
@@ -191,10 +200,16 @@ class _ReplyCardPresenter:
             state.finish(reason)
 
     def tombstone_unknown_process(self, key: PresentationKey) -> None:
+        if session := self._sessions.get(key):
+            session.result_received = True
         self._process_tombstones.add(key)
         if state := self._process.get(key):
             state.finish("timeout")
 
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
 
     @property
     def operation_timeout(self) -> float:
@@ -236,7 +251,10 @@ class _ReplyCardPresenter:
                 if self._sessions.get(key) is not session:
                     return False
             message_id = await session.publish(event, self.operation_timeout)
-            if self._closed or self._sessions.get(key) is not session or session.stopped.is_set():
+            if self._closed:
+                session.message_id = message_id
+                return False
+            if self._sessions.get(key) is not session or session.stopped.is_set():
                 return False
             if event.blocked_by_lifecycle():
                 await self.abandon(key=key)
@@ -245,6 +263,8 @@ class _ReplyCardPresenter:
             if self._sessions.get(key) is session:
                 await self.abandon(key=key)
             raise
+        finally:
+            session.published.set()
         session.message_id = message_id
         if can_publish_process and not event.feedback.progress_card_enabled:
             try:
@@ -363,6 +383,12 @@ class _ReplyCardPresenter:
         session = self._sessions.pop(key, None)
         if session is None:
             return None
+        return await self._finish_session(session, activity, render)
+
+    async def _finish_session(
+        self, session: _TurnProgressCardSession, activity: Activity | None, render: Callable[[Activity], OutboundCard],
+    ) -> _CardUpdateAttempt | None:
+        key = session.target.key
         message_id = await session.finish(self.operation_timeout)
         if message_id is None:
             return None
@@ -476,17 +502,54 @@ class _ReplyCardPresenter:
         if tasks:
             await asyncio.wait(tasks, timeout=self.operation_timeout)
 
-    async def close(self) -> None:
+    async def close(self, notify: Callable[[object, str], Awaitable[SendResult]] | None = None) -> None:
         if self._closed:
             return
         self._closed = True
-        processes = list(self._process.values())
-        self._process.clear()
-        self._process_tombstones.clear()
-        await self._cancel_processes(processes)
-        sessions = tuple(self._sessions.values())
-        self._sessions.clear()
-        await asyncio.gather(*(session.stop() for session in sessions))
+        processes = tuple(self._process.values())
+        writes: list[Awaitable[object]] = []
+        for key, session in tuple(self._sessions.items()):
+            if session.result_received:
+                # Its terminal or observation-loss handler already owns delivery.
+                session.stopped.set()
+                if session.task is not None:
+                    writes.append(session.task)
+                continue
+            self._sessions.pop(key)
+            session.stopped.set()
+            self.process_result(key, session.shutdown_reason, None)
+            writes.append(self._finish_shutdown_session(session))
+            if session.shutdown_notice is not None:
+                writes.append(self._shutdown_notice(session.target, session.shutdown_notice, notify or self._channel.reply))
+        # A terminal can remove the card session while its process writer is still
+        # flushing END items. Preserve that writer's previously selected reason.
+        for process in processes:
+            process.finish("timeout")
+            if process.task is not None:
+                writes.append(process.task)
+        try:
+            async with asyncio.timeout(self.operation_timeout):
+                results = await asyncio.gather(*writes, return_exceptions=True)
+                for result in results:
+                    if isinstance(result, BaseException):
+                        logger.warning("shutdown presentation write failed", exc_info=result)
+        except TimeoutError:
+            logger.warning("shutdown presentation budget exhausted")
+        finally:
+            for process in processes:
+                process.revoke()
+            self._process_tombstones.clear()
+
+    async def _finish_shutdown_session(self, session: _TurnProgressCardSession) -> None:
+        # An initial POST may still return an updatable ID within the same budget.
+        await session.published.wait()
+        await self._finish_session(session, None, session.shutdown_card)
+
+    @staticmethod
+    async def _shutdown_notice(target: ReplyTarget, notice: str, notify: Callable[[object, str], Awaitable[SendResult]]) -> None:
+        result = await notify(target.origin, notice)
+        if not result.success:
+            logger.warning("shutdown notice delivery unconfirmed", extra=target.key.log_context)
 
     async def _poll(self, session: _TurnProgressCardSession) -> None:
         log_context = {"owner_id": session.target.key.owner_id, "turn_id": session.target.key.turn_id}

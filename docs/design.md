@@ -43,7 +43,7 @@ Codex 后端通过共享的官方 SDK/App Server 操作精确的 Thread 和 Turn
 | 场景 | Netizen 负责 | 交给 Codex 决定 |
 | --- | --- | --- |
 | 用户 `/stop` | 按目标现有生命周期请求停止；普通活动 Turn 先 exact interrupt，再请求对应 Thread 的 terminal cleanup，处理成功、失败及未知结果。 | 中断执行和回收已登记 terminal 的具体机制与时序。 |
-| 服务退出 | 关闭输入准入，按既有 Ordinary Turn、Goal、Side 生命周期请求停止本实例活动，在共同停服预算内尝试关闭 SDK、释放自身资源和锁，记录失败或预算耗尽。 | AppServer 收到请求和关闭连接后，如何结束原生执行及处置工具进程。 |
+| 服务退出 | 关闭输入准入，按既有 Ordinary Turn、Goal、Side 生命周期请求停止本实例活动，在共同停服预算内等待结果，将仍打开的展示按结果未知收尾，再关闭 SDK、释放自身资源和锁，记录失败或预算耗尽。 | AppServer 收到请求和关闭连接后，如何结束原生执行及处置工具进程。 |
 | resume 与后续 Turn | 恢复原 Thread ID，按公开返回确认运行、完成、中断、失败或观测未知，维护本轮槽位及用户反馈。 | 原生上下文恢复、调度及 Turn 执行。 |
 
 请求成功只确认对应 SDK 操作的返回，不能扩张为“所有工具进程已经退出”，也不承诺
@@ -1624,7 +1624,7 @@ Binding 的“回复消息类型”可选卡片或普通消息。“过程展示
 运行结束或执行结果明确未知时，写入者在一次有界最终写入中为所有仍在运行的条目补齐 END，再尝试完成一次过程消息。见 [`test_observation_and_terminal_cuts_with_suspended_write`](../tests/test_process_ordering.py)。
 已完成和中断用 `done`，失败用 `error`，执行结果明确未知用 `timeout`。单纯失去 Activity
 观察时保留写入者。确认为执行未知后恢复的结果只交付普通内容。Goal 整个逻辑运行使用同一条
-过程消息，物理换轮重新区分条目。服务关闭、Binding 退役或移除 Thread 时会取消写入者，已创建的消息可能仍显示进行中。详见 [ADR 0107](adr/0107-present-process-in-feishu-process-messages.md)。
+过程消息，物理换轮重新区分条目。正常停服时，已创建但尚无结果的过程消息在剩余预算内补齐 END、写入最终列表，并以 `timeout` 完成。Binding 退役或移除 Thread 时会取消写入者，已创建的消息可能仍显示进行中。详见 [ADR 0107](adr/0107-present-process-in-feishu-process-messages.md)。
 
 ### 当前物理 Turn 的结果静默
 
@@ -2111,8 +2111,10 @@ Channel 按 exact native Turn ID 在内存管理普通/Side Turn 的 Lifecycle R
 完成
 表情或卡片，最后投递/更新结果。所有展示操作均为尽力而为，不把展示失败误报为 Codex
 后端失败。强制 kill 可能留下当时可见的运行态表情或未终结卡片；正常终态会清理表情并
-终结可用卡片，正常 shutdown 停止 updater，但不伪造 native 终态，也不为展示状态新增
-持久化。若公开 `reply()` 明确返回 `230028` 内容审核拒绝，应用不回显原回复或
+终结可用卡片。正常 shutdown 先按既有生命周期请求停止；展示层关闭时，对仍打开的普通、Goal 和 Side
+展示并发收尾：过程消息补齐 END、写入最终列表并以 `timeout` 完成，卡片标明结果未知，
+并向原消息发送一次“服务正在停止，本次执行的结果未知。”。Antigravity 自发的后台活动只标为停止更新。
+这些写入共用剩余停服预算，失败只记录日志，不伪造 native 终态，也不持久化展示状态。若公开 `reply()` 明确返回 `230028` 内容审核拒绝，应用不回显原回复或
 上游错误文本；它只将白名单审核类型（当前 `EMAIL_ADDRESS` 为“邮箱地址”）翻译为
 固定中文失败回执，并对同一 origin 补发一次。未知审核类型只说明“未通过飞书
 审核”；结果不确定或其他失败不自动补发，回执自身失败也只记录日志，不递归。
@@ -4055,7 +4057,7 @@ SDK/App Server 升级的检查集合、触发条件和顺序统一见
   用户凭证按需读取，单用户凭证异常只使相应认证操作失败，不参与服务启动校验。
   shutdown 先关闭调度认领、MCP/Admin/Feishu 和 Runtime admission，停止 Scheduler timer，
   再在一个 60 秒 monotonic absolute budget 内排空 handlers、定时交接与 blocking I/O，最后
-  interrupt/清理 Runtime、Codex 和 Store；systemd `TimeoutStopSec` 与 LaunchAgent
+  请求中断并等待原生任务，再收尾飞书展示，关闭原生传输、Runtime、MCP 和 Store，最后关闭飞书传输。systemd `TimeoutStopSec` 与 LaunchAgent
   `ExitTimeOut` 都以 75 秒外层 deadline 兜底，CLI 再以 90 秒完成精确退出确认。
   普通 Turn 的启动回执若在 Runtime 拍下停机快照后才返回，也按回执中确切的 Turn 中断并清理该 Thread 的已登记后台终端。
   共享管理服务由 ServiceCore 统一关闭，ChannelApplication 只关闭自己的展示资源；

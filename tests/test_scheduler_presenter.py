@@ -168,6 +168,53 @@ class ScheduledReplyPresenterTest(unittest.IsolatedAsyncioTestCase):
         render.assert_not_called()
         self.channel.update_card.assert_not_awaited()
 
+    async def test_shutdown_finishes_card_whose_initial_reply_is_in_flight(self):
+        posted, release = asyncio.Event(), asyncio.Event()
+        async def publish(card):
+            posted.set()
+            await release.wait()
+            return self.result
+        notify = AsyncMock(return_value=SendResult(success=True))
+        async with asyncio.timeout(2):
+            opening = asyncio.create_task(open_card(self.presenter, self.runtime, **self.identity, origin=self.origin, reply=publish))
+            await posted.wait()
+            session, = self.presenter._sessions.values()
+            closing = asyncio.create_task(self.presenter.close(notify))
+            await session.stopped.wait()
+            release.set()
+            self.assertFalse(await opening)
+            await closing
+        self.channel.update_card.assert_awaited_once()
+        mid, card = self.channel.update_card.await_args.args
+        self.assertEqual((mid, card["header"]["title"]["content"]), ("om_progress", "服务正在停止，结果未知"))
+        notify.assert_awaited_once_with(self.origin, "服务正在停止，本次执行的结果未知。")
+
+    async def test_shutdown_flushes_other_turns_while_one_notice_stalls(self):
+        self.presenter._operation_timeout_seconds = 0.2
+        for turn in ("slow", "fast"):
+            identity = {**self.identity, "turn_id": turn}
+            self.runtime.turn_activity.return_value = replace(self.activity, turn_id=turn)
+            self.assertTrue(await open_card(self.presenter, self.runtime, **identity, origin=turn,
+                reply=AsyncMock(return_value=SendResult(success=True, message_id=turn))))
+        canceled = asyncio.Event()
+        notified = []
+        async def notify(origin, message):
+            notified.append(origin)
+            if origin == "slow":
+                try:
+                    await asyncio.Future()
+                finally:
+                    canceled.set()
+            return SendResult(success=True)
+        with self.assertLogs("netizen_cli.channel.reply_presenter", "WARNING"):
+            async with asyncio.timeout(2):
+                await self.presenter.close(notify)
+        self.assertTrue(canceled.is_set())
+        self.assertCountEqual(notified, ["slow", "fast"])
+        self.assertCountEqual([c.args[0] for c in self.channel.update_card.await_args_list], ["slow", "fast"])
+        await self.presenter.close(notify)
+        self.assertEqual(len(notified), 2)
+
     async def test_terminal_retries_preserve_explicit_rejection_or_unknown_result(self):
         rejected = SendResult(success=False, raw={"code": 230017})
         for response in (rejected, SendResult(success=False), RuntimeError("update unavailable")):

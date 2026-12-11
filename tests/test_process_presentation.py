@@ -132,7 +132,7 @@ def process_port():
 
 
 class ProcessDisplayDeliveryTest(unittest.IsolatedAsyncioTestCase):
-    async def trace(self, kind, card, enabled):
+    async def trace(self, kind, card, enabled, *, shutdown=False):
         async with channel_fixture() as fx, asyncio.timeout(5):
             origin = await fx.new()
             binding = fx.store.active_binding(fx.app._scope(origin).key)
@@ -197,6 +197,18 @@ class ProcessDisplayDeliveryTest(unittest.IsolatedAsyncioTestCase):
                 if not card and enabled:
                     await writer.ready.wait()
                     self.assertTrue(wire.created)
+                if shutdown:
+                    await fx.app.close()
+                    await fx.app.close()
+                    notice = "服务正在停止，本次执行的结果未知。"
+                    self.assertEqual([message for message in fx.channel.replies if message[1] == notice], [(origin.id, notice)])
+                    if card:
+                        self.assertEqual(fx.channel.updates[-1][1]["header"]["title"]["content"], "服务正在停止，结果未知")
+                    else:
+                        process_events = [e for e in events if e[0].startswith("process.")]
+                        wire.events = process_events
+                        wire.assert_retained_completion(self, "timeout")
+                    return
                 if goal:
                     physical = "physical-final"
                     parts += (PartialAnswer(key.thread_id, physical, "partial", "换轮后的答案"),)
@@ -232,6 +244,11 @@ class ProcessDisplayDeliveryTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("output.txt", trace)
                 self.assertIn("阶段正文", trace)
                 return json.loads(trace)
+
+    async def test_shutdown_delivers_unknown_once_to_each_open_display(self):
+        for kind, card in itertools.product(("ordinary", "side", "goal"), (False, True)):
+            with self.subTest(kind=kind, card=card):
+                await self.trace(kind, card, True, shutdown=True)
 
     async def test_only_activity_differs_between_on_and_off(self):
         def content(value):

@@ -345,9 +345,12 @@ class ReplyCardPollingTest(unittest.IsolatedAsyncioTestCase):
                         await asyncio.wait_for(returned.get(), timeout=1)
                         self.assert_delivered_revision(expected)
                         self.assertFalse(self.session.failed)
+                        responses.put_nowait(SendResult(success=True))
                         await self.presenter.close()
-                    self.assertEqual(len(self.channel.updates), 2)
-                    self.assertEqual(len(self.channel.replies), 1)
+                    self.assertEqual(len(self.channel.updates), 3)
+                    self.assertEqual(self.channel.updates[-1][1]["header"]["title"]["content"], "服务正在停止，结果未知")
+                    self.assertEqual(len(self.channel.replies), 2)
+                    self.assertEqual(self.channel.replies[-1], ("om_origin", "服务正在停止，本次执行的结果未知。"))
 
     async def test_success_resets_failure_limit_but_new_revisions_do_not(self):
         for kind in ("ordinary", "side", "goal"):
@@ -420,10 +423,9 @@ class ReplyCardPollingTest(unittest.IsolatedAsyncioTestCase):
                                 await asyncio.wait_for(self.presenter.close(), timeout=1)
                     self.assertTrue(self.session.task.done())
                     self.assertFalse(self.session.failed)
-                    expected = 1 if operation == "close-waiting" else 2
-                    self.assertEqual(len(self.channel.updates), expected)
-                    if expected == 2:
-                        self.assertIn("terminal answer", str(self.channel.updates[-1][1]))
+                    self.assertEqual(len(self.channel.updates), 2)
+                    expected = "服务正在停止，结果未知" if operation == "close-waiting" else "terminal answer"
+                    self.assertIn(expected, str(self.channel.updates[-1][1]))
                     await self.presenter.close()
 
     async def test_initial_reply_keeps_the_revision_actually_sent(self):
@@ -442,8 +444,9 @@ class ReplyCardPollingTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(updated.wait(), timeout=1)
             self.assert_delivered_revision(2)
             await self.presenter.close()
-        self.assertEqual(len(self.channel.updates), 1)
+        self.assertEqual(len(self.channel.updates), 2)
         self.assertIn("revision 2", str(self.channel.updates[0][1]))
+        self.assertIn("服务正在停止，结果未知", str(self.channel.updates[1][1]))
 
     async def test_terminal_retries_replace_same_card_until_success_or_exhaustion(self):
         for kind in ("ordinary", "side", "goal"):

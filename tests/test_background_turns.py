@@ -338,7 +338,7 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
                                   ("complete", "cot", "mid", "done")])
         self.assertEqual(self.f.channel.send_calls + self.f.channel.reactions + self.f.channel.replies, [])
 
-    async def test_shutdown_discards_inflight_background_card_receipt(self):
+    async def test_shutdown_finishes_inflight_background_card_when_receipt_arrives(self):
         turn = self.observe(self.binding(FeishuScope("cli_test", "group", ScopeKind.GROUP)), "open")
         publishing, late = asyncio.Event(), asyncio.Event()
 
@@ -351,11 +351,15 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
             async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
                 opening = tasks.create_task(self.app.open_background_turn(turn, self.feedback))
                 await publishing.wait()
-                await self.app._progress_cards.close()
-                self.assertFalse(opening.done())
+                closing = tasks.create_task(self.app.close())
+                session, = self.app._progress_cards._sessions.values()
+                await session.stopped.wait()
                 late.set()
                 self.assertFalse(await opening)
-        self.assertEqual(self.f.channel.updates + self.f.channel.replies + self.f.channel.reactions, [])
+                await closing
+        (mid, final), = self.f.channel.updates
+        self.assertEqual((mid, final["header"]["title"]["content"]), ("closed-card", "后台活动已停止更新"))
+        self.assertEqual(self.f.channel.replies + self.f.channel.reactions, [])
 
     async def test_host_exit_notifies_an_input_owner_and_keeps_a_runless_turn_silent_without_a_card(self):
         binding = self.binding(FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT))
