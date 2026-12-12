@@ -285,10 +285,9 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(metadata["kind"], "scheduled_plan")
         self.assertEqual(metadata["version"], 1)
         self.assertEqual(metadata["execution_host"], "netizen")
-        # New-topic metadata has its own flat schema; history preserves the raw native input.
         from netizen_cli.prompt_projection import ConversationInput, project_conversation_input
         for text in (submission["input"], without_runtime_guidance(submission["input"])):
-            self.assertEqual(project_conversation_input(text), ConversationInput(text, raw=True))
+            self.assertEqual(project_conversation_input(text), ConversationInput(claim.plan.instructions, "定时任务"))
         self.assertEqual(metadata["trigger_source"], "scheduled")
         self.assertIn("attribution only", metadata["handling"])
         self.assertNotIn("sender_id", metadata)

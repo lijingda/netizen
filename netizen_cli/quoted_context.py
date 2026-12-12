@@ -23,12 +23,10 @@ from .message_projection import (
     historical_projection_json,
     project_quoted_message,
 )
-from .prompt_projection import CurrentMessageProjection, render_current_message_json, with_runtime_guidance
+from .prompt_projection import CurrentMessageProjection, PromptWrapper, render_current_message_json, with_runtime_guidance
 
 
 _SDK_RAW_COMPAT_VERSION = "1.4.0"
-_PROMPT_KIND = "feishu_quoted_prompt"
-_PROMPT_VERSION = 4
 _DEFAULT_TEXT_LIMIT = 16_000
 
 
@@ -136,8 +134,8 @@ def compose_quoted_prompt(
     )
     return with_runtime_guidance(
         "{\n"
-        f'  "kind": {json.dumps(_PROMPT_KIND, ensure_ascii=False)},\n'
-        f'  "version": {_PROMPT_VERSION},\n'
+        f'  "kind": {json.dumps(PromptWrapper.QUOTE_V4.kind, ensure_ascii=False)},\n'
+        f'  "version": {PromptWrapper.QUOTE_V4.version},\n'
         f'  "handling": {json.dumps(handling, ensure_ascii=False)},\n'
         f'  "quoted_message": {quoted_json},\n'
         f'  "current_message": {render_current_message_json(current)}\n'

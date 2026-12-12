@@ -28,6 +28,7 @@ from .message_content import (
 from .prompt_projection import (
     CardAnswerProjection,
     MessageInputProjection,
+    PromptWrapper,
     project_identity,
     render_current_message_json,
     with_runtime_guidance,
@@ -43,8 +44,6 @@ SupplementalOmissionReason = Literal[
     "unsupported_message_type",
 ]
 
-_PROMPT_KIND = "feishu_message_context_prompt"
-_PROMPT_VERSION = 2
 _DEFAULT_TEXT_LIMIT = 16_000
 _DEFAULT_METADATA_ITEM_LIMIT = 64
 _DEFAULT_SUPPLEMENTAL_MESSAGE_LIMIT = 50
@@ -529,8 +528,8 @@ def compose_message_context_prompt(
     }
     parts = [
         "{",
-        f'  "kind": {json.dumps(_PROMPT_KIND, ensure_ascii=False)},',
-        f'  "version": {_PROMPT_VERSION},',
+        f'  "kind": {json.dumps(PromptWrapper.CONTEXT_V2.kind, ensure_ascii=False)},',
+        f'  "version": {PromptWrapper.CONTEXT_V2.version},',
         f'  "handling": {json.dumps(handling, ensure_ascii=False)},',
         f'  "supplemental_messages": {supplemental_json},',
         (
@@ -553,10 +552,7 @@ def compose_message_context_prompt(
     if isinstance(current, CardAnswerProjection):
         # Native 0.156.1 recognizes the answer fragment in user text. Nesting
         # its JSON inside request_text would escape it and lose that identity.
-        text = (
-            current.request_text + "\n\n<feishu_card_answer_context>\n"
-            + "\n".join(parts) + "\n</feishu_card_answer_context>"
-        )
+        text = current.wrapper.trailer(current.request_text, text)
     return ContextPromptProjection(
         text=with_runtime_guidance(text),
         stats=final_stats,

@@ -6,16 +6,39 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from enum import Enum
 from types import MappingProxyType
 from typing import Any, Literal
 
 from .card_content import PreparedCardContent
 from .message_content import MATERIAL_MESSAGE_TYPES, TEXT_TYPES, project_message_content
-from .user_questions import BindingQuestionTarget, SideQuestionTarget, QuestionTarget, question_target_payload
+from .user_questions import QuestionTarget, question_target_payload
 
 
-_PROMPT_KIND = "feishu_current_message"
-_PROMPT_VERSION = 1
+class PromptWrapper(Enum):
+    """Wire identities shared by writers and display. Keep old rows for native history."""
+
+    CURRENT_V1 = "feishu_current_message_context", 1, "飞书消息", "feishu_current_message"
+    CARD_V2 = "feishu_card_answer_context", 2, "卡片回答", "feishu_question_answer"
+    SCHEDULED_V1 = "scheduled_plan", 1, "定时任务", "scheduled_plan"
+    # Bare JSON envelopes derive their source from current_message.
+    QUOTE_V4 = None, 4, None, "feishu_quoted_prompt"
+    CONTEXT_V2 = None, 2, None, "feishu_message_context_prompt"
+
+    def __init__(self, tag: str | None, version: int, source: str | None, kind: str) -> None:
+        self.tag = tag
+        self.version = version
+        self.source = source
+        self.kind = kind
+
+    def matches(self, payload: dict[str, Any]) -> bool:
+        actual = payload.get("version")
+        return type(actual) is int and actual == self.version and payload.get("kind") == self.kind
+
+    def trailer(self, request: str, payload: str) -> str:
+        return f"{request}\n\n<{self.tag}>\n{payload}\n</{self.tag}>"
+
+
 RUNTIME_GUIDANCE = (
     '最终回复中展示本地图片时，用 ![说明](/绝对路径) 引用实际存在的 PNG/JPEG/GIF/WebP 文件，Netizen 负责上传；普通链接或裸路径不会显示为图片。\n'
     '群内机器人只收到 @ 它的消息：答复机器人的请求或需要其他机器人处理时，在最终回复中写 <at user_id="ou_…">名称</at>，ID 照抄输入，输入中没有时用 Netizen 机器人身份列出当前群成员获取；仅确认或无需对方再行动时不 @，进展消息中不 @。'
@@ -49,6 +72,8 @@ class PromptProjectionError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class CurrentMessageProjection:
+    wrapper = PromptWrapper.CURRENT_V1
+
     message_id: str
     message_type: str
     content_fidelity: str
@@ -82,6 +107,8 @@ class CurrentMessageProjection:
 class ScheduledInputProjection:
     """A saved plan's instructions, anchored to a real feedback-only message."""
 
+    wrapper = PromptWrapper.SCHEDULED_V1
+
     message_id: str
     request_text: str
     plan: Mapping[str, Any]
@@ -97,8 +124,8 @@ class ScheduledInputProjection:
 
     def metadata(self) -> dict[str, Any]:
         return {
-            "kind": "scheduled_plan",
-            "version": 1,
+            "kind": self.wrapper.kind,
+            "version": self.wrapper.version,
             "execution_host": "netizen",
             "message_id": self.message_id,
             "plan": dict(self.plan),
@@ -113,6 +140,8 @@ class ScheduledInputProjection:
 @dataclass(frozen=True, slots=True)
 class CardAnswerProjection:
     """Explicit user input from a card, anchored to a separate feedback message."""
+
+    wrapper = PromptWrapper.CARD_V2
 
     message_id: str
     source_card_id: str
@@ -132,8 +161,8 @@ class CardAnswerProjection:
 
     def metadata(self) -> dict[str, Any]:
         return {
-            "kind": "feishu_question_answer",
-            "version": 2,
+            "kind": self.wrapper.kind,
+            "version": self.wrapper.version,
             "execution_host": "netizen",
             "message_id": self.message_id,
             "source_card_id": self.source_card_id,
@@ -286,19 +315,12 @@ def render_plain_prompt(current: MessageInputProjection) -> str:
     """Keep the request preview first, followed by attribution and guidance."""
 
     metadata = current.metadata()
-    if isinstance(current, ScheduledInputProjection):
-        tag = "scheduled_plan"
-    elif isinstance(current, CardAnswerProjection):
-        tag = "feishu_card_answer_context"
-    else:
-        tag = "feishu_current_message_context"
+    if isinstance(current, CurrentMessageProjection):
         metadata = {
-            "kind": _PROMPT_KIND, "version": _PROMPT_VERSION,
+            "kind": current.wrapper.kind, "version": current.wrapper.version,
             **metadata, "handling": ATTRIBUTION_HANDLING,
         }
-    return with_runtime_guidance(
-        f"{current.request_text}\n\n<{tag}>\n{_metadata_json(metadata)}\n</{tag}>"
-    )
+    return with_runtime_guidance(current.wrapper.trailer(current.request_text, _metadata_json(metadata)))
 
 
 def render_current_message_json(current: MessageInputProjection) -> str:
@@ -343,11 +365,10 @@ class ConversationInput:
     source_is_side: bool = False
 
 
-_DISPLAY_MARKERS = (
-    "feishu_current_message", "feishu_card_answer_context", "feishu_question_answer",
-    "scheduled_plan", "feishu_quoted_prompt", "feishu_message_context_prompt",
+_TRAILER_TAGS = tuple(dict.fromkeys(wrapper.tag for wrapper in PromptWrapper if wrapper.tag))
+_DISPLAY_MARKERS = set(_TRAILER_TAGS) | {wrapper.kind for wrapper in PromptWrapper} | {
     "feishu_file_attachments", "feishu_image_input", _GUIDANCE_TAG,
-)
+}
 _DISPLAY_MARKER_RE = re.compile(
     r"</?(?:" + "|".join(_DISPLAY_MARKERS) + r")"
     + r'|"kind"\s*:\s*"(?:' + "|".join(_DISPLAY_MARKERS) + r')"'
@@ -373,7 +394,7 @@ def project_conversation_image_label(text: str) -> ConversationInput | None:
 
 
 def project_conversation_input(text: str) -> ConversationInput:
-    """Recognize only current envelopes, atomically; unfamiliar inputs stay raw.
+    """Recognize registered envelopes atomically. Unfamiliar inputs stay raw.
 
     The final trailer delimiter belongs to the renderer. Earlier delimiters can
     be literal request text, including forged tags. Never strip a partial match.
@@ -387,7 +408,7 @@ def project_conversation_input(text: str) -> ConversationInput:
             body, payload = _display_trailer(body, "feishu_file_attachments")
             version = payload.get("version")
             legacy = version == 1 and payload.get("kind") == "feishu_file_attachments"
-            if (version != 2 and not legacy) or not isinstance(payload.get("files"), list):
+            if type(version) is not int or (version != 2 and not legacy) or not isinstance(payload.get("files"), list):
                 raise ValueError("invalid attachment envelope")
             names = []
             for item in payload["files"]:
@@ -402,22 +423,7 @@ def project_conversation_input(text: str) -> ConversationInput:
             )
             if not separator or guidance_end in guidance:
                 raise ValueError("invalid runtime guidance")
-        for tag, source in (
-            ("feishu_current_message_context", "飞书消息"),
-            ("feishu_card_answer_context", "卡片回答"),
-            ("scheduled_plan", "定时任务"),
-        ):
-            if not body.endswith(f"\n</{tag}>"):
-                continue
-            request, metadata = _display_trailer(body, tag)
-            if tag == "feishu_card_answer_context" and metadata.get("kind") == "feishu_message_context_prompt":
-                result = _display_context(metadata, card_request=request)
-            else:
-                current = _display_current(metadata, request, plain=True)
-                result = ConversationInput(request, source, _display_sender(current))
-            return replace(result, attachments=attachments)
-        result = _display_context(_display_json(body))
-        return replace(result, attachments=attachments)
+        return replace(_display_body(body), attachments=attachments)
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return ConversationInput(text, raw=True)
 
@@ -436,76 +442,66 @@ def _display_trailer(text: str, tag: str) -> tuple[str, dict[str, Any]]:
     return request, _display_json(payload[:-len(f"\n</{tag}>")])
 
 
-def _display_current(value: dict[str, Any], request: str, *, plain: bool = False) -> MessageInputProjection:
-    if not isinstance(request, str) or not isinstance(value.get("message_id"), str):
+def _display_body(body: str) -> ConversationInput:
+    for tag in _TRAILER_TAGS:
+        if body.endswith(f"\n</{tag}>"):
+            request, payload = _display_trailer(body, tag)
+            # A native answer fragment precedes the entire catch-up envelope.
+            if tag == PromptWrapper.CARD_V2.tag and PromptWrapper.CONTEXT_V2.matches(payload):
+                return _display_context(PromptWrapper.CONTEXT_V2, payload, card_request=request)
+            return _display_request(_display_wrapper(tag, payload), payload, request)
+    payload = _display_json(body)
+    return _display_context(_display_wrapper(None, payload), payload)
+
+
+def _display_wrapper(tag: str | None, payload: dict[str, Any]) -> PromptWrapper:
+    for wrapper in PromptWrapper:
+        if wrapper.tag == tag and wrapper.matches(payload):
+            return wrapper
+    raise ValueError("unknown input wrapper")
+
+
+def _display_request(wrapper: PromptWrapper, metadata: dict[str, Any], request: str) -> ConversationInput:
+    if not isinstance(request, str):
+        raise ValueError("invalid request text")
+    if wrapper is PromptWrapper.SCHEDULED_V1:
+        # Both the flat new-topic and nested existing-Binding layouts are senderless.
+        return ConversationInput(request, wrapper.source)
+    sender = metadata.get("sender")
+    if not isinstance(sender, dict) or not isinstance(sender.get("display_name"), str):
+        raise ValueError("invalid sender")
+    return ConversationInput(request, wrapper.source, sender["display_name"])
+
+
+def _display_context(
+    wrapper: PromptWrapper, payload: dict[str, Any], *, card_request: str | None = None,
+) -> ConversationInput:
+    current = payload["current_message"]
+    if not isinstance(current, dict):
         raise ValueError("invalid current message")
-    kind = value.get("kind")
-    current: MessageInputProjection
-    if kind == "scheduled_plan":
-        current = ScheduledInputProjection(value["message_id"], request, value["plan"])
-    elif kind == "feishu_question_answer":
-        if not isinstance(value.get("source_card_id"), str):
-            raise ValueError("invalid card source")
-        target = value["target"]
-        if not isinstance(target, dict) or set(target) != {"kind", "id"}:
-            raise ValueError("invalid card target")
-        if target["kind"] not in {"binding", "side"}:
-            raise ValueError("invalid card target kind")
-        current = CardAnswerProjection(
-            value["message_id"], value["source_card_id"],
-            BindingQuestionTarget(target["id"]) if target["kind"] == "binding" else SideQuestionTarget(target["id"]),
-            value["sender"], request,
-        )
+    quoted = wrapper is PromptWrapper.QUOTE_V4 or "quoted_message" in payload
+    if quoted and not isinstance(payload["quoted_message"], dict):
+        raise ValueError("invalid quoted message")
+    messages = payload["supplemental_messages"] if wrapper is PromptWrapper.CONTEXT_V2 else []
+    if not isinstance(messages, list) or not all(isinstance(item, dict) for item in messages):
+        raise ValueError("invalid supplemental messages")
+
+    if card_request is not None:
+        if not PromptWrapper.CARD_V2.matches(current):
+            raise ValueError("invalid card context")
+        source = PromptWrapper.CARD_V2
+        request = card_request
     else:
-        current = CurrentMessageProjection(
-            value["message_id"], value["message_type"], value["content_fidelity"], value["sender"], request,
-        )
-    expected = current.metadata()
-    if plain and isinstance(current, CurrentMessageProjection):
-        expected = {"kind": _PROMPT_KIND, "version": _PROMPT_VERSION, **expected, "handling": ATTRIBUTION_HANDLING}
-    if value != expected:
-        raise ValueError("unrecognized current metadata")
-    if isinstance(current, (CurrentMessageProjection, CardAnswerProjection)):
-        sender = current.sender
-        if "display_name" in sender and not isinstance(sender["display_name"], str):
-            raise ValueError("invalid sender")
-    return current
-
-
-def _display_sender(current: MessageInputProjection) -> str | None:
-    return current.sender.get("display_name") if isinstance(current, (CurrentMessageProjection, CardAnswerProjection)) else None
-
-
-def _display_context(value: dict[str, Any], *, card_request: str | None = None) -> ConversationInput:
-    # These renderers import this module; resolve their versions after loading.
-    from .message_projection import _PROMPT_VERSION as context_version
-    from .quoted_context import _PROMPT_VERSION as quoted_version
-
-    kind = value.get("kind")
-    expected = {"kind", "version", "handling", "current_message"}
-    if kind == "feishu_quoted_prompt" and value.get("version") == quoted_version:
-        expected.add("quoted_message")
-    elif kind == "feishu_message_context_prompt" and value.get("version") == context_version:
-        expected.update({"supplemental_messages", "context_status"})
-        if "quoted_message" in value:
-            expected.add("quoted_message")
-        messages = value["supplemental_messages"]
-        if not isinstance(messages, list) or not all(isinstance(item, dict) for item in messages):
-            raise ValueError("invalid supplemental context")
-    else:
-        raise ValueError("unknown context version")
-    if (set(value) != expected or type(value["version"]) is not int
-            or not isinstance(value["handling"], str)
-            or ("quoted_message" in value and not isinstance(value["quoted_message"], dict))
-            or not isinstance(value["current_message"], dict)):
-        raise ValueError("invalid context envelope")
-    metadata = dict(value["current_message"])
-    request = metadata.pop("request_text") if card_request is None else card_request
-    current = _display_current(metadata, request)
-    if card_request is not None and not isinstance(current, CardAnswerProjection):
-        raise ValueError("invalid card context")
-    return ConversationInput(
-        request, "定时任务" if isinstance(current, ScheduledInputProjection) else
-        "卡片回答" if isinstance(current, CardAnswerProjection) else "飞书消息", _display_sender(current),
-        quoted_count=int("quoted_message" in value), supplemental_count=len(value.get("supplemental_messages", [])),
+        request = current["request_text"]
+        # A nested ordinary message had no kind or version.
+        if "kind" not in current:
+            source = PromptWrapper.CURRENT_V1
+        elif PromptWrapper.SCHEDULED_V1.matches(current):
+            source = PromptWrapper.SCHEDULED_V1
+        else:
+            raise ValueError("invalid context source")
+    return replace(
+        _display_request(source, current, request),
+        quoted_count=int(quoted),
+        supplemental_count=len(messages),
     )
