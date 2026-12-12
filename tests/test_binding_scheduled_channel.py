@@ -13,7 +13,7 @@ from uuid import UUID
 
 from lark_channel import Identity, Mention, OutboundPost, TextContent
 
-from tests.support.prompt_wrappers import decode_context_prompt, without_runtime_guidance
+from tests.support.prompt_wrappers import decode_context_prompt, decode_trailer
 
 from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback, BindingTurnSettings
@@ -46,7 +46,7 @@ from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.group_access import GroupAccessRule, GroupAccessService
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.worktrees.policy import WorkspacePolicy
-from tests.support.codex_contract import assert_reference
+from tests.support.codex_contract import FIXTURE
 from tests.support.channel_cards import elements
 from tests.support.channel_messages import FakeChannel, FakeMessage, FakeMessageHistory
 from tests.support.channel_results import sent_result
@@ -306,8 +306,9 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         await self.finish()
 
         def decoded_input(value, tag):
-            text, envelope = without_runtime_guidance(value).split(f"\n\n<{tag}>\n")
-            return [text, json.loads(envelope.removesuffix(f"\n</{tag}>"))]
+            text, metadata = decode_trailer(value, tag)
+            self.assertTrue(metadata.pop("handling"))
+            return [text, metadata]
 
         self.assertEqual(self.codex.start_kwargs, [{"cwd": str(self.cwd.resolve()), "config": mount}])
         captured = {
@@ -330,7 +331,21 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         captured["resumes"] = self.codex.resume_calls
         await self.finish("follow-up complete")
         captured["finalAssessment"] = read(first)["self_reported_outcome"]
-        assert_reference(self, "schedule_handoffs", captured)
+        # Keep the original handoff trace frozen. Only the three input wrappers
+        # have changed, and the topic's first input now carries its real anchor.
+        reference = json.loads(FIXTURE.read_text())["schedule_handoffs"]
+        for pair, target in ((reference["turns"][0][1], "topic"), (reference["steers"][0], "existing")):
+            plan = pair[1].get("plan", pair[1])
+            pair[1] = {
+                "version": 2, "message_id": reference[target][1]["origin_message_id"],
+                "plan": {key: plan[key] for key in ("plan_id", "trigger_source", "due_at", "timezone")},
+            }
+        human = reference["humanInput"][1]
+        reference["humanInput"][1] = {
+            "version": 2, "message_id": human["message_id"],
+            "sender": {key: human["sender"][key] for key in ("display_name", "open_id")},
+        }
+        self.assertEqual(reference, json.loads(json.dumps(captured)))
 
     def history_window(self, lower, upper, *candidates):
         self.history.window = MessageHistoryWindow(
@@ -351,12 +366,14 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.codex.handles), 1)
         self.assertEqual(self.codex.handles[0].interrupt_count, 0)
         native_input = self.codex.turn_inputs[0][1]
-        text, trailer = without_runtime_guidance(native_input).split("\n\n<scheduled_plan>\n")
-        metadata = json.loads(trailer.removesuffix("\n</scheduled_plan>"))
+        text, metadata = decode_trailer(native_input, "scheduled_plan")
         self.assertEqual(text, claim.plan.instructions)
-        self.assertEqual(metadata["kind"], "scheduled_plan")
+        self.assertEqual(metadata["version"], 2)
         self.assertEqual(metadata["message_id"], "om_trigger")
-        self.assertEqual(metadata["plan"]["run_id"], claim.run.id)
+        self.assertEqual(metadata["plan"], {
+            "plan_id": claim.plan.id, "trigger_source": "scheduled",
+            "due_at": "1970-01-01T00:02:40+00:00", "timezone": "UTC",
+        })
         self.assertNotIn("sender", metadata)
         self.assertNotIn("feishu_current_message", native_input)
         self.assertEqual(self.channel.fetch_inbound_calls, [])
@@ -390,7 +407,8 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(self.codex.turn_inputs), 1)
         self.assertEqual(len(self.codex.handles[0].steers), 1)
-        self.assertIn(second.run.id, self.codex.handles[0].steers[0])
+        _, metadata = decode_trailer(self.codex.handles[0].steers[0], "scheduled_plan")
+        self.assertEqual(metadata["message_id"], "om_second")
         self.assertIn(("om_second", "OnIt"), self.channel.reactions)
         self.assertNotIn(("om_second", "Typing"), self.channel.reactions)
         runs = [self.store.schedules.get_run(claim.run.id) for claim in (first, second)]
@@ -635,8 +653,9 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         await self.app.dispatch_scheduled_run(next_claim)
 
         self.assertEqual(len(self.codex.turn_inputs), 1)
-        self.assertIn(next_claim.run.id, self.codex.turn_inputs[0][1])
-        self.assertNotIn(first.run.id, self.codex.turn_inputs[0][1])
+        _, metadata = decode_trailer(self.codex.turn_inputs[0][1], "scheduled_plan")
+        self.assertEqual(metadata["message_id"], "om_next")
+        self.assertEqual(metadata["plan"]["due_at"], "1970-01-01T00:03:40+00:00")
         self.assertEqual(self.store.schedules.get_run(next_claim.run.id).disposition, "started")
 
     async def test_catch_up_consumes_same_scope_history_and_commits_only_accepted_anchors(self):
@@ -655,7 +674,7 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.history.read_calls, [(scope, binding.context_anchor, upper.message_id)])
         self.assertEqual(self.store.get(binding.id).context_anchor, upper)
         envelope = decode_context_prompt(self.codex.turn_inputs[0][1])
-        self.assertEqual(envelope["current_message"]["kind"], "scheduled_plan")
+        self.assertEqual(envelope["current_message"]["plan"]["plan_id"], first.plan.id)
         self.assertNotIn("sender", envelope["current_message"])
         self.assertEqual(envelope["supplemental_messages"][0]["text"], "新增的历史事实")
         self.assertEqual(self.channel.fetch_inbound_calls, ["om_history"])
@@ -877,7 +896,8 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         await self.app.dispatch_scheduled_run(third)
 
         self.assertEqual(len(handle.steers), 1)
-        self.assertIn(third.run.id, handle.steers[0])
-        self.assertNotIn(second.run.id, handle.steers[0])
+        _, metadata = decode_trailer(handle.steers[0], "scheduled_plan")
+        self.assertEqual(metadata["message_id"], "om_third")
+        self.assertEqual(metadata["plan"]["due_at"], "1970-01-01T00:04:40+00:00")
         self.assertEqual(self.store.schedules.get_run(third.run.id).disposition, "steered")
         self.assertEqual(len(self.codex.turn_inputs), 1)

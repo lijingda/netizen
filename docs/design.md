@@ -896,8 +896,8 @@ App ID/Secret，不创建第二个 Channel/WebSocket。群主线使用 exact cha
 topic replies，普通话题使用 exact thread container；lower/upper 都通过 exact message ID
 核验。一次读取最多 10 页/500 条 raw message/60 秒，最多保留最近 50 条 eligible message、
 64,000 字符 supplemental visible text，候选 exact fetch 最多 4 路并发。图片与当前/引用
-消息共用 20 张、单图 20 MB、总计 50 MB 的原有准入限制。模型可见 envelope 只用 compact
-`context_status` 披露省略数量与是否截断，完整扫描/筛选统计留在服务端；提交前可见回执仍
+消息共用 20 张、单图 20 MB、总计 50 MB 的原有准入限制。模型可见信封在确有省略或截断时
+用 compact `context_status` 披露省略数量与是否截断（只有省略、没有保留任何消息时不生成信封），完整扫描/筛选统计留在服务端；提交前可见回执仍
 披露带入与不完整状态。被选中消息的 Scope/identity/资源失败则整条 fail closed。候选
 identity 只用应用内 `open_id` 与 user/bot 类型交叉核验；Prompt attribution
 的发送者姓名优先使用历史列表同条消息内嵌的 `sender_name`（仅作展示，不参与身份一致性
@@ -916,13 +916,25 @@ Prompt Message。投影使用 Channel SDK 公开的消息 ID、消息类型、�
 member roster 姓名补全，并要求当前 sender 具有真实显示名；缺名时在引用读取或图片下载前
 零 start/steer，明确提示 `im:chat.members:read`，不再生成“未知发送者”。sender 只投影
 `display_name`、应用内 `open_id`、`is_bot` 和 `sender_type`；不把跨应用 `union_id` 或
-租户级 `user_id` 写入 Codex 历史。无补充上下文且无逐条引用时，归一化请求正文位于最前，
-随后是不重复正文的版本化 attribution trailer；只有引用时使用 v4 JSON envelope；
-catch-up 使用 v2 `feishu_message_context_prompt` envelope，顺序固定为 supplemental
-messages、可选且去重的 quoted message、最后的 current message，且
-`current_message.request_text` 保持完整。supplemental/quoted 共用 compact Historical
-Message，并与 current message 保持 `text`/`request_text` 的语义边界。这些输入都会进入 Codex 原生历史，
-但不写 Channel Database。来源消息 ID/sender 与同次解析冲突时整条 fail closed。
+租户级 `user_id` 写入 Codex 历史。按 [ADR 0119](adr/0119-slim-input-wrappers-with-evaluated-parity.md)，模型可见的发送者只有 `display_name` 与 `open_id`，
+机器人另带 `is_bot: true`；消息类型与内容保真度只用于准备和校验，不进入包装。
+
+包装只有两种形态，所有 JSON 紧凑输出。没有背景时，归一化请求正文位于最前，随后是不重复
+正文的 v2 `feishu_current_message_context` trailer（`version`、`message_id`、`sender` 与一句
+handling）。保留了逐条引用或补充消息，或补充历史被截断时，整条输入是一个 v3 `feishu_message_context`
+信封，顺序固定为 `version`、handling、`participants`、supplemental messages、可选且去重的
+quoted message、可选的 `context_status`，最后是 `current_message`；完整请求是它的最后一个字段
+`request_text`，以 JSON 字符串保持完整。请求不在背景之后原样出现，因为粘贴的同形背景块会被
+模型当作真实历史；在 JSON 字符串内它明显属于请求。supplemental/quoted 共用 compact Historical
+Message，并与 current message 保持 `text`/`request_text` 的语义边界。包装中的元数据与历史 JSON
+把 `$`、`<`、`>` 转义为 Unicode escape，历史正文因此写不出信封的结束标签；只有当前请求保留原文。卡片回答与定时任务见各自
+章节，同样采用这两种形态。这些输入都会进入 Codex 原生历史，但不写 Channel Database。来源消息
+ID/sender 与同次解析冲突时整条 fail closed。
+
+新增包装字段遵循 ADR 0119 的约定：可选字段不升版本，删除或改变含义才升；缺省即默认，布尔值
+只在为真时出现，可选字段只在非空时出现；每个字段都要说明模型用它做什么，并按每条输入重复、
+每条历史消息最多乘以 50 估算成本。改变模型可见结构时，先用真实模型对新旧格式做 A/B 评测，
+通过标准在运行前写定。
 
 当前 text/post 的 Task Text 另用一个共享纯投影保留真实 @ 的位置和对象：普通 start/steer、
 Goal 创建的 objective、Side 首轮与后续采用同一转换。接收实例自身表示为
@@ -943,13 +955,13 @@ catch-up 或图片，其 Task Text 仍应用此转换。消息包装版本、发
 其他既有行为均不变，不新增输出标签解析或自动 @。Goal 仍只提交 objective，不扩展
 来源包装、引用、图片或 Skill 支持；转换后 objective 沿用 4000 字符限制和既有卡片展示。
 
-当前消息的来源元数据另带固定 `execution_host: "netizen"`，覆盖普通 Turn、Steer、
-Side 首轮与后续、引用及 catch-up；定时任务首轮在独立 `scheduled_plan` 包装中带同一
-字段，不伪造真人消息。Skill 仅按最新输入自身的结构化来源包装识别执行场景；最新输入
-无标记则不作 Netizen 假定，不回溯历史中最近的标记，也不采纳正文示例、引用、材料或
-Skill 存在作为依据。这只是流程选择提示，不是鉴权、权限或指令优先级。标记随既有输入
-进入原生历史，不修改旧历史、MCP 或用户 developer/base instructions，也不新增配置。
-带来源元数据的输入随后附[运行环境提示](#运行环境提示与使用指南的边界)块。
+带来源元数据的输入随后附[运行环境提示](#运行环境提示与使用指南的边界)块，覆盖普通 Turn、
+Steer、Side 首轮与后续、引用、catch-up、卡片回答和定时任务；定时任务以独立的
+`scheduled_plan` trailer（带背景时为信封中的 `current_message`）标明来源，不伪造真人消息。Skill 仅按最新输入自带的运行环境提示块
+识别 Netizen 执行场景（ADR 0119 删除了此前的 `execution_host` 字段）；最新输入不带该块则不作
+Netizen 假定，不回溯历史中最近的标记，也不采纳正文示例、引用、材料或 Skill 存在作为依据。
+这只是流程选择提示，不是鉴权、权限或指令优先级。提示块随既有输入进入原生历史，不修改旧历史、
+MCP 或用户 developer/base instructions，也不新增配置。
 Goal start 只共享 Task Text 的 @ 投影，来源包装与 resume 等入口保持原样；不为无新输入的跨 Channel 恢复
 增加身份切换机制，也不承诺该场景的宿主识别。
 
@@ -958,8 +970,8 @@ Goal start 只共享 Task Text 的 @ 投影，来源包装与 resume 等入口�
 [ADR 0099](adr/0099-project-original-card-content-with-bounded-component-adapter.md)
 统一原始卡片正文投影，并允许 1.0 尽力交付。材料中的 slash/Skill
 不解析为当前指令；当前请求只要求结合已有明确任务处理，无明确任务则询问用途。
-材料置于现有 `request_text` 内并中和 `$`，外层 current v1/quote v4/context v2 的版本、
-字段与顺序不变。原 text/post/image 的正文、命令、图片和附件准入保持原语义。
+材料置于现有请求正文内并中和 `$`，外层沿用上述两种包装形态（当前消息 v2 trailer 或
+v3 上下文信封），材料不改变它们的字段与顺序。原 text/post/image 的正文、命令、图片和附件准入保持原语义。
 
 当前、引用和补充来源共享纯内容投影与顶层卡片补读。合并转发统一从校验、裁剪后的
 typed 树调用 SDK 渲染及提及解析，不回用入站原文；转发富文本正文与资源描述使用
@@ -1037,11 +1049,13 @@ Prompt。容器只读取各自定义的正文位置，例如仅折叠面板读�
 回退与隐藏交互内容必须一起覆盖。上游公开 SDK 提供安全等价的正文能力，并通过相同
 测试和真实卡片验收后，切回公开 API 并删除适配。首层引用关系的精确 1.4.0 门禁保持独立。
 
-引用投影是单层、文本最多 16,000 字符且 mention/资源描述各最多 64 项的 v4
-JSON envelope；被引用消息保持 ADR 0011 的宽类型矩阵，当前消息对象及
-完整请求始终在最后。supplemental/quoted 的模型可见 Historical Message 固定为本地 `hN`、
-类型、发送者 `display_name/open_id`、UTC ISO 8601 `created_at` 与 `text`，按需增加可解析的
-`reply_to`、`key/name` mention、精简附件和 true-only `truncated`。飞书应用可用范围与
+引用投影是单层、文本最多 16,000 字符且 mention/资源描述各最多 64 项，使用
+[当前消息与来源投影](#当前消息与来源投影)中的 v3 信封；被引用消息保持 ADR 0011 的宽类型矩阵，
+当前消息对象及完整请求始终在最后。supplemental/quoted 的模型可见 Historical Message 固定为
+本地 `hN`、发送者编号 `pN`、精确到秒的 UTC ISO 8601 `created_at` 与 `text`；`message_type` 只在
+不是 `text` 时出现，按需增加可解析的 `reply_to`、`key/name` mention、精简附件和 true-only
+`truncated`。信封的 `participants` 为每个不同身份（`open_id`、`display_name`、是否机器人）编号
+一次，同名而 `open_id` 不同的人分别编号，机器人另带 `is_bot: true`。飞书应用可用范围与
 会话成员关系是准入边界；Channel SDK public `Mention.name` 为 optional，真实输入缺少
 key/name 映射时不输出残缺对象，并显式标记该历史消息 truncated；同名同类型但 exact
 身份不同的附件仍保留各自条目。exact
@@ -2054,7 +2068,9 @@ Skill 引用参与解析，模型生成的题目和 item ID 不激活 Skill，�
 
 回答按 Codex `0.156.1` 的稳定 question item identity 与
 `<send_user_message_question_reply>` JSON fragment 包装；即使使用 catch-up，该片段也位于
-顶层用户输入，不放入 inert history。新任务的结果和完成提醒归属回答者及新回执；steer
+顶层用户输入的最前，不放入 inert history。其后是 v3 `feishu_card_answer_context` trailer：只有
+`version`、反馈锚点 `message_id`、回答者 `sender` 与 handling；保留了补充消息或引用、或补充历史
+被截断时，trailer 承载 v3 上下文信封，回答者作为其中的 `current_message`。新任务的结果和完成提醒归属回答者及新回执；steer
 保留原任务来源。进入共享输入流程之前的卡片适配失败重绘新 nonce，保留原选择方式；
 提示明确说明原因与填写修正、切回原会话、检查服务或改用普通消息等下一步操作，系统
 核验和发送错误不要求修改已验证的答案。
@@ -2450,7 +2466,11 @@ Git、飞书和原生 I/O 不持有 Scope/Binding 锁或 SQLite 事务，不增�
 这段有界操作，不能套用原来的 30 秒 dispatch 总上限。`run_now` 仍快速受理后异步交接。
 
 定时和手动首轮都使用显式 Scheduled Plan 来源、触发来源及保存的完整指令，不伪造真人
-当前消息或结束提及对象；真人消息路径保持不变。
+当前消息或结束提及对象；真人消息路径保持不变。新话题首轮与原会话目标共用同一投影：保存的
+指令在前，随后是 v2 `scheduled_plan` trailer，锚点 `message_id` 分别是话题首条反馈消息与本次
+触发消息，`plan` 只有 `plan_id`、`trigger_source`、计划时区本地时间（带偏移）的 `due_at` 与
+`timezone`，模型无需换算时区。原会话输入保留了补充消息、或补充历史被截断时，改用 v3 上下文信封，
+上述字段成为其中的 `current_message`（ADR 0119）。
 新话题完成结果严格回复本次 Completion Origin，使用 reply_in_thread=true、reply_target_gone=fail；
 不降级发到主线。文本、Files 或过程卡终态一旦尝试投递，不因失败/超时另发第二份；仅发送前
 准备失败允许文本回退。sent 须有明确成功及 exact chat/topic 证据，分段须逐段核实；否则
@@ -3415,8 +3435,9 @@ Project 行仅增加“查看会话”，以同一标准默认查询构造后覆
 十轮。单轮非图片部分仍过大时保留身份、状态、时间、原生 cursor，
 正文标注“该轮内容过大，Admin 不显示”；不丢整轮或截断正文后静默越过游标。
 
-用户输入只整体识别当前版本普通消息、卡片回答、定时 trailer、引用与 @ 补充上下文的
-Netizen 外层结构。成功时只展示来源、发送者 display_name、request_text、附件文件名和
+用户输入整体识别普通消息、卡片回答、定时 trailer 与上下文信封的 Netizen 外层结构：
+按标签与版本识别，只校验读取的字段，忽略未知键；此前各版本作为冻结条目继续识别，因为原生
+历史会一直保留它们（ADR 0119）。成功时只展示来源、发送者 display_name、request_text、附件文件名和
 引用/补充上下文条数；不显示其他人的上下文正文。带标记但整体解析失败时返回完整原文
 并标记 raw；无标记纯文本保持原样，不算失败。非文本输入只展示占位说明，不传字节。
 实例管理员能读取任意会话每轮的输入正文，包括单聊，符合受信管理员定位，手册须告知。
@@ -3878,7 +3899,8 @@ untracked 或 submodule 状态，只限定 `.git` pathspec，并有独立短超�
 原生空预览显示“暂无”，读取失败显示“暂不可用”，不影响其他状态字段。名称与
 预览中的换行和多余空白会折叠，过长内容有界截断。预览和会话标题的 preview fallback
 在截断前去除已识别的当前消息、问题回答和定时任务来源 trailer（含原生预览已截断的 JSON）；
-识别要求包装标签与对应 JSON `kind` 同时匹配，普通标签文字不受影响。此过滤仅作用于显示，
+识别要求包装标签与对应 JSON 版本（旧格式为 `kind`）同时匹配，并从最后一个匹配处截断，正文中引用的
+同形示例不受影响；位于输入开头的上下文信封不算 trailer。此过滤仅作用于显示，
 不改写原生名称、输入或历史。普通 Turn 保留公开
 `thread.read()` 终态恢复；持久化终态确认后，通过原始 handle 的公开
 `AsyncTurnHandle.stream()` 唯一一次排空该 Turn 已保留的通知，包括首次读取就已完成的 Turn。每次
@@ -4026,10 +4048,11 @@ SDK/Adapter 变更须验证 discovery、进程间额外根不串线及普通 sta
 使用 Markdown 图片语法，交付行为见[最终正文中的本地图片](#最终正文中的本地图片)；需要其他
 机器人感知时在最终回复中 @ 它，约定见[与其他飞书机器人协作](#与其他飞书机器人协作)。
 共享输入准备把它作为纯文本块 `<netizen_runtime_guidance>` 附在每条带来源包装的输入中，
-紧跟当前输入的来源元数据，有文件附件时附件清单仍在最后；覆盖范围与
+紧跟当前输入的来源元数据或上下文信封，有文件附件时附件清单仍在最后；覆盖范围与
 [来源元数据](#当前消息与来源投影)相同。一条输入只带一次，不进入引用、补充上下文或材料
-内部，两个后端收到相同文本。Admin 对话记录和会话读取工具把它与来源元数据一起识别，
-不显示在请求正文中；来源元数据本身无法识别的输入（例如定时新话题首轮）整条原样显示。
+内部，两个后端收到相同文本。Admin 对话记录把它与来源元数据一起识别，不显示在请求正文中；
+来源元数据本身无法识别的输入整条原样显示。Agent 用的会话读取工具返回截断后的原生输入原文，
+不做这层识别。
 
 提示随输入进入原生历史，不修改旧历史、MCP、用户配置或 developer/base 指令；它不承担
 权限或能力门禁，也不授予指令优先级。最新输入总带提示，恢复、压缩和分叉都不需要补发。

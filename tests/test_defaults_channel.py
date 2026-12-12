@@ -219,7 +219,7 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.submissions[1]["binding"].id, binding.id)
         self.assertEqual(self.submissions[1]["context_commit"].anchor, upper)
         self.assertEqual(self.submissions[1]["context_commit"].expected_context_revision, 2)
-        self.assertEqual(decode_context_prompt(self.submissions[1]["input"])["current_message"]["request_text"], second.body_text)
+        self.assertEqual(plain_prompt_projection(self.submissions[1]["input"])[0], second.body_text)
 
     async def test_failed_first_input_keeps_created_binding_and_context_boundary(self):
         self.save(chat_id="oc_group", settings=SessionSettings(message_context_mode=MentionContextMode.CATCH_UP))

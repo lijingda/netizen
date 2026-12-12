@@ -92,8 +92,6 @@ purge 删除 Channel 数据库后受管工作区登记也消失；磁盘目录�
 `credentials/admin-web-secret` 均属于精确 purge 清单；普通 setup/start/update 不自动删除
 旧凭证或遗留 secret，也不再读取它们。
 移除实例不卸载 Python 环境中的共享包。
-可选[netizen-herdr 扩展](../extensions/netizen-herdr/README.md)仍由用户从源码按说明安装，
-不是 wheel 自动安装的全局 Skill。
 
 ## 前置门禁
 

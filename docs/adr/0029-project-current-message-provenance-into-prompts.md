@@ -3,7 +3,7 @@ status: accepted
 date: 2026-08-20
 amends: 0011, 0015, 0021
 related: 0002, 0004, 0016
-amended_by: 0030, 0039, 0061, 0064
+amended_by: 0030, 0039, 0061, 0064, 0119
 ---
 
 # 把当前飞书消息来源投影到每次 Prompt
@@ -12,6 +12,8 @@ amended_by: 0030, 0039, 0061, 0064
 > 当前 Prompt 消息必须由 Channel SDK 的公开成员名单解析出真实姓名，否则整条
 > fail closed；当前与历史引用的 sender attribution 都只保留应用内 `open_id`，不投影
 > `union_id`/`user_id`，历史引用消息缺名时也不再生成“未知发送者”。
+>
+> [ADR 0119](0119-slim-input-wrappers-with-evaluated-parity.md) 精简模型可见的来源元数据：删除 `execution_host`、`message_type`、`content_fidelity` 与 `sender_type`，`is_bot` 只在为真时出现。
 
 ## 背景
 

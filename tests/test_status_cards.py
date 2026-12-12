@@ -198,14 +198,44 @@ class StatusCardTest(unittest.TestCase):
 
 
 class ThreadPreviewTest(unittest.TestCase):
+    def test_only_known_trailer_versions_end_a_preview(self):
+        for tag, version in (("feishu_current_message_context", 2),
+                             ("feishu_card_answer_context", 3), ("scheduled_plan", 2)):
+            with self.subTest(tag=tag):
+                text = f'Read this\n\n<{tag}>\n{{"version":{version}'
+                for suffix in ("", ',"message_id":"partial'):
+                    self.assertEqual(_normalized_thread_preview(text + suffix, max_chars=240), "Read this")
+                unknown = text + "0,"
+                self.assertEqual(_normalized_thread_preview(unknown, max_chars=240), " ".join(unknown.split()))
+        envelope = '<feishu_message_context>\n{"version":3,"handling":"partial'
+        self.assertEqual(_normalized_thread_preview(envelope, max_chars=240), " ".join(envelope.split()))
+
     def test_other_known_source_trailers_are_removed_before_display_truncation(self):
         for tag, kind in (
             ("feishu_card_answer_context", "feishu_question_answer"),
+            ("feishu_card_answer_context", "feishu_message_context_prompt"),
             ("scheduled_plan", "scheduled_plan"),
         ):
             with self.subTest(tag=tag):
                 text = f'  Read\n this\n\n<{tag}>\n{{"kind": "{kind}", "version":'
                 self.assertEqual(_normalized_thread_preview(text, max_chars=12), "Read this")
+
+    def test_card_preview_accepts_both_plain_and_context_versions(self):
+        from unittest.mock import patch
+        from netizen_cli.channel import constants
+        from netizen_cli.prompt_projection import PromptWrapper
+
+        with patch.object(PromptWrapper.CONTEXT_V3, "version", 7):
+            pattern = constants._thread_preview_trailer()
+        with patch.object(constants, "THREAD_PREVIEW_TRAILER", pattern):
+            for version in (3, 7):
+                text = f'Answer\n\n<feishu_card_answer_context>\n{{"version":{version},"han'
+                self.assertEqual(_normalized_thread_preview(text, max_chars=240), "Answer")
+
+    def test_pasted_trailer_example_survives_before_a_clipped_real_trailer(self):
+        request = 'Keep <scheduled_plan>{"version":2} in the example'
+        clipped = '\n\n<feishu_current_message_context>\n{"version":2,"message_id":"om_'
+        self.assertEqual(_normalized_thread_preview(request + clipped, max_chars=240), request)
 
     def test_plain_preview_ends_before_attribution_and_guidance(self):
         from netizen_cli.prompt_projection import ScheduledInputProjection, render_plain_prompt

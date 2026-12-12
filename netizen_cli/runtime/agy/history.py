@@ -71,11 +71,13 @@ def _request(content: str) -> str | None:
     _, begin, tail = content.partition("<USER_REQUEST>")
     if not begin:
         return None
-    # Metadata is native context. Preserve literal delimiters inside the user's text.
-    end = re.search(r"</USER_REQUEST>(?=\s*(?:<ADDITIONAL_METADATA>|$))", tail)
+    # A pasted close and metadata opener can follow a trailer-shaped example.
+    # Only the final matching close delimits the native request.
+    closes = re.finditer(r"</USER_REQUEST>(?=\s*(?:<ADDITIONAL_METADATA>|$))", tail)
+    end = max((match.start() for match in closes), default=None)
     if end is None:
         return None
-    return tail[:end.start()].removeprefix("\n").removesuffix("\n")
+    return tail[:end].removeprefix("\n").removesuffix("\n")
 
 
 # Larger than a complete Admin response. Never skip an undecodable large record

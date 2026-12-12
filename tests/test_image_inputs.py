@@ -7,6 +7,8 @@ import unittest
 from lark_channel import ImageContent, InboundMessage, MediaContent, PostContent, ResourceDescriptor
 
 from tests.support.channel_messages import FakeMessage
+from tests.support.prompt_wrappers import decode_context_prompt
+from netizen_cli.prompt_projection import CurrentMessageProjection, render_plain_prompt
 from openai_codex import ImageInput, TextInput
 
 from netizen_cli.runtime.native_inputs import to_codex_input
@@ -562,18 +564,10 @@ class MultimodalCompositionTest(unittest.TestCase):
                 "data:image/jpeg;base64,AA==",
             ),
         )
-        prompt = json.dumps(
-            {
-                "kind": "feishu_quoted_prompt",
-                "version": 4,
-                "current_message": {
-                    "message_id": "om_current",
-                    "message_type": "image",
-                    "sender": {"open_id": "ou_current"},
-                    "content_fidelity": "full_multimodal",
-                    "request_text": "compare them",
-                },
-            }
+        prompt = render_plain_prompt(
+            CurrentMessageProjection("om_current", "image", "full_multimodal",
+                                     {"open_id": "ou_current", "display_name": "Alice"}, "compare them"),
+            {"quoted_message": {"ref": "h1", "attachments": [{"type": "image", "ref": "img1"}]}},
         )
 
         prompt_input = compose_multimodal_input(
@@ -588,7 +582,7 @@ class MultimodalCompositionTest(unittest.TestCase):
         self.assertIsInstance(result[3], ImageInput)
         quoted_label = json.loads(result[0].text)
         current_label = json.loads(result[2].text)
-        final = json.loads(result[4].text)
+        final = decode_context_prompt(result[4].text)
         self.assertEqual(quoted_label["source"], "quoted_message")
         self.assertEqual(current_label["source"], "current_message")
         self.assertEqual(

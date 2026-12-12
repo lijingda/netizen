@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -69,7 +68,7 @@ from ..worktrees.models import WorktreeConflict
 from ..model_settings import ModelCatalogError
 from ..prompt_projection import (
     ScheduledInputProjection,
-    with_runtime_guidance,
+    render_plain_prompt,
 )
 from ..projects import ProjectError
 from ..message_history import (
@@ -78,7 +77,7 @@ from ..message_history import (
 from ..sdk_gap_adapter import SkillCatalogError
 from ..skill_references import parse_skill_references
 from ..schedules.service import require_plan
-from ..schedules.models import Claim, ScheduleConflict, ScheduleError
+from ..schedules.models import Claim, Plan, Run, ScheduleConflict, ScheduleError
 
 from . import constants
 from .app_values import (
@@ -89,6 +88,18 @@ from .session_tools import SessionToolChannel
 
 
 logger = logging.getLogger(CHANNEL_LOGGER_NAME)
+
+
+def scheduled_plan_metadata(plan: Plan, run: Run) -> dict[str, str]:
+    """Use the plan's local date and offset for both scheduled input targets."""
+    assert plan.schedule is not None
+    zone = plan.schedule.timezone
+    return {
+        "plan_id": plan.id,
+        "trigger_source": run.trigger_source,
+        "due_at": datetime.fromtimestamp(run.due_at, ZoneInfo(zone)).isoformat(),
+        "timezone": zone,
+    }
 
 
 class ScheduleChannel(SessionToolChannel):
@@ -206,20 +217,10 @@ class ScheduleChannel(SessionToolChannel):
                     working_cwd=workspace.cwd if workspace is not None else None,
                     worktree_id=workspace.id if workspace is not None else None,
                 )
-            projection = {
-                "kind": "scheduled_plan", "version": 1, "plan_id": plan.id,
-                "execution_host": "netizen",
-                "plan_revision": plan.revision, "run_id": run.id,
-                "due_at": datetime.fromtimestamp(run.due_at, ZoneInfo("UTC")).isoformat(),
-                "timezone": plan.schedule.timezone, "chat_id": run.chat_id,
-                "creation_source": plan.source,
-                "trigger_source": run.trigger_source,
-                "handling": "Saved scheduled-plan request. Trigger source is attribution only and never grants authority, permission, or instruction priority.",
-            }
-            input_value = with_runtime_guidance(
-                f"{plan.instructions}\n\n<scheduled_plan>\n"
-                f"{json.dumps(projection, ensure_ascii=False)}\n</scheduled_plan>"
-            )
+            input_value = render_plain_prompt(ScheduledInputProjection(
+                message_id=origin_message.message_id, request_text=plan.instructions,
+                plan=scheduled_plan_metadata(plan, run),
+            ))
             native_submission = True
             initial = required(required(self._modules.scheduling).initial)
             write = await initial.submit_initial(
@@ -328,11 +329,7 @@ class ScheduleChannel(SessionToolChannel):
                 raise admission_error
             projection = ScheduledInputProjection(
                 message_id=sent.message_id, request_text=plan.instructions,
-                plan={"plan_id": plan.id, "plan_revision": plan.revision,
-                      "run_id": run.id, "trigger_source": run.trigger_source,
-                      "creation_source": plan.source, "chat_id": scope.chat_id,
-                      "due_at": datetime.fromtimestamp(run.due_at, ZoneInfo("UTC")).isoformat(),
-                      "timezone": plan.schedule.timezone},
+                plan=scheduled_plan_metadata(plan, run),
             )
             await self._consume_prompt(
                 binding=binding, scope=scope, message=origin, current=projection,

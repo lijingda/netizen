@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from types import SimpleNamespace
 from lark_channel import (
     Conversation,
@@ -18,7 +17,7 @@ from lark_channel import (
     TextContent,
     UnknownContent,
 )
-from tests.support.prompt_wrappers import without_runtime_guidance
+from tests.support.prompt_wrappers import decode_trailer
 
 from netizen_cli.domain import FeishuScope, MessageContextAnchor
 from netizen_cli.message_history import MessageHistoryWindow
@@ -267,13 +266,4 @@ def plain_prompt_projection(native_input: object) -> tuple[str, dict[str, object
     else:
         prompt_text = native_input
     assert isinstance(prompt_text, str)
-    request_text, trailer = without_runtime_guidance(prompt_text).split(
-        "\n\n<feishu_current_message_context>\n",
-        1,
-    )
-    metadata_json, closing = trailer.rsplit(
-        "\n</feishu_current_message_context>",
-        1,
-    )
-    assert closing == ""
-    return request_text, json.loads(metadata_json)
+    return decode_trailer(prompt_text, "feishu_current_message_context")
