@@ -96,7 +96,7 @@ class PinnedExperimentalTerminalCleanup:
     async def running_count(self, thread_id: str) -> tuple[int, bool]:
         """Count one page, indicating whether more terminals may be registered."""
         response = await self._first_page(thread_id, limit=50)
-        return len(response.data), response.next_cursor is not None
+        return len(response.data), bool(response.next_cursor)
 
     async def _first_page(self, thread_id: str, *, limit: int) -> _BackgroundTerminalListResponse:
         _validate_thread_id(thread_id)

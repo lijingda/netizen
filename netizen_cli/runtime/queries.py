@@ -202,8 +202,6 @@ class NativeQueryRuntime(ForkRuntime):
         try:
             async with asyncio.timeout(constants.SESSION_QUERY_TIMEOUT_SECONDS):
                 response = await self._thread_handle(thread_id).read(include_turns=False)
-                if response.thread.id != thread_id:
-                    return BackgroundWork(None)
                 status = _thread_status_type(response.thread)
                 # Only Threads loaded in this App Server can own registered terminals.
                 if status == "notLoaded":

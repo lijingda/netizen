@@ -123,7 +123,7 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
     async def test_unfinished_note_is_a_trailing_quote_in_the_card_result(self):
         await self.channel(cards=True)
         self.script(*self.new_session(), expect_prompt("one"), DAEMON, {"barrier": "release"},
-                    text_update("answer"), response("one", "max_tokens"))
+                    text_update("answer"), response("one"))
         owner = asyncio.create_task(self.message("opener"))
         await self.at_barrier()
         await self.until(lambda: self.transport.replies)
@@ -133,13 +133,13 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         (anchor, card), = self.transport.updates
         self.assertEqual(anchor, "running-card")
         answers = [item["content"] for item in elements(card["body"], "markdown") if "后台还有" in item["content"]]
-        self.assertEqual(answers, ["answer\n\n已达到输出长度上限。\n\n" + UNFINISHED_NOTE.format(1)])
+        self.assertEqual(answers, ["answer\n\n" + UNFINISHED_NOTE.format(1)])
 
     async def test_unfinished_note_is_a_trailing_quote_in_the_post_and_survives_an_empty_answer(self):
         await self.channel()
-        self.script(*self.new_session(), expect_prompt("one"), DAEMON, text_update("answer"), response("one", "max_tokens"),
-                    expect_prompt("empty"), DAEMON, response("empty"))
-        for anchor in ("opener", "empty"):
+        self.script(*self.new_session(), expect_prompt("empty"), DAEMON, response("empty"),
+                    expect_prompt("limited"), text_update("answer"), response("limited", "max_tokens"))
+        for anchor in ("empty", "limited"):
             await self.message(anchor)
             await self.runtime._delivery.drain()
         driver = AsyncMock()
@@ -148,9 +148,9 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         for anchor, body in self.transport.replies:
             await sender.send(OutboundPost(markdown=body), receive_id="oc_direct", reply_to=anchor)
         posts = [call.kwargs for call in driver.reply_message.await_args_list]
-        self.assertEqual([(p["message_id"], p["msg_type"]) for p in posts], [("opener", "post"), ("empty", "post")])
+        self.assertEqual([(p["message_id"], p["msg_type"]) for p in posts], [("empty", "post"), ("limited", "post")])
         note = UNFINISHED_NOTE.format(1)
-        for post, expected in zip(posts, ("answer\n\n已达到输出长度上限。\n\n" + note, note), strict=True):
+        for post, expected in zip(posts, (note, "answer\n\n已达到输出长度上限。\n\n" + note), strict=True):
             self.assertEqual(json.loads(post["content"])["zh_cn"]["content"], [[{"tag": "md", "text": expected}]])
 
     async def test_rejected_steer_only_reports_to_its_message_while_opener_runs(self):

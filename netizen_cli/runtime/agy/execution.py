@@ -242,7 +242,7 @@ class SessionStream:
             rejection = (InputRejectedWithResult if opening and execution.writes == {write}
                          and segment.state is not ActiveState.OBSERVATION_UNAVAILABLE else InputRejected)
             proof: Submission | InputRejected | InputResultUnknown = rejection(detail)
-            status, suffix = "failed", None
+            status, stop_reason = "failed", None
             if opening:
                 segment.opening_receipt.set()
         except (Exception, asyncio.CancelledError) as error:
@@ -268,8 +268,8 @@ class SessionStream:
             if not self._host.owns(execution):
                 return
             detail = None
-            status = "interrupted" if reply.stop_reason == "cancelled" else "completed"
-            suffix = _SUFFIX.get(reply.stop_reason)
+            stop_reason = reply.stop_reason
+            status = "interrupted" if stop_reason == "cancelled" else "completed"
             turn = execution.target
             proof = Submission(SubmitDisposition.STARTED if opening else SubmitDisposition.STEERED,
                                self.binding_id, self.session_id, turn.turn_id,
@@ -286,7 +286,7 @@ class SessionStream:
             self._host.resolve(execution, write, proof)
         finally:
             if not execution.writes and not segment.connection_lost:
-                self._complete(segment, status, suffix, detail)
+                self._complete(segment, status, stop_reason, detail)
         if isinstance(proof, InputRejected):
             if opening and execution.writes:
                 self._display.opening_rejected(segment)
@@ -300,11 +300,13 @@ class SessionStream:
         self.segment = None
         self._display.unobserved(segment)
 
-    def _complete(self, segment: Segment, status: str, suffix: str | None, detail: str | None) -> None:
+    def _complete(self, segment: Segment, status: str, stop_reason: str | None, detail: str | None) -> None:
         execution = segment.execution
+        suffix = _SUFFIX.get(stop_reason) if stop_reason else None
         note = None
         if status == "completed" and segment.state is not ActiveState.STOPPING:
-            self._background_tools.update(segment.activity.running_tools)
+            if stop_reason == "end_turn":
+                self._background_tools.update(segment.activity.running_tools)
             if self._background_tools:
                 note = _background_note(self.background_work)
         answer = "\n\n".join(part for part in (segment.activity.answer, suffix, note) if part) or None

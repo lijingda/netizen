@@ -227,13 +227,25 @@ class ExecutionTests(ScriptedAcpTest):
                  {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "one", "title": "updated"}},
                  {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "two", "status": "in_progress"}},
                  *(start_tool(str(i), "completed") for i in range(MAX_OPERATION_ROWS))]
-        self.script(*self.new_session(), expect_prompt("run"), *steps, text_update("answer"), response("run", "max_tokens"))
+        self.script(*self.new_session(), expect_prompt("run"), *steps, response("run"),
+                    expect_prompt("limit"), DAEMON, text_update("answer"), response("limit", "max_tokens"))
         stream = await self.attach()
-        write, task = await self.dispatch(stream, "owner")
-        (await write.wait_accepted()).release_receipt_attempt()
-        await task
-        result, _ = await self.next_outcome()
-        self.assertEqual(result.final_response, "answer\n\n已达到输出长度上限。\n\n" + UNFINISHED_NOTE.format(2))
+        self.assertEqual(await self.prompt_answer(stream), UNFINISHED_NOTE.format(2))
+        self.assertEqual(await self.prompt_answer(stream), "answer\n\n已达到输出长度上限。\n\n" + UNFINISHED_NOTE.format(2))
+
+    async def test_limited_or_refused_tools_do_not_survive_into_the_next_end_turn(self):
+        cases = (("max_tokens", "已达到输出长度上限。"), ("max_turn_requests", "已达到本次请求次数上限。"),
+                 ("refusal", "agy 拒绝继续执行。"))
+        steps = [step for reason, _ in cases for step in (
+            expect_prompt("limited"), start_tool(reason), response("limited", reason),
+            expect_prompt("next"), response("next"))]
+        self.script(*self.new_session(), *steps)
+        stream = await self.attach()
+        for reason, suffix in cases:
+            with self.subTest(reason=reason):
+                limited = await self.prompt_answer(stream)
+                following = await self.prompt_answer(stream)
+                self.assertEqual((limited, following), (suffix, None))
 
     async def prompt_answer(self, stream, *, rejected=False):
         write, task = await self.dispatch(stream, "owner")

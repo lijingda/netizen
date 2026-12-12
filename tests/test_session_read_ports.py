@@ -147,19 +147,18 @@ class SessionReadPortsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await observe(replace(binding, native_thread_id=None)), BackgroundWork(0))
         runtime._thread_handle.assert_not_called()
         count.assert_not_awaited()
-        for status, thread_id, page, expected in (
-            ("notLoaded", "current", None, BackgroundWork(0)),
-            ("idle", "current", (0, False), BackgroundWork(0)),
-            ("active", "current", (3, False), BackgroundWork(3)),
-            ("idle", "current", (50, True), BackgroundWork(50, True)),
-            ("systemError", "current", None, BackgroundWork(None)),
-            ("notLoaded", "other", None, BackgroundWork(None)),
+        for status, page, expected in (
+            ("notLoaded", None, BackgroundWork(0)),
+            ("idle", (0, False), BackgroundWork(0)),
+            ("active", (3, False), BackgroundWork(3)),
+            ("idle", (50, True), BackgroundWork(50, True)),
+            ("systemError", None, BackgroundWork(None)),
         ):
-            with self.subTest(status=status, thread_id=thread_id, page=page):
+            with self.subTest(status=status, page=page):
                 runtime._thread_handle.reset_mock()
                 read.reset_mock()
                 count.reset_mock()
-                read.return_value = SimpleNamespace(thread=SimpleNamespace(id=thread_id, status=SimpleNamespace(type=status)))
+                read.return_value = SimpleNamespace(thread=SimpleNamespace(id="current", status=SimpleNamespace(type=status)))
                 count.return_value = page
                 self.assertEqual(await observe(binding), expected)
                 runtime._thread_handle.assert_called_once_with("current")

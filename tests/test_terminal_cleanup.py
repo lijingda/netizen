@@ -45,6 +45,7 @@ for line in sys.stdin:
         result = {"data": []}
         if thread_id == "thread-running":
             result["data"] = [{"processId": "process-1"}]
+            result["nextCursor"] = ""
         elif thread_id == "thread-cursor":
             result["nextCursor"] = "unexpected-more"
         elif thread_id == "thread-page":
