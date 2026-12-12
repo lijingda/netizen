@@ -7,6 +7,9 @@ from enum import Enum
 from typing import Any
 
 from ..delegation_envelope import recognize_delegated_output
+from ..prompt_projection import (
+    ConversationInput, ConversationQuote, project_conversation_input, project_conversation_parts,
+)
 
 MAX_RESULT_BYTES = 8000
 
@@ -56,15 +59,41 @@ def _delegation_summary(item: dict[str, Any]) -> dict[str, str] | None:
     return {"sourceThreadId": envelope["sourceThreadId"], "input": truncate(envelope["message"], 2000)}
 
 
+def _input_entry(value: ConversationInput, quote: ConversationQuote | None) -> dict[str, Any]:
+    entry: dict[str, Any] = {"type": "text", "text": truncate(value.text, 2000)}
+    if value.source is None:
+        return entry
+    netizen: dict[str, Any] = {"source": value.source}
+    if value.display_name:
+        netizen["sender"] = value.display_name
+    if value.attachments:
+        netizen["attachments"] = list(value.attachments)
+    if value.supplemental_count:
+        netizen["supplementalMessages"] = value.supplemental_count
+    if quote is not None:
+        netizen["quotedMessage"] = {
+            **({"sender": quote.display_name} if quote.display_name else {}),
+            "text": truncate(quote.text, 500),
+        }
+    elif value.quoted_count:
+        netizen["quotedMessages"] = value.quoted_count
+    entry["netizenInput"] = netizen
+    return entry
+
+
+def preview_text(value: str, *, limit: int = 2000) -> str:
+    return truncate(project_conversation_input(value).text, limit)
+
+
 def item_summary(item: dict[str, Any], include_outputs: bool, output_chars: int) -> dict[str, Any]:
     kind = item.get("type")
     result = {"type": kind, "id": item.get("id")}
     if kind == "agentMessage":
         result.update(text=item.get("text", ""), phase=item.get("phase"))
     elif kind == "userMessage":
+        parts = [(part.get("type"), part.get("text")) for part in item.get("content", []) if isinstance(part, dict)]
         result["content"] = [
-            {**entry, "text": truncate(entry["text"], 2000)} if entry.get("type") == "text" else entry
-            for entry in item.get("content", [])
+            _input_entry(value, quote) for value, quote in project_conversation_parts(parts, include_quotes=True)
         ]
     elif kind == "functionCallOutput":
         result.update(name=item.get("name"), namespace=item.get("namespace"))

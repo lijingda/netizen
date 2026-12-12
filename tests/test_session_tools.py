@@ -16,6 +16,9 @@ from mcp.types import CallToolRequestParams
 
 from netizen_cli.bindings import BindingStore, SideTopicState
 from netizen_cli.domain import FeishuScope, ScopeKind
+from netizen_cli.prompt_projection import (
+    CardAnswerProjection, CurrentMessageProjection, ScheduledInputProjection, render_plain_prompt,
+)
 from netizen_cli.runtime.contracts import NativeThreadCatalogPage, NativeThreadMetadata, SideSessionSnapshot, SideSessionState
 from netizen_cli.delegation_envelope import delegated_prompt
 from netizen_cli.sessions.errors import SessionToolError
@@ -97,6 +100,12 @@ def turn(turn_id, text, *, status="completed"):
     return {"id": turn_id, "status": status, "items": [
         {"id": "answer-" + turn_id, "type": "agentMessage", "text": text, "phase": "final_answer"},
     ]}
+
+
+def feishu_prompt(request, **background):
+    current = CurrentMessageProjection("message", "text", "full_text",
+                                       {"open_id": "ou_a", "display_name": "Alice"}, request)
+    return render_plain_prompt(current, background)
 
 
 class SessionToolTests(unittest.IsolatedAsyncioTestCase):
@@ -614,6 +623,38 @@ class SessionToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(found), len(expected))
         self.assertEqual(lazy_ids, [lazy.id])
 
+    async def test_discovery_pages_fit_after_native_cwd_enrichment(self):
+        chat = "oc_" + "a" * 32
+        self.policy.discovery = self.policy.read_send = {chat}
+        expected = [f"00000000-0000-0000-0000-{index:012d}" for index in range(24)]
+        for index, thread_id in enumerate(expected):
+            self.binding(chat, thread_id, title="Task", updated=100 - index)
+            self.catalog.items[thread_id].update(preview=feishu_prompt("ask"), projectId=None)
+
+        for name in ("list_threads", "list_archived_threads"):
+            archived = name == "list_archived_threads"
+            self.catalog.archived = set(expected) if archived else set()
+            for args, cwd, first_count in (({}, "/workspace" * 35, 9),
+                                           ({"limit": 100}, "/workspace" * 20, 12 if archived else 11)):
+                with self.subTest(name=name, args=args):
+                    for thread_id in expected:
+                        self.catalog.items[thread_id]["cwd"] = cwd
+                    found, cursor = [], None
+                    for _ in range(len(expected)):
+                        page = await self.call(name, {**args, **({"cursor": cursor} if cursor else {})})
+                        self.assertNotIn("error", page)
+                        self.assertLessEqual(result_bytes(page), 8000)
+                        if not found:
+                            self.assertEqual(len(page["threads"]), first_count)
+                        for row in page["threads"]:
+                            self.assertEqual(row["cwd"], cwd)
+                            found.append(row["id"])
+                        cursor = page["nextCursor"]
+                        if cursor is None:
+                            break
+                    self.assertIsNone(cursor)
+                    self.assertEqual(found, expected)
+
     async def test_missing_native_catalog_entry_is_not_reintroduced_by_discovery(self):
         del self.catalog.items["target"]
         result = await self.call("list_threads")
@@ -657,6 +698,126 @@ class SessionToolTests(unittest.IsolatedAsyncioTestCase):
             ("turns", "target", None, 1, "full"),
             ("turns", "target", "native-page:1", 2, "full"),
         ])
+
+    async def read_user_message(self, *parts):
+        content = [{"type": "text", "text": part} if isinstance(part, str) else part for part in parts]
+        latest = turn("latest", "answer")
+        latest["items"].insert(0, {"id": "request", "type": "userMessage", "content": content})
+        self.catalog.items["target"]["turns"] = [latest]
+        result = await self.call("read_thread", {"threadId": "target"})
+        self.assertLessEqual(result_bytes(result), 8000)
+        self.assertNotIn("truncated", result)
+        return result["turns"][0]["items"][0]["content"]
+
+    async def test_read_projects_request_source_and_only_attachment_names(self):
+        from netizen_cli.attachments import PreparedAttachments, StoredAttachment
+        from netizen_cli.file_inputs import FileReference, render_file_attachments
+        from netizen_cli.user_questions import BindingQuestionTarget
+
+        batch = PreparedAttachments("batch", (StoredAttachment("a.txt", Path("/private/a.txt"), 7),), "owner")
+        files = render_file_attachments(batch, (FileReference("current_message", "message", "key", "a.txt"),))
+        card = CardAnswerProjection("anchor", "card", BindingQuestionTarget("binding"),
+                                    {"open_id": "ou_b", "display_name": "Bob"}, "pick B")
+        scheduled = ScheduledInputProjection("anchor", "run checks", {"plan_id": "plan"})
+        cases = (
+            (feishu_prompt("ask"), "ask", {"source": "飞书消息", "sender": "Alice"}),
+            (feishu_prompt("review") + "\n\n" + files, "review",
+             {"source": "飞书消息", "sender": "Alice", "attachments": ["a.txt"]}),
+            (render_plain_prompt(card, {"supplemental_messages": [{"text": "private"}]}), "pick B",
+             {"source": "卡片回答", "sender": "Bob", "supplementalMessages": 1}),
+            (render_plain_prompt(scheduled), "run checks", {"source": "定时任务"}),
+        )
+        for prompt, request, metadata in cases:
+            with self.subTest(request=request):
+                self.assertEqual(await self.read_user_message(prompt), [
+                    {"type": "text", "text": request, "netizenInput": metadata},
+                ])
+
+    async def test_read_keeps_only_the_explicit_quote_and_counts_catch_up(self):
+        prompt = feishu_prompt(
+            "translate this", participants={"p1": {"display_name": "Bob"}, "p2": {"display_name": "Chen"}},
+            supplemental_messages=[{"sender": "p1", "text": "private" * 2000}, {"sender": "p2", "text": "old"}],
+            quoted_message={"sender": "p2", "text": "文" * 501},
+        )
+        self.assertEqual(await self.read_user_message(prompt), [{
+            "type": "text", "text": "translate this",
+            "netizenInput": {"source": "飞书消息", "sender": "Alice", "supplementalMessages": 2,
+                             "quotedMessage": {"sender": "Chen", "text": "文" * 499 + "…"}},
+        }])
+
+    async def test_read_resolves_legacy_inline_quote_senders(self):
+        for envelope in ({"kind": "feishu_quoted_prompt", "version": 4},
+                         {"kind": "feishu_message_context_prompt", "version": 2, "supplemental_messages": []}):
+            with self.subTest(version=envelope["version"]):
+                prompt = json.dumps({
+                    **envelope, "current_message": {"sender": {"display_name": "Alice"}, "request_text": "check"},
+                    "quoted_message": {"sender": {"display_name": "Bob"}, "text": "old code"},
+                })
+                self.assertEqual(await self.read_user_message(prompt), [{
+                    "type": "text", "text": "check", "netizenInput": {
+                        "source": "飞书消息", "sender": "Alice",
+                        "quotedMessage": {"sender": "Bob", "text": "old code"},
+                    },
+                }])
+
+    async def test_read_unreadable_quote_keeps_its_count_and_never_takes_another_parts_quote(self):
+        first = feishu_prompt("one", quoted_message={"text": "bad"}).replace('"bad"', r'"\ud800"')
+        second = feishu_prompt("two", quoted_message={"text": "valid"})
+        entries = await self.read_user_message(first, second)
+        common = {"source": "飞书消息", "sender": "Alice"}
+        self.assertEqual([entry["netizenInput"] for entry in entries], [
+            {**common, "quotedMessages": 1}, {**common, "quotedMessage": {"text": "valid"}},
+        ])
+
+    async def test_read_falls_back_to_bounded_raw_text_for_unknown_or_broken_inputs(self):
+        wrapped = feishu_prompt("ask", quoted_message={"text": "past"})
+        for raw in ("native" * 500, wrapped[:-1], wrapped.replace('"ask"', r'"\ud800"')):
+            with self.subTest(prefix=raw[:30]):
+                self.catalog.items["target"]["preview"] = raw
+                expected = raw if len(raw) <= 2000 else raw[:1999] + "…"
+                self.assertEqual(await self.read_user_message(raw), [{"type": "text", "text": expected}])
+                result = await self.call("read_thread", {"threadId": "target"})
+                self.assertEqual(result["thread"]["preview"], expected)
+
+    async def test_read_and_both_lists_project_before_applying_their_preview_limits(self):
+        request = "x" * 2100
+        wrapped = feishu_prompt(request, supplemental_messages=[{"text": "private" * 500}])
+        self.catalog.items["target"]["preview"] = wrapped
+        self.assertEqual(await self.read_user_message(wrapped), [{
+            "type": "text", "text": request[:1999] + "…", "netizenInput": {
+                "source": "飞书消息", "sender": "Alice", "supplementalMessages": 1,
+            },
+        }])
+        result = await self.call("read_thread", {"threadId": "target"})
+        self.assertEqual(result["thread"]["preview"], request[:1999] + "…")
+        for name in ("list_threads", "list_archived_threads"):
+            with self.subTest(name=name):
+                if name == "list_archived_threads":
+                    self.catalog.archived.add("target")
+                result = await self.call(name)
+                row = next(item for item in result["threads"] if item["id"] == "target")
+                self.assertEqual(row["summary"], request[:299] + "…")
+
+    async def test_read_large_image_preserves_the_request_within_the_byte_budget(self):
+        from netizen_cli.image_inputs import ImageReference, PreparedImage, compose_multimodal_input
+
+        image = PreparedImage(ImageReference("current_message", "message", "key"), "image/png", 9000,
+                              "data:image/png;base64," + "A" * 12000)
+        prompt = compose_multimodal_input(feishu_prompt("explain"), images=(image,))
+        label = prompt.images[0].label
+        entries = await self.read_user_message(
+            label, {"type": "image", "url": image.data_url}, prompt.text,
+            {"type": "localImage", "path": "/private/image.png"}, {"type": "skill", "name": "private"},
+        )
+        self.assertEqual(len(entries), 4)
+        self.assertEqual(entries[1], {"type": "text", "text": "explain",
+                                      "netizenInput": {"source": "飞书消息", "sender": "Alice"}})
+        for placeholder in (entries[0], *entries[2:]):
+            self.assertEqual(set(placeholder), {"type", "text"})
+            self.assertEqual(placeholder["type"], "text")
+            self.assertTrue(placeholder["text"])
+        for hidden in (label, "feishu_image_input", "data:image", "private"):
+            self.assertNotIn(hidden, json.dumps(entries))
 
     async def test_history_budget_retains_page_membership_and_native_cursor(self):
         self.catalog.items["target"]["turns"] = [turn(str(index), "中" * 20000) for index in range(12)]
