@@ -316,9 +316,7 @@ class MessageInputPreparerTest(unittest.IsolatedAsyncioTestCase):
 
         prepared = await self.catch_up(self.reader(reference))
 
-        envelope = decode_context_prompt(prepared.prompt.text)
-        self.assertNotIn("supplemental_messages", envelope)
-        self.assertEqual(envelope["context_status"], {"omitted_count": 1, "truncated": False})
+        self.assertEqual(prepared.prompt.text, render_plain_prompt(self.current))
         self.assertEqual(prepared.context_stats.omitted_count, 1)
         self.channel.fetch_quoted_context.assert_not_awaited()
         self.channel.download_resource.assert_not_awaited()

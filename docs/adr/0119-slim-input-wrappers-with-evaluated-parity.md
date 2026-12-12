@@ -29,8 +29,8 @@ Netizen 把每条输入包装后交给原生 Agent：当前消息 trailer（[ADR
 
 ## 决定
 
-1. **两种形态。** 没有背景时，原始请求在前，紧接一个紧凑 trailer。有引用、补充消息或省略/截断
-   说明时，整条输入是一个 `<feishu_message_context>` v3 信封：先是背景，最后是
+1. **两种形态。** 没有背景时，原始请求在前，紧接一个紧凑 trailer。保留了引用或补充消息，或补充
+   历史被截断时，整条输入是一个 `<feishu_message_context>` v3 信封：先是背景，最后是
    `current_message`，请求作为其中的 JSON 字符串 `request_text`。卡片回答始终把原生回答片段放在
    最前（[ADR 0071](0071-answer-native-questions-through-binding-input.md)），有背景时它的 trailer
    承载同一信封。运行环境提示块仍紧随其后，文件附件清单仍在最后。引用 v4 与补充上下文 v2 合并为
@@ -40,8 +40,10 @@ Netizen 把每条输入包装后交给原生 Agent：当前消息 trailer（[ADR
    定时任务 v2 的 `plan` 只有 `plan_id`、`trigger_source`、计划时区本地时间（带偏移）的 `due_at` 与
    `timezone`；原 Binding 目标与新话题首轮共用同一投影，新话题以话题首条反馈消息为锚点。历史消息用
    `participants` 表为每个不同身份（`open_id`、名称、是否机器人）编一次号，消息只写 `"sender":"pN"`；
-   `message_type` 只在不是 `text` 时出现，`created_at` 精确到秒；`context_status` 只在确有省略或截断
-   时出现。所有 JSON 紧凑输出，元数据与历史中的 `$` 继续中和，当前请求保留字面 `$`。
+   `message_type` 只在不是 `text` 时出现，`created_at` 精确到秒；信封内的 `context_status` 只在
+   确有省略或截断时出现；只有省略、没有保留任何消息时不生成信封，因为 catch-up 窗口里机器人自己
+   的上一条回复总被计为省略。所有 JSON 紧凑输出，元数据与历史中的 `$`、`<`、`>` 一律转义（信封
+   有标签，历史正文不能写出它的结束标签），当前请求保留原文。
 3. **请求留在 JSON 字符串内的原因。** 原型曾让请求在背景块之后原样出现。用户粘贴一段与背景块
    相同的文字时，低推理强度的模型会把它当作第二段真实历史。请求在 JSON 字符串内时，粘贴内容
    显然属于请求本身。用标签包住原始请求挡不住伪造的闭合标签，转义请求中的标签又会改写用户输入，

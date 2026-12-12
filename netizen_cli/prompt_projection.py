@@ -349,9 +349,11 @@ def render_plain_prompt(
 
 
 def _metadata_json(value: Any) -> str:
-    # Metadata is not user request text. Escape dollar markers so display names
-    # and IDs cannot activate App Server's raw-text `$skill` detector.
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).replace("$", "\\u0024")
+    # Inert text must neither trigger raw Skill detection nor delimit a wrapper.
+    rendered = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    for token, replacement in (("$", "\\u0024"), ("<", "\\u003c"), (">", "\\u003e")):
+        rendered = rendered.replace(token, replacement)
+    return rendered
 
 
 def _nonempty_string(value: Any) -> str | None:
@@ -474,10 +476,10 @@ def _display_body(body: str) -> ConversationInput:
         # A native answer fragment precedes the entire catch-up envelope.
         if tag == PromptWrapper.CARD_V2.tag and PromptWrapper.CONTEXT_V2.matches(payload):
             return _display_context(PromptWrapper.CONTEXT_V2, payload, card_request=request)
-        wrapper = _display_wrapper(tag, payload)
-        if wrapper is PromptWrapper.CARD_V3 and "current_message" in payload:
-            return _display_context(PromptWrapper.CONTEXT_V3, payload, card_request=request)
-        return _display_request(wrapper, payload, request)
+        if tag == PromptWrapper.CARD_V3.tag and "current_message" in payload:
+            context = _display_wrapper(PromptWrapper.CONTEXT_V3.tag, payload)
+            return _display_context(context, payload, card_request=request)
+        return _display_request(_display_wrapper(tag, payload), payload, request)
     payload = _display_json(body)
     return _display_context(_display_wrapper(None, payload), payload)
 

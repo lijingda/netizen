@@ -572,6 +572,9 @@ def project_background(
     """Assign local message and participant references across both history sources."""
 
     messages = supplemental + ((quoted,) if quoted is not None else ())
+    if not messages and (stats is None or not stats.is_truncated):
+        return {}
+
     message_refs: dict[str, str] = {}
     participants: dict[str, dict[str, Any]] = {}
     aliases: dict[tuple[str | None, str | None, bool], str] = {}

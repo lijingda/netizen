@@ -174,6 +174,17 @@ class CurrentMessageProjectionTest(unittest.TestCase):
         self.assertEqual(nested["sender"]["display_name"], "$name")
         self.assertEqual(without_runtime_guidance(encoded).count("\n"), 2)
 
+    def test_sender_tags_are_escaped_in_trailers_and_envelopes(self):
+        from netizen_cli.prompt_projection import project_conversation_input
+
+        current = projection("keep <live>", display_name="<Alice>")
+        for background in (None, {"quoted_message": {"text": "past"}}):
+            with self.subTest(background=background):
+                prompt = render_plain_prompt(current, background)
+                self.assertIn(r"\u003cAlice\u003e", prompt)
+                self.assertIn("keep <live>", prompt)
+                self.assertEqual(project_conversation_input(prompt).display_name, "<Alice>")
+
     def test_message_type_and_fidelity_are_still_validated(self):
         from dataclasses import replace
 
@@ -517,6 +528,21 @@ class ConversationInputProjectionTest(unittest.TestCase):
         suffix = '\n\n<feishu_file_attachments>\n{"version":2,"files":[{"file_name":"name"}]}\n</feishu_file_attachments>'
         result = project_conversation_input(prompt + suffix)
         self.assertEqual(result, ConversationInput(answer, "卡片回答", "$name", attachments=("name",), supplemental_count=1))
+
+    def test_card_with_background_uses_the_context_version_independently(self):
+        from unittest.mock import patch
+        from netizen_cli.prompt_projection import ConversationInput, PromptWrapper, project_conversation_input
+
+        card = CardAnswerProjection("anchor", "card", BindingQuestionTarget("binding"),
+                                    {"display_name": "Alice", "open_id": "id"}, "answer")
+        background = {"supplemental_messages": [{"text": "past"}]}
+        old_context = render_plain_prompt(card, background)
+        with patch.object(PromptWrapper.CONTEXT_V3, "version", 7):
+            self.assertEqual(project_conversation_input(render_plain_prompt(card)),
+                             ConversationInput("answer", "卡片回答", "Alice"))
+            self.assertEqual(project_conversation_input(render_plain_prompt(card, background)),
+                             ConversationInput("answer", "卡片回答", "Alice", supplemental_count=1))
+            self.assertEqual(project_conversation_input(old_context), ConversationInput(old_context, raw=True))
 
     def test_new_wrappers_ignore_extra_fields_and_reject_damaged_display_fields_atomically(self):
         from netizen_cli.prompt_projection import ConversationInput, project_conversation_input

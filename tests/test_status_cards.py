@@ -220,6 +220,18 @@ class ThreadPreviewTest(unittest.TestCase):
                 text = f'  Read\n this\n\n<{tag}>\n{{"kind": "{kind}", "version":'
                 self.assertEqual(_normalized_thread_preview(text, max_chars=12), "Read this")
 
+    def test_card_preview_accepts_both_plain_and_context_versions(self):
+        from unittest.mock import patch
+        from netizen_cli.channel import constants
+        from netizen_cli.prompt_projection import PromptWrapper
+
+        with patch.object(PromptWrapper.CONTEXT_V3, "version", 7):
+            pattern = constants._thread_preview_trailer()
+        with patch.object(constants, "THREAD_PREVIEW_TRAILER", pattern):
+            for version in (3, 7):
+                text = f'Answer\n\n<feishu_card_answer_context>\n{{"version":{version},"han'
+                self.assertEqual(_normalized_thread_preview(text, max_chars=240), "Answer")
+
     def test_pasted_trailer_example_survives_before_a_clipped_real_trailer(self):
         request = 'Keep <scheduled_plan>{"version":2} in the example'
         clipped = '\n\n<feishu_current_message_context>\n{"version":2,"message_id":"om_'

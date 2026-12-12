@@ -896,8 +896,8 @@ App ID/Secret，不创建第二个 Channel/WebSocket。群主线使用 exact cha
 topic replies，普通话题使用 exact thread container；lower/upper 都通过 exact message ID
 核验。一次读取最多 10 页/500 条 raw message/60 秒，最多保留最近 50 条 eligible message、
 64,000 字符 supplemental visible text，候选 exact fetch 最多 4 路并发。图片与当前/引用
-消息共用 20 张、单图 20 MB、总计 50 MB 的原有准入限制。模型可见信封只在确有省略或截断时
-用 compact `context_status` 披露省略数量与是否截断，完整扫描/筛选统计留在服务端；提交前可见回执仍
+消息共用 20 张、单图 20 MB、总计 50 MB 的原有准入限制。模型可见信封在确有省略或截断时
+用 compact `context_status` 披露省略数量与是否截断（只有省略、没有保留任何消息时不生成信封），完整扫描/筛选统计留在服务端；提交前可见回执仍
 披露带入与不完整状态。被选中消息的 Scope/identity/资源失败则整条 fail closed。候选
 identity 只用应用内 `open_id` 与 user/bot 类型交叉核验；Prompt attribution
 的发送者姓名优先使用历史列表同条消息内嵌的 `sender_name`（仅作展示，不参与身份一致性
@@ -921,12 +921,13 @@ member roster 姓名补全，并要求当前 sender 具有真实显示名；缺�
 
 包装只有两种形态，所有 JSON 紧凑输出。没有背景时，归一化请求正文位于最前，随后是不重复
 正文的 v2 `feishu_current_message_context` trailer（`version`、`message_id`、`sender` 与一句
-handling）。有逐条引用、补充消息或省略/截断说明时，整条输入是一个 v3 `feishu_message_context`
+handling）。保留了逐条引用或补充消息，或补充历史被截断时，整条输入是一个 v3 `feishu_message_context`
 信封，顺序固定为 `version`、handling、`participants`、supplemental messages、可选且去重的
 quoted message、可选的 `context_status`，最后是 `current_message`；完整请求是它的最后一个字段
 `request_text`，以 JSON 字符串保持完整。请求不在背景之后原样出现，因为粘贴的同形背景块会被
 模型当作真实历史；在 JSON 字符串内它明显属于请求。supplemental/quoted 共用 compact Historical
-Message，并与 current message 保持 `text`/`request_text` 的语义边界。卡片回答与定时任务见各自
+Message，并与 current message 保持 `text`/`request_text` 的语义边界。包装中的元数据与历史 JSON
+把 `$`、`<`、`>` 转义为 Unicode escape，历史正文因此写不出信封的结束标签；只有当前请求保留原文。卡片回答与定时任务见各自
 章节，同样采用这两种形态。这些输入都会进入 Codex 原生历史，但不写 Channel Database。来源消息
 ID/sender 与同次解析冲突时整条 fail closed。
 
@@ -2068,8 +2069,8 @@ Skill 引用参与解析，模型生成的题目和 item ID 不激活 Skill，�
 回答按 Codex `0.156.1` 的稳定 question item identity 与
 `<send_user_message_question_reply>` JSON fragment 包装；即使使用 catch-up，该片段也位于
 顶层用户输入的最前，不放入 inert history。其后是 v3 `feishu_card_answer_context` trailer：只有
-`version`、反馈锚点 `message_id`、回答者 `sender` 与 handling；带入了补充消息或省略/截断说明
-时，trailer 承载 v3 上下文信封，回答者作为其中的 `current_message`。新任务的结果和完成提醒归属回答者及新回执；steer
+`version`、反馈锚点 `message_id`、回答者 `sender` 与 handling；保留了补充消息或引用、或补充历史
+被截断时，trailer 承载 v3 上下文信封，回答者作为其中的 `current_message`。新任务的结果和完成提醒归属回答者及新回执；steer
 保留原任务来源。进入共享输入流程之前的卡片适配失败重绘新 nonce，保留原选择方式；
 提示明确说明原因与填写修正、切回原会话、检查服务或改用普通消息等下一步操作，系统
 核验和发送错误不要求修改已验证的答案。
@@ -2468,7 +2469,7 @@ Git、飞书和原生 I/O 不持有 Scope/Binding 锁或 SQLite 事务，不增�
 当前消息或结束提及对象；真人消息路径保持不变。新话题首轮与原会话目标共用同一投影：保存的
 指令在前，随后是 v2 `scheduled_plan` trailer，锚点 `message_id` 分别是话题首条反馈消息与本次
 触发消息，`plan` 只有 `plan_id`、`trigger_source`、计划时区本地时间（带偏移）的 `due_at` 与
-`timezone`，模型无需换算时区。原会话输入带入了补充消息或省略/截断说明时，改用 v3 上下文信封，
+`timezone`，模型无需换算时区。原会话输入保留了补充消息、或补充历史被截断时，改用 v3 上下文信封，
 上述字段成为其中的 `current_message`（ADR 0119）。
 新话题完成结果严格回复本次 Completion Origin，使用 reply_in_thread=true、reply_target_gone=fail；
 不降级发到主线。文本、Files 或过程卡终态一旦尝试投递，不因失败/超时另发第二份；仅发送前

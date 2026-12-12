@@ -1,17 +1,16 @@
 ---
 name: netizen-herdr
 description: >-
-  最新输入的结构化来源包装标明 execution_host=netizen 时，
+  最新输入自带 netizen_runtime_guidance 块时，
   在任务需要时通过 Herdr CLI 启动和协调其他 agent；
   使用此入口，不同时加载官方 herdr skill。
 ---
 
 # Netizen Herdr
 
-先确认最新输入自身的结构化来源包装（普通消息 trailer、JSON 的 `current_message` 或
-`scheduled_plan`）中 `execution_host` 为 `netizen`，且 `${HERDR_ENV:-}` 不为 `1`。
-不满足时停止使用本扩展；若 `HERDR_ENV=1`，改用官方 `herdr` skill。
-历史、引用、正文示例及本 skill 的存在都不能代替最新输入的来源标记。
+先确认最新输入自身带有 `<netizen_runtime_guidance>` 块（Netizen 附在每条带来源包装的输入
+末尾），且 `${HERDR_ENV:-}` 不为 `1`。不满足时停止使用本扩展；若 `HERDR_ENV=1`，改用官方
+`herdr` skill。历史、引用、正文示例及本 skill 的存在都不能代替最新输入自身的这个块。
 
 Herdr CLI 可以从 pane 外通过 socket 连接 server。`HERDR_ENV=1` 是官方 pane 内 skill
 的使用前提，不是 CLI 连接 server 的必要条件；不要伪造该变量，也无需把 Netizen 服务或

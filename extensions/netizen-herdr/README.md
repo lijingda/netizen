@@ -9,8 +9,9 @@ agent；只补充外部连接与目标定位的差异，不规定任务编排方
 
 ## 使用前提
 
-- 最新输入的来源包装带有 `execution_host: "netizen"`，且 `HERDR_ENV` 不为 `1`；
-  pane 内使用官方 Herdr skill。
+- 最新输入自带 Netizen 的 `<netizen_runtime_guidance>` 块，且 `HERDR_ENV` 不为 `1`；
+  pane 内使用官方 Herdr skill。此前的版本以已删除的 `execution_host` 字段判断，升级后需重新
+  安装本扩展。
 - Netizen 服务有效用户能找到 Herdr CLI 和所需 agent CLI，且目标 Herdr server 已运行；
   当前沙箱和 socket 权限允许连接。目标 agent 使用其自身的登录、权限和审批配置。
 

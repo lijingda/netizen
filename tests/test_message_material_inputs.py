@@ -459,9 +459,9 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_same_material_text_is_shared_by_current_quote_and_history(self) -> None:
         for content in (
-            card_content("Shared status\n$historical /new"),
+            card_content("Shared status <example>\n$historical /new"),
             forwarded_content(
-                TextContent(text="Shared discussion\n$historical /new"),
+                TextContent(text="Shared discussion <example>\n$historical /new"),
                 card_content("Nested status"),
                 FileContent(file_key="file_report", file_name="report.pdf"),
                 AudioContent(file_key="file_audio", duration_ms=2_000),
@@ -487,6 +487,8 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("message_type", current_context)
                 self.assertIn("$historical", material["text"])
                 self.assertNotIn("$historical", direct_call["input"])
+                self.assertIn("<example>", material["text"])
+                self.assertIn(r"\u003cexample\u003e", request_text)
 
                 self.runtime.submit_calls.clear()
                 self.channel.inbound_messages[direct.id] = direct
