@@ -96,6 +96,7 @@ from ..image_inputs import (
 from ..prompt_projection import (
     MATERIAL_MESSAGE_TYPES,
     MATERIAL_REQUEST,
+    project_preview,
 )
 from ..group_access import GroupAccessService
 from ..projects import ProjectRegistry
@@ -162,11 +163,7 @@ def _markdown_code(value: str) -> str:
 def _normalized_thread_preview(value: str | None, *, max_chars: int) -> str | None:
     if value is None:
         return None
-    # Native previews can end mid-trailer. Earlier matching prefixes may be
-    # examples in the request, so cut only at the final recognized prefix.
-    trailers = constants.THREAD_PREVIEW_TRAILER.finditer(value)
-    end = max((match.start() for match in trailers), default=len(value))
-    return _normalized_thread_text(value[:end], max_chars=max_chars)
+    return _normalized_thread_text(project_preview(value), max_chars=max_chars)
 
 
 def _session_title(

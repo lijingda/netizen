@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from netizen_cli.prompt_projection import CONTEXT_PREVIEW_LABEL
+
 import asyncio
 import copy
 import json
@@ -777,7 +779,9 @@ class SessionToolTests(unittest.IsolatedAsyncioTestCase):
                 expected = raw if len(raw) <= 2000 else raw[:1999] + "…"
                 self.assertEqual(await self.read_user_message(raw), [{"type": "text", "text": expected}])
                 result = await self.call("read_thread", {"threadId": "target"})
-                self.assertEqual(result["thread"]["preview"], expected)
+                # A clipped or unreadable context envelope previews as a label, never as JSON.
+                preview = CONTEXT_PREVIEW_LABEL if raw.startswith("<feishu_message_context>") else expected
+                self.assertEqual(result["thread"]["preview"], preview)
 
     async def test_read_and_both_lists_project_before_applying_their_preview_limits(self):
         request = "x" * 2100

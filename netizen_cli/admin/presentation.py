@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from ..backends import CODEX_DECLARATION, BackendDeclaration, BackendPolicy, CapabilityItem
 from ..feishu_links import chat_open_url
+from ..prompt_projection import project_preview
 from ..feishu_links import topic_open_url as _topic_open_url  # noqa: F401 - re-exported for admin.web
 from ..runtime.contracts import (
     ReleaseDisposition,
@@ -196,7 +197,7 @@ def _side_parent_json(item: Any) -> dict[str, object]:
         else:
             title = (
                 " ".join((metadata.name or "").split())
-                or " ".join((metadata.preview or "").split())
+                or " ".join(project_preview(metadata.preview or "").split())
                 or "未命名会话"
             )[:120]
     return {

@@ -4,23 +4,7 @@ from __future__ import annotations
 
 import re
 
-from ..prompt_projection import PromptWrapper
-
-
-def _thread_preview_trailer() -> re.Pattern[str]:
-    trailers = [(wrapper.tag, wrapper) for wrapper in PromptWrapper if wrapper.source is not None]
-    # Catch-up answers keep the card tag around the context payload.
-    trailers.extend([
-        (PromptWrapper.CARD_V2.tag, PromptWrapper.CONTEXT_V2),
-        (PromptWrapper.CARD_V3.tag, PromptWrapper.CONTEXT_V3),
-    ])
-    return re.compile("|".join(
-        rf'<{tag}>\s*\{{\s*' + (
-            rf'"kind"\s*:\s*"{wrapper.kind}"' if wrapper.kind is not None
-            else rf'"version"\s*:\s*{wrapper.version}(?=\s*[,}}]|$)'
-        )
-        for tag, wrapper in trailers
-    ))
+from ..prompt_projection import PREVIEW_TRAILER
 
 
 TURN_FILES_WITHOUT_FINAL_RESPONSE = "任务已完成，已生成以下文件。"
@@ -47,7 +31,7 @@ CARD_CHAT_QUERY_MAX_PAGES = 20
 SESSION_TITLE_MAX_CHARS = 48
 STATUS_THREAD_NAME_MAX_CHARS = 120
 STATUS_THREAD_PREVIEW_MAX_CHARS = 240
-THREAD_PREVIEW_TRAILER = _thread_preview_trailer()
+THREAD_PREVIEW_TRAILER = PREVIEW_TRAILER
 STATUS_PLAN_MAX_STEPS = 12
 SIDE_ROOT_UUID_PREFIX = "side-root-"
 SIDE_SEED_UUID_PREFIX = "side-seed-"

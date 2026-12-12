@@ -207,8 +207,9 @@ class ThreadPreviewTest(unittest.TestCase):
                     self.assertEqual(_normalized_thread_preview(text + suffix, max_chars=240), "Read this")
                 unknown = text + "0,"
                 self.assertEqual(_normalized_thread_preview(unknown, max_chars=240), " ".join(unknown.split()))
+        from netizen_cli.prompt_projection import CONTEXT_PREVIEW_LABEL
         envelope = '<feishu_message_context>\n{"version":3,"handling":"partial'
-        self.assertEqual(_normalized_thread_preview(envelope, max_chars=240), " ".join(envelope.split()))
+        self.assertEqual(_normalized_thread_preview(envelope, max_chars=240), CONTEXT_PREVIEW_LABEL)
 
     def test_other_known_source_trailers_are_removed_before_display_truncation(self):
         for tag, kind in (
@@ -222,12 +223,12 @@ class ThreadPreviewTest(unittest.TestCase):
 
     def test_card_preview_accepts_both_plain_and_context_versions(self):
         from unittest.mock import patch
-        from netizen_cli.channel import constants
+        from netizen_cli import prompt_projection
         from netizen_cli.prompt_projection import PromptWrapper
 
         with patch.object(PromptWrapper.CONTEXT_V3, "version", 7):
-            pattern = constants._thread_preview_trailer()
-        with patch.object(constants, "THREAD_PREVIEW_TRAILER", pattern):
+            pattern = prompt_projection._preview_trailer()
+        with patch.object(prompt_projection, "PREVIEW_TRAILER", pattern):
             for version in (3, 7):
                 text = f'Answer\n\n<feishu_card_answer_context>\n{{"version":{version},"han'
                 self.assertEqual(_normalized_thread_preview(text, max_chars=240), "Answer")
