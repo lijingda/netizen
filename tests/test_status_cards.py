@@ -4,11 +4,12 @@ import copy
 import json
 import unittest
 
+from netizen_cli.backends import AGY_DECLARATION
 from netizen_cli.cards.callbacks import CardActionError
 from netizen_cli.cards.status import decode_status_command, session_status_card, side_status_card
 from netizen_cli.domain import ControlName, FeishuScope, ScopeKind
 from netizen_cli.channel_app import _normalized_thread_preview
-from support.channel_cards import _elements
+from tests.support.channel_cards import _elements
 
 
 def _session_card(**overrides):
@@ -19,6 +20,7 @@ def _session_card(**overrides):
         "project_alias": "test",
         "native_thread_id": "01a0f202-31e1-7f62-81c9-3db3ee56ff04",
         "state": "idle",
+        "background_line": "",
         "metadata_lines": ("名称：打招呼", "会话预览：哈喽"),
         "git_branch_lines": ("工作目录：/srv/project", "Git Branch：main...origin/main [ahead 2]"),
         "context_window_line": "上下文窗口：24,500 / 100,000 tokens（24.5% 已用）",
@@ -35,6 +37,7 @@ class StatusCardTest(unittest.TestCase):
     def test_snapshot_keeps_technical_details_collapsed_and_exposes_command_aliases(self):
         card = _session_card()
         self.assertEqual(card["schema"], "2.0")
+        self.assertEqual(card["body"]["elements"][1]["text"]["content"], "会话预览：哈喽")
         panel, = _elements(card, "collapsible_panel")
         self.assertFalse(panel["expanded"])
         details = "\n".join(item["content"] for item in _elements(panel, "plain_text"))
@@ -56,6 +59,22 @@ class StatusCardTest(unittest.TestCase):
             self.assertEqual(decoded.command.sender_id, "ou_clicker")
             self.assertEqual(decoded.command.arguments, ())
         self.assertEqual(_elements(card, "form"), [])
+
+    def test_background_line_is_required_and_preserved_on_binding_renewal(self):
+        line = "后台工作：2 项在运行"
+        card = _session_card(backend=AGY_DECLARATION, background_line=line)
+        value = json.loads(json.dumps(_elements(card, "button")[0]["behaviors"][0]["value"]))
+        scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
+        decoded = decode_status_command(scope=scope, message_id="om_status", sender_id="ou_clicker", value=value)
+        self.assertEqual(decoded.snapshot["background_line"], line)
+        for current in (card, decoded.card(AGY_DECLARATION).card):
+            columns, background = current["body"]["elements"][:2]
+            self.assertEqual(columns["tag"], "column_set")
+            self.assertEqual(background["text"], {"tag": "plain_text", "content": line})
+        self.assertNotIn(line, str(decoded.card().card))
+        del value["snapshot"]["background_line"]
+        with self.assertRaisesRegex(CardActionError, "状态卡展示快照无效"):
+            decode_status_command(scope=scope, message_id="om_status", sender_id="ou_clicker", value=value)
 
     def test_dynamic_fields_are_inert_plain_text_including_plans_and_settings(self):
         literal = '<at id="all">`[link](https://example.com)`</at>'

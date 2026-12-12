@@ -625,6 +625,10 @@ class CommandChannel(CardControlChannel):
             if not cwd.is_dir():
                 git_branch_lines += (f"工作目录当前不可用；保留原目录，执行结果以 {self._policy.display_name} 返回为准。",)
         source = self._management.status_source
+        background_line = ""
+        if self._policy.supports(CapabilityItem.BACKGROUND_WORK):
+            count = required(source.background_work)(binding)
+            background_line = f"后台工作：{count} 项在运行" if count > 0 else "后台工作：无"
         context_line = (context_usage_line(required(source.context)(binding, state in ACTIVE_STATE_VALUES))
                         if self._policy.supports(CapabilityItem.CONTEXT_USAGE) else "")
         progress_lines = _turn_progress_status_lines(
@@ -649,7 +653,7 @@ class CommandChannel(CardControlChannel):
             session_status_card(
                 backend=self._policy.declaration, scope=intent.scope, binding_id=binding.id, short_id=binding.short_id, project_alias=binding.project_alias,
                 native_thread_id=binding.native_thread_id, state=state, metadata_lines=thread_metadata_lines,
-                git_branch_lines=git_branch_lines, context_window_line=context_line,
+                background_line=background_line, git_branch_lines=git_branch_lines, context_window_line=context_line,
                 context_mode_lines=(*context_mode_lines, f"回复消息类型：{binding.task_feedback.reply_type_label}",
                                     f"过程展示：{binding.task_feedback.process_label}"),
                 model_lines=model_lines,

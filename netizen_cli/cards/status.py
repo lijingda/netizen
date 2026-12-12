@@ -92,7 +92,8 @@ def _decode_snapshot(target_kind: str, value: Any) -> dict[str, Any]:
         # Optional Git branch, reply message type and process display setting.
         lines = {"git_branch_lines": 3}
     else:
-        strings = {"short_id", "project_alias", "native_thread_id", "state", "context_window_line", "subscription_line"}
+        strings = {"short_id", "project_alias", "native_thread_id", "state", "background_line",
+                   "context_window_line", "subscription_line"}
         # Ordinary status includes cwd, an optional Git header, and a warning
         # if the directory disappears after the Git probe.
         lines = {"metadata_lines": 2, "git_branch_lines": 3, "context_mode_lines": 4, "model_lines": 4, "progress_lines": 32}
@@ -149,6 +150,7 @@ def session_status_card(
     project_alias: str,
     native_thread_id: str | None,
     state: str,
+    background_line: str,
     metadata_lines: tuple[str, str],
     git_branch_lines: tuple[str, ...],
     context_window_line: str,
@@ -158,12 +160,16 @@ def session_status_card(
     subscription_line: str,
 ) -> OutboundCard:
     # Callback renewal retains the originally rendered v1 strings.
+    if CapabilityItem.BACKGROUND_WORK not in backend.items:
+        background_line = ""
     snapshot = dict(short_id=short_id, project_alias=project_alias, native_thread_id=native_thread_id, state=state,
+                    background_line=background_line,
                     metadata_lines=metadata_lines, git_branch_lines=git_branch_lines, context_window_line=context_window_line,
                     context_mode_lines=context_mode_lines, model_lines=model_lines, progress_lines=progress_lines,
                     subscription_line=subscription_line)
     view = SessionStatusView(
-        project_alias=project_alias, state=state, state_label=state, metadata_lines=metadata_lines,
+        project_alias=project_alias, state=state, state_label=state, background_line=background_line,
+        metadata_lines=metadata_lines,
         workspace_lines=git_branch_lines, model_rows=tuple(tuple(line for line in row if line) for row in (model_lines[:1], model_lines[1:3], model_lines[3:]) if any(row)),
         context_lines=tuple(line for line in (context_window_line, *context_mode_lines) if line), progress_lines=progress_lines,
         identity_lines=session_identity_lines(short_id=short_id, native_thread_id=native_thread_id, backend=backend),
@@ -204,6 +210,8 @@ def model_status_lines(model: ModelStatusFields, backend_name: str) -> tuple[str
 def render_session_status(view: SessionStatusView, controls: tuple[dict[str, Any], ...]) -> OutboundCard:
     builder = _builder("当前会话", view.metadata_lines[0], template=_state_template(view.state))
     builder.raw(_columns(f"Project：{view.project_alias}", f"状态：{view.state_label}"))
+    if view.background_line:
+        builder.raw(_plain(view.background_line))
     builder.raw(_plain(view.metadata_lines[1]))
     for line in view.workspace_lines:
         builder.raw(_plain(line))

@@ -133,7 +133,7 @@ COMMAND_SPECS = (
         ControlName.STATUS,
         CommandOwner.HYBRID,
         "/status",
-        "查看当前项目、Git 分支、会话、任务状态{context_usage}",
+        "查看当前项目、Git 分支、会话、任务状态{background_work}{context_usage}",
     ),
     CommandSpec(
         "stop",
@@ -549,6 +549,7 @@ def command_help(
                 usage = spec.usage
                 summary = spec.summary.format(backend=policy.display_name, config_fields=config,
                     stop_scope=policy.declaration.stop_scope.summary,
+                    background_work="、后台工作" if policy.supports(CapabilityItem.BACKGROUND_WORK) else "",
                     context_usage="和上下文用量" if policy.supports(CapabilityItem.CONTEXT_USAGE) else "")
                 if spec.intent is ControlName.SESSIONS and not policy.supports(CapabilityItem.ARCHIVED_DIRECTORY):
                     usage, summary = "/sessions", "列出当前聊天或话题的普通会话"

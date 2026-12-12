@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import io
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -26,7 +27,7 @@ from tests.support.channel_cards import elements
 from tests.support.channel_messages import FakeChannel, FakeMessage
 from tests.support.channel_results import sent_result
 from tests.test_agy_catalog import page
-from tests.test_agy_execution import expect_prompt, response, text_update
+from tests.test_agy_execution import expect_prompt, response, start_tool, text_update
 from tests.test_agy_process import ScriptedAcpTest, handshake
 from tests.test_agy_session_resources import configs
 from tests.test_agy_stored_models import catalogue, write
@@ -81,12 +82,14 @@ class AgyAssemblyTests(ScriptedAcpTest):
         policy = BackendPolicy("agy")
         self.assertEqual(policy.display_name, "Antigravity")
         self.assertEqual({item.value for item in policy.declaration.items}, {
-            "steer", "image-input", "model-status", "context-usage", "compact", "quota", "active-directory", "conversation-records", "delete", "fork",
+            "steer", "image-input", "model-status", "context-usage", "background-work", "compact", "quota",
+            "active-directory", "conversation-records", "delete", "fork",
             "release", "model-intent", "skill-root", "activity", "blocking-requests", "schedule-topic",
             "schedule-binding", "work-item-tools", "worktrees", "project-delete"})
         self.assertTrue(policy.declaration.opening_only_assessment)
         self.assertTrue(policy.allows(OperationId.DELETE_BINDING))
         self.assertFalse(policy.supports(CapabilityItem.SUBSCRIPTION_STATUS))
+        self.assertFalse(BackendPolicy("codex").supports(CapabilityItem.BACKGROUND_WORK))
 
     async def assembled(self, *steps):
         self.script(*steps)
@@ -125,7 +128,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         help_text = await command("/help")
         self.assertIn(declaration.stop_scope.summary, help_text)
         self.assertIn("查看共享 Antigravity 账号的剩余额度和重置时间", help_text)
-        self.assertIn("上下文用量", help_text)
+        self.assertIn("任务状态、后台工作和上下文用量", help_text)
         for unavailable in ("archived", "速度", "群聊消息范围"):
             self.assertNotIn(unavailable, help_text)
         new = await command("/new", chat_type="group", chat_id="oc_group")
@@ -140,6 +143,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
             project_alias="test", creator_id="ou_user")
         status = (await command("/status")).card
+        self.assertIn("后台工作：无", [row["content"] for row in elements(status, "plain_text")])
         buttons = {row["behaviors"][0]["value"]["command"]: row for row in elements(status, "button")}
         self.assertNotIn("archive", buttons)
         self.assertEqual(buttons["stop"]["confirm"]["text"]["content"], declaration.stop_scope.confirmation)
@@ -152,22 +156,29 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertNotIn("Thread", str(delete["body"]))
         self.assertEqual(delete["header"]["template"], "red")
 
-    async def test_context_usage_on_status_is_scoped_to_the_attachment(self):
+    async def test_context_usage_and_background_work_on_status_are_scoped_to_the_attachment(self):
         from netizen_cli.session_views import Availability
 
         usage = {"update": {"sessionUpdate": "usage_update", "used": 13543, "size": 1048576}}
         app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
-            expect_prompt("work"), usage, response("work"), {"expect": "session/list"},
+            expect_prompt("work"), start_tool("first"), start_tool("second"), usage, response("work"),
+            {"expect": "session/list"},
             {"batch": [{"update": {"sessionUpdate": "usage_update", "used": 42, "size": 0}},
                        {"reply": "session/list", "result": {"sessions": []}}]}, {"barrier": "exit"}, "exit")
         binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
             project_alias="test", creator_id="ou_user")
         context = self.core._management.status_source.context
+        background_work = self.core._management.status_source.background_work
         self.assertEqual(context(binding, False).availability, Availability.NOT_APPLICABLE)
+        self.assertEqual(background_work(binding), 0)
         await app.handle_message(FakeMessage("work", message_id="work"))
         binding = self.store.get(binding.id)
         await app.handle_message(FakeMessage("/status", message_id="status"))
-        self.assertIn("13,543 / 1,048,576 tokens", str(self.channel.replies[-1][1].card))
+        status = self.channel.replies[-1][1].card
+        self.assertIn("13,543 / 1,048,576 tokens", str(status))
+        self.assertIn("后台工作：2 项在运行", [row["content"] for row in elements(status, "plain_text")])
+        self.assertEqual(background_work(replace(binding, id="other")), 0)
+        self.assertEqual(background_work(replace(binding, native_thread_id="unattached")), 0)
         self.assertFalse(context(binding, True).previous_turn)
         await runtime.attached["s"].connection.client.list_sessions()
         self.assertEqual((context(binding, False).usage.used_tokens, context(binding, False).usage.context_window_tokens),
@@ -180,8 +191,10 @@ class AgyAssemblyTests(ScriptedAcpTest):
                     {"expect": "session/resume"}, {"reply": "session/resume", "result": {}},
                     {"expect": "session/cancel"})
         await runtime.acquire_generation()
+        self.assertEqual(background_work(binding), 0)
         self.assertEqual(context(binding, False).availability, Availability.UNOBSERVED)
         await runtime.activate_exact(binding.id)
+        self.assertEqual(background_work(binding), 0)
         self.assertEqual(context(binding, False).availability, Availability.UNOBSERVED)
 
     async def test_native_compaction_reserves_the_session_and_suppresses_ordinary_display(self):

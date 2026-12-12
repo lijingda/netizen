@@ -140,6 +140,10 @@ class SessionStream:
         self._cancelling: Segment | None = None
         self._background_tools: set[str] = set()
 
+    @property
+    def background_work(self) -> int:
+        return len(self._background_tools)
+
     def _open(self, origin: object | None, owner_id: str) -> Segment:
         turn = self._process.execution_id(self.binding_id, self.connection.generation)
         target = StartedTurn(self.binding_id, self.session_id, turn)
@@ -188,7 +192,7 @@ class SessionStream:
             activity = segment.activity.background_result_activity(segment.snapshot())
             answer = segment.activity.answer
             if answer and self._background_tools:
-                answer += "\n\n" + _background_note(len(self._background_tools))
+                answer += "\n\n" + _background_note(self.background_work)
             self._display.background_idle(target, activity, answer)
         else:
             key = PresentationKey(target.binding_id, target.thread_id, target.turn_id)
@@ -302,7 +306,7 @@ class SessionStream:
         if status == "completed" and segment.state is not ActiveState.STOPPING:
             self._background_tools.update(segment.activity.running_tools)
             if self._background_tools:
-                note = _background_note(len(self._background_tools))
+                note = _background_note(self.background_work)
         answer = "\n\n".join(part for part in (segment.activity.answer, suffix, note) if part) or None
         segment.activity.close(answer_as_result=status == "completed")
         conclusion = OrdinaryConclusion(self.binding_id, self.session_id, execution.target.turn_id,

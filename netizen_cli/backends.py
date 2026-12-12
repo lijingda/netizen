@@ -65,6 +65,7 @@ class CapabilityItem(str, Enum):
     CATCH_UP = "catch-up"
     MODEL_STATUS = "model-status"
     CONTEXT_USAGE = "context-usage"
+    BACKGROUND_WORK = "background-work"
     SUBSCRIPTION_STATUS = "subscription-status"
     ACTIVE_DIRECTORY = "active-directory"
     ARCHIVED_DIRECTORY = "archived-directory"
@@ -220,7 +221,7 @@ CODEX_DECLARATION = BackendDeclaration("codex", "Codex", frozenset({
 
 AGY_DECLARATION = BackendDeclaration("agy", "Antigravity", frozenset({
     CapabilityItem.STEER, CapabilityItem.IMAGE_INPUT, CapabilityItem.MODEL_STATUS, CapabilityItem.CONTEXT_USAGE,
-    CapabilityItem.COMPACT, CapabilityItem.QUOTA, CapabilityItem.ACTIVE_DIRECTORY,
+    CapabilityItem.BACKGROUND_WORK, CapabilityItem.COMPACT, CapabilityItem.QUOTA, CapabilityItem.ACTIVE_DIRECTORY,
     CapabilityItem.CONVERSATION_RECORDS, CapabilityItem.DELETE, CapabilityItem.FORK, CapabilityItem.RELEASE,
     CapabilityItem.MODEL_INTENT, CapabilityItem.SKILL_ROOT, CapabilityItem.ACTIVITY, CapabilityItem.BLOCKING_REQUESTS,
     CapabilityItem.SCHEDULE_TOPIC, CapabilityItem.SCHEDULE_BINDING, CapabilityItem.WORK_ITEM_TOOLS,

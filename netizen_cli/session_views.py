@@ -54,6 +54,7 @@ class SessionStatusView:
     project_alias: str
     state: str
     state_label: str
+    background_line: str
     metadata_lines: tuple[str, str]
     workspace_lines: tuple[str, ...]
     model_rows: tuple[tuple[str, ...], ...]

@@ -104,12 +104,13 @@ class SessionReadPortsTest(unittest.IsolatedAsyncioTestCase):
         current = self.bindings[-1]
         self.fx.channel.replies.clear()
         snapshot = self.fx.runtime.binding_runtime_snapshot(current.id)
-        for item in (Item.MODEL_STATUS, Item.CONTEXT_USAGE, Item.SUBSCRIPTION_STATUS):
+        for item in (Item.MODEL_STATUS, Item.CONTEXT_USAGE, Item.SUBSCRIPTION_STATUS, Item.BACKGROUND_WORK):
             with self.subTest(item=item):
                 model = AsyncMock(return_value=ModelStatusFields(SessionField(Availability.OBSERVED, "native", "m", 123)))
                 context = Mock(return_value=ContextUsageField(Availability.UNOBSERVED, "context", 123))
                 subscription = Mock(return_value=None)
-                self.service.status_source = StatusSource(lambda _: snapshot, model, context, subscription)
+                background_work = Mock(return_value=3)
+                self.service.status_source = StatusSource(lambda _: snapshot, model, context, subscription, background_work)
                 policy = declaration(item)
                 with (patch.object(self.service, "policy", policy), patch.object(self.fx.app, "_policy", policy),
                       patch.object(self.fx.runtime, "goal_snapshot", side_effect=AssertionError("closed Goal"))):
@@ -119,6 +120,8 @@ class SessionReadPortsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("Speed：", content)
                 self.assertEqual("上下文窗口：" in content, item is Item.CONTEXT_USAGE)
                 self.assertEqual("Netizen 订阅：" in content, item is Item.SUBSCRIPTION_STATUS)
-                self.assertEqual((model.await_count, context.call_count, subscription.call_count),
-                                 (item is Item.MODEL_STATUS, item is Item.CONTEXT_USAGE, item is Item.SUBSCRIPTION_STATUS))
+                self.assertEqual("后台工作：3 项在运行" in content, item is Item.BACKGROUND_WORK)
+                self.assertEqual((model.await_count, context.call_count, subscription.call_count, background_work.call_count),
+                                 (item is Item.MODEL_STATUS, item is Item.CONTEXT_USAGE,
+                                  item is Item.SUBSCRIPTION_STATUS, item is Item.BACKGROUND_WORK))
         self.assertEqual(self.fx.runtime.thread_summary_calls, [])

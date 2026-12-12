@@ -259,6 +259,12 @@ class CodexSurfaceContract(unittest.IsolatedAsyncioTestCase):
     async def test_reference(self):
         expected = json.loads(FIXTURE.read_text())
         actual = await reference()
+        # The required binding snapshot field postdates the frozen wire fixture.
+        # Codex leaves it empty and the visible card must still match exactly.
+        for name in ("lazy_status", "named_status", "explicit_status"):
+            for button in _elements(actual["channel"][name], "button"):
+                snapshot = button["behaviors"][0]["value"]["snapshot"]
+                self.assertEqual(snapshot.pop("background_line"), "")
         for section in expected:
             with self.subTest(section=section):
                 self.assertEqual(expected[section], actual[section])

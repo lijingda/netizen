@@ -166,6 +166,7 @@ class StatusSource:
     model: Callable[[ThreadBinding], Awaitable[ModelStatusFields]] | None = None
     context: Callable[[ThreadBinding, bool], ContextUsageField] | None = None
     subscription: Callable[[str], ThreadSubscriptionSnapshot | None] | None = None
+    background_work: Callable[[ThreadBinding], int] | None = None
 
     def capture(self, binding: ThreadBinding, snapshot: BindingRuntimeSnapshot | None = None) -> BindingRuntimeSnapshot:
         return snapshot or self.snapshot(binding.id)
