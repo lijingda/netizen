@@ -25,7 +25,7 @@ from ..contracts import (
     StopDisposition, SubmissionAdmission, ThreadActivityChanged, ThreadStopping, TurnActivitySnapshot,
     ScheduledInitialStartConflict, ThreadRunningConfiguration, TurnObservationUnavailable, TurnProgressSnapshot,
 )
-from ...session_views import Availability, ContextUsageField, ModelStatusFields, SessionField
+from ...session_views import Availability, BackgroundWork, ContextUsageField, ModelStatusFields, SessionField
 from ..execution_host import HostedExecutions
 from ..turn_start import StartedTurn, StartFailure, TurnStartAttempt, acknowledge_stop
 from .delivery import AgyDelivery
@@ -169,6 +169,12 @@ class AgyOrdinarySessions(AgySessions):
         await receipt.wait()
         await self._delivery.channel.handle_compaction_completion(
             CompactionOutcome(stream.binding_id, stream.session_id, owner_id, origin, status=status, error=error))
+
+    async def background_work(self, binding: ThreadBinding) -> BackgroundWork:
+        if binding.native_thread_id is None:
+            return BackgroundWork(0)
+        stream = self.attached.get(binding.native_thread_id)
+        return BackgroundWork(stream.background_work if stream is not None and stream.binding_id == binding.id else 0)
 
     def context_usage(self, binding: ThreadBinding, active_turn: bool) -> ContextUsageField:
         source = "agy usage_update"

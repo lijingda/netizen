@@ -45,8 +45,11 @@ for line in sys.stdin:
         result = {"data": []}
         if thread_id == "thread-running":
             result["data"] = [{"processId": "process-1"}]
+            result["nextCursor"] = ""
         elif thread_id == "thread-cursor":
             result["nextCursor"] = "unexpected-more"
+        elif thread_id == "thread-page":
+            result = {"data": [{"processId": str(i)} for i in range(50)], "nextCursor": "more"}
         response = {"id": request_id, "result": result}
     else:
         response = {
@@ -97,6 +100,9 @@ class ExperimentalTerminalCleanupContractTest(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(await cleanup.has_running("thread-empty"))
                 self.assertTrue(await cleanup.has_running("thread-running"))
                 self.assertTrue(await cleanup.has_running("thread-cursor"))
+                self.assertEqual(await cleanup.running_count("thread-empty"), (0, False))
+                self.assertEqual(await cleanup.running_count("thread-running"), (1, False))
+                self.assertEqual(await cleanup.running_count("thread-page"), (50, True))
 
             _close_probe_pipes(process)
             gc.collect()
@@ -124,6 +130,9 @@ class ExperimentalTerminalCleanupContractTest(unittest.IsolatedAsyncioTestCase):
                 {"threadId": "thread-empty", "limit": 1},
                 {"threadId": "thread-running", "limit": 1},
                 {"threadId": "thread-cursor", "limit": 1},
+                {"threadId": "thread-empty", "limit": 50},
+                {"threadId": "thread-running", "limit": 50},
+                {"threadId": "thread-page", "limit": 50},
             ],
         )
         request_methods = [item.get("method") for item in messages if "id" in item]
@@ -132,9 +141,7 @@ class ExperimentalTerminalCleanupContractTest(unittest.IsolatedAsyncioTestCase):
             [
                 "initialize",
                 "thread/backgroundTerminals/clean",
-                "thread/backgroundTerminals/list",
-                "thread/backgroundTerminals/list",
-                "thread/backgroundTerminals/list",
+                *(["thread/backgroundTerminals/list"] * 6),
             ],
         )
 

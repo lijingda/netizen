@@ -32,9 +32,13 @@ def response(name, reason="end_turn"):
     return {"reply": name, "result": {"stopReason": reason}}
 
 
+def start_tool(tool_id, status="in_progress"):
+    return {"update": {"sessionUpdate": "tool_call", "toolCallId": tool_id, "title": "tool", "status": status}}
+
+
 ERROR = {"code": -32603, "message": "synthetic rejection"}
-DAEMON = {"update": {"sessionUpdate": "tool_call", "toolCallId": "daemon", "title": "tool", "status": "in_progress"}}
-UNFINISHED_NOTE = "> 后台还有 {} 项工作未结束，完成后 agy 的后续回复会单独发到这里。"
+DAEMON = start_tool("daemon")
+UNFINISHED_NOTE = "> 后台还有 {} 项工作在运行。"
 USAGE = {"update": {"sessionUpdate": "usage_update", "used": 1, "size": 2}}
 
 
@@ -216,23 +220,115 @@ class ExecutionTests(ScriptedAcpTest):
                 self.assertEqual([row.text for row in result.activity.process_items if row.kind == "commentary"], final)
 
     async def test_counts_distinct_unfinished_tools_after_activity_eviction_and_stop_suffix(self):
-        def start(tool_id, status):
-            return {"update": {"sessionUpdate": "tool_call", "toolCallId": tool_id, "title": "tool", "status": status}}
-
         # The two unfinished tools leave the visible window. A title-only patch and a repeat
         # status patch don't add work. A failed call is already finished.
-        steps = [start("one", "in_progress"), start("two", "in_progress"), start("failed", "in_progress"),
+        steps = [start_tool("one"), start_tool("two"), start_tool("failed"),
                  {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "failed", "status": "failed"}},
                  {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "one", "title": "updated"}},
                  {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "two", "status": "in_progress"}},
-                 *(start(str(i), "completed") for i in range(MAX_OPERATION_ROWS))]
-        self.script(*self.new_session(), expect_prompt("run"), *steps, text_update("answer"), response("run", "max_tokens"))
+                 *(start_tool(str(i), "completed") for i in range(MAX_OPERATION_ROWS))]
+        self.script(*self.new_session(), expect_prompt("run"), *steps, response("run"),
+                    expect_prompt("limit"), DAEMON, text_update("answer"), response("limit", "max_tokens"))
         stream = await self.attach()
+        self.assertEqual(await self.prompt_answer(stream), UNFINISHED_NOTE.format(2))
+        self.assertEqual(await self.prompt_answer(stream), "answer\n\n已达到输出长度上限。\n\n" + UNFINISHED_NOTE.format(2))
+
+    async def test_limited_or_refused_tools_do_not_survive_into_the_next_end_turn(self):
+        cases = (("max_tokens", "已达到输出长度上限。"), ("max_turn_requests", "已达到本次请求次数上限。"),
+                 ("refusal", "agy 拒绝继续执行。"))
+        steps = [step for reason, _ in cases for step in (
+            expect_prompt("limited"), start_tool(reason), response("limited", reason),
+            expect_prompt("next"), response("next"))]
+        self.script(*self.new_session(), *steps)
+        stream = await self.attach()
+        for reason, suffix in cases:
+            with self.subTest(reason=reason):
+                limited = await self.prompt_answer(stream)
+                following = await self.prompt_answer(stream)
+                self.assertEqual((limited, following), (suffix, None))
+
+    async def prompt_answer(self, stream, *, rejected=False):
         write, task = await self.dispatch(stream, "owner")
-        (await write.wait_accepted()).release_receipt_attempt()
-        await task
+        await asyncio.wait_for(task, 4)
+        if rejected:
+            with self.assertRaises(InputRejected):
+                await write.wait_accepted()
+        else:
+            (await write.wait_accepted()).release_receipt_attempt()
         result, _ = await self.next_outcome()
-        self.assertEqual(result.final_response, "answer\n\n已达到输出长度上限。\n\n" + UNFINISHED_NOTE.format(2))
+        return result.final_response
+
+    async def test_background_count_across_inputs_and_idle_wakes(self):
+        def done(tool_id):
+            return {"update": {"sessionUpdate": "tool_call_update", "toolCallId": tool_id, "status": "completed"}}
+
+        self.script(*self.new_session(),
+                    expect_prompt("a"), start_tool("d1"), response("a"),
+                    expect_prompt("b"), start_tool("d2"), response("b"),
+                    *update_batch(done("d1"), text_update("first"), USAGE),
+                    *update_batch({"update": {"sessionUpdate": "tool_call_update", "toolCallId": "d2",
+                                              "title": "updated"}}, USAGE),
+                    *update_batch(done("d2"), text_update("second"), USAGE))
+        stream = await self.attach()
+        for count in (1, 2):
+            self.assertEqual(await self.prompt_answer(stream), UNFINISHED_NOTE.format(count))
+        with patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 0):
+            for expected in ("first\n\n" + UNFINISHED_NOTE.format(1), None, "second"):
+                self.idle.clear()
+                await stream.connection.client.list_sessions()
+                await asyncio.wait_for(self.idle.wait(), 4)
+                self.assertEqual(self.display_order[-1][2], expected)
+
+    async def test_only_normal_input_completion_adds_background_tools(self):
+        self.script(*self.new_session(), expect_prompt("a"), DAEMON, response("a"),
+                    expect_prompt("b"), start_tool("failed"), {"reply": "b", "error": ERROR},
+                    expect_prompt("c"), start_tool("interrupted"), response("c", "cancelled"),
+                    *update_batch(start_tool("superseded")), expect_prompt("next"), response("next"))
+        stream = await self.attach()
+        self.assertEqual(await self.prompt_answer(stream), UNFINISHED_NOTE.format(1))
+        self.assertIsNone(await self.prompt_answer(stream, rejected=True))
+        self.assertIsNone(await self.prompt_answer(stream))
+        await stream.connection.client.list_sessions()
+        self.assertEqual(await self.prompt_answer(stream), UNFINISHED_NOTE.format(1))
+
+    async def test_stop_clears_background_tools_even_if_prompt_completes_normally(self):
+        cancel = {"expect": "session/cancel"}
+        carry = (expect_prompt("carry"), DAEMON, response("carry"))
+        next_input = (expect_prompt("next"), response("next"))
+        self.script(*self.new_session(), *carry, cancel, *next_input,
+                    *carry, expect_prompt("running"), start_tool("late"), cancel, response("running"), *next_input,
+                    *carry, *next_input)
+        stream = await self.attach()
+        self.assertEqual(await self.prompt_answer(stream), UNFINISHED_NOTE.format(1))
+        self.assertEqual(await stream.stop(), StopDisposition.SENT_UNCONFIRMED)
+        self.assertIsNone(await self.prompt_answer(stream))
+
+        self.assertEqual(await self.prompt_answer(stream), UNFINISHED_NOTE.format(1))
+        write, task = await self.dispatch(stream, "running")
+        self.assertEqual(await stream.stop(), StopDisposition.REQUESTED)
+        await asyncio.wait_for(task, 4)
+        (await write.wait_accepted()).release_receipt_attempt()
+        result, _ = await self.next_outcome()
+        self.assertEqual((result.status, result.final_response), ("completed", None))
+        self.assertIsNone(await self.prompt_answer(stream))
+
+        self.assertEqual(await self.prompt_answer(stream), UNFINISHED_NOTE.format(1))
+        with patch.object(stream.connection.client, "cancel", side_effect=ConnectionError):
+            with self.assertRaises(ConnectionError):
+                await stream.stop()
+        self.assertIsNone(await self.prompt_answer(stream))
+
+    async def test_compaction_still_retires_background_tools_on_terminal_updates(self):
+        self.script(*self.new_session(), expect_prompt("a"), DAEMON, response("a"),
+                    expect_prompt("b"), response("b"), expect_prompt("c"), response("c"))
+        stream = await self.attach()
+        self.assertEqual(await self.prompt_answer(stream), UNFINISHED_NOTE.format(1))
+        for status in ("pending", "in_progress", None):
+            stream.update(schema.ToolCallProgress(tool_call_id="daemon", status=status), compacting=True)
+        self.assertEqual(await self.prompt_answer(stream), UNFINISHED_NOTE.format(1))
+        stream.update(schema.ToolCallStart(tool_call_id="daemon", title="tool", status="failed"), compacting=True)
+        self.assertIsNone(stream.segment)
+        self.assertIsNone(await self.prompt_answer(stream))
 
     async def check_wake_order(self, *, split):
         usage = {"update": {"sessionUpdate": "usage_update", "used": 2, "size": 5}}

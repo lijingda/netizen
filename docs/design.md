@@ -266,7 +266,7 @@ Codex 以精确物理 Turn 为执行单位，会话流后端按原生协议的�
 | 核心普通会话 | 上节所述；另含本地 Scope/Binding 索引、当前指针和准确控制 | `NEW`、`ACTIVATE`、`STOP`、`RECHECK`、`STATUS` 的基本状态、`LIST` 的本地与 lazy 列表、`CONTEXT` 的宿主字段 | 普通会话端口，精确物理 Turn | 会话流 |
 | 群聊补齐 | 下次 @ 时读取期间的群聊讨论，输入确认后推进游标 | 群聊输入、会话和默认设置 | 开放 | 关闭 |
 | 运行中追加 | 并入模型：忙时把输入并入仍在执行的那一轮并取得确认 | 普通输入、Side 输入 | 普通会话端口，Side 由 Side 端口提交 | 开放，输入并入当前执行 |
-| 状态与计量 | 状态中的模型、上下文用量、订阅等可选字段，各带来源与采样时间 | `STATUS` | 状态端口分别提供模型、上下文、订阅 | 模型、上下文用量 |
+| 状态与计量 | 状态中的模型、上下文用量、订阅、后台工作等可选字段，各带来源与采样时间 | `STATUS` | 状态端口分别提供模型、上下文、订阅和已登记后台 terminal 数 | 模型、上下文用量、后台工作 |
 | 会话目录 | 活动分页、归档分页、指定 ID 摘要分别声明；检索、排序也各有独立资格 | `LIST`、`ARCHIVED`、`HISTORY`（摘要门禁）、Admin 会话目录 | 目录端口，活动与归档页、摘要、检索和排序 | 仅活动页，按原生顺序 |
 | Admin 对话记录 | 按准确会话独立读取原生历史，读取失败时展示提供方诊断 | Admin 普通会话详情 | ConversationRecords，按轮读取 | ConversationRecords，只读原生记录文件 |
 | 归档、恢复 | 按准确目标委托原生归档与恢复，各自有结果证明 | `ARCHIVE`、`UNARCHIVE` | 管理包装调用原生生命周期 | 关闭 |
@@ -313,13 +313,15 @@ Codex 以精确物理 Turn 为执行单位，会话流后端按原生协议的�
 
 **进程与部署。** 用服务账号先登录 agy，再执行 `netizen setup --backend agy`。一个实例从重新加载的登录 shell 环境启动一个 `agy acp --dangerously-skip-permissions` 进程。setup 和每次新进程都核验 ACP v1、版本至少 1.5.26，以及 list、resume、close、fork、additionalDirectories、HTTP MCP 和图片能力。固定的官方 ACP 客户端通过公开观察接口将不认识的更新类型各记一次。turbo 拥有服务账号的文件权限，会自动批准 `ask`，仍遵守 `deny`；原生仍要求确认的操作交给审批卡。飞书应用可用范围只设所有者本人，不在有其他成员的群聊中启用。见[部署前置门禁](deployment.md#前置门禁)。
 
-**段与输入。** 第一条输入在选定 cwd 建立会话，登记准确原生 ID 后才发 prompt。恢复未连接会话或从它创建分支前，先按原生 ID 在有界活动目录中核实 cwd；已连接会话使用连接上的 cwd。恢复用 `session/resume`，接管分支前还须核对子会话的 ID 和 cwd。段是同一会话的一次连续活动：空闲时发 prompt 开始，运行中追加的 prompt 可并入，所有未应答的 prompt 返回才结束。适配器按会话串行消费更新与应答，为段分配跨服务重启也能区分的执行身份。每条写入各等自己的原生应答；应答能证明接受或拒绝，丢失应答则效果未知。段按最后应答收尾，正常完成、取消中断、原生错误失败；结果回到开启它的输入。连续正文遇到下一条非文本执行更新就作为进展展示；正常完成时最后一段正文仍作结果。如果原生工具尚未全部结束，结果末尾会注明未结束的数量和后续回复的位置。中断、失败或进程退出时将尚未展示的正文作为进展；思考和原始工具数据不进入 Activity。
+**段与输入。** 第一条输入在选定 cwd 建立会话，登记准确原生 ID 后才发 prompt。恢复未连接会话或从它创建分支前，先按原生 ID 在有界活动目录中核实 cwd；已连接会话使用连接上的 cwd。恢复用 `session/resume`，接管分支前还须核对子会话的 ID 和 cwd。段是同一会话的一次连续活动：空闲时发 prompt 开始，运行中追加的 prompt 可并入，所有未应答的 prompt 返回才结束。适配器按会话串行消费更新与应答，为段分配跨服务重启也能区分的执行身份。每条写入各等自己的原生应答；应答能证明接受或拒绝，丢失应答则效果未知。段按最后应答收尾，正常完成、取消中断、原生错误失败；结果回到开启它的输入。连续正文遇到下一条非文本执行更新就作为进展展示；正常完成时最后一段正文仍作结果。结果末尾的后台工作附注见下文。中断、失败或进程退出时将尚未展示的正文作为进展；思考和原始工具数据不进入 Activity。
 
 **agent 自发段。** 没有打开的段时，agent 正文、思考、工具或计划等执行更新可以开启后台活动。用量、配置等元数据不会开段或切断连续正文。非 daemon 工作若让 prompt 保持未应答，仍属当前段；daemon 在应答后唤醒时可另开段。ACP v1 下，收到用量通知时若段内没有进行中的工具调用，且随后 3 秒内没有执行更新，适配器就按空闲结束展示。最后一段正文按 Binding 的回复类型作为结果展示：卡片模式写入这张后台卡片，普通消息模式单独发到原聊天或话题；不回复或 @ 任何人，也没有表情、状态行或 Run 回执。若下一条输入、`/stop` 或服务停止先到，只结束旧展示；进程退出则显示结果未知。后续执行更新可另开段。
 
+**后台工作附注。** 会话流只记录已证实的后台工作：输入开启的段以 `end_turn` 正常完成时，原生仍报告未结束的工具调用。原生报告调用完成或失败时将其移除，压缩期间也照常移除；停止、关闭或删除发出取消时清空，进程退出或连接关闭时随会话流丢弃。中断、失败、结果未知、被顶替和其他停止原因收尾的段不加入任何调用。输入开启的段正常完成，或 agent 自发段空闲收尾且有正文时，集合不为空，结果末尾就注明后台还有几项工作在运行；自发段没有正文时不单独发附注。空闲判定只看本段的调用。偏差只会少提示：漏报结束属于平台缺陷，无法确认的停止和异常段里的 daemon 都不再计入。
+
 **停止与退出。** 停止针对会话当前活动，包括子 agent 和后台任务。向等待中的阻塞请求回答取消并发送 `session/cancel`，两者的线上顺序无保证。有未应答 prompt 时，在它们全部返回前关闭该 Binding 的输入准入；没有未应答 prompt 时返回“停止已发送、无法确认”，可继续输入。确认进程退出后，该代次尚未确认的写入和打开的执行均按结果未知处理，下一次使用时才启动新进程。每条输入只收到一次结果未知的告知：开启执行的那条输入由执行收尾的卡片或通知告知，未应答、连接中断、进程退出和服务停止都如此；并入的输入各自通知。切换会话或空闲时保留连接；显式释放先预约准确目标，再取消原生工作并关闭会话。已连接而未关闭的会话对工作目录的占用未知，会阻止破坏性级联。
 
-**状态与控制。** `/status` 和 Admin 运行态显示当前连接最近一次模型调用报告的上下文用量，重启后等待新的用量通知。空闲且已物化的会话可执行 `/compact`：连接后最多等两秒取得命令列表，只有列出 `compact` 才发送压缩 prompt。压缩期间暂停输入，原生更新不进入普通执行展示。`end_turn` 确认完成，其他停止原因或明确拒绝进入失败回执。无法确认压缩结果时，只影响本 Binding，服务继续接受其他会话的输入。传输中断须等到确认本次执行进程已退出才解除压缩占用，其他未知情况立即解除。解除后回执说明压缩结果未知。`/usage` 读取共享账号额度。持续目标管理仍关闭。见 [ADR 0117](adr/0117-open-context-usage-compaction-and-quota-on-antigravity.md)。
+**状态与控制。** `/status` 和 Admin 运行态显示当前连接最近一次模型调用报告的上下文用量，重启后等待新的用量通知。`/status` 的后台工作取后台工作附注所用的集合，本进程未连接的会话为“无”；Admin 不显示。空闲且已物化的会话可执行 `/compact`：连接后最多等两秒取得命令列表，只有列出 `compact` 才发送压缩 prompt。压缩期间暂停输入，原生更新不进入普通执行展示。`end_turn` 确认完成，其他停止原因或明确拒绝进入失败回执。无法确认压缩结果时，只影响本 Binding，服务继续接受其他会话的输入。传输中断须等到确认本次执行进程已退出才解除压缩占用，其他未知情况立即解除。解除后回执说明压缩结果未知。`/usage` 读取共享账号额度。持续目标管理仍关闭。见 [ADR 0117](adr/0117-open-context-usage-compaction-and-quota-on-antigravity.md)。
 
 **工具与 Skills。** 会话以附带 bearer header 的 HTTP 条目接入已开放的 MCP 服务。仅从调用的 `_meta` 读取原生会话和父会话身份；子 agent 不能调用事项工具。随包根通过 `additionalDirectories` 传入新建、恢复和分支会话，原生从其中的 `.agents/skills` 发现 Skills。
 
@@ -1190,7 +1192,7 @@ shutdown 先禁止新 timer，取消并排空已有 timer，再关闭 Codex tran
 `/release` 只显式释放当前 active 普通 Binding 的当前
 连接订阅；Lazy Binding 或本来未订阅是幂等成功，busy、后台 terminal 与状态未知都明确
 拒绝。`/status` 展示的也只是本 Netizen
-进程的瞬态订阅投影。`unsubscribed`、`notSubscribed` 或 `notLoaded` 不表示 Thread 被删除，
+进程的瞬态订阅投影。`/status` 的后台工作一行显示已登记后台 terminal 的数量：公开 read 为 `notLoaded` 时为无，`idle` 或 `active` 时读取一页列表（超出显示“N 项以上”），其他状态或读取失败显示无法确认（ADR 0028 修订）。Turn 在后台 terminal 运行时照常完成，terminal 退出后原生不开始新 Turn，因此 Codex 结果不附后台工作说明。`unsubscribed`、`notSubscribed` 或 `notLoaded` 不表示 Thread 被删除，
 也不表示 writer 立即释放：最后一个订阅者离开后何时卸载，由 Codex 的
 `thread_unload_delay_secs` 决定（0.177.3 默认 60 秒）；Netizen 不设置该值。
 
@@ -1367,7 +1369,7 @@ rename/archive/unarchive 使用公开高层 API；名称、归档状态、plan �
 | 适配／用途 | 固定方法或观察面 | 本项门禁与限制 | 替代／移除触发器 |
 | --- | --- | --- | --- |
 | 飞书过程消息（[0107](adr/0107-present-process-in-feishu-process-messages.md)） | 通用回复展示层在普通消息模式下调用 `ProcessMessages`，借用实例的 `lark-oapi` 客户端，通过公开 `BaseRequest` / `arequest` 仅创建、更新和完成 `message_cot`。 | 更新发送安全 Activity 条目及其成对事件。每项文字最多 300 字符，每个内层事件 JSON 最多 1,800 个 Unicode 字符，每次最多 50 个事件（飞书对更多事件以 99992402 拒绝整次更新），优先保留最早开始的运行中条目。创建只返回两个 ID，明确拒绝保留数值码，传输或回执未知由调用方处理。门禁包含形状测试、已安装客户端的回环测试和[飞书实测](deployment.md#代码门禁与按需实时兼容性验证)。 | 固定的 `lark-channel-sdk` 或 `lark-oapi` 提供 typed `message_cot` 接口并通过相同行为与实机门禁后切换，删除本适配层。 |
-| Terminal cleanup（[0009](adr/0009-use-version-gated-experimental-terminal-cleanup.md)） | `thread/backgroundTerminals/clean`，exact `threadId`，空 object 响应 | **精确 SDK 版本、整个源码包指纹、内部持有类型、initialized client、`experimentalApi`**；失败拒绝服务启动。只清理官方登记的 background terminal，空响应不证明 foreground 退出。 | 公开等价 cleanup 通过同一 fake contract 与 Linux marker/resume 探针后，删除适配、指纹及运行时例外。 |
+| Terminal cleanup（[0009](adr/0009-use-version-gated-experimental-terminal-cleanup.md)） | `thread/backgroundTerminals/clean`，exact `threadId`，空 object 响应 | **精确 SDK 版本、整个源码包指纹、内部持有类型、initialized client、`experimentalApi`**；失败拒绝服务启动。只清理官方登记的 background terminal，空响应不证明 foreground 退出。同一边界下的 `thread/backgroundTerminals/list` 只投影是否非空或一页条数，用于订阅释放、Worktree 占用和 `/status`（ADR 0028）。 | 公开等价 cleanup 通过同一 fake contract 与 Linux marker/resume 探针后，删除适配、指纹及运行时例外。 |
 | `GoalControl`（[0014](adr/0014-use-removable-sdk-gap-adapters.md)） | 固定 `thread/goal/get`、`thread/goal/set`、`thread/goal/clear` 及 SDK 原有 route/start/logical stream 编排 | 能力门禁；保留唯一 `next_notification` 消费链的受限 Tap，Goal 不读普通 event store。 | 公开等价 Goal facade，独立迁移。 |
 | `SkillCatalog`（0014） | 固定 `skills/list`；实际输入仍用公开 typed Skill input | 能力门禁。 | 公开等价 Skills facade，独立于 Goal 迁移。 |
 | `AppServerSkillRoots.set_roots`（[0074](adr/0074-deploy-independent-instances-by-root.md)） | 固定 `skills/extraRoots/set`，只设当前 App Server 进程额外目录 | 能力门禁；不持久化用户配置，目录发现不证明模型执行加载。 | 公开等价 extra-roots facade，通过 parity 验证。 |

@@ -22,6 +22,8 @@ from ..account_rate_limits import (
     AccountRateLimitsSnapshot,
     AccountRateLimitsUnavailable,
 )
+from ..bindings import ThreadBinding
+from ..channel import constants
 from ..delegation_envelope import SIDE_SOURCE_NOTICE, recognize_delegated_output
 from ..management_errors import ConversationReadError
 from ..model_settings import ModelCatalog, ModelCatalogError, TurnModelSettings
@@ -45,6 +47,7 @@ from .contracts import (
 )
 
 from ..session_handoffs import WorkspaceUsage
+from ..session_views import BackgroundWork
 from . import limits
 from .native_values import (
     _enum_value,
@@ -190,6 +193,30 @@ class NativeQueryRuntime(ForkRuntime):
         return self._adopt_native_cwd(
             binding_id=binding_id, thread_id=thread.id, native_cwd=cwd,
         )
+
+    async def background_terminal_count(self, binding: ThreadBinding) -> BackgroundWork:
+        """Count registered terminals for the captured Binding without loading its Thread."""
+        thread_id = binding.native_thread_id
+        if thread_id is None:
+            return BackgroundWork(0)
+        try:
+            async with asyncio.timeout(constants.SESSION_QUERY_TIMEOUT_SECONDS):
+                response = await self._thread_handle(thread_id).read(include_turns=False)
+                status = _thread_status_type(response.thread)
+                # Only Threads loaded in this App Server can own registered terminals.
+                if status == "notLoaded":
+                    return BackgroundWork(0)
+                inspector = self._background_terminal_inspector
+                if status not in {"idle", "active"} or inspector is None:
+                    return BackgroundWork(None)
+                count, more = await inspector.running_count(thread_id)
+                return BackgroundWork(count, more)
+        except Exception as error:
+            logger.warning(
+                "background terminal count unavailable for /status",
+                extra={"binding_id": binding.id, "thread_id": thread_id, "error_type": type(error).__name__},
+            )
+            return BackgroundWork(None)
 
     async def worktree_usage(self, binding_id: str) -> WorkspaceUsage:
         """Read deletion evidence after waiting for exact in-flight admission.

@@ -88,4 +88,5 @@ def codex_status_source(runtime: CodexRuntime, policy: BackendPolicy) -> StatusS
             return ContextUsageField(Availability.UNOBSERVED, source, time.time())
         return ContextUsageField(Availability.OBSERVED, source, usage.observed_at, usage, active_turn)
 
-    return StatusSource(snapshot, model_status, context_usage, lambda binding_id: runtime.thread_subscription_snapshot(binding_id))
+    return StatusSource(snapshot, model_status, context_usage, lambda binding_id: runtime.thread_subscription_snapshot(binding_id),
+                        background_work=lambda binding: runtime.background_terminal_count(binding))

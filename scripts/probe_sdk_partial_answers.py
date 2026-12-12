@@ -621,6 +621,84 @@ async def goal_controls_case(root: Path) -> dict[str, Any]:
             store.close()
 
 
+async def background_terminal_case(root: Path) -> dict[str, Any]:
+    """Count registered terminals after a completed Turn, cleanup and cold restart."""
+    from unittest.mock import patch
+
+    from openai_codex import ApprovalMode, AsyncCodex, AsyncThread, CodexConfig, Sandbox
+
+    source_root = str(Path(__file__).resolve().parents[1])
+    if source_root not in sys.path:
+        sys.path.insert(0, source_root)
+    from netizen_cli.backends import BackendPolicy
+    from netizen_cli.bindings import BindingStore
+    from netizen_cli.codex_runtime import CodexRuntime
+    from netizen_cli.domain import FeishuScope, ScopeKind
+    from netizen_cli.runtime.codex_status import codex_status_source
+    from netizen_cli.session_views import BackgroundWork
+    from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+
+    tool = {"type": "response.output_item.done", "item": {
+        "type": "function_call", "call_id": "background", "name": "exec_command",
+        "arguments": json.dumps({"cmd": "sleep 60", "yield_time_ms": 500, "login": False}),
+    }}
+    replies = [
+        (200, response_events("background-one", tool)),
+        (200, response_events("background-two", *message_events("final", "DONE", "final_answer"))),
+    ]
+    with mock_provider(replies) as provider:
+        cwd, env = isolated_config(root, provider)
+        config = CodexConfig(cwd=str(cwd), env=env)
+        store = BindingStore()
+        try:
+            store.bootstrap_project(alias="probe", cwd=str(cwd))
+            binding = store.create_channel_binding(scope=FeishuScope("probe", "chat", ScopeKind.DIRECT),
+                                                   project_alias="probe", creator_id="owner")
+
+            def source(codex: AsyncCodex, inspector: PinnedExperimentalTerminalCleanup):
+                runtime = CodexRuntime(codex=codex, bindings=store, terminal_cleanup=inspector,
+                                       background_terminal_inspector=inspector)
+                observe = codex_status_source(runtime, BackendPolicy("codex")).background_work
+                assert observe is not None
+                return observe
+
+            async with AsyncCodex(config) as codex:
+                inspector = PinnedExperimentalTerminalCleanup(codex)
+                observe = source(codex, inspector)
+                thread = await codex.thread_start(cwd=str(cwd), approval_mode=ApprovalMode.deny_all,
+                                                  sandbox=Sandbox.read_only)
+                store.assign_native_thread_id(binding.id, thread.id)
+                binding = store.get(binding.id)
+                try:
+                    handle = await thread.turn("Run the scripted background command and finish.")
+                    async for _ in handle.stream():
+                        pass
+                    snapshot = _json(await thread.read(include_turns=True))["thread"]
+                    turn = next(item for item in snapshot["turns"] if item["id"] == handle.id)
+                    assert turn["status"] == "completed" and snapshot["status"]["type"] == "idle"
+                    assert _answers(turn["items"]) == [{"id": "final", "text": "DONE", "phase": "final_answer"}]
+                    assert await observe(binding) == BackgroundWork(1)
+                finally:
+                    await inspector.clean_thread(thread.id)
+                assert await observe(binding) == BackgroundWork(0)
+            async with AsyncCodex(config) as cold:
+                inspector = PinnedExperimentalTerminalCleanup(cold)
+                snapshot = _json(await AsyncThread(cold, thread.id).read(include_turns=False))["thread"]
+                assert snapshot["status"]["type"] == "notLoaded"
+                with patch.object(PinnedExperimentalTerminalCleanup, "running_count", wraps=inspector.running_count) as count:
+                    assert await source(cold, inspector)(binding) == BackgroundWork(0)
+                    count.assert_not_called()
+            assert not provider.errors and not provider.replies and len(provider.requests) == 2
+            return {"scenario": "background_terminal_status", "passed": True, "completed_idle_count": 1,
+                    "after_cleanup_count": 0, "not_loaded_count": 0, "not_loaded_list_calls": 0}
+        finally:
+            store.close()
+
+
+CASES = ("partial_tool_partial_final", "partial_only_completed", "large_command_history", "large_mcp_history",
+         "goal_partial_rollover", "goal_controls", "background_terminal_status")
+
+
 async def run_probe(selected: str = "all") -> dict[str, Any]:
     from codex_cli_bin import bundled_codex_path
 
@@ -628,7 +706,7 @@ async def run_probe(selected: str = "all") -> dict[str, Any]:
     version = subprocess.run([binary, "--version"], check=True, capture_output=True, text=True, timeout=10).stdout.strip()
     cases = []
     with tempfile.TemporaryDirectory(prefix="netizen-native-partial-") as directory:
-        names = ("partial_tool_partial_final", "partial_only_completed", "large_command_history", "large_mcp_history", "goal_partial_rollover", "goal_controls") if selected == "all" else (selected,)
+        names = CASES if selected == "all" else (selected,)
         for name in names:
             root = Path(directory) / name
             root.mkdir()
@@ -637,6 +715,8 @@ async def run_probe(selected: str = "all") -> dict[str, Any]:
                     cases.append(await goal_rollover_case(root))
                 elif name == "goal_controls":
                     cases.append(await goal_controls_case(root))
+                elif name == "background_terminal_status":
+                    cases.append(await background_terminal_case(root))
                 else:
                     cases.append(await (large_output_case(root, mcp=name == "large_mcp_history") if name.startswith("large_") else partial_case(name, root)))
     return {
@@ -648,7 +728,7 @@ async def run_probe(selected: str = "all") -> dict[str, Any]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", choices=("all", "partial_tool_partial_final", "partial_only_completed", "large_command_history", "large_mcp_history", "goal_partial_rollover", "goal_controls"), default="all")
+    parser.add_argument("--case", choices=("all", *CASES), default="all")
     parser.add_argument("--output", type=Path, help="Optional JSON evidence file")
     args = parser.parse_args()
     result = asyncio.run(run_probe(args.case))

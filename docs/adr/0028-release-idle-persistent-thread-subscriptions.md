@@ -50,6 +50,13 @@ App Server 的 `thread/unsubscribe` 只移除当前连接订阅。最后一个�
    明细。公开 read 的 `notLoaded` 只表示该次只读投影没有加载 Thread，不等同于
    `thread/unsubscribe` 的 `notLoaded` 成功响应。检查失败、非 `idle` 或存在 terminal 时
    保留订阅并在新的完整空闲窗口重查；自动释放绝不 cleanup、terminate 或 signal 进程。
+   （2026-12-12 修订）`/status` 也用同一只读列表显示已登记后台 terminal 的数量。先做公开精确
+   Thread read：`notLoaded` 时显示无，不调用列表（0.177.3 实测，未加载的 Thread 调用列表返回
+   thread not found；登记的 terminal 只属于本 App Server 已加载的 Thread，而本条规则不会释放
+   仍有登记 terminal 的订阅）。`idle` 或 `active` 时读一页，只投影条数和是否还有下一页；其他
+   状态、读取失败或超时显示无法确认，不按错误文字分类。仍不暴露 terminal 明细，不 cleanup、
+   terminate 或 signal。同一实测中 Turn 在后台 terminal 运行时照常完成、Thread 回到 `idle`，
+   terminal 退出后原生不开始新的 Turn，所以 Codex 结果不附后台工作说明。
 5. `/release` 只作用于当前 active Binding。Lazy Binding 视为无需释放；任何运行中或
    状态未知的原生操作都拒绝。已登记后台 terminal 存在时同样拒绝，不把 release 隐式
    解释为 `/stop` 或 terminal cleanup。确认取消订阅后 Binding、active pointer、Turn

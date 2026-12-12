@@ -9,6 +9,7 @@ from netizen_cli.bindings import (
     BindingTaskFeedback,
     BindingTurnSettings,
     SideTopicState,
+    ThreadBinding,
 )
 from netizen_cli.ordinary_sessions import PreparedPrompt
 from netizen_cli.runtime.codex_activity import goal_reply_activity
@@ -52,6 +53,7 @@ from netizen_cli.model_settings import (
     TurnModelSettings,
 )
 from netizen_cli.sdk_gap_adapter import GoalSnapshot
+from netizen_cli.session_views import BackgroundWork
 
 
 class StubRuntime:
@@ -327,6 +329,9 @@ class StubRuntime:
 
     def context_window_read_failed_at(self, binding_id: str, thread_id: str) -> float | None:
         return None
+
+    async def background_terminal_count(self, binding: ThreadBinding) -> BackgroundWork:
+        return BackgroundWork(0)
 
     def context_window_usage(self, binding_id: str) -> ContextWindowUsage | None:
         self.context_window_usage_calls.append(binding_id)

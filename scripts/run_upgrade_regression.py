@@ -99,7 +99,7 @@ REGISTRY = (
     Step("turn-diff-root", "isolated", "probe_turn_diff_root.py",
          ("--output", "{json}"), deadline=90, evidence="cases", evidence_source="json", case_count=3),
     Step("partial-answers", "isolated", "probe_sdk_partial_answers.py",
-         ("--output", "{json}"), deadline=150, evidence="cases", evidence_source="json", case_count=6),
+         ("--output", "{json}"), deadline=150, evidence="cases", evidence_source="json", case_count=7),
     Step("session-collaboration", "isolated", "probe_session_collaboration.py",
          ("--output", "{json}"), deadline=240, evidence="cases", evidence_source="json", case_count=8),
     Step("cancellation", "isolated", "probe_sdk_cancellation.py",

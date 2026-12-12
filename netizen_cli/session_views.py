@@ -31,6 +31,13 @@ class SessionField:
 
 
 @dataclass(frozen=True, slots=True)
+class BackgroundWork:
+    """One status observation. None means the count could not be confirmed."""
+    count: int | None
+    more: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class ContextUsageField:
     availability: Availability
     source: str
@@ -54,6 +61,7 @@ class SessionStatusView:
     project_alias: str
     state: str
     state_label: str
+    background_line: str
     metadata_lines: tuple[str, str]
     workspace_lines: tuple[str, ...]
     model_rows: tuple[tuple[str, ...], ...]

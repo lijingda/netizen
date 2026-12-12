@@ -460,8 +460,8 @@ Thread 可继续，默认仍为新 provider。另经生产 `fork_exact`、`creat
 `scripts/probe_sdk_partial_answers.py`（外部 150 秒 deadline）和
 `scripts/probe_sdk_native_boundaries.py`（外部 180 秒 deadline）。两者均可用 `--case`
 选取场景、`--output` 保存证据，使用临时 HOME/CODEX_HOME、回环 mock Responses provider
-和真正 bundled App Server，不使用真实模型账号。前者覆盖阶段性答案、命令/MCP 输出冷恢复，
-以及通过生产 Goal Tap/CodexRuntime 验证两轮自动 continuation、阶段性片段保留与四证明收尾；
+和真正 bundled App Server，不使用真实模型账号。前者覆盖阶段性答案、命令/MCP 输出冷恢复、`/status` 的后台 terminal 计数（Turn 完成后为 1、
+cleanup 后为 0、冷启动 `notLoaded` 为 0 且不调用列表），以及通过生产 Goal Tap/CodexRuntime 验证两轮自动 continuation、阶段性片段保留与四证明收尾；
 后者覆盖 local/remote-v2 手动压缩成功和 provider 错误、用临时 rollout 元数据读取 FIFO
 阻塞 shutdown 验证超过 10 秒 idle closing（恢复原文件后释放）、慢
 required MCP 启动断连回收及压缩准备失败。后者直接使用公开 WebSocket wire，是测试 harness，不能

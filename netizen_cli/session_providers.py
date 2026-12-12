@@ -14,7 +14,7 @@ from .bindings import BindingCursor, BindingInventoryRecord, BindingStore, Proje
 from .runtime.admission import revisions
 from .runtime.contracts import RuntimeClosed, SteerRace, ThreadNotMaterialized
 from .runtime.codex_contracts import BindingRuntimeSnapshot
-from .session_views import ContextUsageField, ModelStatusFields, SessionInventoryPage, SessionQuery
+from .session_views import BackgroundWork, ContextUsageField, ModelStatusFields, SessionInventoryPage, SessionQuery
 from .session_inventory import NATIVE_SESSION_PAGE_SIZE, NativeSessionCursor, NativeSessionPage, query_native_sessions
 from .runtime.contracts import NativeConversationPage, NativeThreadCatalogPage, NativeThreadCatalogState, NativeThreadMetadata, ThreadSubscriptionSnapshot
 
@@ -166,6 +166,7 @@ class StatusSource:
     model: Callable[[ThreadBinding], Awaitable[ModelStatusFields]] | None = None
     context: Callable[[ThreadBinding, bool], ContextUsageField] | None = None
     subscription: Callable[[str], ThreadSubscriptionSnapshot | None] | None = None
+    background_work: Callable[[ThreadBinding], Awaitable[BackgroundWork]] | None = None
 
     def capture(self, binding: ThreadBinding, snapshot: BindingRuntimeSnapshot | None = None) -> BindingRuntimeSnapshot:
         return snapshot or self.snapshot(binding.id)
