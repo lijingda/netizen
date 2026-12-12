@@ -148,7 +148,7 @@ class Probe:
     async def handle_turn_superseded(self, event):
         self.superseded.append(event.key.turn_id)
 
-    async def finish_background_turn(self, turn, activity, answer):
+    async def finish_background_turn(self, turn, activity, answer, *, card_reply=False):
         self.background_results.put_nowait((turn, answer))
 
     async def host_execution_unknown(self, target, origin, activity=None, *, reason="执行进程已退出"):
@@ -205,11 +205,11 @@ class Probe:
         return await reader.read_page(binding, thread_id=binding.native_thread_id, cursor=None, limit=10,
             previous_page=None, deadline=asyncio.get_running_loop().time() + 10)
 
-    def gate(self, name):
+    def gate(self, name, release="go"):
         # All filenames here are fixed probe constants. The worker expires even if the harness exits.
         path = self.cwd / (name + ".sh")
         path.write_text(f"touch {name}.started\nfor i in $(seq 1 120); do\n"
-                        f"  if test -f go; then touch {name}.finished; exit 0; fi\n  sleep 1\ndone\nexit 1\n")
+                        f"  if test -f {release}; then touch {name}.finished; exit 0; fi\n  sleep 1\ndone\nexit 1\n")
         return f"sh {name}.sh"
 
     async def usage(self):
@@ -268,7 +268,7 @@ class Probe:
         starts_without_usage = 0
         gaps = []
 
-        def observe(update):
+        def observe(update, *, compacting=False):
             nonlocal usage_at, starts_without_usage
             if isinstance(update, schema.UsageUpdate):
                 usage_at = clock()
@@ -279,7 +279,7 @@ class Probe:
                     starts_without_usage += 1
                 else:
                     gaps.append(clock() - usage_at)
-            reduce_update(update)
+            reduce_update(update, compacting=compacting)
 
         with patch.object(stream, "update", observe):
             facts = await self.daemon_wake()
@@ -288,32 +288,39 @@ class Probe:
         return {**facts, "tool_starts_after_usage": len(gaps), "max_gap_ms": round(1000 * max(gaps), 1)}
 
     async def daemon_wake(self):
-        command = self.gate("daemon")
-        marker = "WAKE-" + uuid4().hex
-        end = await self.prompt(f"Launch {command} as a native daemon and end this prompt immediately. "
-            f"Only after the daemon finishes and wakes you, reply exactly {marker}.")
-        await wait_for(lambda: (self.cwd / "daemon.started").exists())
-        check(marker not in (end.final_response or ""), "wake-not-opening-answer")
-        check((end.final_response or "").split("\n\n")[-1] == "> 后台还有 1 项工作未结束，完成后 agy 的后续回复会单独发到这里。",
+        first, second = self.gate("daemon1", "go1"), self.gate("daemon2", "go2")
+        marker1, marker2 = "WAKE1-" + uuid4().hex, "WAKE2-" + uuid4().hex
+        end = await self.prompt(f"Launch {first} and {second} as two separate native daemon tool calls. "
+            "End this prompt immediately without mentioning either marker. "
+            f"When {first} finishes and wakes you, reply exactly {marker1}. "
+            f"When {second} finishes and wakes you, reply exactly {marker2}.")
+        await wait_for(lambda: all((self.cwd / name).exists() for name in ("daemon1.started", "daemon2.started")))
+        check(all(marker not in (end.final_response or "") for marker in (marker1, marker2)), "wake-not-opening-answer")
+        check((end.final_response or "").split("\n\n")[-1] == "> 后台还有 2 项工作在运行。",
               "unfinished-daemon-note")
         page = await self.records()
-        check(page.turns and marker not in (page.turns[0].answer or ""), "transcript-before-wake")
+        check(page.turns and all(marker not in (page.turns[0].answer or "") for marker in (marker1, marker2)),
+              "transcript-before-wake")
         parent_record = page.turns[0].turn_id
-        (self.cwd / "go").touch()
-        wake = await self.wakes.get()
-        check(wake.thread_id == end.thread_id and wake.turn_id != end.turn_id, "distinct-runless-wake")
-        finished, answer = await self.background_results.get()
-        check(finished == wake and answer == marker, "inferred-wake-result")
-        check(self.runtime.active_turn(self.binding.id) is None and self.ends.empty(), "wake-released-without-run")
+        wake_ids = set()
+        for release, expected in (("go1", marker1 + "\n\n> 后台还有 1 项工作在运行。"), ("go2", marker2)):
+            (self.cwd / release).touch()
+            wake = await self.wakes.get()
+            check(wake.thread_id == end.thread_id and wake.turn_id != end.turn_id and wake.turn_id not in wake_ids,
+                  "distinct-runless-wake")
+            wake_ids.add(wake.turn_id)
+            finished, answer = await self.background_results.get()
+            check(finished == wake and answer == expected, "inferred-wake-result")
+            check(self.runtime.active_turn(self.binding.id) is None and self.ends.empty(), "wake-released-without-run")
         while True:
             page = await self.records()
-            if page.turns and marker in (page.turns[0].answer or ""):
+            if page.turns and marker2 in (page.turns[0].answer or ""):
                 check(page.turns[0].turn_id == parent_record, "wake-record-grouping")
                 break
             await asyncio.sleep(0.5)
         check(await self.runtime.stop_exact(self.binding.id) is StopDisposition.SENT_UNCONFIRMED, "no-prompt-stop")
         next_end = await self.prompt("Reply NEXT.")
-        check(wake.turn_id not in self.superseded and next_end.turn_id not in {wake.turn_id, end.turn_id}, "next-open")
+        check(wake_ids.isdisjoint(self.superseded) and next_end.turn_id not in wake_ids | {end.turn_id}, "next-open")
         return {"daemon_wake": True, "unfinished_daemon_note": True, "inferred_wake_result": True, "transcript_wake": True,
                 "unconfirmed_stop": True, "next_prompt_completed": True}
 

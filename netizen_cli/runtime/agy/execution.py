@@ -93,6 +93,10 @@ _SUFFIX = {"max_tokens": "已达到输出长度上限。", "max_turn_requests": 
            "refusal": "agy 拒绝继续执行。"}
 
 
+def _background_note(count: int) -> str:
+    return f"> 后台还有 {count} 项工作在运行。"
+
+
 @dataclass(slots=True)
 class SessionMetadata:
     commands: frozenset[str] = frozenset()
@@ -134,6 +138,7 @@ class SessionStream:
         self._feedback = feedback
         self.segment: Segment | None = None
         self._cancelling: Segment | None = None
+        self._background_tools: set[str] = set()
 
     def _open(self, origin: object | None, owner_id: str) -> Segment:
         turn = self._process.execution_id(self.binding_id, self.connection.generation)
@@ -145,6 +150,9 @@ class SessionStream:
 
     def update(self, event: object, *, compacting: bool = False) -> None:
         self.metadata.update(event)
+        # Tool completion can outlive its segment, even during compaction.
+        if isinstance(event, (schema.ToolCallStart, schema.ToolCallProgress)) and event.status in ("completed", "failed"):
+            self._background_tools.discard(event.tool_call_id)
         if isinstance(event, schema.ConfigOptionUpdate):
             self.model_options = model_options(event.config_options)
         elif isinstance(event, schema.UsageUpdate):
@@ -178,7 +186,10 @@ class SessionStream:
         segment.activity.close(answer_as_result=idle)
         if idle:
             activity = segment.activity.background_result_activity(segment.snapshot())
-            self._display.background_idle(target, activity, segment.activity.answer)
+            answer = segment.activity.answer
+            if answer and self._background_tools:
+                answer += "\n\n" + _background_note(len(self._background_tools))
+            self._display.background_idle(target, activity, answer)
         else:
             key = PresentationKey(target.binding_id, target.thread_id, target.turn_id)
             self._display.superseded(TurnSuperseded(key, segment.snapshot()))
@@ -288,9 +299,10 @@ class SessionStream:
     def _complete(self, segment: Segment, status: str, suffix: str | None, detail: str | None) -> None:
         execution = segment.execution
         note = None
-        if status == "completed" and segment.activity.running_tools:
-            count = len(segment.activity.running_tools)
-            note = f"> 后台还有 {count} 项工作未结束，完成后 agy 的后续回复会单独发到这里。"
+        if status == "completed" and segment.state is not ActiveState.STOPPING:
+            self._background_tools.update(segment.activity.running_tools)
+            if self._background_tools:
+                note = _background_note(len(self._background_tools))
         answer = "\n\n".join(part for part in (segment.activity.answer, suffix, note) if part) or None
         segment.activity.close(answer_as_result=status == "completed")
         conclusion = OrdinaryConclusion(self.binding_id, self.session_id, execution.target.turn_id,
@@ -323,6 +335,7 @@ class SessionStream:
 
     async def cancel_native_work(self) -> None:
         """Settle pending human requests and cancel this session for stop, release or deletion."""
+        self._background_tools.clear()
         if self._requests is not None:
             self._requests.cancel(self._request_lifetime)
         await self.connection.client.cancel(session_id=self.session_id)
