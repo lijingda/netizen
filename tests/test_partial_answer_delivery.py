@@ -679,6 +679,10 @@ class OrdinarySideTerminalFallbackTest(unittest.IsolatedAsyncioTestCase):
     async def test_result_and_partial_file_citations_on_cards_and_posts(self):
         final = ':codex-file-citation{path="/host/out.pdf" purpose="output"}'
         partial_text = ':codex-file-citation{path="/host/ref.pdf" page_number=4}'
+        web = ' :codex-file-citation{path="https://example.org/edit?view=1#gid=0" label="表格"}'
+        final += web
+        partial_text += web
+        link = "[表格](https://example.org/edit?view=1#gid=0)"
         partial = answer(partial_text)
         for progress in (False, True):
             with self.subTest(progress=progress):
@@ -690,13 +694,13 @@ class OrdinarySideTerminalFallbackTest(unittest.IsolatedAsyncioTestCase):
                 await self.app.handle_completion(outcome)
                 if progress:
                     rendered = str(self.channel.updates[-1][1])
-                    self.assertIn("`out.pdf`", rendered)
-                    self.assertIn("`ref.pdf · 第 4 页`", rendered)
+                    self.assertIn(f"`out.pdf` {link}", rendered)
+                    self.assertIn(f"`ref.pdf · 第 4 页` {link}", rendered)
                     self.assertNotIn("本轮文件", rendered)
                     self.assertNotIn("/host", rendered)
                 else:
                     self.assertEqual([self.post_text(post) for _, post in self.channel.replies],
-                                     ["**阶段性答案**\n\n`ref.pdf · 第 4 页`", "`out.pdf`"])
+                                     [f"**阶段性答案**\n\n`ref.pdf · 第 4 页` {link}", f"`out.pdf` {link}"])
                 self.assertEqual(outcome.final_response, final)
                 self.assertEqual(outcome.partial_answers[0].text, partial_text)
 

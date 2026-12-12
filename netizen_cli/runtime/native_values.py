@@ -92,8 +92,11 @@ def _model_provider_rejection(error: BaseException) -> ModelProviderRejected | N
             "（带上原上下文，使用当前默认提供方）"
         )
     else:
-        required = _provider_id(detail.required_model_provider)
-        reason = f"Codex 组织策略要求模型提供方 {required}，与 {saved} 不符"
+        if detail.required_model_provider == detail.model_provider:
+            reason = f"Codex 组织策略已变更模型提供方 {saved} 的定义或路由"
+        else:
+            required = _provider_id(detail.required_model_provider)
+            reason = f"Codex 组织策略要求模型提供方 {required}，与 {saved} 不符"
         recovery = "请调整 Codex 配置后重试"
     return ModelProviderRejected(
         f"{reason}，Codex 拒绝执行本次操作，未发送给模型。"

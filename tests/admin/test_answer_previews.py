@@ -134,9 +134,27 @@ class AnswerPreviewsTest(unittest.TestCase):
         self.assertEqual(table.attributes("a"), [answer_file_link("/x")])
         self.assertIn(r"x · a\|b", "".join(table.text))
 
+    def test_web_citations_use_ordinary_external_links(self):
+        for url, label in (
+            ("http://example.org/sheet/?a=1&b=2#gid=0", None),
+            ("https://example.org/a)b?q=%20&amp;#part", "来源 [表格] **一**"),
+        ):
+            with self.subTest(url=url):
+                attrs = f' label="{label}"' if label else ""
+                text = f':codex-file-citation{{path="{url}"{attrs}}}'
+                answer = NativeLatestAnswer("thread", "turn", "completed", text)
+                parsed = ParsedHTML(render_answer_preview(answer, answer_link=answer_file_link)["markdownHtml"])
+                self.assertEqual(parsed.attributes("a"), [
+                    {"href": url, "rel": "noopener noreferrer", "target": "_blank"},
+                ])
+                self.assertEqual("".join(parsed.text).strip(), label or url)
+
     def test_static_and_unavailable_citations(self):
         for path, label in (("sub/a", "a"), ("/dir/", "dir/"), ("/x:12", "x:12"), ("/x:10001", "x:10001"),
-                            ("/x%20y", "x%20y"), ("/a//x", "x"), ("/x\x00z", "xz"), ("/x\tz", "xz")):
+                            ("/x%20y", "x%20y"), ("/a//x", "x"), ("/x\x00z", "xz"), ("/x\tz", "xz"),
+                            ("javascript:alert(1)", "javascript:alert(1)"), ("file:///tmp/a", "a"),
+                            ("data:text/plain,hi", "plain,hi"), ("http:///missing", "missing"),
+                            ("https://:80/name", "name"), ("https://[invalid/name", "name")):
             with self.subTest(path=path):
                 text = f':codex-file-citation{{path="{path}"}}'
                 answer = NativeLatestAnswer("thread", "turn", "completed", text)

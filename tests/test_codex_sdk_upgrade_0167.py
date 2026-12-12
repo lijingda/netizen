@@ -89,10 +89,13 @@ class ModelProviderContractTest(unittest.TestCase):
                 model_provider="missing"), ("missing", "不存在", "恢复")),
             (ModelProviderPolicyConflictModelProviderError(type="modelProviderPolicyConflict",
                 model_provider="saved", required_model_provider="required"),
-                ("saved", "required", "组织策略")),
+                ("Codex 组织策略要求模型提供方 required，与 saved 不符", "请调整 Codex 配置后重试")),
+            (ModelProviderPolicyConflictModelProviderError(type="modelProviderPolicyConflict",
+                model_provider="saved", required_model_provider="saved"),
+                ("Codex 组织策略已变更模型提供方 saved 的定义或路由", "请调整 Codex 配置后重试")),
         )
         for variant, expected in variants:
-            with self.subTest(type=variant.type):
+            with self.subTest(variant=variant):
                 data = ModelProviderError(variant).model_dump(mode="json", by_alias=True)
                 rejection = _model_provider_rejection(InvalidRequestError(
                     -32600, "opaque native message", data=data,
