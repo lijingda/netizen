@@ -660,11 +660,11 @@ async def background_terminal_case(root: Path) -> dict[str, Any]:
                                        background_terminal_inspector=inspector)
                 observe = codex_status_source(runtime, BackendPolicy("codex")).background_work
                 assert observe is not None
-                return observe
+                return runtime, observe
 
             async with AsyncCodex(config) as codex:
                 inspector = PinnedExperimentalTerminalCleanup(codex)
-                observe = source(codex, inspector)
+                _, observe = source(codex, inspector)
                 thread = await codex.thread_start(cwd=str(cwd), approval_mode=ApprovalMode.deny_all,
                                                   sandbox=Sandbox.read_only)
                 store.assign_native_thread_id(binding.id, thread.id)
@@ -685,12 +685,18 @@ async def background_terminal_case(root: Path) -> dict[str, Any]:
                 inspector = PinnedExperimentalTerminalCleanup(cold)
                 snapshot = _json(await AsyncThread(cold, thread.id).read(include_turns=False))["thread"]
                 assert snapshot["status"]["type"] == "notLoaded"
-                with patch.object(PinnedExperimentalTerminalCleanup, "running_count", wraps=inspector.running_count) as count:
-                    assert await source(cold, inspector)(binding) == BackgroundWork(0)
+                runtime, observe = source(cold, inspector)
+                with (patch.object(PinnedExperimentalTerminalCleanup, "running_count", wraps=inspector.running_count) as count,
+                      patch.object(PinnedExperimentalTerminalCleanup, "has_running", wraps=inspector.has_running) as presence):
+                    assert await observe(binding) == BackgroundWork(0)
+                    usage = await runtime.worktree_usage(binding.id)
+                    assert usage == {"cwd": snapshot["cwd"], "status": "idle"}, usage
                     count.assert_not_called()
+                    presence.assert_not_called()
             assert not provider.errors and not provider.replies and len(provider.requests) == 2
             return {"scenario": "background_terminal_status", "passed": True, "completed_idle_count": 1,
-                    "after_cleanup_count": 0, "not_loaded_count": 0, "not_loaded_list_calls": 0}
+                    "after_cleanup_count": 0, "not_loaded_count": 0, "not_loaded_list_calls": 0,
+                    "not_loaded_worktree_usage": usage["status"], "native_cwd_verified": True}
         finally:
             store.close()
 

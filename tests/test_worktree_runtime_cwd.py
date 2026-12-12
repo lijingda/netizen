@@ -689,11 +689,26 @@ class WorktreeRuntimeCwdTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(WorktreeConflict):
             await self.runtime.capture_side_submission_admission("side")
 
+    async def test_unloaded_delete_usage_skips_terminal_inspection_and_respects_local_activity(self):
+        self.materialize(self.main)
+        self.codex.read_statuses.extend(["notLoaded", "notLoaded"])
+        with patch.object(self.inspector, "has_running", side_effect=RuntimeError("thread not found")) as inspect:
+            usage = await self.runtime.worktree_usage(self.binding.id)
+            async with self.runtime.track_fork_creation(self.binding.project_alias):
+                busy = await self.runtime.worktree_usage(self.binding.id)
+            inspect.assert_not_awaited()
+        self.assertEqual(usage, {"cwd": str(self.main), "status": "idle"})
+        self.assertEqual(busy, {"cwd": str(self.main), "status": "active"})
+        self.assertEqual(self.codex.resume_calls, [])
+
     async def test_delete_usage_requires_native_idle_and_no_background_terminal(self):
         self.materialize()
         self.assertEqual(await self.runtime.worktree_usage(self.binding.id), {"cwd": str(self.selected), "status": "idle"})
+        self.assertEqual(self.inspector.calls, ["native-source"])
         self.inspector.results.append(True)
         self.assertEqual((await self.runtime.worktree_usage(self.binding.id))["status"], "active")
+        self.inspector.errors.append(RuntimeError("thread not found"))
+        self.assertEqual(await self.runtime.worktree_usage(self.binding.id), {"cwd": str(self.selected), "status": "unknown"})
         self.codex.read_statuses.append("active")
         self.assertEqual((await self.runtime.worktree_usage(self.binding.id))["status"], "active")
         self.codex.read_errors.append(RuntimeError("read unavailable"))
