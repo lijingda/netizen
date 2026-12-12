@@ -623,6 +623,38 @@ class SessionToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(found), len(expected))
         self.assertEqual(lazy_ids, [lazy.id])
 
+    async def test_discovery_pages_fit_after_native_cwd_enrichment(self):
+        chat = "oc_" + "a" * 32
+        self.policy.discovery = self.policy.read_send = {chat}
+        expected = [f"00000000-0000-0000-0000-{index:012d}" for index in range(24)]
+        for index, thread_id in enumerate(expected):
+            self.binding(chat, thread_id, title="Task", updated=100 - index)
+            self.catalog.items[thread_id].update(preview=feishu_prompt("ask"), projectId=None)
+
+        for name in ("list_threads", "list_archived_threads"):
+            archived = name == "list_archived_threads"
+            self.catalog.archived = set(expected) if archived else set()
+            for args, cwd, first_count in (({}, "/workspace" * 35, 9),
+                                           ({"limit": 100}, "/workspace" * 20, 12 if archived else 11)):
+                with self.subTest(name=name, args=args):
+                    for thread_id in expected:
+                        self.catalog.items[thread_id]["cwd"] = cwd
+                    found, cursor = [], None
+                    for _ in range(len(expected)):
+                        page = await self.call(name, {**args, **({"cursor": cursor} if cursor else {})})
+                        self.assertNotIn("error", page)
+                        self.assertLessEqual(result_bytes(page), 8000)
+                        if not found:
+                            self.assertEqual(len(page["threads"]), first_count)
+                        for row in page["threads"]:
+                            self.assertEqual(row["cwd"], cwd)
+                            found.append(row["id"])
+                        cursor = page["nextCursor"]
+                        if cursor is None:
+                            break
+                    self.assertIsNone(cursor)
+                    self.assertEqual(found, expected)
+
     async def test_missing_native_catalog_entry_is_not_reintroduced_by_discovery(self):
         del self.catalog.items["target"]
         result = await self.call("list_threads")

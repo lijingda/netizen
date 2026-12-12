@@ -172,7 +172,7 @@ class SessionService:
                                                             origin_binding_id=source.id, agent_default=True)
             elif tool_name in {"list_threads", "list_archived_threads"}:
                 async with asyncio.timeout(_READ_SECONDS):
-                    value = await self._list(data, policy, revision, archived=tool_name == "list_archived_threads")
+                    return await self._list(data, policy, revision, archived=tool_name == "list_archived_threads")
             elif tool_name == "read_thread":
                 self._target(data["threadId"], policy)
                 async with asyncio.timeout(_READ_SECONDS):
@@ -236,6 +236,7 @@ class SessionService:
         if archived and position["phase"] != "native":
             raise SessionToolError("invalid_cursor", "Archived discovery requires a native catalog cursor.")
         selected: list[dict[str, Any]] = []
+        checkpoints: list[dict[str, Any]] = []
         deadline = asyncio.get_running_loop().time() + _READ_SECONDS
 
         def matches(record: Any, native: Any = None) -> bool:
@@ -261,10 +262,12 @@ class SessionService:
             return value
 
         def append(value: dict[str, Any]) -> bool:
-            # Keep the source checkpoint BEFORE any omitted row. The generic
-            # result fitter may trim prose, but never silently skip a target.
             if selected and result_bytes(selected + [value]) > 6200:
                 return False
+            # Enrichment can still push this row off the page. Save its
+            # source position before advancing either directory cursor.
+            assert position is not None
+            checkpoints.append(position)
             selected.append(value)
             return True
 
@@ -308,7 +311,6 @@ class SessionService:
                 break
             if asyncio.get_running_loop().time() >= deadline:
                 raise TimeoutError("Session discovery deadline expired")
-        next_cursor = _encode_cursor(position, identity) if position is not None else None
         # Titles and summaries are metadata snapshots; status is read only for
         # this bounded page, without loading/resuming or changing any Thread.
         slots = asyncio.Semaphore(4)
@@ -340,7 +342,15 @@ class SessionService:
             scope = self._bindings.get_scope(binding.scope_key)
             value["netizen"]["isCurrent"] = scope.active_binding_id == binding.id
         await asyncio.gather(*(enrich(value) for value in selected))
-        return self._list_result(selected, next_cursor, archived)
+        # Try each prefix with its actual cursor and the original prose.
+        # If even one row cannot fit, keep the explicit oversized error.
+        while True:
+            next_cursor = _encode_cursor(position, identity) if position is not None else None
+            result = fit_result(self._list_result(selected, next_cursor, archived))
+            if "threads" in result or len(selected) <= 1:
+                return result
+            selected.pop()
+            position = checkpoints.pop()
 
     @staticmethod
     def _list_result(threads: list[dict[str, Any]], cursor: str | None, archived: bool) -> dict[str, Any]:
