@@ -618,3 +618,41 @@ class ConversationInputProjectionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PreviewProjectionTest(unittest.TestCase):
+    """Native previews are usually the first input and may be clipped anywhere."""
+
+    def test_previews_never_show_wrapper_json(self):
+        from lark_channel import Conversation, Identity, InboundMessage, TextContent
+        from netizen_cli.message_projection import project_quoted_message
+        from netizen_cli.prompt_projection import CONTEXT_PREVIEW_LABEL, project_preview
+        from netizen_cli.quoted_context import compose_quoted_prompt
+
+        plain = render_plain_prompt(projection("$ask now"))
+        quoted = InboundMessage(id="q", create_time=1, conversation=Conversation(chat_id="c", chat_type="group"),
+                                sender=Identity(open_id="ou_q", display_name="Bob"), content=TextContent(text="past"),
+                                body_text="past", content_text="past", raw={})
+        envelope = compose_quoted_prompt(quoted, projection("ok?"))
+        self.assertIsNotNone(project_quoted_message(quoted))
+        trailer_at = plain.index("<feishu_current_message_context>")
+        legacy = '{\n  "kind": "feishu_message_context_prompt",\n  "version": 2,\n  "handling": "background'
+        image = json.dumps({"kind": "feishu_image_input", "ref": "img1", "source": "current_message",
+                            "index": 1, "count": 1, "mime_type": "image/png", "size_bytes": 3})
+        example = "Please keep <scheduled_plan>{\"version\":2} here"
+        cases = (
+            (plain, "$ask now"),
+            (envelope, "ok?"),
+            (envelope[:80], CONTEXT_PREVIEW_LABEL),
+            (legacy, CONTEXT_PREVIEW_LABEL),
+            (plain[:trailer_at + 50], "$ask now"),
+            (render_plain_prompt(projection(example))[:len(example) + 50], example),
+            (image, "〔图片：当前消息/1；此处仅显示说明〕"),
+            ("plain native text", "plain native text"),
+            ("", ""),
+        )
+        for value, expected in cases:
+            with self.subTest(value=value[:60]):
+                shown = project_preview(value)
+                self.assertEqual(shown.strip(), expected)
+                self.assertNotIn('"version"', shown.replace(example, ""))

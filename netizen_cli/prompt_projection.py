@@ -424,6 +424,49 @@ def project_conversation_parts(
         yield value, quote
 
 
+def _preview_trailer() -> re.Pattern[str]:
+    trailers = [(wrapper.tag, wrapper) for wrapper in PromptWrapper if wrapper.source is not None]
+    # Catch-up answers keep the card tag around the context payload.
+    trailers.extend([
+        (PromptWrapper.CARD_V2.tag, PromptWrapper.CONTEXT_V2),
+        (PromptWrapper.CARD_V3.tag, PromptWrapper.CONTEXT_V3),
+    ])
+    return re.compile("|".join(
+        rf'<{tag}>\s*\{{\s*' + (
+            rf'"kind"\s*:\s*"{wrapper.kind}"' if wrapper.kind is not None
+            else rf'"version"\s*:\s*{wrapper.version}(?=\s*[,}}]|$)'
+        )
+        for tag, wrapper in trailers
+    ))
+
+
+PREVIEW_TRAILER = _preview_trailer()
+# A context envelope starts the input; native previews often clip it before its request.
+_ENVELOPE_START = re.compile(
+    rf'\s*(?:<{PromptWrapper.CONTEXT_V3.tag}>|\{{\s*"kind"\s*:\s*"'
+    rf'(?:{PromptWrapper.QUOTE_V4.kind}|{PromptWrapper.CONTEXT_V2.kind})")'
+)
+CONTEXT_PREVIEW_LABEL = "〔带上下文的消息〕"
+
+
+def project_preview(value: str) -> str:
+    """A native Thread preview (usually the first input, possibly clipped) without wrapper JSON.
+
+    A recognized input shows its request; a clipped context envelope shows a
+    label; otherwise the text is cut at the last trailer-shaped prefix.
+    """
+    projected = project_conversation_input(value)
+    if projected.source is not None and not projected.raw:
+        return projected.text
+    image = project_conversation_image_label(value)
+    if image is not None:
+        return image.text
+    if _ENVELOPE_START.match(value):
+        return CONTEXT_PREVIEW_LABEL
+    ends = [match.start() for match in PREVIEW_TRAILER.finditer(value)]
+    return value[:max(ends)] if ends else value
+
+
 def project_conversation_image_label(text: str) -> ConversationInput | None:
     """Recognize a current image label only when the caller finds its image next."""
     try:

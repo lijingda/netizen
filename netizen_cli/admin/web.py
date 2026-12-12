@@ -90,6 +90,7 @@ from .queries import (
 from .transport import AdminHttpState, AdminHttpTransport, Request, Response
 from .port_config import ConfigConflict, ConfigUnavailable, AdminPortConfigurationError, ConfigFileSnapshot, persist_admin_port
 from ..session_inventory import NATIVE_SESSION_PAGE_SIZE
+from ..prompt_projection import project_preview
 from ..bindings import ThreadBinding
 from ..session_providers import SessionDirectory
 from ..backends import BackendDeclaration, CapabilityItem, CODEX_DECLARATION, OperationId, OPERATIONS
@@ -1977,7 +1978,7 @@ class AdminWebApplication:
             },
             "nativeThreadId": binding.native_thread_id,
             "nativeTitle": metadata.name if metadata is not None else None,
-            "nativePreview": metadata.preview if metadata is not None else None,
+            "nativePreview": project_preview(metadata.preview) if metadata is not None and metadata.preview else None,
             "updatedAt": metadata.updated_at if metadata is not None else None,
             "creator": binding.creator_id,
             "createdAt": metadata.created_at if metadata is not None else None,

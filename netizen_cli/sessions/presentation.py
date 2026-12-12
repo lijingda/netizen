@@ -8,7 +8,7 @@ from typing import Any
 
 from ..delegation_envelope import recognize_delegated_output
 from ..prompt_projection import (
-    ConversationInput, ConversationQuote, project_conversation_input, project_conversation_parts,
+    ConversationInput, ConversationQuote, project_conversation_parts, project_preview,
 )
 
 MAX_RESULT_BYTES = 8000
@@ -82,7 +82,7 @@ def _input_entry(value: ConversationInput, quote: ConversationQuote | None) -> d
 
 
 def preview_text(value: str, *, limit: int = 2000) -> str:
-    return truncate(project_conversation_input(value).text, limit)
+    return truncate(project_preview(value), limit)
 
 
 def item_summary(item: dict[str, Any], include_outputs: bool, output_chars: int) -> dict[str, Any]:
