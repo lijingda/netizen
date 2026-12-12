@@ -627,8 +627,15 @@ class CommandChannel(CardControlChannel):
         source = self._management.status_source
         background_line = ""
         if self._policy.supports(CapabilityItem.BACKGROUND_WORK):
-            count = required(source.background_work)(binding)
-            background_line = f"后台工作：{count} 项在运行" if count > 0 else "后台工作：无"
+            work = await required(source.background_work)(binding)
+            if work.count is None:
+                background_line = "后台工作：无法确认"
+            elif work.more:
+                background_line = f"后台工作：{work.count} 项以上在运行"
+            elif work.count:
+                background_line = f"后台工作：{work.count} 项在运行"
+            else:
+                background_line = "后台工作：无"
         context_line = (context_usage_line(required(source.context)(binding, state in ACTIVE_STATE_VALUES))
                         if self._policy.supports(CapabilityItem.CONTEXT_USAGE) else "")
         progress_lines = _turn_progress_status_lines(

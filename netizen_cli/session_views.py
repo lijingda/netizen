@@ -31,6 +31,13 @@ class SessionField:
 
 
 @dataclass(frozen=True, slots=True)
+class BackgroundWork:
+    """One status observation. None means the count could not be confirmed."""
+    count: int | None
+    more: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class ContextUsageField:
     availability: Availability
     source: str

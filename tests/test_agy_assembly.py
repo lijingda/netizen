@@ -20,6 +20,7 @@ from netizen_cli.projects import ProjectRegistry
 from netizen_cli.runtime.contracts import ScheduledInitialStartConflict, ScheduledTurnReadError, ThreadCompacting, TurnStartFailed
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.session_settings import SessionSettings
+from netizen_cli.session_views import BackgroundWork
 from netizen_cli.settings import Settings
 from netizen_cli.lark_app import encode_lark_app
 from netizen_cli.worktrees.policy import WorkspacePolicy
@@ -89,7 +90,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertTrue(policy.declaration.opening_only_assessment)
         self.assertTrue(policy.allows(OperationId.DELETE_BINDING))
         self.assertFalse(policy.supports(CapabilityItem.SUBSCRIPTION_STATUS))
-        self.assertFalse(BackendPolicy("codex").supports(CapabilityItem.BACKGROUND_WORK))
+        self.assertTrue(BackendPolicy("codex").supports(CapabilityItem.BACKGROUND_WORK))
 
     async def assembled(self, *steps):
         self.script(*steps)
@@ -170,15 +171,15 @@ class AgyAssemblyTests(ScriptedAcpTest):
         context = self.core._management.status_source.context
         background_work = self.core._management.status_source.background_work
         self.assertEqual(context(binding, False).availability, Availability.NOT_APPLICABLE)
-        self.assertEqual(background_work(binding), 0)
+        self.assertEqual(await background_work(binding), BackgroundWork(0))
         await app.handle_message(FakeMessage("work", message_id="work"))
         binding = self.store.get(binding.id)
         await app.handle_message(FakeMessage("/status", message_id="status"))
         status = self.channel.replies[-1][1].card
         self.assertIn("13,543 / 1,048,576 tokens", str(status))
         self.assertIn("后台工作：2 项在运行", [row["content"] for row in elements(status, "plain_text")])
-        self.assertEqual(background_work(replace(binding, id="other")), 0)
-        self.assertEqual(background_work(replace(binding, native_thread_id="unattached")), 0)
+        self.assertEqual(await background_work(replace(binding, id="other")), BackgroundWork(0))
+        self.assertEqual(await background_work(replace(binding, native_thread_id="unattached")), BackgroundWork(0))
         self.assertFalse(context(binding, True).previous_turn)
         await runtime.attached["s"].connection.client.list_sessions()
         self.assertEqual((context(binding, False).usage.used_tokens, context(binding, False).usage.context_window_tokens),
@@ -191,10 +192,10 @@ class AgyAssemblyTests(ScriptedAcpTest):
                     {"expect": "session/resume"}, {"reply": "session/resume", "result": {}},
                     {"expect": "session/cancel"})
         await runtime.acquire_generation()
-        self.assertEqual(background_work(binding), 0)
+        self.assertEqual(await background_work(binding), BackgroundWork(0))
         self.assertEqual(context(binding, False).availability, Availability.UNOBSERVED)
         await runtime.activate_exact(binding.id)
-        self.assertEqual(background_work(binding), 0)
+        self.assertEqual(await background_work(binding), BackgroundWork(0))
         self.assertEqual(context(binding, False).availability, Availability.UNOBSERVED)
 
     async def test_native_compaction_reserves_the_session_and_suppresses_ordinary_display(self):

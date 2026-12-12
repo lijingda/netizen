@@ -195,7 +195,8 @@ class BackendDeclaration:
 
 CODEX_DECLARATION = BackendDeclaration("codex", "Codex", frozenset({
     CapabilityItem.STEER, CapabilityItem.IMAGE_INPUT, CapabilityItem.CATCH_UP,
-    CapabilityItem.MODEL_STATUS, CapabilityItem.CONTEXT_USAGE, CapabilityItem.SUBSCRIPTION_STATUS,
+    CapabilityItem.MODEL_STATUS, CapabilityItem.CONTEXT_USAGE, CapabilityItem.BACKGROUND_WORK,
+    CapabilityItem.SUBSCRIPTION_STATUS,
     CapabilityItem.ACTIVE_DIRECTORY, CapabilityItem.ARCHIVED_DIRECTORY, CapabilityItem.SESSION_SUMMARY,
     CapabilityItem.DIRECTORY_SEARCH, CapabilityItem.DIRECTORY_SORT, CapabilityItem.CONVERSATION_RECORDS,
     CapabilityItem.ARCHIVE, CapabilityItem.RESTORE, CapabilityItem.DELETE,

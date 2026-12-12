@@ -3,8 +3,9 @@ from __future__ import annotations
 import copy
 import json
 import unittest
+from dataclasses import replace
 
-from netizen_cli.backends import AGY_DECLARATION
+from netizen_cli.backends import AGY_DECLARATION, CapabilityItem
 from netizen_cli.cards.callbacks import CardActionError
 from netizen_cli.cards.status import decode_status_command, session_status_card, side_status_card
 from netizen_cli.domain import ControlName, FeishuScope, ScopeKind
@@ -71,7 +72,8 @@ class StatusCardTest(unittest.TestCase):
             columns, background = current["body"]["elements"][:2]
             self.assertEqual(columns["tag"], "column_set")
             self.assertEqual(background["text"], {"tag": "plain_text", "content": line})
-        self.assertNotIn(line, str(decoded.card().card))
+        unsupported = replace(AGY_DECLARATION, items=AGY_DECLARATION.items - {CapabilityItem.BACKGROUND_WORK})
+        self.assertNotIn(line, str(decoded.card(unsupported).card))
         del value["snapshot"]["background_line"]
         with self.assertRaisesRegex(CardActionError, "状态卡展示快照无效"):
             decode_status_command(scope=scope, message_id="om_status", sender_id="ou_clicker", value=value)

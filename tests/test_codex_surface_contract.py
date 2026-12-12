@@ -24,6 +24,7 @@ from netizen_cli.management import SessionQuery, SessionInventoryState, CurrentB
 from netizen_cli.ordinary_sessions import OrdinaryConclusion
 from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
 from netizen_cli.runtime.contracts import NativeThreadMetadata
+from netizen_cli.session_views import BackgroundWork
 from tests.support.channel_cards import _card_button_value, _elements, direct_button_event, direct_card_event
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.presenter_traces import delivery_recorder
@@ -89,7 +90,9 @@ async def channel_surfaces(fx, events, calls):
     fx.runtime.archived_thread_metadata_values["thread-a"] = fx.runtime.thread_metadata_values.pop("thread-a")
     await command("archived", "/sessions archived")
     fx.runtime.thread_metadata_values["thread-a"] = fx.runtime.archived_thread_metadata_values.pop("thread-a")
-    await command("named_status", "/status")
+    with patch.object(fx.runtime, "background_terminal_count", return_value=BackgroundWork(1)) as count:
+        await command("named_status", "/status")
+    count.assert_awaited_once_with(fx.store.get(binding.id))
     form = await command("rename_form", "/rename")
     prompt = direct_card_event(fx.channel, {}, message_id="om-name-card")
     await fx.app.handle_card_action(direct_button_event(_card_button_value(form, "自动生成"), message_id=prompt.message_id))
@@ -259,12 +262,20 @@ class CodexSurfaceContract(unittest.IsolatedAsyncioTestCase):
     async def test_reference(self):
         expected = json.loads(FIXTURE.read_text())
         actual = await reference()
-        # The required binding snapshot field postdates the frozen wire fixture.
-        # Codex leaves it empty and the visible card must still match exactly.
+        # Verify just the new status field and help phrase before comparing the
+        # remaining transport payloads against the historical capture.
+        for name in ("degraded_help", "full_menu"):
+            args = actual["channel"][name]["delivery"][0][1]
+            self.assertIn("任务状态、后台工作和上下文用量", args[1])
+            args[1] = args[1].replace("任务状态、后台工作和上下文用量", "任务状态和上下文用量", 1)
         for name in ("lazy_status", "named_status", "explicit_status"):
-            for button in _elements(actual["channel"][name], "button"):
+            line = "后台工作：1 项在运行" if name == "named_status" else "后台工作：无"
+            card = actual["channel"][name]["delivery"][0][1][1]["card"]
+            self.assertEqual(card["body"]["elements"].pop(1),
+                             {"tag": "div", "text": {"tag": "plain_text", "content": line}})
+            for button in _elements(card, "button"):
                 snapshot = button["behaviors"][0]["value"]["snapshot"]
-                self.assertEqual(snapshot.pop("background_line"), "")
+                self.assertEqual(snapshot.pop("background_line"), line)
         for section in expected:
             with self.subTest(section=section):
                 self.assertEqual(expected[section], actual[section])

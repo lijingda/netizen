@@ -1,14 +1,19 @@
 import asyncio
 import unittest
+from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from netizen_cli.management import InstanceManagementService
 from netizen_cli.backends import BackendDeclaration, BackendPolicy, BackendUnsupported, CapabilityItem as Item, Provider
+from netizen_cli.codex_runtime import CodexRuntime
 from netizen_cli.domain import FeishuScope, ScopeKind
+from netizen_cli.runtime.codex_status import codex_status_source
 from netizen_cli.runtime.contracts import NativeConversationPage, NativeThreadCatalogPage, NativeThreadMetadata
 from netizen_cli.session_inventory import NativeSessionCursor
 from netizen_cli.session_providers import DirectoryPage, SessionDirectory, StatusSource
-from netizen_cli.session_views import Availability, ContextUsageField, ModelStatusFields, SessionField, SessionInventoryState, SessionQuery
+from netizen_cli.session_views import Availability, BackgroundWork, ContextUsageField, ModelStatusFields, SessionField, SessionInventoryState, SessionQuery
+from tests.support.channel_cards import elements
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_messages import FakeMessage
 
@@ -109,7 +114,7 @@ class SessionReadPortsTest(unittest.IsolatedAsyncioTestCase):
                 model = AsyncMock(return_value=ModelStatusFields(SessionField(Availability.OBSERVED, "native", "m", 123)))
                 context = Mock(return_value=ContextUsageField(Availability.UNOBSERVED, "context", 123))
                 subscription = Mock(return_value=None)
-                background_work = Mock(return_value=3)
+                background_work = AsyncMock(return_value=BackgroundWork(3))
                 self.service.status_source = StatusSource(lambda _: snapshot, model, context, subscription, background_work)
                 policy = declaration(item)
                 with (patch.object(self.service, "policy", policy), patch.object(self.fx.app, "_policy", policy),
@@ -121,7 +126,86 @@ class SessionReadPortsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual("上下文窗口：" in content, item is Item.CONTEXT_USAGE)
                 self.assertEqual("Netizen 订阅：" in content, item is Item.SUBSCRIPTION_STATUS)
                 self.assertEqual("后台工作：3 项在运行" in content, item is Item.BACKGROUND_WORK)
-                self.assertEqual((model.await_count, context.call_count, subscription.call_count, background_work.call_count),
+                self.assertEqual((model.await_count, context.call_count, subscription.call_count, background_work.await_count),
                                  (item is Item.MODEL_STATUS, item is Item.CONTEXT_USAGE,
                                   item is Item.SUBSCRIPTION_STATUS, item is Item.BACKGROUND_WORK))
         self.assertEqual(self.fx.runtime.thread_summary_calls, [])
+
+    def terminal_runtime(self, read, count):
+        runtime = CodexRuntime(codex=Mock(), bindings=self.fx.store, terminal_cleanup=Mock(),
+                               background_terminal_inspector=SimpleNamespace(running_count=count))
+        self.addAsyncCleanup(runtime.cancel_tasks)
+        runtime._thread_handle = Mock(return_value=SimpleNamespace(read=read))
+        return runtime
+
+    async def test_codex_background_work_reads_only_matching_loaded_threads(self):
+        binding = self.bindings[-1]
+        read = AsyncMock()
+        count = AsyncMock()
+        runtime = self.terminal_runtime(read, count)
+        observe = codex_status_source(runtime, BackendPolicy("codex")).background_work
+        self.assertEqual(await observe(replace(binding, native_thread_id=None)), BackgroundWork(0))
+        runtime._thread_handle.assert_not_called()
+        count.assert_not_awaited()
+        for status, thread_id, page, expected in (
+            ("notLoaded", "current", None, BackgroundWork(0)),
+            ("idle", "current", (0, False), BackgroundWork(0)),
+            ("active", "current", (3, False), BackgroundWork(3)),
+            ("idle", "current", (50, True), BackgroundWork(50, True)),
+            ("systemError", "current", None, BackgroundWork(None)),
+            ("notLoaded", "other", None, BackgroundWork(None)),
+        ):
+            with self.subTest(status=status, thread_id=thread_id, page=page):
+                runtime._thread_handle.reset_mock()
+                read.reset_mock()
+                count.reset_mock()
+                read.return_value = SimpleNamespace(thread=SimpleNamespace(id=thread_id, status=SimpleNamespace(type=status)))
+                count.return_value = page
+                self.assertEqual(await observe(binding), expected)
+                runtime._thread_handle.assert_called_once_with("current")
+                read.assert_awaited_once_with(include_turns=False)
+                if page is None:
+                    count.assert_not_awaited()
+                else:
+                    count.assert_awaited_once_with("current")
+        runtime._background_terminal_inspector = None
+        read.return_value = SimpleNamespace(thread=SimpleNamespace(id="current", status=SimpleNamespace(type="idle")))
+        self.assertEqual(await observe(binding), BackgroundWork(None))
+
+    async def test_codex_background_work_failures_and_timeout_are_unknown(self):
+        binding = self.bindings[-1]
+
+        async def blocked(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        for stage in ("read", "list"):
+            for timeout in (False, True):
+                with self.subTest(stage=stage, timeout=timeout):
+                    native = SimpleNamespace(id="current", status=SimpleNamespace(type="active"))
+                    read = AsyncMock(return_value=SimpleNamespace(thread=native))
+                    count = AsyncMock()
+                    failing = read if stage == "read" else count
+                    failing.side_effect = blocked if timeout else RuntimeError("private payload")
+                    runtime = self.terminal_runtime(read, count)
+                    observe = codex_status_source(runtime, BackendPolicy("codex")).background_work
+                    with (patch("netizen_cli.channel.constants.SESSION_QUERY_TIMEOUT_SECONDS", 0),
+                          self.assertLogs("netizen_cli.codex_runtime", level="WARNING") as logs):
+                        self.assertEqual(await asyncio.wait_for(observe(binding), 2), BackgroundWork(None))
+                    record, = logs.records
+                    self.assertEqual((record.binding_id, record.thread_id, record.error_type),
+                                     (binding.id, "current", "TimeoutError" if timeout else "RuntimeError"))
+                    self.assertNotIn("private payload", str(logs.output))
+                    self.assertEqual(count.await_count, int(stage == "list"))
+
+    async def test_background_work_status_lines(self):
+        for work, line in (
+            (BackgroundWork(0), "后台工作：无"),
+            (BackgroundWork(2), "后台工作：2 项在运行"),
+            (BackgroundWork(50, True), "后台工作：50 项以上在运行"),
+            (BackgroundWork(None), "后台工作：无法确认"),
+        ):
+            with self.subTest(work=work):
+                self.service.status_source = replace(self.service.status_source, background_work=AsyncMock(return_value=work))
+                await self.fx.app.handle_message(FakeMessage("/status", message_id="om_status"))
+                card = self.fx.channel.replies[-1][1].card
+                self.assertIn(line, [row["content"] for row in elements(card, "plain_text")])

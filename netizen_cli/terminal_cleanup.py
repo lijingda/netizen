@@ -39,9 +39,11 @@ class TerminalCleanup(Protocol):
 
 
 class BackgroundTerminalInspector(Protocol):
-    """Report only whether App Server has a registered terminal for a Thread."""
+    """Report presence or a bounded count without disclosing terminal identities."""
 
     async def has_running(self, thread_id: str) -> bool: ...
+
+    async def running_count(self, thread_id: str) -> tuple[int, bool]: ...
 
 
 class _CleanupResponse(BaseModel):
@@ -86,15 +88,23 @@ class PinnedExperimentalTerminalCleanup:
     async def has_running(self, thread_id: str) -> bool:
         """Return a presence bit without exposing process metadata to Runtime."""
 
-        _validate_thread_id(thread_id)
-        response = await self._client.request(
-            _LIST_METHOD,
-            {"threadId": thread_id, "limit": 1},
-            response_model=_BackgroundTerminalListResponse,
-        )
+        response = await self._first_page(thread_id, limit=1)
         # A non-empty cursor with no first-page item is an unexpected shape;
         # conservatively report presence so Runtime cannot unsubscribe.
         return bool(response.data or response.next_cursor)
+
+    async def running_count(self, thread_id: str) -> tuple[int, bool]:
+        """Count one page, indicating whether more terminals may be registered."""
+        response = await self._first_page(thread_id, limit=50)
+        return len(response.data), response.next_cursor is not None
+
+    async def _first_page(self, thread_id: str, *, limit: int) -> _BackgroundTerminalListResponse:
+        _validate_thread_id(thread_id)
+        return await self._client.request(
+            _LIST_METHOD,
+            {"threadId": thread_id, "limit": limit},
+            response_model=_BackgroundTerminalListResponse,
+        )
 
 
 def _validate_thread_id(thread_id: str) -> None:
