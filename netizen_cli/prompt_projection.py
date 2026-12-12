@@ -432,7 +432,15 @@ def project_conversation_input(text: str) -> ConversationInput:
             )
             if not separator or guidance_end in guidance:
                 raise ValueError("invalid runtime guidance")
-        return replace(_display_body(body), attachments=attachments)
+        result = _display_body(body)
+        # JSON escapes can decode to lone surrogates. Keep the original text
+        # if any displayed string would break Admin's UTF-8 byte accounting.
+        result.text.encode("utf-8")
+        if result.display_name is not None:
+            result.display_name.encode("utf-8")
+        for name in attachments:
+            name.encode("utf-8")
+        return replace(result, attachments=attachments)
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return ConversationInput(text, raw=True)
 

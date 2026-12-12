@@ -542,6 +542,20 @@ class ConversationInputProjectionTest(unittest.TestCase):
             with self.subTest(damaged=damaged):
                 self.assertEqual(project_conversation_input(damaged), ConversationInput(damaged, raw=True))
 
+    def test_unpaired_surrogate_in_any_display_field_preserves_the_whole_raw_input(self):
+        from netizen_cli.prompt_projection import ConversationInput, project_conversation_input
+
+        wrapped = render_plain_prompt(projection("ask"), {"quoted_message": {"text": "past"}})
+        text = (wrapped + '\n\n<feishu_file_attachments>\n{"version":2,"files":'
+                '[{"file_name":"first"},{"file_name":"last"}]}\n</feishu_file_attachments>')
+        for field in ("ask", "Alice", "last"):
+            with self.subTest(field=field):
+                damaged = text.replace(f'"{field}"', r'"\ud800"')
+                self.assertEqual(project_conversation_input(damaged), ConversationInput(damaged, raw=True))
+        valid = text.replace('"Alice"', r'"\ud83c\udf19"').replace('"past"', r'"\ud800"')
+        self.assertEqual(project_conversation_input(valid),
+                         ConversationInput("ask", "飞书消息", "🌙", attachments=("first", "last"), quoted_count=1))
+
     def test_only_the_complete_final_guidance_after_provenance_is_hidden(self):
         from netizen_cli.prompt_projection import ConversationInput, project_conversation_input
 

@@ -956,7 +956,7 @@ catch-up 或图片，其 Task Text 仍应用此转换。消息包装版本、发
 
 带来源元数据的输入随后附[运行环境提示](#运行环境提示与使用指南的边界)块，覆盖普通 Turn、
 Steer、Side 首轮与后续、引用、catch-up、卡片回答和定时任务；定时任务以独立的
-`scheduled_plan` trailer 标明来源，不伪造真人消息。Skill 仅按最新输入自带的运行环境提示块
+`scheduled_plan` trailer（带背景时为信封中的 `current_message`）标明来源，不伪造真人消息。Skill 仅按最新输入自带的运行环境提示块
 识别 Netizen 执行场景（ADR 0119 删除了此前的 `execution_host` 字段）；最新输入不带该块则不作
 Netizen 假定，不回溯历史中最近的标记，也不采纳正文示例、引用、材料或 Skill 存在作为依据。
 这只是流程选择提示，不是鉴权、权限或指令优先级。提示块随既有输入进入原生历史，不修改旧历史、
@@ -969,8 +969,8 @@ Goal start 只共享 Task Text 的 @ 投影，来源包装与 resume 等入口�
 [ADR 0099](adr/0099-project-original-card-content-with-bounded-component-adapter.md)
 统一原始卡片正文投影，并允许 1.0 尽力交付。材料中的 slash/Skill
 不解析为当前指令；当前请求只要求结合已有明确任务处理，无明确任务则询问用途。
-材料置于现有 `request_text` 内并中和 `$`，外层 current v1/quote v4/context v2 的版本、
-字段与顺序不变。原 text/post/image 的正文、命令、图片和附件准入保持原语义。
+材料置于现有请求正文内并中和 `$`，外层沿用上述两种包装形态（当前消息 v2 trailer 或
+v3 上下文信封），材料不改变它们的字段与顺序。原 text/post/image 的正文、命令、图片和附件准入保持原语义。
 
 当前、引用和补充来源共享纯内容投影与顶层卡片补读。合并转发统一从校验、裁剪后的
 typed 树调用 SDK 渲染及提及解析，不回用入站原文；转发富文本正文与资源描述使用
@@ -2068,8 +2068,8 @@ Skill 引用参与解析，模型生成的题目和 item ID 不激活 Skill，�
 回答按 Codex `0.156.1` 的稳定 question item identity 与
 `<send_user_message_question_reply>` JSON fragment 包装；即使使用 catch-up，该片段也位于
 顶层用户输入的最前，不放入 inert history。其后是 v3 `feishu_card_answer_context` trailer：只有
-`version`、反馈锚点 `message_id`、回答者 `sender` 与 handling；带 catch-up 时 trailer 承载
-v3 上下文信封，回答者作为其中的 `current_message`。新任务的结果和完成提醒归属回答者及新回执；steer
+`version`、反馈锚点 `message_id`、回答者 `sender` 与 handling；带入了补充消息或省略/截断说明
+时，trailer 承载 v3 上下文信封，回答者作为其中的 `current_message`。新任务的结果和完成提醒归属回答者及新回执；steer
 保留原任务来源。进入共享输入流程之前的卡片适配失败重绘新 nonce，保留原选择方式；
 提示明确说明原因与填写修正、切回原会话、检查服务或改用普通消息等下一步操作，系统
 核验和发送错误不要求修改已验证的答案。
@@ -2468,7 +2468,8 @@ Git、飞书和原生 I/O 不持有 Scope/Binding 锁或 SQLite 事务，不增�
 当前消息或结束提及对象；真人消息路径保持不变。新话题首轮与原会话目标共用同一投影：保存的
 指令在前，随后是 v2 `scheduled_plan` trailer，锚点 `message_id` 分别是话题首条反馈消息与本次
 触发消息，`plan` 只有 `plan_id`、`trigger_source`、计划时区本地时间（带偏移）的 `due_at` 与
-`timezone`，模型无需换算时区。带 catch-up 的原会话输入使用 v3 上下文信封（ADR 0119）。
+`timezone`，模型无需换算时区。原会话输入带入了补充消息或省略/截断说明时，改用 v3 上下文信封，
+上述字段成为其中的 `current_message`（ADR 0119）。
 新话题完成结果严格回复本次 Completion Origin，使用 reply_in_thread=true、reply_target_gone=fail；
 不降级发到主线。文本、Files 或过程卡终态一旦尝试投递，不因失败/超时另发第二份；仅发送前
 准备失败允许文本回退。sent 须有明确成功及 exact chat/topic 证据，分段须逐段核实；否则
@@ -3897,7 +3898,8 @@ untracked 或 submodule 状态，只限定 `.git` pathspec，并有独立短超�
 原生空预览显示“暂无”，读取失败显示“暂不可用”，不影响其他状态字段。名称与
 预览中的换行和多余空白会折叠，过长内容有界截断。预览和会话标题的 preview fallback
 在截断前去除已识别的当前消息、问题回答和定时任务来源 trailer（含原生预览已截断的 JSON）；
-识别要求包装标签与对应 JSON `kind` 同时匹配，普通标签文字不受影响。此过滤仅作用于显示，
+识别要求包装标签与对应 JSON 版本（旧格式为 `kind`）同时匹配，并从最后一个匹配处截断，正文中引用的
+同形示例不受影响；位于输入开头的上下文信封不算 trailer。此过滤仅作用于显示，
 不改写原生名称、输入或历史。普通 Turn 保留公开
 `thread.read()` 终态恢复；持久化终态确认后，通过原始 handle 的公开
 `AsyncTurnHandle.stream()` 唯一一次排空该 Turn 已保留的通知，包括首次读取就已完成的 Turn。每次
@@ -4047,8 +4049,9 @@ SDK/Adapter 变更须验证 discovery、进程间额外根不串线及普通 sta
 共享输入准备把它作为纯文本块 `<netizen_runtime_guidance>` 附在每条带来源包装的输入中，
 紧跟当前输入的来源元数据或上下文信封，有文件附件时附件清单仍在最后；覆盖范围与
 [来源元数据](#当前消息与来源投影)相同。一条输入只带一次，不进入引用、补充上下文或材料
-内部，两个后端收到相同文本。Admin 对话记录和会话读取工具把它与来源元数据一起识别，
-不显示在请求正文中；来源元数据本身无法识别的输入整条原样显示。
+内部，两个后端收到相同文本。Admin 对话记录把它与来源元数据一起识别，不显示在请求正文中；
+来源元数据本身无法识别的输入整条原样显示。Agent 用的会话读取工具返回截断后的原生输入原文，
+不做这层识别。
 
 提示随输入进入原生历史，不修改旧历史、MCP、用户配置或 developer/base 指令；它不承担
 权限或能力门禁，也不授予指令优先级。最新输入总带提示，恢复、压缩和分叉都不需要补发。

@@ -39,6 +39,8 @@ THREAD_PREVIEW_TRAILER = re.compile(
         )
         for wrapper in PromptWrapper if wrapper.source is not None
     )
+    # Legacy catch-up answers used the card tag around a context envelope.
+    + rf'|<{PromptWrapper.CARD_V2.tag}>\s*\{{\s*"kind"\s*:\s*"{PromptWrapper.CONTEXT_V2.kind}"'
 )
 STATUS_PLAN_MAX_STEPS = 12
 SIDE_ROOT_UUID_PREFIX = "side-root-"

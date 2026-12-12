@@ -213,11 +213,17 @@ class ThreadPreviewTest(unittest.TestCase):
     def test_other_known_source_trailers_are_removed_before_display_truncation(self):
         for tag, kind in (
             ("feishu_card_answer_context", "feishu_question_answer"),
+            ("feishu_card_answer_context", "feishu_message_context_prompt"),
             ("scheduled_plan", "scheduled_plan"),
         ):
             with self.subTest(tag=tag):
                 text = f'  Read\n this\n\n<{tag}>\n{{"kind": "{kind}", "version":'
                 self.assertEqual(_normalized_thread_preview(text, max_chars=12), "Read this")
+
+    def test_pasted_trailer_example_survives_before_a_clipped_real_trailer(self):
+        request = 'Keep <scheduled_plan>{"version":2} in the example'
+        clipped = '\n\n<feishu_current_message_context>\n{"version":2,"message_id":"om_'
+        self.assertEqual(_normalized_thread_preview(request + clipped, max_chars=240), request)
 
     def test_plain_preview_ends_before_attribution_and_guidance(self):
         from netizen_cli.prompt_projection import ScheduledInputProjection, render_plain_prompt
