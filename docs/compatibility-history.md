@@ -7,6 +7,52 @@
 旧版本、mock provider、API ACK、浏览器 fixture 和真实客户端证据不可互相替代。
 不在这里记录私有主机坐标；原始私有证据继续留在忽略文件或运维系统。
 
+<a id="sdk-01773-20261212"></a>
+
+## 2026-12-12：SDK 0.177.3 升级
+
+`0.177.1` → `0.177.3` 是补丁升级，完成精确 Python 包与 bundled App Server 源码复核，并经独立盲审交叉检查。
+`rust-v0.177.2` 只有 tag，没有 Release，PyPI 也没有该版本；它与 0.177.3 只差 Windows CI 脚本与版本号。
+按 `rust-v0.177.1` 与 `rust-v0.177.3` 两个 tag 的树比较，共 32 个文件。Python SDK 整包逐文件相同，源码指纹仍为
+`a287d9ba08c6db725db5146a847cdf390ccb8bd98ff7edde9eff3d15ad4d8601`，cleanup 与 Activity 门禁只更新精确版本。两版随附二进制
+生成的 stable 与 experimental 协议 schema 逐字节相同。core、App Server 与 TUI 没有生产源码改动，没有新的结构化错误，
+ADR 0093 的分类不扩大，各延期项的重新评估条件均未触发。
+
+改动集中在随附模型目录与 provider 目录过滤（openai/codex#67276）。`gpt-6.3-astra` 加入随附目录并排在首位，成为随附
+目录的默认模型，提供 `persistent` 推理强度与 Fast 档位。Bedrock 与 Vertex 去掉不支持的 `persistent`，Vertex 另去掉
+Fast。Netizen 按实时目录读取模型、Effort 与 Speed，并回传原生 Effort 值。`persistent` 不在 SDK 生成枚举中，经开放枚举
+原值透传；回环实测这样的 Turn 在同一 Turn 内完成，请求映射为 `disabled`。真实账号的远端目录在 0.177.1 时已以
+`gpt-6.3-astra` 为默认并提供 `persistent`，所以变化只影响读取随附目录的部署。对这些部署：
+
+- 新默认的可用上下文更小，长会话会更早自动压缩（独立复核回环实测）。
+- 没有显式配置模型的持久分支和 Side 改用新默认；冷恢复仍保留原模型。
+- Vertex 上已保存的 Fast 选择在新 Turn 前按选项下线在本地拒绝。
+- Vertex/Bedrock 自定义目录若以 `persistent` 为默认或唯一档，过滤后原生返回不在列表中的默认，Netizen 整表明确拒绝。
+  这一项记为接受的残留风险。
+
+升级 PR 的 CI 通过，包括 Linux 3.11–3.14、wheel/sdist、Native isolated 与 Admin browser smoke。在 `10c2b95` 上手动触发的
+完整 workflow 也通过，包括 macOS arm64。只改 pin 与门禁版本号时，本机 `make check` 首次即通过，执行 4,918 项测试
+（18 项条件跳过）。
+
+live 全集在干净提交 `10c2b95` 上经 `run_upgrade_regression.py --live` 执行，环境为 Linux x86_64 源码 checkout、
+CPython 3.11，使用默认模型 `gpt-6.3-astra`。共 52 项（17 个原生 phase、12 个账号专项、23 个隔离探针），首轮全部
+通过，用时约 20 分钟，无残留告警，运行前后源码未变。
+
+- 账号目录默认为 `gpt-6.3-astra`（默认 Effort `medium`，提供 `persistent`），Netizen 投影 9 个可见模型。
+- `sdk-goal` 完成 Goal 的启动、steer、恢复与完成后清除。
+- `skill-execution` 七个阶段均通过。
+- 真实账号额度读取成功。
+- idle 场景 unsubscribe ACK 约 1 ms 返回，10.002 秒出现慢关闭告警。
+- `turn-diff-root` 3 例、定时话题挂载 6 例、事项工具挂载 35 例通过。
+
+以下项目未验证：
+
+- 真实 `persistent` 长时间 Turn 在飞书过程卡、过程消息与 Result 上的表现。
+- Vertex/Bedrock 真实部署。
+- 真实飞书投递、客户端显示，以及 Linux/macOS 服务部署/ready 验收。
+
+本次没有发布、更新或重启已有实例。
+
 <a id="sdk-01771-20261212"></a>
 
 ## 2026-12-12：SDK 0.177.1 升级
