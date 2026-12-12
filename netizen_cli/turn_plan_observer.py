@@ -41,7 +41,7 @@ from .turn_activity import (
 )
 
 
-SUPPORTED_SDK_VERSION = "0.177.1"
+SUPPORTED_SDK_VERSION = "0.177.3"
 _PACKAGE_SOURCE_FINGERPRINT = (
     "a287d9ba08c6db725db5146a847cdf390ccb8bd98ff7edde9eff3d15ad4d8601"
 )
