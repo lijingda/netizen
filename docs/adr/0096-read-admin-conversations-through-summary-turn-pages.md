@@ -2,13 +2,15 @@
 status: accepted
 date: 2026-11-12
 amends: 0031, 0083
-amended_by: 0101, 0116
+amended_by: 0101, 0116, 0119
 ---
 
 # Admin 按轮分页查看只读对话记录
 
 > [ADR 0101](0101-show-session-agent-inputs-that-start-admin-conversation-turns.md) 按页内顺序补读每轮首项。
 > 首项为 `functionCallOutput` 时替换 Summary 输入，因此后来收到人工 steer 的来信轮仍展示开启本轮的来信。下文保留原始决定。
+>
+> [ADR 0119](0119-slim-input-wrappers-with-evaluated-parity.md) 改为按标签与版本识别 Netizen 外层结构、忽略未知键，此前各版本冻结后继续识别。
 
 管理员排查会话需要看到请求与结果的对应关系，只有最近回答不足以提供上下文。
 Admin 仍是管理入口，不是第二个 Codex 客户端；本决定将最近回答扩展为只读对话记录，

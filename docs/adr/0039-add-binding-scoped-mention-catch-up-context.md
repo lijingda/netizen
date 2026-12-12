@@ -3,10 +3,13 @@ status: accepted
 date: 2026-08-24
 amends: 0011, 0015, 0016, 0029, 0030
 related: 0001, 0004, 0021
-amended_by: 0046, 0064, 0070, 0071, 0073, 0082
+amended_by: 0046, 0064, 0070, 0071, 0073, 0082, 0119
 ---
 
 # 为普通 Binding 增加 @ 时补充期间消息的上下文模式
+
+2026-12-12 修订：[ADR 0119](0119-slim-input-wrappers-with-evaluated-parity.md)
+用 v3 `feishu_message_context` 信封取代下文的 v2 envelope：参与者表、紧凑 JSON，只有省略时不生成信封。
 
 2026-10-16 修订：[ADR 0082](0082-restore-archived-sessions-from-exact-native-results.md)
 允许归档恢复选择已经恢复的目标；目标已是 current 时保留现有边界及 revision，真正

@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-08-09
-amended_by: 0029, 0039, 0055, 0064, 0099
+amended_by: 0029, 0039, 0055, 0064, 0099, 0119
 ---
 
 # 支持飞书逐条引用消息上下文
@@ -9,6 +9,8 @@ amended_by: 0029, 0039, 0055, 0064, 0099
 > [ADR 0055](0055-upgrade-and-requalify-lark-channel-sdk-140.md) 将精确依赖升级到
 > 1.4.0，并重新确认首层 `ReplyRef` 与 CardKit 2.0 quote flattener 两个缺口仍存在；
 > 运行时版本门禁已相应收窄到精确 1.4.0。下文的 1.2.0 叙述保留为原决定的历史证据。
+>
+> [ADR 0119](0119-slim-input-wrappers-with-evaluated-parity.md) 把引用 v4 与补充上下文 v2 合并为紧凑的 v3 `feishu_message_context` 信封，发送者改用参与者表编号。
 
 > 后续 [ADR 0015](0015-support-native-image-inputs-for-message-and-quote.md)
 > 取代本文“不下载资源”的决定：普通 `image` 与 `post` 图片会在有界准备后作为

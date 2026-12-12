@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-12
 amends: 0011, 0029, 0039, 0096
 related: 0061, 0070, 0071, 0090, 0115, 0118
