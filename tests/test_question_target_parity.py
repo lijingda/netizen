@@ -17,6 +17,8 @@ from unittest.mock import AsyncMock, patch
 from lark_channel import CardActionPayload, ChatQueueConfig, OutboundCard, PolicyConfig, SafetyPipeline, TextBatchConfig
 from lark_channel.channel.channel import _card_action_identity
 
+from tests.support.prompt_wrappers import without_runtime_guidance
+
 from netizen_cli.bindings import BindingTaskFeedback, SideTopicState
 from netizen_cli.cards.questions import decode_question_context, render_question_card
 from netizen_cli.channel.question_inputs import CardAnswerOrigin
@@ -185,7 +187,7 @@ class QuestionTargetParityTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(fragment["answer"], "$chosen use the smaller change")
                     self.assertIn("native-question-$unselected", fragment["questionItemId"])
                     self.assertNotIn("$unselected", prompt)
-                    context = json.loads(prompt.split("<feishu_card_answer_context>\n")[1].split("\n</feishu_card_answer_context>")[0])
+                    context = json.loads(without_runtime_guidance(prompt).split("<feishu_card_answer_context>\n")[1].split("\n</feishu_card_answer_context>")[0])
                     self.assertEqual(context["sender"]["display_name"], "Answering Person")
                     self.assertEqual(context["sender"]["open_id"], "ou_answerer")
                     self.assertEqual(context["source_card_id"], "om_question")

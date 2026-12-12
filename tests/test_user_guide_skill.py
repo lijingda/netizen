@@ -25,6 +25,7 @@ RELEASE_SKILL = ROOT / "skills" / "netizen-user-guide"
 class BuiltinSkillsTest(unittest.TestCase):
     def test_release_skills_are_complete_and_self_contained(self) -> None:
         skills = validate_builtin_skills(ROOT)
+        self.assertEqual(set(BUILTIN_SKILL_NAMES), {"netizen-lark", "netizen-user-guide"})
         for name in BUILTIN_SKILL_NAMES:
             skill = skills / name
             self.assertEqual(local_link_errors(skill, skill.rglob("*.md")), [])

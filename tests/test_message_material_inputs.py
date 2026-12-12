@@ -21,6 +21,8 @@ from lark_channel import (
     flatten_content,
 )
 
+from tests.support.prompt_wrappers import decode_context_prompt
+
 from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.channel import input_preparation
 from netizen_cli.bindings import BindingStore, SideTopicState
@@ -261,7 +263,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
         if source == "current":
             request, _ = plain_prompt_projection(call["input"])
             return json.loads(request.split("\n\n", 1)[1])
-        envelope = json.loads(call["input"])
+        envelope = decode_context_prompt(call["input"])
         return (
             envelope["quoted_message"]
             if source == "quoted"
@@ -377,7 +379,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
         )
 
         call = self.submitted()
-        envelope = json.loads(call["input"])
+        envelope = decode_context_prompt(call["input"])
         self.assertEqual(envelope["kind"], "feishu_quoted_prompt")
         self.assertEqual(envelope["version"], 4)
         self.assertEqual(envelope["current_message"]["message_id"], "om_current")
@@ -445,7 +447,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
         )
 
         call = self.submitted()
-        envelope = json.loads(call["input"])
+        envelope = decode_context_prompt(call["input"])
         self.assertEqual(envelope["kind"], "feishu_message_context_prompt")
         self.assertEqual(envelope["version"], 2)
         self.assertEqual(len(envelope["supplemental_messages"]), 1)
@@ -501,7 +503,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                         reply_id=direct.id,
                     )
                 )
-                quoted = json.loads(self.submitted()["input"])
+                quoted = decode_context_prompt(self.submitted()["input"])
                 self.assertEqual(quoted["kind"], "feishu_quoted_prompt")
                 self.assertEqual(quoted["version"], 4)
                 self.assertEqual(quoted["quoted_message"]["message_type"], content.kind)
@@ -560,7 +562,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                         create_time=upper.create_time_ms,
                     )
                 )
-                catch_up = json.loads(self.submitted()["input"])
+                catch_up = decode_context_prompt(self.submitted()["input"])
                 self.assertEqual(catch_up["kind"], "feishu_message_context_prompt")
                 self.assertEqual(catch_up["version"], 2)
                 self.assertEqual(len(catch_up["supplemental_messages"]), 1)
@@ -943,7 +945,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                     request, _ = plain_prompt_projection(call["input"])
                     material = json.loads(request.split("\n\n", 1)[1])
                 else:
-                    envelope = json.loads(call["input"])
+                    envelope = decode_context_prompt(call["input"])
                     material = (
                         envelope["quoted_message"]
                         if source == "quoted"

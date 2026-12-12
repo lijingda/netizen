@@ -15,6 +15,8 @@ from lark_channel import (
     TextContent,
 )
 
+from tests.support.prompt_wrappers import decode_context_prompt
+
 from netizen_cli.channel.input_preparation import MessageInputPreparer
 from netizen_cli.domain import FeishuScope, MessageContextAnchor, ScopeKind
 from netizen_cli.image_inputs import ImageInputUnavailable, ImageReference
@@ -162,7 +164,7 @@ class MessageInputPreparerTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(prepared.context_anchor, self.upper)
         self.assertEqual(prepared.context_stats.selected_count, 1)
-        envelope = json.loads(prepared.prompt.text)
+        envelope = decode_context_prompt(prepared.prompt.text)
         self.assertEqual(envelope["supplemental_messages"][0]["text"], "请总结 $reports")
         self.assertIn(r"\u0024reports", prepared.prompt.text)
         self.assertIn(r"\u0024metadata-skill", prepared.prompt.text)
@@ -189,7 +191,7 @@ class MessageInputPreparerTest(unittest.IsolatedAsyncioTestCase):
         label = json.loads(prepared.prompt.images[0].label)
         self.assertEqual(label["source"], "supplemental_message")
         self.assertEqual(label["ref"], "img1")
-        envelope = json.loads(prepared.prompt.text)
+        envelope = decode_context_prompt(prepared.prompt.text)
         self.assertEqual(
             envelope["supplemental_messages"][0]["attachments"],
             [{"type": "image", "ref": "img1"}],
@@ -217,7 +219,7 @@ class MessageInputPreparerTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(prepared.context_stats.selected_count, 50)
         self.assertTrue(prepared.context_stats.message_limit_reached)
-        self.assertTrue(json.loads(prepared.prompt.text)["context_status"]["truncated"])
+        self.assertTrue(decode_context_prompt(prepared.prompt.text)["context_status"]["truncated"])
         self.channel.download_resource.assert_not_awaited()
 
     async def test_scheduled_catch_up_keeps_selected_history_failures_fatal(self):
@@ -277,7 +279,7 @@ class MessageInputPreparerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prepared.context_anchor, self.upper)
         self.assertEqual(prepared.context_stats.selected_count, 0)
         self.assertEqual(prepared.context_stats.quoted_deduplicated_count, 1)
-        envelope = json.loads(prepared.prompt.text)
+        envelope = decode_context_prompt(prepared.prompt.text)
         self.assertEqual(envelope["supplemental_messages"], [])
         self.assertEqual(envelope["quoted_message"]["text"], "请总结 $reports")
         self.assertIn("\\u0024reports", prepared.prompt.text)
@@ -314,7 +316,7 @@ class MessageInputPreparerTest(unittest.IsolatedAsyncioTestCase):
 
         prepared = await self.catch_up(self.reader(reference))
 
-        self.assertEqual(json.loads(prepared.prompt.text)["supplemental_messages"], [])
+        self.assertEqual(decode_context_prompt(prepared.prompt.text)["supplemental_messages"], [])
         self.assertEqual(prepared.context_stats.omitted_count, 1)
         self.channel.fetch_quoted_context.assert_not_awaited()
         self.channel.download_resource.assert_not_awaited()

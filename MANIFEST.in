@@ -2,6 +2,5 @@ include _build.py
 include config.example.yaml
 recursive-include skills/netizen-lark *
 recursive-include skills/netizen-user-guide *
-recursive-include skills/netizen-runtime-guidance *
 recursive-include netizen_cli/resources/skill-root/.agents/skills *
 global-exclude __pycache__ *.py[cod]

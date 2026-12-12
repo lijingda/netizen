@@ -10,6 +10,8 @@ from uuid import UUID
 from lark_channel import CardActionPayload, ChatQueueConfig, OutboundCard, PolicyConfig, SafetyPipeline, TextBatchConfig
 from lark_channel.channel.channel import _card_action_identity
 
+from tests.support.prompt_wrappers import without_runtime_guidance
+
 from netizen_cli.cards.questions import render_question_card
 from netizen_cli.channel.question_inputs import CardAnswerOrigin
 from netizen_cli.domain import FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind
@@ -99,7 +101,7 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         reply = json.loads(prompt.split("\n", 1)[1].split("\n</send_user_message_question_reply>")[0])[0]
         self.assertEqual(reply["questionItemId"], '["request_user_input_async","native-question",0]')
         self.assertEqual(reply["answer"], "Use the smaller change")
-        metadata = json.loads(prompt.split("<feishu_card_answer_context>\n")[1].split("\n</feishu_card_answer_context>")[0])
+        metadata = json.loads(without_runtime_guidance(prompt).split("<feishu_card_answer_context>\n")[1].split("\n</feishu_card_answer_context>")[0])
         self.assertEqual(metadata["sender"]["display_name"], "Answering Person")
         self.assertEqual(metadata["source_card_id"], "om_question")
         self.assertEqual(self.channel.fetch_inbound_calls, [])
@@ -346,7 +348,7 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(prompt.startswith("<send_user_message_question_reply>\n"))
         fragment = prompt.split("\n", 1)[1].split("\n</send_user_message_question_reply>")[0]
         self.assertEqual(json.loads(fragment)[0]["answer"], "Use the smaller change")
-        metadata = json.loads(prompt.split("<feishu_card_answer_context>\n")[1].split("\n</feishu_card_answer_context>")[0])
+        metadata = json.loads(without_runtime_guidance(prompt).split("<feishu_card_answer_context>\n")[1].split("\n</feishu_card_answer_context>")[0])
         self.assertEqual(metadata["current_message"]["sender"]["open_id"], "ou_answerer")
         self.assertNotIn("request_text", metadata["current_message"])
         self.assertEqual(self.channel.fetch_inbound_calls, [])
