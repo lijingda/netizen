@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-
+from ..prompt_projection import PromptWrapper
 
 
 TURN_FILES_WITHOUT_FINAL_RESPONSE = "任务已完成，已生成以下文件。"
@@ -32,9 +32,13 @@ SESSION_TITLE_MAX_CHARS = 48
 STATUS_THREAD_NAME_MAX_CHARS = 120
 STATUS_THREAD_PREVIEW_MAX_CHARS = 240
 THREAD_PREVIEW_TRAILER = re.compile(
-    r'<feishu_current_message_context>\s*\{\s*"kind"\s*:\s*"feishu_current_message"'
-    r'|<feishu_card_answer_context>\s*\{\s*"kind"\s*:\s*"feishu_question_answer"'
-    r'|<scheduled_plan>\s*\{\s*"kind"\s*:\s*"scheduled_plan"'
+    "|".join(
+        rf'<{wrapper.tag}>\s*\{{\s*' + (
+            rf'"kind"\s*:\s*"{wrapper.kind}"' if wrapper.kind is not None
+            else rf'"version"\s*:\s*{wrapper.version}(?=\s*[,}}]|$)'
+        )
+        for wrapper in PromptWrapper if wrapper.source is not None
+    )
 )
 STATUS_PLAN_MAX_STEPS = 12
 SIDE_ROOT_UUID_PREFIX = "side-root-"

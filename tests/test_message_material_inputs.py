@@ -286,17 +286,14 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
         call = self.submitted()
         text, context = plain_prompt_projection(call["input"])
         self.assertIn("Application status: ready", text)
-        self.assertEqual(context["kind"], "feishu_current_message")
-        self.assertEqual(context["version"], 1)
+        self.assertEqual(context["version"], 2)
         self.assertEqual(context["message_id"], message.id)
-        self.assertEqual(context["message_type"], "interactive")
+        self.assertEqual(json.loads(text.split("\n\n", 1)[1])["message_type"], "interactive")
         self.assertEqual(
             context["sender"],
             {
                 "display_name": "Alice",
                 "open_id": "ou_alice",
-                "is_bot": False,
-                "sender_type": "user",
             },
         )
         self.assertEqual(call["owner_id"], "ou_alice")
@@ -328,7 +325,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
             "Historical Author",
         ):
             self.assertIn(visible, text)
-        self.assertEqual(context["message_type"], "merge_forward")
+        self.assertEqual(json.loads(text.split("\n\n", 1)[1])["message_type"], "merge_forward")
         self.assertEqual(context["message_id"], "om_forwarded_topic")
         self.assertEqual(context["sender"]["open_id"], "ou_user")
         self.assertEqual(self.channel.download_resource_calls, [])
@@ -362,9 +359,9 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call["skill_names"], ("code-review",))
         text, context = plain_prompt_projection(call["input"])
         self.assertEqual(text, "$code-review inspect")
-        self.assertEqual(context["content_fidelity"], "full_text")
+        self.assertNotIn("content_fidelity", context)
 
-    async def test_direct_card_and_quoted_forward_keep_existing_envelope(self) -> None:
+    async def test_direct_card_and_quoted_forward_share_context_envelope(self) -> None:
         await self.binding()
         self.channel.inbound_messages["om_old_forward"] = material_message(
             forwarded_content(TextContent(text="$historical old discussion")),
@@ -380,10 +377,9 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
 
         call = self.submitted()
         envelope = decode_context_prompt(call["input"])
-        self.assertEqual(envelope["kind"], "feishu_quoted_prompt")
-        self.assertEqual(envelope["version"], 4)
+        self.assertEqual(envelope["version"], 3)
         self.assertEqual(envelope["current_message"]["message_id"], "om_current")
-        self.assertEqual(envelope["current_message"]["message_type"], "interactive")
+        self.assertNotIn("message_type", envelope["current_message"])
         self.assertIn("shared status", envelope["current_message"]["request_text"])
         self.assertEqual(envelope["quoted_message"]["ref"], "h1")
         self.assertEqual(envelope["quoted_message"]["message_type"], "merge_forward")
@@ -448,15 +444,14 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
 
         call = self.submitted()
         envelope = decode_context_prompt(call["input"])
-        self.assertEqual(envelope["kind"], "feishu_message_context_prompt")
-        self.assertEqual(envelope["version"], 2)
+        self.assertEqual(envelope["version"], 3)
         self.assertEqual(len(envelope["supplemental_messages"]), 1)
         self.assertEqual(envelope["supplemental_messages"][0]["ref"], "h1")
         self.assertEqual(envelope["quoted_message"]["ref"], "h2")
         self.assertIn("Card background", envelope["supplemental_messages"][0]["text"])
         self.assertIn("Forward background", envelope["quoted_message"]["text"])
         self.assertIn("Current material", envelope["current_message"]["request_text"])
-        self.assertEqual(envelope["context_status"], {"omitted_count": 0, "truncated": False})
+        self.assertNotIn("context_status", envelope)
         self.assertEqual(call["context_commit"].anchor, upper)
         self.assertFalse(call.get("skill_names"))
         self.assertNotIn("$old_card", call["input"])
@@ -487,10 +482,9 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                 material = json.loads(request_text.split("\n\n", 1)[1])
                 self.assertEqual(material["kind"], "feishu_message_material")
                 self.assertEqual(material["message_type"], content.kind)
-                self.assertEqual(current_context["kind"], "feishu_current_message")
-                self.assertEqual(current_context["version"], 1)
+                self.assertEqual(current_context["version"], 2)
                 self.assertEqual(current_context["message_id"], direct.id)
-                self.assertEqual(current_context["message_type"], content.kind)
+                self.assertNotIn("message_type", current_context)
                 self.assertIn("$historical", material["text"])
                 self.assertNotIn("$historical", direct_call["input"])
 
@@ -504,8 +498,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                     )
                 )
                 quoted = decode_context_prompt(self.submitted()["input"])
-                self.assertEqual(quoted["kind"], "feishu_quoted_prompt")
-                self.assertEqual(quoted["version"], 4)
+                self.assertEqual(quoted["version"], 3)
                 self.assertEqual(quoted["quoted_message"]["message_type"], content.kind)
                 self.assertEqual(quoted["quoted_message"]["text"], material["text"])
                 self.assertEqual(
@@ -563,8 +556,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                     )
                 )
                 catch_up = decode_context_prompt(self.submitted()["input"])
-                self.assertEqual(catch_up["kind"], "feishu_message_context_prompt")
-                self.assertEqual(catch_up["version"], 2)
+                self.assertEqual(catch_up["version"], 3)
                 self.assertEqual(len(catch_up["supplemental_messages"]), 1)
                 supplemental = catch_up["supplemental_messages"][0]
                 self.assertEqual(supplemental["message_type"], content.kind)
@@ -1182,7 +1174,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("/side close", text)
                 self.assertNotIn("$historical", call["input"])
                 self.assertFalse(call.get("skill_names"))
-                self.assertEqual(context["message_type"], content.kind)
+                self.assertEqual(json.loads(text.split("\n\n", 1)[1])["message_type"], content.kind)
                 self.assertEqual(call["side_id"], record.id)
                 self.assertEqual(call["admission"].thread_id, "native-side-1")
                 self.assertEqual(self.store.get_side_topic(record.id).state, SideTopicState.OPEN)

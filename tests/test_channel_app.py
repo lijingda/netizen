@@ -752,9 +752,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
             current_context["sender"],
             {
                 "display_name": "Alice",
-                "is_bot": False,
                 "open_id": "ou_alice",
-                "sender_type": "user",
             },
         )
         self.assertEqual(
@@ -1636,21 +1634,17 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
 
         submitted = self.runtime.submit_calls[0]
         envelope = decode_context_prompt(submitted["input"])
-        self.assertEqual(envelope["kind"], "feishu_message_context_prompt")
-        self.assertEqual(envelope["version"], 2)
+        self.assertEqual(envelope["version"], 3)
         self.assertEqual(envelope["supplemental_messages"][0]["ref"], "h1")
         self.assertEqual(
             envelope["supplemental_messages"][0]["created_at"],
-            "1970-01-01T00:00:02.000Z",
+            "1970-01-01T00:00:02Z",
         )
         self.assertEqual(
-            envelope["supplemental_messages"][0]["sender"]["display_name"],
+            envelope["participants"][envelope["supplemental_messages"][0]["sender"]]["display_name"],
             "Directory Alice",
         )
-        self.assertEqual(
-            envelope["context_status"],
-            {"omitted_count": 0, "truncated": False},
-        )
+        self.assertNotIn("context_status", envelope)
         self.assertNotIn("supplemental_stats", envelope)
         self.assertNotIn("om_history", submitted["input"])
         self.assertEqual(
@@ -1742,7 +1736,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         submitted = self.runtime.submit_calls[0]
         envelope = decode_context_prompt(submitted["input"])
         self.assertEqual(
-            envelope["supplemental_messages"][0]["sender"]["display_name"],
+            envelope["participants"][envelope["supplemental_messages"][0]["sender"]]["display_name"],
             "List Alice",
         )
 
@@ -1875,7 +1869,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
             )
         )
         envelope = decode_context_prompt(native_input[-1].text)
-        self.assertEqual(envelope["version"], 2)
+        self.assertEqual(envelope["version"], 3)
         self.assertEqual(
             envelope["supplemental_messages"][0]["attachments"],
             [{"type": "image", "ref": "img1"}],
@@ -5747,8 +5741,8 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         request_text, current_context = plain_prompt_projection(native_input)
         self.assertEqual(request_text, "![image](img1)")
         self.assertEqual(current_context["message_id"], "om_image")
-        self.assertEqual(current_context["message_type"], "image")
-        self.assertEqual(current_context["content_fidelity"], "full_multimodal")
+        self.assertNotIn("message_type", current_context)
+        self.assertNotIn("content_fidelity", current_context)
         self.assertEqual(current_context["sender"]["open_id"], "ou_user")
         self.assertEqual(
             sum(
@@ -6045,16 +6039,12 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
             )
         )
         envelope = decode_context_prompt(native_input[-1].text)
-        self.assertEqual(envelope["kind"], "feishu_quoted_prompt")
-        self.assertEqual(envelope["version"], 4)
+        self.assertEqual(envelope["version"], 3)
         self.assertEqual(
             envelope["current_message"]["request_text"],
             "compare quoted ![image](img2)",
         )
-        self.assertEqual(
-            envelope["current_message"]["content_fidelity"],
-            "full_multimodal",
-        )
+        self.assertNotIn("content_fidelity", envelope["current_message"])
         self.assertEqual(envelope["quoted_message"]["ref"], "h1")
         self.assertEqual(
             envelope["quoted_message"]["attachments"],
@@ -6135,8 +6125,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([label["count"] for label in labels], [2, 2])
         self.assertEqual([label["ref"] for label in labels], ["img1", "img2"])
         envelope = decode_context_prompt(native_input[-1].text)
-        self.assertEqual(envelope["kind"], "feishu_quoted_prompt")
-        self.assertEqual(envelope["version"], 4)
+        self.assertEqual(envelope["version"], 3)
         self.assertEqual(
             envelope["quoted_message"]["text"],
             "before ![image](img1) after ![image](img2)",
@@ -6287,8 +6276,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         submitted = self.runtime.submit_calls[0]
         self.assertEqual(submitted["admission"].binding_id, binding.id)
         envelope = decode_context_prompt(submitted["input"])
-        self.assertEqual(envelope["kind"], "feishu_quoted_prompt")
-        self.assertEqual(envelope["version"], 4)
+        self.assertEqual(envelope["version"], 3)
         self.assertEqual(
             envelope["current_message"]["request_text"],
             "what does this mean?",
@@ -6305,12 +6293,12 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("om_quoted", submitted["input"])
         self.assertNotIn("oc_direct", submitted["input"])
         self.assertEqual(
-            envelope["quoted_message"]["sender"]["open_id"],
+            envelope["participants"][envelope["quoted_message"]["sender"]]["open_id"],
             "ou_quoted",
         )
         self.assertNotEqual(
             envelope["current_message"]["sender"],
-            envelope["quoted_message"]["sender"],
+            envelope["participants"][envelope["quoted_message"]["sender"]],
         )
 
     async def test_interactive_quote_recovers_cardkit_v2_visible_text(self) -> None:
@@ -7619,7 +7607,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         call = self.runtime.submit_calls[-1]
         request_text, current_context = plain_prompt_projection(call["input"])
         self.assertEqual(request_text, "new direction")
-        self.assertEqual(current_context["execution_host"], "netizen")
+        self.assertEqual(current_context["version"], 2)
         self.assertEqual(call["owner_id"], "ou_bob")
         self.assertEqual(current_context["sender"]["display_name"], "Bob")
         self.assertEqual(current_context["sender"]["open_id"], "ou_bob")
@@ -7933,8 +7921,8 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(native_input[1], ImageInput)
         request_text, current_context = plain_prompt_projection(native_input)
         self.assertEqual(request_text, '<at target="self">椰羊</at> inspect ![image](img1)')
-        self.assertEqual(current_context["message_type"], "post")
-        self.assertEqual(current_context["content_fidelity"], "full_multimodal")
+        self.assertNotIn("message_type", current_context)
+        self.assertNotIn("content_fidelity", current_context)
         self.assertEqual(
             self.channel.download_resource_calls,
             [("img_group", "image", "om_group_post_image")],
@@ -9801,7 +9789,7 @@ class SideChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         submission = self.runtime.submit_side_calls[0]
         request_text, current_context = plain_prompt_projection(submission["input"])
         self.assertEqual(request_text, "inspect this")
-        self.assertEqual(current_context["execution_host"], "netizen")
+        self.assertEqual(current_context["version"], 2)
         self.assertEqual(current_context["message_id"], "om-source")
         self.assertEqual(current_context["sender"]["open_id"], "ou_user")
         self.assertEqual(self.channel.fetch_inbound_calls, [])
@@ -10364,7 +10352,7 @@ class SideChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
             self.runtime.submit_side_calls[-1]["input"]
         )
         self.assertEqual(request_text, "accepted without mention")
-        self.assertEqual(current_context["execution_host"], "netizen")
+        self.assertEqual(current_context["version"], 2)
         self.assertEqual(current_context["message_id"], "om-direct-prompt")
         self.assertEqual(
             current_context["sender"]["open_id"],
@@ -10401,7 +10389,7 @@ class SideChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
             self.runtime.submit_calls[-1]["input"]
         )
         self.assertEqual(request_text, "ordinary p2p topic")
-        self.assertEqual(current_context["execution_host"], "netizen")
+        self.assertEqual(current_context["version"], 2)
         self.assertEqual(current_context["message_id"], "om-ordinary")
 
     async def test_terminal_and_root_fallback_tombstones_never_become_bindings(self) -> None:

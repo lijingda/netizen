@@ -23,6 +23,7 @@ from scripts.probe_scheduled_tasks import (
     _wait_for_completion, _wait_for_exact_active, _cleanup_error,
     _binding_phase, build_parser, main, probe,
 )
+from tests.support.prompt_wrappers import decode_trailer
 from test_codex_runtime import FakeCodex, FakeTerminalCleanup, FakeThread, FakeThreadSubscriptionControl
 
 
@@ -325,7 +326,8 @@ class FakeMcpProbeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(owned.owned, {"native-1"})
             self.assertFalse(runner.admission)
             self.assertEqual(len(codex.turn_inputs), 1)
-            self.assertIn('"trigger_source": "manual"', codex.turn_inputs[0][1])
+            _, metadata = decode_trailer(codex.turn_inputs[0][1], "scheduled_plan")
+            self.assertEqual(metadata["plan"]["trigger_source"], "manual")
             self.assertTrue(codex.turn_inputs[0][1].startswith("仅回复 SCHEDULE-PROBE-MANUAL"))
 
     async def test_completion_callback_exception_fails_fast_without_exposing_error_text(self):

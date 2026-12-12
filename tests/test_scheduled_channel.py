@@ -23,7 +23,7 @@ from lark_channel import (
 )
 
 from tests.support.reply_events import open_card
-from tests.support.prompt_wrappers import without_runtime_guidance
+from tests.support.prompt_wrappers import decode_trailer, without_runtime_guidance
 
 from netizen_cli.channel.reply_events import PresentationKey
 from netizen_cli.worktrees.policy import WorkspacePolicy
@@ -99,9 +99,9 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.history = self.fixture.message_history
 
 
-    def claim(self, instructions="检查明确资源", *, session_settings=SessionSettings(), auto_archive=False):
+    def claim(self, instructions="检查明确资源", *, session_settings=SessionSettings(), auto_archive=False, timezone="UTC"):
         result = self.store.schedules.create(workspace=WorkspacePolicy(), name="日报", instructions=instructions, project_alias="work", app_id="app", chat_id="oc_group",
-            schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100), request_id="create-plan", now=100, session_settings=session_settings, auto_archive=auto_archive)
+            schedule=ScheduleRule("interval", timezone, every_minutes=1, anchor=100), request_id="create-plan", now=100, session_settings=session_settings, auto_archive=auto_archive)
         claimed = self.store.schedules.claim_due(result.plan_id, app_id="app", now=160)
         self.assertIsNotNone(claimed)
         return claimed
@@ -264,7 +264,7 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.submissions, [])
 
     async def test_fresh_topic_has_ordinary_defaults_real_origin_and_keeps_group_selection(self):
-        claim = self.claim("$reports 检查资源")
+        claim = self.claim("$reports 检查资源", timezone="America/Los_Angeles")
         group = FeishuScope("app", "oc_group", ScopeKind.GROUP)
         previous = self.store.create_channel_binding(scope=group, project_alias="work", creator_id="ou_user")
         self.queue_topic()
@@ -281,15 +281,17 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(submission["origin"].message_id, "om_root")
         self.assertEqual(submission["skill_names"], ("reports",))
         self.assertTrue(submission["input"].startswith(claim.plan.instructions))
-        metadata = json.loads(without_runtime_guidance(submission["input"]).split("<scheduled_plan>\n")[1].split("\n</scheduled_plan>")[0])
-        self.assertEqual(metadata["kind"], "scheduled_plan")
-        self.assertEqual(metadata["version"], 1)
-        self.assertEqual(metadata["execution_host"], "netizen")
+        metadata = decode_trailer(submission["input"], "scheduled_plan")[1]
+        self.assertEqual(list(metadata), ["version", "message_id", "plan", "handling"])
+        self.assertEqual(metadata["version"], 2)
+        self.assertEqual(metadata["message_id"], "om_root")
+        self.assertEqual(metadata["plan"], {
+            "plan_id": claim.plan.id, "trigger_source": "scheduled",
+            "due_at": "1969-12-31T16:02:40-08:00", "timezone": "America/Los_Angeles",
+        })
         from netizen_cli.prompt_projection import ConversationInput, project_conversation_input
         for text in (submission["input"], without_runtime_guidance(submission["input"])):
             self.assertEqual(project_conversation_input(text), ConversationInput(claim.plan.instructions, "定时任务"))
-        self.assertEqual(metadata["trigger_source"], "scheduled")
-        self.assertIn("attribution only", metadata["handling"])
         self.assertNotIn("sender_id", metadata)
         self.assertEqual(self.receipts, [run.id])
         self.assertIsNone(self.channel.send_calls[0][2].reply_to)
@@ -313,10 +315,10 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(panel["elements"][0]["text"]["content"], claim.plan.instructions[:3000] + "…")
         self.assertEqual(body[-1]["text"]["content"], "运行中可用 /stop 停止，结束后可在本话题继续交流。")
         submission, = self.submissions
-        metadata = json.loads(without_runtime_guidance(submission["input"]).split("<scheduled_plan>\n")[1].split("\n</scheduled_plan>")[0])
-        self.assertEqual(metadata["trigger_source"], "manual")
-        self.assertEqual(metadata["creation_source"], claim.plan.source)
-        self.assertIn("attribution only", metadata["handling"])
+        metadata = decode_trailer(submission["input"], "scheduled_plan")[1]
+        self.assertEqual(metadata["message_id"], "om_seed")
+        self.assertEqual(metadata["plan"]["trigger_source"], "manual")
+        self.assertNotIn("creation_source", metadata["plan"])
         self.assertNotIn("feishu_current_message", submission["input"])
         self.assertNotIn("sender", metadata)
         self.assertNotIn("sender_id", metadata)

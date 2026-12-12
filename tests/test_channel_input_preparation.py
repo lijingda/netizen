@@ -169,7 +169,7 @@ class MessageInputPreparerTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn(r"\u0024reports", prepared.prompt.text)
         self.assertIn(r"\u0024metadata-skill", prepared.prompt.text)
         self.assertIn("$live-skill", prepared.prompt.text)
-        self.assertEqual(envelope["current_message"]["kind"], "scheduled_plan")
+        self.assertEqual(envelope["current_message"]["plan"], self.current.plan)
         self.assertEqual(envelope["current_message"]["request_text"], self.current.request_text)
         self.assertNotIn("sender", envelope["current_message"])
         self.assertNotIn("quoted_message", envelope)
@@ -196,7 +196,7 @@ class MessageInputPreparerTest(unittest.IsolatedAsyncioTestCase):
             envelope["supplemental_messages"][0]["attachments"],
             [{"type": "image", "ref": "img1"}],
         )
-        self.assertEqual(envelope["current_message"]["kind"], "scheduled_plan")
+        self.assertEqual(envelope["current_message"]["plan"], self.current.plan)
         self.assertEqual(prepared.context_anchor, self.upper)
 
     async def test_scheduled_catch_up_drops_old_image_before_downloading_at_message_limit(self):
@@ -280,7 +280,7 @@ class MessageInputPreparerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prepared.context_stats.selected_count, 0)
         self.assertEqual(prepared.context_stats.quoted_deduplicated_count, 1)
         envelope = decode_context_prompt(prepared.prompt.text)
-        self.assertEqual(envelope["supplemental_messages"], [])
+        self.assertNotIn("supplemental_messages", envelope)
         self.assertEqual(envelope["quoted_message"]["text"], "请总结 $reports")
         self.assertIn("\\u0024reports", prepared.prompt.text)
         self.assertEqual(envelope["current_message"]["request_text"], self.current.request_text)
@@ -316,7 +316,9 @@ class MessageInputPreparerTest(unittest.IsolatedAsyncioTestCase):
 
         prepared = await self.catch_up(self.reader(reference))
 
-        self.assertEqual(decode_context_prompt(prepared.prompt.text)["supplemental_messages"], [])
+        envelope = decode_context_prompt(prepared.prompt.text)
+        self.assertNotIn("supplemental_messages", envelope)
+        self.assertEqual(envelope["context_status"], {"omitted_count": 1, "truncated": False})
         self.assertEqual(prepared.context_stats.omitted_count, 1)
         self.channel.fetch_quoted_context.assert_not_awaited()
         self.channel.download_resource.assert_not_awaited()

@@ -161,8 +161,8 @@ def _markdown_code(value: str) -> str:
 
 def _normalized_thread_preview(value: str | None, *, max_chars: int) -> str | None:
     # Native previews can end midway through the appended provenance JSON.
-    # Strip only recognized tag + kind pairs in this display projection; names
-    # and native history remain untouched, as do literal tag mentions.
+    # Strip only known trailer tag + version (legacy: kind) prefixes.
+    # A whole context envelope starts at the beginning and is not a trailer.
     if value is not None and (trailer := constants.THREAD_PREVIEW_TRAILER.search(value)):
         value = value[:trailer.start()]
     return _normalized_thread_text(value, max_chars=max_chars)

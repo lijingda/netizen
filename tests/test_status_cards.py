@@ -198,6 +198,18 @@ class StatusCardTest(unittest.TestCase):
 
 
 class ThreadPreviewTest(unittest.TestCase):
+    def test_only_known_trailer_versions_end_a_preview(self):
+        for tag, version in (("feishu_current_message_context", 2),
+                             ("feishu_card_answer_context", 3), ("scheduled_plan", 2)):
+            with self.subTest(tag=tag):
+                text = f'Read this\n\n<{tag}>\n{{"version":{version}'
+                for suffix in ("", ',"message_id":"partial'):
+                    self.assertEqual(_normalized_thread_preview(text + suffix, max_chars=240), "Read this")
+                unknown = text + "0,"
+                self.assertEqual(_normalized_thread_preview(unknown, max_chars=240), " ".join(unknown.split()))
+        envelope = '<feishu_message_context>\n{"version":3,"handling":"partial'
+        self.assertEqual(_normalized_thread_preview(envelope, max_chars=240), " ".join(envelope.split()))
+
     def test_other_known_source_trailers_are_removed_before_display_truncation(self):
         for tag, kind in (
             ("feishu_card_answer_context", "feishu_question_answer"),

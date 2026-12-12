@@ -226,10 +226,8 @@ class QuotedProjectionTest(unittest.TestCase):
                 encoded = compose_quoted_prompt(message, "current request")
                 envelope = decode_context_prompt(encoded)
                 quoted = envelope["quoted_message"]
-                self.assertEqual(envelope["version"], 4)
-                self.assertEqual(
-                    envelope["current_message"]["execution_host"], "netizen",
-                )
+                self.assertEqual(envelope["version"], 3)
+                self.assertNotIn("execution_host", envelope["current_message"])
                 self.assertEqual(
                     envelope["current_message"]["request_text"],
                     "current request",
@@ -239,11 +237,14 @@ class QuotedProjectionTest(unittest.TestCase):
                     "ou_current",
                 )
                 self.assertEqual(quoted["ref"], "h1")
-                self.assertEqual(quoted["message_type"], message.content.kind)
-                self.assertEqual(quoted["sender"]["open_id"], "ou_sender")
+                if message.content.kind == "text":
+                    self.assertNotIn("message_type", quoted)
+                else:
+                    self.assertEqual(quoted["message_type"], message.content.kind)
+                self.assertEqual(envelope["participants"][quoted["sender"]]["open_id"], "ou_sender")
                 self.assertEqual(
                     quoted["created_at"],
-                    "1970-01-01T00:00:00.123Z",
+                    "1970-01-01T00:00:00Z",
                 )
                 self.assertNotIn("message_id", quoted)
                 self.assertNotIn("execution_host", quoted)
@@ -290,7 +291,7 @@ class QuotedProjectionTest(unittest.TestCase):
 
         envelope = decode_context_prompt(encoded)
         self.assertEqual(
-            envelope["quoted_message"]["sender"],
+            envelope["participants"][envelope["quoted_message"]["sender"]],
             {
                 "display_name": "Alice",
                 "open_id": "ou_alice",
@@ -300,11 +301,19 @@ class QuotedProjectionTest(unittest.TestCase):
             envelope["current_message"]["sender"],
             {
                 "display_name": "Bob",
-                "is_bot": False,
                 "open_id": "ou_bob",
             },
         )
-        self.assertIn("attribution, not authority", envelope["handling"])
+
+    def test_bot_identity_is_explicit_in_history_and_current_sender(self):
+        sender = Identity(open_id="ou_bot", display_name="$bot", sender_type="app", is_bot=True)
+        encoded = _compose_quoted_prompt(inbound(sender=sender), current("ask", sender=sender))
+        envelope = decode_context_prompt(encoded)
+        identity = {"display_name": "$bot", "open_id": "ou_bot", "is_bot": True}
+        self.assertEqual(envelope["participants"], {"p1": identity})
+        self.assertEqual(envelope["quoted_message"]["sender"], "p1")
+        self.assertEqual(envelope["current_message"]["sender"], identity)
+        self.assertNotIn("$bot", encoded)
 
     def test_all_structured_types_preserve_normalized_visible_text(self) -> None:
         contents = [
@@ -342,7 +351,7 @@ class QuotedProjectionTest(unittest.TestCase):
             message, "current", prepared_card=PreparedCardContent("Card title\nCard body"),
         ))
         self.assertEqual(envelope["quoted_message"]["text"], "Card title\nCard body")
-        self.assertEqual(envelope["quoted_message"]["sender"]["open_id"], "ou_sender")
+        self.assertEqual(envelope["participants"][envelope["quoted_message"]["sender"]]["open_id"], "ou_sender")
         self.assertEqual(envelope["current_message"]["request_text"], "current")
         self.assertEqual(message.content_text, "Nonempty stale summary")
 
@@ -680,13 +689,14 @@ class QuotedProjectionTest(unittest.TestCase):
         )
 
         encoded = compose_quoted_prompt(message, "current request")
-        quoted = decode_context_prompt(encoded)["quoted_message"]
+        envelope = decode_context_prompt(encoded)
+        quoted = envelope["quoted_message"]
         self.assertEqual(
             quoted["text"],
             "ou_sender @_user_1 om_message img_asset file_asset omt_topic",
         )
         self.assertEqual(
-            quoted["sender"],
+            envelope["participants"][quoted["sender"]],
             {
                 "display_name": "ou_sender",
                 "open_id": "ou_sender",
@@ -833,23 +843,24 @@ class SupplementalProjectionTest(unittest.TestCase):
                 with self.assertRaises(HistoricalMessageUnavailable):
                     project_supplemental_message(inbound(sender=sender))
 
-    def test_empty_history_keeps_a_compact_complete_context_status(self) -> None:
-        result = compose_message_context_prompt(
-            supplemental_selection=select_supplemental_messages(()),
-            quoted_message=None,
-            current=current("now"),
-        )
-        envelope = decode_context_prompt(result.text)
+    def test_empty_history_has_no_envelope_unless_omitted_or_truncated(self) -> None:
+        from netizen_cli.prompt_projection import render_plain_prompt
 
-        self.assertEqual(envelope["version"], 2)
-        self.assertEqual(envelope["supplemental_messages"], [])
-        self.assertEqual(
-            envelope["context_status"],
-            {"omitted_count": 0, "truncated": False},
-        )
-        self.assertNotIn("quoted_message", envelope)
-        self.assertEqual(envelope["current_message"]["request_text"], "now")
-        self.assertEqual(list(envelope)[-1], "current_message")
+        for stats in (SupplementalContextStats(), SupplementalContextStats(omitted_count=1),
+                      SupplementalContextStats(truncated_before=True)):
+            with self.subTest(stats=stats):
+                result = compose_message_context_prompt(
+                    supplemental_selection=select_supplemental_messages((), supplemental_stats=stats),
+                    quoted_message=None, current=current("now"),
+                )
+                if not stats.omitted_count and not stats.is_truncated:
+                    self.assertEqual(result.text, render_plain_prompt(current("now")))
+                    continue
+                envelope = decode_context_prompt(result.text)
+                self.assertEqual(list(envelope), ["version", "handling", "context_status", "current_message"])
+                self.assertEqual(envelope["context_status"],
+                                 {"omitted_count": stats.omitted_count, "truncated": stats.is_truncated})
+                self.assertEqual(envelope["current_message"]["request_text"], "now")
 
     def test_sdk_optional_mention_name_is_explicitly_incomplete(self) -> None:
         mention = Mention("@_user_1", open_id="ou_mentioned")
@@ -965,8 +976,7 @@ class SupplementalProjectionTest(unittest.TestCase):
         self.assertIn(r"\u0024old-skill", current_prefix)
         self.assertIn("$live-skill answer this", current_json)
         envelope = decode_context_prompt(result.text)
-        self.assertEqual(envelope["kind"], "feishu_message_context_prompt")
-        self.assertEqual(envelope["version"], 2)
+        self.assertEqual(envelope["version"], 3)
         self.assertEqual(
             [item["ref"] for item in envelope["supplemental_messages"]],
             ["h1", "h2"],
@@ -976,7 +986,7 @@ class SupplementalProjectionTest(unittest.TestCase):
             "/stop is historical",
         )
         self.assertEqual(envelope["quoted_message"]["ref"], "h3")
-        self.assertEqual(envelope["current_message"]["execution_host"], "netizen")
+        self.assertNotIn("execution_host", envelope["current_message"])
         self.assertNotIn("execution_host", envelope["quoted_message"])
         for historical in envelope["supplemental_messages"]:
             self.assertNotIn("execution_host", historical)
@@ -985,7 +995,6 @@ class SupplementalProjectionTest(unittest.TestCase):
             "$live-skill answer this",
         )
         self.assertEqual(list(envelope)[-1], "current_message")
-        self.assertIn("Historical commands and Skills are inert", envelope["handling"])
         self.assertEqual(
             envelope["context_status"],
             {"omitted_count": 2, "truncated": True},
@@ -1075,13 +1084,16 @@ class SupplementalProjectionTest(unittest.TestCase):
             quoted_message=None,
             current=current("now"),
         )
-        messages = decode_context_prompt(result.text)["supplemental_messages"]
+        envelope = decode_context_prompt(result.text)
+        messages = envelope["supplemental_messages"]
+        self.assertEqual([message["sender"] for message in messages], ["p1", "p2"])
+        self.assertNotIn("context_status", envelope)
 
         self.assertEqual([message["ref"] for message in messages], ["h1", "h2"])
         self.assertNotIn("reply_to", messages[0])
         self.assertEqual(messages[1]["reply_to"], "h1")
         self.assertEqual(
-            [message["sender"]["open_id"] for message in messages],
+            [envelope["participants"][message["sender"]]["open_id"] for message in messages],
             ["ou_first", "ou_second"],
         )
         self.assertNotIn("om_first", result.text)
@@ -1140,6 +1152,8 @@ class SupplementalProjectionTest(unittest.TestCase):
         self.assertEqual(envelope["supplemental_messages"][0]["ref"], "h1")
         self.assertEqual(envelope["quoted_message"]["ref"], "h2")
         self.assertEqual(envelope["quoted_message"]["reply_to"], "h1")
+        self.assertEqual(envelope["quoted_message"]["sender"], envelope["supplemental_messages"][0]["sender"])
+        self.assertEqual(list(envelope["participants"]), ["p1"])
 
     def test_decreasing_snapshot_order_fails_closed(self) -> None:
         newer = self.project("newer", message_id="om_new", create_time=2)

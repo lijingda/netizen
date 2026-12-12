@@ -99,7 +99,6 @@ module = [
     "netizen_cli.channel.questions",
     "netizen_cli.cli_setup",
     "netizen_cli.defaults.store",
-    "netizen_cli.message_projection",
     "netizen_cli.runtime.shutdown",
 ]
 disable_error_code = ["assignment"]
