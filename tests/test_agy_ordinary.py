@@ -485,8 +485,10 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
             await self.app.close()
             self.assertIsNotNone(self.runtime.active_turn(self.binding.id))
             if cards:
-                (mid, final), = self.transport.updates
-                self.assertEqual((mid, final["header"]["title"]["content"]), ("running-card", "服务正在停止，结果未知"))
+                # The progress poller may refresh the running card before shutdown; only the last write is the final.
+                self.assertEqual({mid for mid, _ in self.transport.updates}, {"running-card"})
+                final = self.transport.updates[-1][1]
+                self.assertEqual(final["header"]["title"]["content"], "服务正在停止，结果未知")
             else:
                 port.complete.assert_awaited_once_with("cot", "process", "timeout")
             await self.runtime.close()

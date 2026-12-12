@@ -9,12 +9,11 @@ from __future__ import annotations
 import base64
 import json
 import re
-import string
 from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from urllib.parse import quote, unquote, urlsplit
 
-from ..file_citations import FileCitation, citation_code, citation_label, rewrite_file_citations
+from ..file_citations import FileCitation, citation_label, citation_markdown, markdown_link, rewrite_file_citations
 from ..project_files import FileBrowseError, validate_image
 from ..runtime.contracts import NativeLatestAnswer, NativeConversationPage
 from .file_previews import BoundedBlockTokens, PreviewUnavailable, check_markdown_source_size, render_markdown
@@ -159,15 +158,11 @@ def answer_file_link(href: str) -> dict[str, str] | None:
     return attributes
 
 
-_ESCAPE_LINK_TEXT = str.maketrans({char: "\\" + char for char in string.punctuation})
-
-
 def _citation_link(citation: FileCitation) -> str:
     destination = quote(citation.path)
     if _answer_link_target(destination) != (citation.path, None, False):
-        return citation_code(citation)
-    label = citation_label(citation).translate(_ESCAPE_LINK_TEXT)
-    return f"[{label}]({destination})"
+        return citation_markdown(citation)
+    return markdown_link(citation_label(citation), destination)
 
 
 def _answer_markdown(text: str) -> str:
