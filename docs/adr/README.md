@@ -116,6 +116,7 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 | [0090](0090-retain-input-attachments-independently-of-native-execution.md) | 输入附件保存原件，生命周期独立于原生执行 | 架构决策 | 有效 |  |
 | [0099](0099-project-original-card-content-with-bounded-component-adapter.md) | 从原始卡片统一投影有界正文 | 架构决策 | 有效 |  |
 | [0118](0118-carry-runtime-guidance-in-each-input-wrapper.md) | 在每条输入的来源包装中携带运行环境提示 | 架构决策 | 有效 | 修订 [0115](0115-collaborate-with-other-bots-through-feishu-mentions.md) |
+| [0119](0119-slim-input-wrappers-with-evaluated-parity.md) | 精简输入来源包装，并以真实模型评测守住效果 | 架构决策 | 草案 | 修订 [0011](0011-support-feishu-quoted-message-context.md)、[0029](0029-project-current-message-provenance-into-prompts.md)、[0039](0039-add-binding-scoped-mention-catch-up-context.md)、[0096](0096-read-admin-conversations-through-summary-turn-pages.md) |
 
 ## 回复、Activity 与本轮文件
 
