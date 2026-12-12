@@ -385,8 +385,9 @@ def project_conversation_input(text: str) -> ConversationInput:
         attachments: tuple[str, ...] = ()
         if body.endswith("\n</feishu_file_attachments>"):
             body, payload = _display_trailer(body, "feishu_file_attachments")
-            if (payload.get("kind") != "feishu_file_attachments" or payload.get("version") != 1
-                    or not isinstance(payload.get("files"), list)):
+            version = payload.get("version")
+            legacy = version == 1 and payload.get("kind") == "feishu_file_attachments"
+            if (version != 2 and not legacy) or not isinstance(payload.get("files"), list):
                 raise ValueError("invalid attachment envelope")
             names = []
             for item in payload["files"]:

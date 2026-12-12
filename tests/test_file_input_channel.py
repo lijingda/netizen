@@ -82,7 +82,8 @@ class FileInputChannelTest(unittest.IsolatedAsyncioTestCase):
         return list(retained.iterdir()) if retained.exists() else []
 
     def assert_original(self, metadata, *, expected=b"original document"):
-        self.assertEqual(metadata["kind"], "feishu_file_attachments")
+        self.assertEqual(metadata["version"], 2)
+        self.assertNotIn("kind", metadata)
         self.assertEqual(len(metadata["files"]), 1)
         path = Path(metadata["files"][0]["local_path"])
         self.assertTrue(path.is_relative_to(self.attachments.root / "retained"))
