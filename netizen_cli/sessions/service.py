@@ -23,7 +23,7 @@ from ..backends import BackendPolicy, CapabilityItem
 from ..mcp_tools import McpToolNames
 from .errors import SessionToolError
 from .policy import SessionAccessPolicy, SessionPolicyService
-from .presentation import fit_result, result_bytes, truncate, turn_summary
+from .presentation import fit_result, preview_text, result_bytes, truncate, turn_summary
 from .schema import TOOL_ITEMS, validate_arguments
 from .sources import SIDE_SESSION_TOOLS, SideLookup, resolve_session_source
 
@@ -257,7 +257,7 @@ class SessionService:
                      "updatedAt": native.updated_at if native else _timestamp(binding.created_at),
                      "netizen": {**self._metadata(binding, scope), "archived": archived if native else None}}
             if native and policy.read_send.allows(scope.chat_id):
-                value["summary"] = truncate(native.preview, 300)
+                value["summary"] = preview_text(native.preview, limit=300)
             return value
 
         def append(value: dict[str, Any]) -> bool:
@@ -360,7 +360,7 @@ class SessionService:
         binding, scope = self._binding(data["threadId"])
         return {"schemaVersion": 1,
                 "thread": {"id": thread["id"], "kind": "codex", "title": thread.get("name"),
-                           "preview": truncate(thread.get("preview", ""), 2000), "status": thread["status"],
+                           "preview": preview_text(thread.get("preview") or ""), "status": thread["status"],
                            "cwd": thread.get("cwd"), "createdAt": thread.get("createdAt"), "updatedAt": thread.get("updatedAt")},
                 "page": {"order": "newest_first", "limit": data["turnLimit"], "hasMore": next_cursor is not None, "nextCursor": next_cursor},
                 "turns": [turn_summary(turn, data["includeOutputs"], data["maxOutputCharsPerItem"]) for turn in selected],

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from types import MappingProxyType
@@ -376,6 +376,14 @@ class ConversationInput:
     source_is_side: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class ConversationQuote:
+    """The explicit quote available to read_thread, kept out of Admin inputs."""
+
+    text: str
+    display_name: str | None
+
+
 _WRAPPER_TAGS = {wrapper.tag for wrapper in PromptWrapper if wrapper.tag}
 _DISPLAY_MARKERS = _WRAPPER_TAGS | {wrapper.kind for wrapper in PromptWrapper if wrapper.kind} | {
     "feishu_file_attachments", "feishu_image_input", _GUIDANCE_TAG,
@@ -384,6 +392,36 @@ _DISPLAY_MARKER_RE = re.compile(
     r"</?(?:" + "|".join(_DISPLAY_MARKERS) + r")"
     + r'|"kind"\s*:\s*"(?:' + "|".join(_DISPLAY_MARKERS) + r')"'
 )
+
+
+_PART_LABELS = {"image": "图片", "localImage": "本地图片", "skill": "技能", "mention": "提及"}
+
+
+def project_conversation_parts(
+    parts: Sequence[tuple[str | None, object]], *, include_quotes: bool = False,
+) -> Iterator[tuple[ConversationInput, ConversationQuote | None]]:
+    """Project native (type, text) parts in order, pairing each request with its own quote.
+
+    A recognized image label consumes the image that follows it; other
+    non-text parts become short placeholders and never carry their bytes.
+    """
+    index = 0
+    while index < len(parts):
+        kind, text = parts[index]
+        index += 1
+        if kind != "text" or not isinstance(text, str):
+            label = _PART_LABELS.get(kind or "", "非文本输入")
+            yield ConversationInput(f"〔{label}；此处仅显示说明〕"), None
+            continue
+        if index < len(parts) and parts[index][0] in {"image", "localImage"}:
+            image = project_conversation_image_label(text)
+            if image is not None:
+                index += 1
+                yield image, None
+                continue
+        value, context = _recognize_input(text)
+        quote = project_conversation_quote(context) if include_quotes and context is not None else None
+        yield value, quote
 
 
 def project_conversation_image_label(text: str) -> ConversationInput | None:
@@ -405,13 +443,19 @@ def project_conversation_image_label(text: str) -> ConversationInput | None:
 
 
 def project_conversation_input(text: str) -> ConversationInput:
+    """Project one native text input without exposing any background messages."""
+    value, _ = _recognize_input(text)
+    return value
+
+
+def _recognize_input(text: str) -> tuple[ConversationInput, dict[str, Any] | None]:
     """Recognize registered envelopes atomically. Unfamiliar inputs stay raw.
 
     The final trailer delimiter belongs to the renderer. Earlier delimiters can
     be literal request text, including forged tags. Never strip a partial match.
     """
     if not _DISPLAY_MARKER_RE.search(text):
-        return ConversationInput(text)
+        return ConversationInput(text), None
     try:
         body = text
         attachments: tuple[str, ...] = ()
@@ -434,7 +478,7 @@ def project_conversation_input(text: str) -> ConversationInput:
             )
             if not separator or guidance_end in guidance:
                 raise ValueError("invalid runtime guidance")
-        result = _display_body(body)
+        result, context = _display_body(body)
         # JSON escapes can decode to lone surrogates. Keep the original text
         # if any displayed string would break Admin's UTF-8 byte accounting.
         result.text.encode("utf-8")
@@ -442,9 +486,32 @@ def project_conversation_input(text: str) -> ConversationInput:
             result.display_name.encode("utf-8")
         for name in attachments:
             name.encode("utf-8")
-        return replace(result, attachments=attachments)
+        return replace(result, attachments=attachments), context
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
-        return ConversationInput(text, raw=True)
+        return ConversationInput(text, raw=True), None
+
+
+def project_conversation_quote(context: Mapping[str, object]) -> ConversationQuote | None:
+    """Read only the explicit quote of an already recognized context for agent tools."""
+    quoted = context.get("quoted_message")
+    if not isinstance(quoted, dict):
+        return None
+    text = quoted.get("text")
+    if not isinstance(text, str):
+        return None
+    sender = quoted.get("sender")
+    if isinstance(sender, str):  # v3 uses participant references, older envelopes inline the sender.
+        participants = context.get("participants")
+        sender = participants.get(sender) if isinstance(participants, dict) else None
+    name = _nonempty_string(sender.get("display_name")) if isinstance(sender, dict) else None
+    try:
+        text.encode("utf-8")
+        if name is not None:
+            name.encode("utf-8")
+    except UnicodeEncodeError:
+        # The request is still valid. Fall back to its quote count.
+        return None
+    return ConversationQuote(text, name)
 
 
 def _display_json(text: str) -> dict[str, Any]:
@@ -461,7 +528,7 @@ def _display_trailer(text: str, tag: str) -> tuple[str, dict[str, Any]]:
     return request, _display_json(payload[:-len(f"\n</{tag}>")])
 
 
-def _display_body(body: str) -> ConversationInput:
+def _display_body(body: str) -> tuple[ConversationInput, dict[str, Any] | None]:
     for tag in _WRAPPER_TAGS:
         end = f"\n</{tag}>"
         if not body.endswith(end):
@@ -471,17 +538,17 @@ def _display_body(body: str) -> ConversationInput:
             if not body.startswith(start):
                 raise ValueError("incomplete context envelope")
             payload = _display_json(body[len(start):-len(end)])
-            return _display_context(_display_wrapper(tag, payload), payload)
+            return _display_context(_display_wrapper(tag, payload), payload), payload
         request, payload = _display_trailer(body, tag)
         # A native answer fragment precedes the entire catch-up envelope.
         if tag == PromptWrapper.CARD_V2.tag and PromptWrapper.CONTEXT_V2.matches(payload):
-            return _display_context(PromptWrapper.CONTEXT_V2, payload, card_request=request)
+            return _display_context(PromptWrapper.CONTEXT_V2, payload, card_request=request), payload
         if tag == PromptWrapper.CARD_V3.tag and "current_message" in payload:
             context = _display_wrapper(PromptWrapper.CONTEXT_V3.tag, payload)
-            return _display_context(context, payload, card_request=request)
-        return _display_request(_display_wrapper(tag, payload), payload, request)
+            return _display_context(context, payload, card_request=request), payload
+        return _display_request(_display_wrapper(tag, payload), payload, request), None
     payload = _display_json(body)
-    return _display_context(_display_wrapper(None, payload), payload)
+    return _display_context(_display_wrapper(None, payload), payload), payload
 
 
 def _display_wrapper(tag: str | None, payload: dict[str, Any]) -> PromptWrapper:

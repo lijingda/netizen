@@ -27,7 +27,7 @@ from ..channel import constants
 from ..delegation_envelope import SIDE_SOURCE_NOTICE, recognize_delegated_output
 from ..management_errors import ConversationReadError
 from ..model_settings import ModelCatalog, ModelCatalogError, TurnModelSettings
-from ..prompt_projection import ConversationInput, project_conversation_input, project_conversation_image_label
+from ..prompt_projection import ConversationInput, project_conversation_parts
 from ..thread_history import AppServerThreadHistory, ThreadHistoryUnavailable
 from .contracts import NativeAnswerImage, NativeLatestAnswer, NativeConversationPage, NativeConversationTurn
 from .contracts import (
@@ -77,26 +77,9 @@ def _summary_inputs(turn: Turn) -> tuple[ConversationInput, ...] | None:
     user = next((item.root for item in turn.items if item.root.type == "userMessage"), None)
     if user is None:
         return None
-    inputs = []
-    parts = [getattr(part, "root", part) for part in user.content]
-    index = 0
-    while index < len(parts):
-        value = parts[index]
-        index += 1
-        text = getattr(value, "text", None)
-        kind = getattr(value, "type", None)
-        if kind == "text" and isinstance(text, str):
-            if index < len(parts) and getattr(parts[index], "type", None) in {"image", "localImage"}:
-                image_label = project_conversation_image_label(text)
-                if image_label is not None:
-                    inputs.append(image_label)
-                    index += 1
-                    continue
-            inputs.append(project_conversation_input(text))
-        else:
-            label = {"image": "图片", "localImage": "本地图片", "skill": "技能", "mention": "提及"}.get(kind, "非文本输入")
-            inputs.append(ConversationInput(f"〔{label}；此处仅显示说明〕"))
-    return tuple(inputs)
+    values = (getattr(part, "root", part) for part in user.content)
+    parts = [(getattr(value, "type", None), getattr(value, "text", None)) for value in values]
+    return tuple(value for value, _ in project_conversation_parts(parts))
 
 
 class NativeQueryRuntime(ForkRuntime):
