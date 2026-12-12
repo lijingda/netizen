@@ -54,9 +54,8 @@ LARKSUITE_CLI_CONFIG_DIR="$NETIZEN_ROOT/lark-app" \
 
 ## 当前消息与历史
 
-当前消息 ID 是请求所附来源块（`feishu_current_message_context`、`feishu_card_answer_context`
-或 `scheduled_plan`）的 `message_id`；带引用或补充上下文时，位于上下文信封的
-`current_message.message_id`（卡片回答的信封在 `feishu_card_answer_context` 内）。
+当前消息 ID 在 `feishu_current_message_context.message_id`；带引用或补充上下文时位于
+`feishu_message_context` 的 `current_message.message_id`。
 Side 首轮的 ID 指向原来的 `/side` 用户消息。
 
 用 `lark-im` 的 `+messages-mget --message-ids <message_id>` 获取真实 `chat_id` / `thread_id`。
