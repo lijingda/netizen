@@ -57,6 +57,8 @@ App Server 的 `thread/unsubscribe` 只移除当前连接订阅。最后一个�
    状态、读取失败或超时显示无法确认，不按错误文字分类。仍不暴露 terminal 明细，不 cleanup、
    terminate 或 signal。同一实测中 Turn 在后台 terminal 运行时照常完成、Thread 回到 `idle`，
    terminal 退出后原生不开始新的 Turn，所以 Codex 结果不附后台工作说明。
+   Worktree 删除前的占用判断按同一事实处理：`notLoaded` 视为没有登记 terminal，返回空闲，
+   不调用列表；此前对 `notLoaded` 调用列表会报错，未加载的普通会话因此被判为占用未知。
 5. `/release` 只作用于当前 active Binding。Lazy Binding 视为无需释放；任何运行中或
    状态未知的原生操作都拒绝。已登记后台 terminal 存在时同样拒绝，不把 release 隐式
    解释为 `/stop` 或 terminal cleanup。确认取消订阅后 Binding、active pointer、Turn

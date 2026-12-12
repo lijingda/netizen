@@ -1192,7 +1192,7 @@ shutdown 先禁止新 timer，取消并排空已有 timer，再关闭 Codex tran
 `/release` 只显式释放当前 active 普通 Binding 的当前
 连接订阅；Lazy Binding 或本来未订阅是幂等成功，busy、后台 terminal 与状态未知都明确
 拒绝。`/status` 展示的也只是本 Netizen
-进程的瞬态订阅投影。`/status` 的后台工作一行显示已登记后台 terminal 的数量：公开 read 为 `notLoaded` 时为无，`idle` 或 `active` 时读取一页列表（超出显示“N 项以上”），其他状态或读取失败显示无法确认（ADR 0028 修订）。Turn 在后台 terminal 运行时照常完成，terminal 退出后原生不开始新 Turn，因此 Codex 结果不附后台工作说明。`unsubscribed`、`notSubscribed` 或 `notLoaded` 不表示 Thread 被删除，
+进程的瞬态订阅投影。`/status` 的后台工作一行显示已登记后台 terminal 的数量：公开 read 为 `notLoaded` 时为无，`idle` 或 `active` 时读取一页列表（超出显示“N 项以上”），其他状态或读取失败显示无法确认（ADR 0028 修订）。Worktree 删除前的占用判断同样把 `notLoaded` 视为没有登记 terminal，不调用列表。Turn 在后台 terminal 运行时照常完成，terminal 退出后原生不开始新 Turn，因此 Codex 结果不附后台工作说明。`unsubscribed`、`notSubscribed` 或 `notLoaded` 不表示 Thread 被删除，
 也不表示 writer 立即释放：最后一个订阅者离开后何时卸载，由 Codex 的
 `thread_unload_delay_secs` 决定（0.177.3 默认 60 秒）；Netizen 不设置该值。
 

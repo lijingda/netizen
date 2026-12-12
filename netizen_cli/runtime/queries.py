@@ -242,7 +242,9 @@ class NativeQueryRuntime(ForkRuntime):
                 status = _thread_status_type(native)
                 if local_busy or status == "active":
                     return {"cwd": cwd, "status": "active"}
-                if status not in {"idle", "notLoaded"} or self._background_terminal_inspector is None:
+                if status == "notLoaded":
+                    return {"cwd": cwd, "status": "idle"}
+                if status != "idle" or self._background_terminal_inspector is None:
                     return {"cwd": cwd, "status": "unknown"}
                 if await self._background_terminal_inspector.has_running(binding.native_thread_id):
                     return {"cwd": cwd, "status": "active"}
