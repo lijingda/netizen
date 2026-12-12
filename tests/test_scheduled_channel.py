@@ -23,6 +23,8 @@ from lark_channel import (
 )
 
 from tests.support.reply_events import open_card
+from tests.support.prompt_wrappers import without_runtime_guidance
+
 from netizen_cli.channel.reply_events import PresentationKey
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.bindings import BindingTaskFeedback, BindingTurnSettings
@@ -279,10 +281,14 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(submission["origin"].message_id, "om_root")
         self.assertEqual(submission["skill_names"], ("reports",))
         self.assertTrue(submission["input"].startswith(claim.plan.instructions))
-        metadata = json.loads(submission["input"].split("<scheduled_plan>\n")[1].split("\n</scheduled_plan>")[0])
+        metadata = json.loads(without_runtime_guidance(submission["input"]).split("<scheduled_plan>\n")[1].split("\n</scheduled_plan>")[0])
         self.assertEqual(metadata["kind"], "scheduled_plan")
         self.assertEqual(metadata["version"], 1)
         self.assertEqual(metadata["execution_host"], "netizen")
+        # New-topic metadata has its own flat schema; history preserves the raw native input.
+        from netizen_cli.prompt_projection import ConversationInput, project_conversation_input
+        for text in (submission["input"], without_runtime_guidance(submission["input"])):
+            self.assertEqual(project_conversation_input(text), ConversationInput(text, raw=True))
         self.assertEqual(metadata["trigger_source"], "scheduled")
         self.assertIn("attribution only", metadata["handling"])
         self.assertNotIn("sender_id", metadata)
@@ -308,7 +314,7 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(panel["elements"][0]["text"]["content"], claim.plan.instructions[:3000] + "…")
         self.assertEqual(body[-1]["text"]["content"], "运行中可用 /stop 停止，结束后可在本话题继续交流。")
         submission, = self.submissions
-        metadata = json.loads(submission["input"].split("<scheduled_plan>\n")[1].split("\n</scheduled_plan>")[0])
+        metadata = json.loads(without_runtime_guidance(submission["input"]).split("<scheduled_plan>\n")[1].split("\n</scheduled_plan>")[0])
         self.assertEqual(metadata["trigger_source"], "manual")
         self.assertEqual(metadata["creation_source"], claim.plan.source)
         self.assertIn("attribution only", metadata["handling"])

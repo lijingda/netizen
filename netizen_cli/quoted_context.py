@@ -23,7 +23,7 @@ from .message_projection import (
     historical_projection_json,
     project_quoted_message,
 )
-from .prompt_projection import CurrentMessageProjection, render_current_message_json
+from .prompt_projection import CurrentMessageProjection, render_current_message_json, with_runtime_guidance
 
 
 _SDK_RAW_COMPAT_VERSION = "1.4.0"
@@ -134,7 +134,7 @@ def compose_quoted_prompt(
         quoted,
         image_prompt_refs=image_prompt_refs,
     )
-    return (
+    return with_runtime_guidance(
         "{\n"
         f'  "kind": {json.dumps(_PROMPT_KIND, ensure_ascii=False)},\n'
         f'  "version": {_PROMPT_VERSION},\n'

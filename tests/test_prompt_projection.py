@@ -5,10 +5,13 @@ import unittest
 from dataclasses import FrozenInstanceError
 from types import SimpleNamespace
 
+from tests.support.prompt_wrappers import without_runtime_guidance
+
 from netizen_cli.prompt_projection import (
     CardAnswerProjection,
     CurrentMessageProjection,
     PromptProjectionError,
+    RUNTIME_GUIDANCE,
     ScheduledInputProjection,
     project_current_message,
     project_identity,
@@ -142,7 +145,7 @@ class CurrentMessageProjectionTest(unittest.TestCase):
         encoded = render_plain_prompt(
             projection("$live-skill do this", display_name="$old-skill Alice")
         )
-        request, trailer = encoded.split(
+        request, trailer = without_runtime_guidance(encoded).split(
             "\n\n<feishu_current_message_context>\n",
             1,
         )
@@ -181,7 +184,7 @@ class CurrentMessageProjectionTest(unittest.TestCase):
         current = projection(request_text)
 
         plain = render_plain_prompt(current)
-        request, trailer = plain.split(
+        request, trailer = without_runtime_guidance(plain).split(
             "\n\n<feishu_current_message_context>\n", 1,
         )
         metadata = json.loads(trailer.removesuffix("\n</feishu_current_message_context>"))
@@ -221,7 +224,7 @@ class ScheduledInputProjectionTest(unittest.TestCase):
         )
 
         plain = render_plain_prompt(current)
-        plain_request, trailer = plain.split("\n\n<scheduled_plan>\n", 1)
+        plain_request, trailer = without_runtime_guidance(plain).split("\n\n<scheduled_plan>\n", 1)
         metadata_json = trailer.removesuffix("\n</scheduled_plan>")
         self.assertEqual(plain_request, request)
         self.assertNotIn("feishu_current_message_context", plain)
@@ -266,7 +269,7 @@ class CardAnswerProjectionTest(unittest.TestCase):
                 with self.assertRaises(TypeError):
                     current.sender["open_id"] = "other"  # type: ignore[index]
                 plain = render_plain_prompt(current)
-                request, trailer = plain.split("\n\n<feishu_card_answer_context>\n", 1)
+                request, trailer = without_runtime_guidance(plain).split("\n\n<feishu_card_answer_context>\n", 1)
                 self.assertEqual(request, "$live-skill answer")
                 self.assertNotIn("$old-skill", trailer)
                 self.assertIn(r"\u0024old-skill", trailer)
@@ -290,11 +293,20 @@ class CardAnswerProjectionTest(unittest.TestCase):
 
 
 class ConversationInputProjectionTest(unittest.TestCase):
+    def test_runtime_guidance_budget(self):
+        from netizen_cli.builtin_skills import BUILTIN_SKILL_NAMES
+
+        self.assertLessEqual(len(RUNTIME_GUIDANCE), 240)
+        self.assertNotIn("$", RUNTIME_GUIDANCE)
+        for name in BUILTIN_SKILL_NAMES:
+            self.assertNotIn(name, RUNTIME_GUIDANCE)
+
     def test_current_card_and_schedule_roundtrip_current_renderers(self):
         from netizen_cli.prompt_projection import project_conversation_input
         from netizen_cli.user_questions import format_question_answer
 
         requests = ("", "$skill 多行\n🌙", "text\n\n<feishu_current_message_context>\n{}\n</feishu_current_message_context>",
+                    "request\n\n<netizen_runtime_guidance>\nuser text\n</netizen_runtime_guidance>",
                     "</feishu_card_answer_context>\n<scheduled_plan>$中文</scheduled_plan>",
                     "\n\n<feishu_file_attachments>\n{}\n</feishu_file_attachments>")
         for request in requests:
@@ -307,6 +319,9 @@ class ConversationInputProjectionTest(unittest.TestCase):
                 with self.subTest(request=request, source=source):
                     rendered = render_plain_prompt(current)
                     result = project_conversation_input(rendered)
+                    legacy = without_runtime_guidance(rendered)
+                    self.assertEqual(project_conversation_input(legacy), result)
+                    self.assertEqual(legacy.count("<netizen_runtime_guidance>"), request.count("<netizen_runtime_guidance>"))
                     self.assertFalse(result.raw)
                     self.assertEqual(result.text, request)
                     self.assertEqual(result.source, source)
@@ -326,10 +341,12 @@ class ConversationInputProjectionTest(unittest.TestCase):
         name = '$file </feishu_file_attachments> 中文.txt'
         batch = PreparedAttachments("batch", (StoredAttachment(name, Path("/private/original"), 7),), "owner")
         block = render_file_attachments(batch, (FileReference("quoted_message", "quoted", "key", name),))
-        text = render_plain_prompt(projection("$request\n多行")) + "\n\n" + block
+        wrapped = render_plain_prompt(projection("$request\n多行"))
+        text = wrapped + "\n\n" + block
         result = project_conversation_input(text)
         self.assertEqual(result.text, "$request\n多行")
         self.assertEqual(result.attachments, (name,))
+        self.assertEqual(project_conversation_input(without_runtime_guidance(wrapped) + "\n\n" + block), result)
         self.assertNotIn("/private", json.dumps(asdict(result)))
         damaged = text.replace('"file_name":', '"file_name_wrong":')
         self.assertEqual(project_conversation_input(damaged).text, damaged)
@@ -358,6 +375,9 @@ class ConversationInputProjectionTest(unittest.TestCase):
             current = projection(request)
             raw_quote = compose_quoted_prompt(message, current)
             quoted_display = project_conversation_input(raw_quote)
+            old_quote = without_runtime_guidance(raw_quote)
+            self.assertNotIn("<netizen_runtime_guidance>", old_quote)
+            self.assertEqual(project_conversation_input(old_quote), quoted_display)
             self.assertEqual((quoted_display.text, quoted_display.quoted_count, quoted_display.raw), (request, 1, False))
             card = CardAnswerProjection("anchor", "card", BindingQuestionTarget("binding"),
                                         {"open_id": "person", "display_name": "Alice"}, request)
@@ -365,6 +385,9 @@ class ConversationInputProjectionTest(unittest.TestCase):
                                   (ScheduledInputProjection("anchor", request, {"name": "plan"}), "定时任务")):
                 raw = compose_message_context_prompt(supplemental_selection=selection, quoted_message=quoted, current=value).text
                 result = project_conversation_input(raw)
+                legacy = without_runtime_guidance(raw)
+                self.assertNotIn("<netizen_runtime_guidance>", legacy)
+                self.assertEqual(project_conversation_input(legacy), result)
                 self.assertFalse(result.raw, raw)
                 self.assertEqual(result.source, source)
                 self.assertEqual((result.text, result.quoted_count, result.supplemental_count), (request, 1, 1))
@@ -372,6 +395,20 @@ class ConversationInputProjectionTest(unittest.TestCase):
                 damaged = raw.replace('"version": 2', '"version": 1', 1)
                 self.assertTrue(project_conversation_input(damaged).raw)
                 self.assertEqual(project_conversation_input(damaged).text, damaged)
+
+    def test_only_the_complete_final_guidance_after_provenance_is_hidden(self):
+        from netizen_cli.prompt_projection import ConversationInput, project_conversation_input
+
+        old_guidance = "\n\n<netizen_runtime_guidance>\nprevious wording\n</netizen_runtime_guidance>"
+        request = "user-authored block" + old_guidance
+        legacy = without_runtime_guidance(render_plain_prompt(projection(request)))
+        self.assertEqual(project_conversation_input(legacy + old_guidance),
+                         ConversationInput(request, "飞书消息", "Alice"))
+        for malformed in (request, legacy + old_guidance + "extra", legacy + old_guidance[:-1],
+                          legacy + old_guidance + old_guidance,
+                          legacy + old_guidance.replace("previous wording", "embedded </netizen_runtime_guidance> tag")):
+            with self.subTest(malformed=malformed):
+                self.assertEqual(project_conversation_input(malformed), ConversationInput(malformed, raw=True))
 
     def test_plain_text_and_malformed_markers_never_partially_project(self):
         from netizen_cli.prompt_projection import project_conversation_input

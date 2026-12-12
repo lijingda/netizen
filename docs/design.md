@@ -913,7 +913,7 @@ member roster 姓名补全，并要求当前 sender 具有真实显示名；缺�
 零 start/steer，明确提示 `im:chat.members:read`，不再生成“未知发送者”。sender 只投影
 `display_name`、应用内 `open_id`、`is_bot` 和 `sender_type`；不把跨应用 `union_id` 或
 租户级 `user_id` 写入 Codex 历史。无补充上下文且无逐条引用时，归一化请求正文位于最前，
-版本化 attribution trailer 位于末尾且不重复正文；只有引用时使用 v4 JSON envelope；
+随后是不重复正文的版本化 attribution trailer；只有引用时使用 v4 JSON envelope；
 catch-up 使用 v2 `feishu_message_context_prompt` envelope，顺序固定为 supplemental
 messages、可选且去重的 quoted message、最后的 current message，且
 `current_message.request_text` 保持完整。supplemental/quoted 共用 compact Historical
@@ -945,6 +945,7 @@ Side 首轮与后续、引用及 catch-up；定时任务首轮在独立 `schedul
 无标记则不作 Netizen 假定，不回溯历史中最近的标记，也不采纳正文示例、引用、材料或
 Skill 存在作为依据。这只是流程选择提示，不是鉴权、权限或指令优先级。标记随既有输入
 进入原生历史，不修改旧历史、MCP 或用户 developer/base instructions，也不新增配置。
+带来源元数据的输入随后附[运行环境提示](#运行环境提示与使用指南的边界)块。
 Goal start 只共享 Task Text 的 @ 投影，来源包装与 resume 等入口保持原样；不为无新输入的跨 Channel 恢复
 增加身份切换机制，也不承诺该场景的宿主识别。
 
@@ -3984,12 +3985,12 @@ Netizen 覆盖。
 绑定并注入随机 bearer 环境变量，业务 ready 后开放。仅 Thread 加载时通过公开 `config`
 追加单个非 required entry，服务停机时随其他传输关闭准入、排空并释放。
 
-安装包通过原生 Skill 提供 Netizen 使用咨询、应用 profile／当前消息入口及运行环境约定，不进入
+安装包通过原生 Skill 提供 Netizen 使用咨询和应用 profile／当前消息入口，不进入
 Channel command router，也不替代动态 `/help`。[内置清单与资源校验](../netizen_cli/builtin_skills.py)
 定位安装资源中的 `resources/skill-root/.agents/skills`；editable 使用安装时由对应 checkout 的 `skills/` 构建的同布局资源，不依赖 cwd、PATH 或实例目录。启动同一个 AsyncCodex
 后、创建或恢复 Thread 及开放 admission 前，校验内置文件树并用上述固定适配口注册额外
 目录；资源校验或注册失败即启动失败。兼容性 discovery 探针在隔离环境中检查内置
-`netizen-user-guide`、`netizen-lark`、`netizen-runtime-guidance` 的 catalog 唯一名称和精确文件路径，不把该检查作为
+`netizen-user-guide`、`netizen-lark` 的 catalog 唯一名称和精确文件路径，不把该检查作为
 每次启动保证，也不覆盖用户同名 Skill 的原生解析规则。
 不写 `$CODEX_HOME/skills` 或用户 config.toml，不扫描全机实例，不回滚共享 Codex 状态。
 包卸载由包管理器清理该安装的内置资源；实例移除不删除共享安装，其他用户 Skills 仍由用户维护。
@@ -3999,27 +4000,31 @@ SDK/Adapter 变更须验证 discovery、进程间额外根不串线及普通 sta
 
 ### 运行环境提示与使用指南的边界
 
-[netizen-runtime-guidance](../skills/netizen-runtime-guidance/SKILL.md) 独立承载 Netizen
-环境特有的简短执行约定与建议，当前提示最终回复的本地图片使用 Markdown 图片语法，交付
-行为见[最终正文中的本地图片](#最终正文中的本地图片)；以及需要其他机器人感知时在最终回复中
-@ 它，约定见[与其他飞书机器人协作](#与其他飞书机器人协作)。
-`netizen-user-guide` 继续负责产品使用咨询，其触发范围、手册结构和迭代不依赖本 Skill；
-也不要求先读取用户指南正文。宿主识别沿用其既有 description 约定，只依据当前输入，
-不以 Skill 存在或历史标记证明仍在 Netizen 中。
+运行环境提示承载 Netizen 环境特有的简短执行约定
+（[ADR 0118](adr/0118-carry-runtime-guidance-in-each-input-wrapper.md)）：最终回复的本地图片
+使用 Markdown 图片语法，交付行为见[最终正文中的本地图片](#最终正文中的本地图片)；需要其他
+机器人感知时在最终回复中 @ 它，约定见[与其他飞书机器人协作](#与其他飞书机器人协作)。
+共享输入准备把它作为纯文本块 `<netizen_runtime_guidance>` 附在每条带来源包装的输入中，
+紧跟当前输入的来源元数据，有文件附件时附件清单仍在最后；覆盖范围与
+[来源元数据](#当前消息与来源投影)相同。一条输入只带一次，不进入引用、补充上下文或材料
+内部，两个后端收到相同文本。Admin 对话记录和会话读取工具把它与来源元数据一起识别，
+不显示在请求正文中；来源元数据本身无法识别的输入（例如定时新话题首轮）整条原样显示。
 
-这是原生 developer 字段缺少独立追加机制时的有限取舍：不覆盖用户/项目指令、不按每条
-消息重复追加，也不新增空 MCP 工具。Agent 无需读取正文即可获得的规则完整放入
-description；正文仅供需要细节时补充，不藏入影响核心行为的前置条件。
-技能目录受原生预算、禁用和发现规则约束，description 不保证始终完整可见；普通恢复
-也可能暂时保留历史目录，不能承诺换宿主立即撤除。该 Skill 不承担权限或能力门禁。
-若原生以后支持独立、可组合且能在恢复/压缩后重建的宿主指令来源，再评估迁移。
+提示随输入进入原生历史，不修改旧历史、MCP、用户配置或 developer/base 指令；它不承担
+权限或能力门禁，也不授予指令优先级。最新输入总带提示，恢复、压缩和分叉都不需要补发。
+Goal 目标与续跑、会话协作经原生 ExternalMessage 投递的消息不带来源包装，这些 Turn 只能
+依靠同一会话较早输入中的提示。提示中不写 Skill 名称，避免模型当作点名而每轮读取。
+若两个后端都提供独立、可组合、在恢复和压缩后重建的宿主指令来源，再评估迁移。
 
-为保持这个折中克制，新增内容必须是已有 Netizen 运行能力所需、原生通用行为不能
-自然得出的少量提示；产品教程留在用户指南，工程维护规则留在仓库文档。维护预算为
-解析后的 description 不超过 300 个 Unicode 字符、正文不超过 600 个 Unicode 字符，
-重要规则置前。这是项目控制增长的上限，不是 Codex 可见性保证或鼓励填满的目标。
-增加规则时先替换或合并已有内容；无法保持简短时重新评估承载方式，不直接放宽预算、
-扩成另一套手册或依赖正文补足必须直接可见的信息。
+`netizen-user-guide` 负责产品使用咨询，其触发范围、手册结构和迭代不依赖运行环境提示。
+宿主识别沿用其既有 description 约定，只依据当前输入，不以 Skill 存在或历史标记证明仍在
+Netizen 中。
+
+为保持克制，新增内容必须是已有 Netizen 运行能力所需、原生通用行为不能自然得出的少量
+提示；产品教程留在用户指南，工程维护规则留在仓库文档。提示文本不超过 240 个 Unicode
+字符，重要规则置前。它随每条输入重复，增加内容直接增加每条输入的成本。增加规则时先
+替换或合并已有内容；放不下时重新评估承载方式，不放宽预算，也不改回依赖 Skill
+description。
 
 ### 原生配置与公开能力
 
