@@ -7,6 +7,57 @@
 旧版本、mock provider、API ACK、浏览器 fixture 和真实客户端证据不可互相替代。
 不在这里记录私有主机坐标；原始私有证据继续留在忽略文件或运维系统。
 
+<a id="sdk-01771-20261212"></a>
+
+## 2026-12-12：SDK 0.177.1 升级
+
+`0.173.0` → `0.177.1` 跨越 0.174.0–0.177.0，完成精确 Python 包与 bundled App Server 源码复核，并经独立盲审交叉
+检查。`rust-v0.177.0` 早于 `rust-v0.176.1` 发布，PyPI 两包都没有 0.176.0，因此按 `rust-v0.173.0` 与
+`rust-v0.177.1` 两个 tag 的树比较。SDK 手写层逐字节相同，只有生成模型变化：1149 → 1164（新增 15、删除 0、
+变化 23），通知注册 87 → 88。stable 客户端请求 110、服务端请求 10 不变，Netizen 使用的请求与通知定义逐项相同，
+随附模型目录不变。`CodexErrorInfo` 与 `ModelProviderError` 未变，ADR 0093 的分类不扩大；六项既有延期的重新评估
+条件均未触发，另新增按 Thread provider 读取额度（`threadId`）的延期项。cleanup 与 Activity 保留原门禁，使用新版
+源码指纹 `a287d9ba08c6db725db5146a847cdf390ccb8bd98ff7edde9eff3d15ad4d8601`。
+
+门禁与探针前提按设计触发三处。额度读取参数新增 `threadId`，月度额度新增 `unit`（`credit`/`usd`，上限可为
+`"unlimited"`）：适配器门禁补齐字段且不发送空值，月度额度改按原生单位与十进制精度显示，无上限时只显示已用与重置
+时间，只有月度数据时卡片仍可用。审核元数据新增 `promptWellbeingResults`，契约测试补键。原生 Goal 工具移入
+`goals` 命名空间，两个 mock 探针的脚本化调用补命名空间。
+
+原生默认值中，`omit_skill_descriptions` 转为稳定并默认开启，模型可见的 Skill 目录只列名称与路径，
+`netizen-runtime-guidance` 写在 description 中的两条运行约定因此不再可见。按
+[ADR 0118](adr/0118-carry-runtime-guidance-in-each-input-wrapper.md) 改为在每条带来源包装的输入中附加运行环境
+提示块，并删除该 Skill（单独 PR 先合入）。真实模型评测中，Codex 0.177.1 只靠 Skill 名称时 `gpt-6.2-sol` low
+为 26/33、`gpt-6.2-astra` xhigh 为 32/33，新方案下两者均为 33/33；agy 改动前后均为 33/33。Goal 工具延迟加载、
+推理摘要并发交付等其余默认变化由原生生效。
+
+独立复核另发现三个与升级无关的既有缺陷，按维护者决定在单独 PR 修复：网址形式的 `codex-file-citation` 在飞书与
+Admin 中改为显示链接；用户手册的卸载等待时间改为原生默认约 1 分钟；托管 provider 定义或路由变化导致同名 provider
+冲突时，提示改为说明定义或路由已变更。升级 PR 的 CI 还暴露了一个 agy 关停展示测试的时序竞争，也在这个单独 PR 中修正。
+
+升级 PR 的 CI 通过，包括 Linux 3.11–3.14、wheel/sdist、Native isolated 与 Admin browser smoke。在 `9580e10` 上
+手动触发的完整 workflow 也通过，包括 macOS arm64，执行 4,915 项测试（Linux 跳过 18 项，macOS 跳过 19 项）。
+
+live 全集在干净提交 `9580e10` 上经 `run_upgrade_regression.py --live` 执行，环境为 Linux x86_64 源码 checkout、
+CPython 3.11，使用默认模型 `gpt-6.3-astra`。共 52 项（17 个原生 phase、12 个账号专项、23 个隔离探针），首轮全部
+通过，用时约 21 分钟，无残留告警，运行前后源码未变。
+
+- `sdk-goal` 在真实模型下完成 Goal 的启动、steer、恢复与完成后清除。
+- 显式 Skill 调用不受描述省略影响：`sdk-skills` 的 typed 输入与 steer 通过，`skill-execution` 七个阶段都读到
+  正文与资源。
+- 真实账号额度读取成功，返回 1 个额度桶、1 个窗口。
+- idle 场景 unsubscribe ACK 约 1 ms 返回，10.003 秒出现慢关闭告警。
+- `turn-diff-root` 3 例、定时话题挂载 6 例、事项工具挂载 35 例通过。
+
+以下项目未验证：
+
+- 网关 provider 的美元月度额度只经 mock 与单元测试覆盖，没有真实网关账号。
+- 远端模型目录声明 `deferred_message_user_tools` 后原生提问卡的出现频率。
+- 托管 provider 白名单。
+- 真实飞书投递、客户端显示，以及 Linux/macOS 服务部署/ready 验收。
+
+本次没有发布、更新或重启已有实例。
+
 <a id="sdk-0173-20261203"></a>
 
 ## 2026-12-03：SDK 0.173.0 升级

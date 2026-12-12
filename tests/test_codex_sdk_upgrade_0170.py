@@ -68,7 +68,8 @@ class CodexAnswerDisplayContractTest(unittest.TestCase):
                         self.assertEqual(root.text, text)
                         self.assertEqual(
                             root.moderation.model_dump(mode="json", by_alias=True),
-                            {"moderated": expected_moderated, "display": expected_display},
+                            {"moderated": expected_moderated, "display": expected_display,
+                             "promptWellbeingResults": None},
                         )
 
                         target = {"expected_thread_id": "thread-one", "expected_turn_id": turn_id}

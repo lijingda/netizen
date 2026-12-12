@@ -23,6 +23,7 @@ from netizen_cli.account_rate_limits import (
     AppServerAccountRateLimits,
     facade_migration_requirements,
 )
+from netizen_cli.cards.usage import account_usage_card
 from netizen_cli.sdk_gap_adapter import (
     SdkFacadeMigrationRequired,
     SdkGapCapabilityUnavailable,
@@ -244,6 +245,54 @@ class AccountRateLimitsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(snapshot.buckets[0].monthly_limit, AccountMonthlyCreditLimit(
                     0, 0, remaining, 0,
                 ))
+
+    async def test_monthly_only_cards_preserve_native_units_and_omit_unlimited_bars(self):
+        for multiple in (False, True):
+            for unit, used, limit, expected in (
+                ("usd", "12.50", "100.000", "12.50 / 100.000 USD"),
+                ("usd", "12.5", "unlimited", "12.5 USD"),
+                ("credit", "12.50", "1000", "13 / 1,000 credits"),
+                ("credit", "12.50", "unlimited", "13 credits"),
+            ):
+                with self.subTest(multiple=multiple, unit=unit, limit=limit):
+                    unlimited = limit == "unlimited"
+                    bucket = {"individualLimit": {
+                        "unit": unit, "limit": limit, "used": used,
+                        "remainingPercent": 100 if unlimited else 43, "resetsAt": 1791600000,
+                    }}
+                    payload = (
+                        _response(rateLimitsByLimitId={"codex": bucket})
+                        if multiple else {"rateLimits": bucket}
+                    )
+                    snapshot = await _adapter(payload).read()
+                    text = account_usage_card(snapshot).card["body"]["elements"][0]["content"]
+                    self.assertIn(expected, text)
+                    self.assertIn("1791600000000", text)
+                    if unlimited:
+                        self.assertIn("无上限", text)
+                        self.assertNotRegex(text, r"[%█░]")
+                    else:
+                        self.assertIn("剩余 43%", text)
+                        self.assertIn("█", text)
+
+    async def test_invalid_monthly_field_only_drops_that_row(self):
+        for multiple in (False, True):
+            for field, invalid in (
+                ("used", "<private>"), ("limit", "no limit"), ("unit", "unknown"),
+                ("resetsAt", -1), ("remainingPercent", "100"), ("used", None),
+            ):
+                with self.subTest(multiple=multiple, field=field):
+                    bucket = _bucket(individualLimit={
+                        "unit": "usd", "limit": "unlimited", "used": "0.01",
+                        "remainingPercent": 100, "resetsAt": 0, field: invalid,
+                    })
+                    payload = (
+                        _response(rateLimitsByLimitId={"codex": bucket})
+                        if multiple else {"rateLimits": bucket}
+                    )
+                    snapshot = await _adapter(payload).read()
+                    self.assertIsNone(snapshot.buckets[0].monthly_limit)
+                    self.assertEqual(snapshot.buckets[0].primary.used_percent, 37)
 
     async def test_optional_typed_fields_are_strict_before_legacy_or_map_coercion(self):
         invalid_buckets = (

@@ -66,7 +66,7 @@ async def _case(root: Path, name: str) -> dict[str, Any]:
         replies.append(_reply("resumed-after-rejection"))
     if goal_case:
         complete_tool = {"type": "response.output_item.done", "item": {
-            "type": "function_call", "call_id": "complete-goal", "name": "update_goal",
+            "type": "function_call", "call_id": "complete-goal", "namespace": "goals", "name": "update_goal",
             "arguments": json.dumps({"status": "complete"}),
         }}
         replies[1] = (200, response_events("complete-goal", complete_tool))
