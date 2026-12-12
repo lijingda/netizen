@@ -16,6 +16,11 @@ from .user_questions import BindingQuestionTarget, SideQuestionTarget, QuestionT
 
 _PROMPT_KIND = "feishu_current_message"
 _PROMPT_VERSION = 1
+RUNTIME_GUIDANCE = (
+    '最终回复中展示本地图片时，用 ![说明](/绝对路径) 引用实际存在的 PNG/JPEG/GIF/WebP 文件，Netizen 负责上传；普通链接或裸路径不会显示为图片。\n'
+    '群内机器人只收到 @ 它的消息：答复机器人的请求或需要其他机器人处理时，在最终回复中写 <at user_id="ou_…">名称</at>，ID 照抄输入，输入中没有时用 Netizen 机器人身份列出当前群成员获取；仅确认或无需对方再行动时不 @，进展消息中不 @。'
+)
+_GUIDANCE_TAG = "netizen_runtime_guidance"
 _SUPPORTED_MESSAGE_TYPES = frozenset({"text", "image", "post", "file"}) | MATERIAL_MESSAGE_TYPES
 _SUPPORTED_CONTENT_FIDELITY = frozenset(
     {"full_text", "full_multimodal", "visible_text", "bounded_aggregate"}
@@ -273,35 +278,26 @@ def project_current_content(
     )
 
 
-def render_plain_prompt(current: MessageInputProjection) -> str:
-    """Keep the request preview first, followed by inert attribution metadata."""
+def with_runtime_guidance(envelope: str) -> str:
+    return f"{envelope}\n\n<{_GUIDANCE_TAG}>\n{RUNTIME_GUIDANCE}\n</{_GUIDANCE_TAG}>"
 
+
+def render_plain_prompt(current: MessageInputProjection) -> str:
+    """Keep the request preview first, followed by attribution and guidance."""
+
+    metadata = current.metadata()
     if isinstance(current, ScheduledInputProjection):
-        return (
-            f"{current.request_text}\n\n"
-            "<scheduled_plan>\n"
-            f"{_metadata_json(current.metadata())}\n"
-            "</scheduled_plan>"
-        )
-    if isinstance(current, CardAnswerProjection):
-        return (
-            f"{current.request_text}\n\n"
-            "<feishu_card_answer_context>\n"
-            f"{_metadata_json(current.metadata())}\n"
-            "</feishu_card_answer_context>"
-        )
-    context = {
-        "kind": _PROMPT_KIND,
-        "version": _PROMPT_VERSION,
-        **current.metadata(),
-        "handling": ATTRIBUTION_HANDLING,
-    }
-    metadata_json = _metadata_json(context)
-    return (
-        f"{current.request_text}\n\n"
-        "<feishu_current_message_context>\n"
-        f"{metadata_json}\n"
-        "</feishu_current_message_context>"
+        tag = "scheduled_plan"
+    elif isinstance(current, CardAnswerProjection):
+        tag = "feishu_card_answer_context"
+    else:
+        tag = "feishu_current_message_context"
+        metadata = {
+            "kind": _PROMPT_KIND, "version": _PROMPT_VERSION,
+            **metadata, "handling": ATTRIBUTION_HANDLING,
+        }
+    return with_runtime_guidance(
+        f"{current.request_text}\n\n<{tag}>\n{_metadata_json(metadata)}\n</{tag}>"
     )
 
 
@@ -350,7 +346,7 @@ class ConversationInput:
 _DISPLAY_MARKERS = (
     "feishu_current_message", "feishu_card_answer_context", "feishu_question_answer",
     "scheduled_plan", "feishu_quoted_prompt", "feishu_message_context_prompt",
-    "feishu_file_attachments", "feishu_image_input",
+    "feishu_file_attachments", "feishu_image_input", _GUIDANCE_TAG,
 )
 _DISPLAY_MARKER_RE = re.compile(
     r"</?(?:" + "|".join(_DISPLAY_MARKERS) + r")"
@@ -398,6 +394,13 @@ def project_conversation_input(text: str) -> ConversationInput:
                     raise ValueError("invalid attachment")
                 names.append(item["file_name"])
             attachments = tuple(names)
+        guidance_end = f"</{_GUIDANCE_TAG}>"
+        if body.endswith("\n" + guidance_end):
+            body, separator, guidance = body.removesuffix("\n" + guidance_end).rpartition(
+                f"\n\n<{_GUIDANCE_TAG}>\n"
+            )
+            if not separator or guidance_end in guidance:
+                raise ValueError("invalid runtime guidance")
         for tag, source in (
             ("feishu_current_message_context", "飞书消息"),
             ("feishu_card_answer_context", "卡片回答"),

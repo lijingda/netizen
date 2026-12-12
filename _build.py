@@ -8,7 +8,7 @@ from setuptools.command.sdist import sdist
 
 
 _SKILLS = Path("netizen_cli/resources/skill-root/.agents/skills")
-_NAMES = ("netizen-lark", "netizen-user-guide", "netizen-runtime-guidance")
+_NAMES = ("netizen-lark", "netizen-user-guide")
 
 
 def _copy_skills(source: Path, target: Path) -> None:

@@ -3,6 +3,7 @@ status: accepted
 date: 2026-12-03
 amends: 0063
 related: 0029, 0039, 0081, 0107, 0113
+amended_by: 0118
 ---
 
 # 用飞书 @ 承载 Agent 与其他机器人的协作

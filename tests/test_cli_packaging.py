@@ -68,6 +68,11 @@ class BuiltArtifactTests(unittest.TestCase):
         verify_wheel(self.wheel, self.version)
         with zipfile.ZipFile(self.wheel) as wheel:
             names = set(wheel.namelist())
+            skill_root = "netizen_cli/resources/skill-root/.agents/skills/"
+            self.assertEqual(
+                {name.removeprefix(skill_root).split("/")[0] for name in names if name.startswith(skill_root)},
+                {"netizen-lark", "netizen-user-guide"},
+            )
             for path in (ROOT / "skills").rglob("*"):
                 if path.is_file():
                     target = "netizen_cli/resources/skill-root/.agents/" + path.relative_to(ROOT).as_posix()

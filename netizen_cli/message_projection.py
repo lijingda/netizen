@@ -30,6 +30,7 @@ from .prompt_projection import (
     MessageInputProjection,
     project_identity,
     render_current_message_json,
+    with_runtime_guidance,
 )
 
 
@@ -557,7 +558,7 @@ def compose_message_context_prompt(
             + "\n".join(parts) + "\n</feishu_card_answer_context>"
         )
     return ContextPromptProjection(
-        text=text,
+        text=with_runtime_guidance(text),
         stats=final_stats,
         supplemental_messages=retained,
     )

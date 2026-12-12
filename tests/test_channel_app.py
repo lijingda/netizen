@@ -34,6 +34,8 @@ from openai_codex import ImageInput, TextInput
 from openai_codex.errors import InternalRpcError
 from openai_codex.types import ThreadItem, TurnError
 
+from tests.support.prompt_wrappers import decode_context_prompt
+
 from netizen_cli.runtime.codex_status import codex_read_providers
 from tests.support.binding_inventory import scope_bindings
 from netizen_cli import channel_app
@@ -1633,7 +1635,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         await self.app.handle_message(prompt)
 
         submitted = self.runtime.submit_calls[0]
-        envelope = json.loads(submitted["input"])
+        envelope = decode_context_prompt(submitted["input"])
         self.assertEqual(envelope["kind"], "feishu_message_context_prompt")
         self.assertEqual(envelope["version"], 2)
         self.assertEqual(envelope["supplemental_messages"][0]["ref"], "h1")
@@ -1738,7 +1740,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         await self.app.handle_message(prompt)
 
         submitted = self.runtime.submit_calls[0]
-        envelope = json.loads(submitted["input"])
+        envelope = decode_context_prompt(submitted["input"])
         self.assertEqual(
             envelope["supplemental_messages"][0]["sender"]["display_name"],
             "List Alice",
@@ -1872,7 +1874,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
                 for label in labels
             )
         )
-        envelope = json.loads(native_input[-1].text)
+        envelope = decode_context_prompt(native_input[-1].text)
         self.assertEqual(envelope["version"], 2)
         self.assertEqual(
             envelope["supplemental_messages"][0]["attachments"],
@@ -5622,7 +5624,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         await self.app.handle_message(message)
 
         call = self.runtime.submit_calls[-1]
-        envelope = json.loads(call["input"])
+        envelope = decode_context_prompt(call["input"])
         self.assertEqual(
             envelope["current_message"]["request_text"],
             '<at target="self">&#36;not-a-skill 椰羊</at> $code-review 请 '
@@ -6042,7 +6044,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
                 for label in labels
             )
         )
-        envelope = json.loads(native_input[-1].text)
+        envelope = decode_context_prompt(native_input[-1].text)
         self.assertEqual(envelope["kind"], "feishu_quoted_prompt")
         self.assertEqual(envelope["version"], 4)
         self.assertEqual(
@@ -6132,7 +6134,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([label["index"] for label in labels], [1, 2])
         self.assertEqual([label["count"] for label in labels], [2, 2])
         self.assertEqual([label["ref"] for label in labels], ["img1", "img2"])
-        envelope = json.loads(native_input[-1].text)
+        envelope = decode_context_prompt(native_input[-1].text)
         self.assertEqual(envelope["kind"], "feishu_quoted_prompt")
         self.assertEqual(envelope["version"], 4)
         self.assertEqual(
@@ -6284,7 +6286,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.fetch_inbound_calls, ["om_quoted"])
         submitted = self.runtime.submit_calls[0]
         self.assertEqual(submitted["admission"].binding_id, binding.id)
-        envelope = json.loads(submitted["input"])
+        envelope = decode_context_prompt(submitted["input"])
         self.assertEqual(envelope["kind"], "feishu_quoted_prompt")
         self.assertEqual(envelope["version"], 4)
         self.assertEqual(
@@ -6359,7 +6361,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(self.channel.fetch_quoted_calls, ["om_card"])
-        envelope = json.loads(self.runtime.submit_calls[0]["input"])
+        envelope = decode_context_prompt(self.runtime.submit_calls[0]["input"])
         self.assertEqual(envelope["quoted_message"]["message_type"], "interactive")
         self.assertTrue(envelope["quoted_message"]["text"].endswith(
             "\nApplication title\nVisible application content",
@@ -6551,7 +6553,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(active_timeouts, [])
         self.assertEqual(len(self.runtime.submit_calls), 1)
-        envelope = json.loads(self.runtime.submit_calls[0]["input"])
+        envelope = decode_context_prompt(self.runtime.submit_calls[0]["input"])
         self.assertTrue(envelope["quoted_message"]["text"].endswith("\nVisible card"))
         self.assertIn('"message_id": "om_card"', envelope["quoted_message"]["text"])
 

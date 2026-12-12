@@ -373,9 +373,9 @@ class Probe:
         await self.prompt("Reply READY.")
         check(await self.runtime.lifecycle.release_exact(self.binding.id) is ReleaseDisposition.RELEASED, "session-close")
         await self.runtime.activate_exact(self.binding.id)
-        end = await self.prompt("Use the installed netizen-runtime-guidance Skill. Quote verbatim the first full "
+        end = await self.prompt("Use the installed netizen-user-guide Skill. Quote verbatim the first full "
                                 "line immediately following its main Markdown heading, excluding empty lines.")
-        body = (builtin_skill_root() / "netizen-runtime-guidance" / "SKILL.md").read_text()
+        body = (builtin_skill_root() / "netizen-user-guide" / "SKILL.md").read_text()
         expected = body.split("\n# ", 1)[1].split("\n", 1)[1].lstrip().splitlines()[0]
         check(expected in (end.final_response or ""), "resumed-skill-content")
         return {"explicit_close": True, "resumed_packaged_skill": True}

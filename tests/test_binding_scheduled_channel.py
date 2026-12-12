@@ -13,6 +13,8 @@ from uuid import UUID
 
 from lark_channel import Identity, Mention, OutboundPost, TextContent
 
+from tests.support.prompt_wrappers import decode_context_prompt, without_runtime_guidance
+
 from netizen_cli.runtime.codex_status import codex_read_providers
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback, BindingTurnSettings
 from tests.support.codex_channel import CodexTestChannel
@@ -304,7 +306,7 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         await self.finish()
 
         def decoded_input(value, tag):
-            text, envelope = value.split(f"\n\n<{tag}>\n")
+            text, envelope = without_runtime_guidance(value).split(f"\n\n<{tag}>\n")
             return [text, json.loads(envelope.removesuffix(f"\n</{tag}>"))]
 
         self.assertEqual(self.codex.start_kwargs, [{"cwd": str(self.cwd.resolve()), "config": mount}])
@@ -349,7 +351,7 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.codex.handles), 1)
         self.assertEqual(self.codex.handles[0].interrupt_count, 0)
         native_input = self.codex.turn_inputs[0][1]
-        text, trailer = native_input.split("\n\n<scheduled_plan>\n")
+        text, trailer = without_runtime_guidance(native_input).split("\n\n<scheduled_plan>\n")
         metadata = json.loads(trailer.removesuffix("\n</scheduled_plan>"))
         self.assertEqual(text, claim.plan.instructions)
         self.assertEqual(metadata["kind"], "scheduled_plan")
@@ -652,7 +654,7 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.history.read_calls, [(scope, binding.context_anchor, upper.message_id)])
         self.assertEqual(self.store.get(binding.id).context_anchor, upper)
-        envelope = json.loads(self.codex.turn_inputs[0][1])
+        envelope = decode_context_prompt(self.codex.turn_inputs[0][1])
         self.assertEqual(envelope["current_message"]["kind"], "scheduled_plan")
         self.assertNotIn("sender", envelope["current_message"])
         self.assertEqual(envelope["supplemental_messages"][0]["text"], "新增的历史事实")

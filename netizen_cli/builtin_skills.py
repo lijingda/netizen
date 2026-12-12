@@ -12,7 +12,7 @@ from markdown_it import MarkdownIt
 import yaml
 
 
-BUILTIN_SKILL_NAMES = ("netizen-user-guide", "netizen-lark", "netizen-runtime-guidance")
+BUILTIN_SKILL_NAMES = ("netizen-user-guide", "netizen-lark")
 
 
 class BuiltinSkillError(RuntimeError):

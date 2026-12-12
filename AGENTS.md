@@ -205,8 +205,9 @@ The usage guides are not implementation guides.
   (for example `@` autocomplete) need not be reproduced, and conflicts with Netizen's own
   commands are decided explicitly. Gate unsupported operations at every entry and never simulate them with prompts or local state.
   See [product boundaries](docs/design.md#目标与边界).
-- Keep runtime Agent guidance separate from user guidance. Follow its documented
-  description/body boundary and size budgets before adding execution hints.
+- Keep runtime Agent guidance separate from user guidance. It rides in every
+  wrapped input on both backends (ADR 0118); follow its documented scope and size
+  budget before adding execution hints.
 
 ## Deployment boundaries
 
