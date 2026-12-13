@@ -21,8 +21,8 @@
 
 默认会话规则与表单见[会话默认配置](sessions.md#默认会话配置与自动创建)，
 计划的创建和运行见[定时任务](scheduled-tasks.md)。
-会话协作的“发现”和“读取与发送”范围见[会话协作](session-collaboration.md#管理可访问范围)。
-查看和筛选事项、关闭或开启事项见[用事项跟踪工作](work-items.md#在-admin-中查看)。
+会话工具开关及“发现”和“读取与发送”范围见[会话协作](session-collaboration.md#管理会话工具与可访问范围)。
+查看和筛选事项见[用事项跟踪工作](work-items.md#在-admin-中查看)，开启或关闭事项见[开启或关闭](work-items.md#开启或关闭)。
 
 实例提供必备的 Admin Web，用于跨聊天和话题集中筛选和管理 Project、普通会话、
 Side Topics、受管 worktree、会话默认配置、全局过程卡配置、提问通知、输入附件与定时计划，并查看事项。它与飞书入口共用同一套服务和数据，通过飞书

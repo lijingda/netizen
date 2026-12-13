@@ -2500,7 +2500,8 @@ thread_start/resume/turn_start 的未知副作用仍关闭全服务 native admis
 
 [ADR 0081](adr/0081-coordinate-ordinary-sessions-with-native-external-messages.md) 定义这条入口。
 同一 ServiceCore 在启动 App Server 前绑定临时会话 MCP，复用 Scheduler 的同进程传输、
-可信调用 metadata、鉴权与有界停服机制，注册六个会话工具及两个受管 Worktree 工具；全部与普通输入共享 Store、
+可信调用 metadata、鉴权与有界停服机制，注册六个会话工具及两个受管 Worktree 工具（可按实例关闭，见
+[实例开关](#实例范围配置与标识展示)）；全部与普通输入共享 Store、
 Runtime、Channel 和 AsyncCodex。工具就绪前不开准入，关闭时先拒绝新调用再有界收尾。
 不写用户 `config.toml`、替换 MCP 表或额外注入 developer/base instructions。
 同一 MCP 另提供 [`suppress_reply`](#当前物理-turn-的结果静默)，仅控制调用者当前 Turn 的
@@ -2615,6 +2616,13 @@ native 接受事实分别报告。接受回执不等待命名，首轮展示使�
 
 create/send 另受[群聊准入](#群聊准入)约束；read、wait 和发现不受该开关影响。
 
+实例 YAML 的 `sessionTools.enabled` 决定是否向 agent 提供六个会话工具和两个 Worktree 工具，缺省开启，
+只能在 Admin 修改（[ADR 0120](adr/0120-switch-agent-tool-groups-at-restart.md)）。服务启动时读取一次，
+本进程按该值注册工具，运行期间不变。保存只改配置，不拒绝已注册工具的调用，也不恢复未注册的工具；
+Admin 显示已保存的值和本次启动的值，两者不同时提示重启后生效，保存不自动重启。关闭时会话 MCP 只保留
+后端声明的 `suppress_reply`，instructions 只含它原有的说明段落。agent 与 Side 都不能再调用这些工具，
+人工 `/new`、`/resume`、Admin 和飞书 Worktree 表单不受影响。需要立即停止跨会话访问时，使用下述访问范围。
+
 现有实例 YAML 的 `sessionTools.discovery` 与 `sessionTools.readSend` 分别保存
 `mode: all|only|exclude|disabled` 和 `chatIds`。两组默认 all，按目标 chat 匹配普通
 Binding，所有来源共用。readSend 包括 read、send、wait 和 create 的目标检查；已知
@@ -2705,11 +2713,13 @@ MCP 连接；来源只能是可信 `_meta.threadId` 映射的普通 Binding，Pr
 若 Codex 将 `omit_tool_namespace_descriptions` 改为默认开启，事项、定时与会话协作 MCP 的 instructions 首行将从延迟工具提示中消失，
 届时须按 ADR 0114 用真实模型重新评测这三组工具说明。
 
-实例 YAML 的 `workItems.enabled` 默认开启，只能在 Admin 修改。保存的开关与本次启动是否加载工具是两个独立状态：
+实例 YAML 的 `workItems.enabled` 缺省关闭，只能在 Admin 修改（[ADR 0120](adr/0120-switch-agent-tool-groups-at-restart.md)）。
+服务启动时读取一次，本进程的事项工具和 Admin 事项内容都按该值提供，运行期间不变：
 
-- 关闭后立即拒绝新的工具、列表和详情请求，保留数据；重启后不再注册工具。
-- 本次启动未加载工具时，开启后需要重启。保存开关不会自动重启服务。
-- Admin 始终保留事项页面和开关，并根据两个状态说明是否需要重启。Admin 查看不依赖后端能力项，或本次启动是否加载了工具。
+- 启动时开启：绑定事项 MCP 并注册工具，Admin 可以查看事项。后端未声明或绑定失败时，agent 没有工具，Admin 仍可查看。
+- 启动时关闭：不绑定端口、不注册工具；工具调用和 Admin 的事项查询被拒绝，页面只显示开关。数据始终保留。
+- 保存开关只改配置，不拒绝已注册工具的调用，也不恢复未注册的工具。Admin 显示已保存的值、本次启动的值和工具是否加载，
+  需要重启时提示进入“服务与诊断”。保存开关不会自动重启服务。
 
 ### 事项页面
 
@@ -2722,7 +2732,7 @@ Admin 首版只能查看事项和修改开关。看板与列表共用查询接�
 
 ## 数据与配置
 
-实例内可编辑的过程卡、提问通知、Worktree、群聊准入、会话协作权限与事项开关共用 `ConfigFileEditor`
+实例内可编辑的过程卡、提问通知、Worktree、群聊准入、会话工具开关与权限、事项开关共用 `ConfigFileEditor`
 和有界 blocking-I/O executor 写入既有 YAML；共享的 `ConfigSection` 为各服务串行化写操作，将配置与 revision
 作为一个不可变快照发布；写入期间读取继续取得旧快照，不等待文件 I/O。持久化成功后
 一次替换整个快照，失败时不发布新值；同 revision 的竞争写入仍只有一次可成功。
