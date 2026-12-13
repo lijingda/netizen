@@ -32,6 +32,10 @@ for (const [item, selector] of [
     hideProviderElement(node.tagName === "INPUT" ? node.closest("label") : node);
   }
 }
+// Help lines name the tools they describe; a backend without those tools hides them.
+for (const node of document.querySelectorAll("[data-requires-item]")) {
+  if (missingItems.has(node.dataset.requiresItem)) hideProviderElement(node);
+}
 const state = {
   tab: "projects",
   sessionTab: "ordinary",

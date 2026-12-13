@@ -2682,7 +2682,7 @@ class AdminWebApplication:
         _require_query_keys(context.query, set())
         service = self._session_policy
         if service is None:
-            raise AdminWebError(503, "unavailable", "跨会话工具权限暂不可用。")
+            raise AdminWebError(503, "unavailable", "会话工具设置暂不可用。")
         view = service.view()
         return _json_response(200, {**view,
             "saveAction": self._config_action(context, "session-tool-access.save", "session-tool-access", service.editable,
@@ -2694,7 +2694,7 @@ class AdminWebApplication:
             revision = _expected_value(conditions.session_policy_revision, "session tool access")
             service = self._session_policy
             if service is None:
-                raise AdminWebError(503, "unavailable", "跨会话工具权限暂不可用。")
+                raise AdminWebError(503, "unavailable", "会话工具设置暂不可用。")
             policy = SessionAccessPolicy.from_mapping({
                 "enabled": _required_bool(payload, "enabled"),
                 "discovery": payload.get("discovery"), "readSend": payload.get("readSend"),

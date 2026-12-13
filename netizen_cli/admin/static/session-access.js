@@ -45,8 +45,8 @@ window.NetizenSessionAccess = (() => {
       }
     },
     loaded: "",
-    saved: "跨会话工具权限已保存。",
-    savedStatus: "跨会话工具权限已保存。",
+    saved: "会话工具设置已保存。",
+    savedStatus: "会话工具设置已保存。",
     failed: "请刷新核对当前权限后再保存；本次修改未自动重试。",
   });
   node("enabled").addEventListener("change", editor.changed);

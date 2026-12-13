@@ -532,6 +532,8 @@ body.schedule-detail-open { overflow: hidden; }
 .session-access-rule { min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 20px; }
 .session-access-rule h4 { margin: 0; font-size: var(--font-body); }
 .session-access-description { margin: 0; color: var(--muted); font-size: var(--font-md); line-height: 1.6; }
+ul.session-access-description { padding-left: 1.2em; }
+#session-access-help p { margin: 4px 0 0; }
 .session-access-targets { display: grid; gap: 16px; }
 .session-access-rule-note { margin: 0; color: var(--muted); font-size: var(--font-sm); line-height: 1.6; }
 .session-access-rule textarea { width: 100%; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; line-height: 1.6; }

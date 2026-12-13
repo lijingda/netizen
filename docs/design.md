@@ -3151,7 +3151,7 @@ type 为 user 后仍须管理员确认及服务端授权校验。当前用户资
 | 会话 | 普通会话 `/sessions/ordinary`、临时会话 `/sessions/temporary`、定时任务 `/schedules`、[事项](#事项页面) `/items` |
 | 资源 | Project `/projects`、worktree `/worktrees`、文件附件 `/attachments` |
 | 默认配置 | 会话默认配置 `/defaults`、全局过程卡 `/progress-card`、提问通知 `/question-notifications` |
-| 访问控制 | 管理员 `/admins`、群聊准入 `/group-access`、跨会话工具权限 `/session-tools` |
+| 访问控制 | 管理员 `/admins`、群聊准入 `/group-access`、会话工具 `/session-tools` |
 | 运维 | 服务与诊断 `/maintenance` |
 
 `/system` 旧链接进入管理员页并以 `history.replaceState` 规范为 `/admins`，不新增历史条目。
@@ -3173,7 +3173,7 @@ Project 页通过“添加 Project”抽屉切换登记已有目录和创建空�
 独立，创建及配置草稿互不覆盖；核对结果只读查询，不重发写请求。Project 明确拒绝后
 可显式刷新授权、保留输入再提交；结果未知时仅核对，不恢复提交能力。
 
-管理员、群聊准入、跨会话工具权限、全局过程卡、提问通知和文件附件分别为独立页面。
+管理员、群聊准入、会话工具、全局过程卡、提问通知和文件附件分别为独立页面。会话工具页按后端声明的能力项只列出该后端提供的工具；访问范围也约束事项与 Worktree 工具，因此只要后端提供协作、事项或 Worktree 工具之一，就保留该页。
 导航与浏览器前进／后退不保存、不重置配置草稿；有修改的页面在导航项标记“未保存”，
 隐藏后仍参与整页离开、刷新与退出登录保护。进入无修改的配置页按原有方式只读该页，
 有修改或正在保存时不读取覆盖。只有显式刷新才在确认放弃后重读当前配置；不恢复旧授权。

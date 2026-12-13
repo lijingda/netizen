@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
+from netizen_cli.backends import BackendPolicy, CapabilityItem
 from netizen_cli.domain import ActiveState, GoalOperationState, GoalStatus, SESSION_IDLE_STATE
 from netizen_cli.runtime.contracts import ThreadLifecycleState, ThreadSubscriptionState
 
@@ -20,6 +21,15 @@ class SessionSettingsUiTest(unittest.TestCase):
         script = harness_source(
             "index.html", None, before, after,
         )
+        for backend in ("codex", "agy"):
+            policy = BackendPolicy(backend)
+            missing = " ".join(item.value for item in CapabilityItem if not policy.supports(item))
+            with self.subTest(case="session_tool_help", backend=backend):
+                case_script = script.replace(
+                    "// SHIPPED_BACKEND_MISSING_ITEMS\n", f"document.body.dataset.missingItems = {json.dumps(missing)};\n", 1)
+                self.assertNotEqual(case_script, script)
+                result = run_harness(self, case_script, timeout=10, args=("-", "session_tool_help"))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for case in (
             "stored_model_without_speed",
             "localized_presentation",

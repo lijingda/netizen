@@ -98,7 +98,7 @@ Cookie 后需重新登录；服务器保存飞书凭证不等于浏览器自动�
 | 会话 | 普通会话 `/sessions/ordinary`、临时会话 `/sessions/temporary`、定时任务 `/schedules`、事项 `/items` |
 | 资源 | Project `/projects`、worktree `/worktrees`、文件附件 `/attachments` |
 | 默认配置 | 会话默认配置 `/defaults`、全局过程卡 `/progress-card`、提问通知 `/question-notifications` |
-| 访问控制 | 管理员 `/admins`、群聊准入 `/group-access`、跨会话工具权限 `/session-tools` |
+| 访问控制 | 管理员 `/admins`、群聊准入 `/group-access`、会话工具 `/session-tools` |
 | 运维 | 服务与诊断 `/maintenance` |
 
 旧 `/system` 链接会进入 `/admins`；首页 `/` 仍进入 Project。窄屏顶栏显示当前页名，
@@ -116,7 +116,7 @@ Project 添加、worktree 创建与配置、会话配置、默认会话配置和
 等待导航确认期间，尚未返回的列表查询不会改变地址或历史位置；确认后进入原目标页，
 取消后保留原地址、列表和草稿，仍可继续使用浏览器前进／后退。
 
-群聊准入、跨会话工具权限、全局过程卡和提问通知各自保留尚未保存的输入。
+群聊准入、会话工具、全局过程卡和提问通知各自保留尚未保存的输入。
 修改后对应导航项显示“未保存”；切页或浏览器前进／后退不自动保存、重置或覆盖修改。
 返回没有修改的配置页会重新读取；有修改时只有显式“刷新”才在确认放弃后重读。
 隐藏的修改仍在退出登录、刷新或离开整个页面时提醒。选人组件切页时收起，已选人员保留，

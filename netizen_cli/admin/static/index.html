@@ -66,7 +66,7 @@
     <div class="nav-group"><h2>访问控制</h2>
       <a id="nav-admins" class="tab" data-tab="admins" href="/admins">管理员</a>
       <a id="nav-group-access" class="tab" data-tab="group-access" href="/group-access">群聊准入<span id="group-access-unsaved" class="tab-unsaved" hidden>未保存</span></a>
-      <a id="nav-session-tools" class="tab" data-tab="session-tools" href="/session-tools">跨会话工具权限<span id="session-access-unsaved" class="tab-unsaved" hidden>未保存</span></a>
+      <a id="nav-session-tools" class="tab" data-tab="session-tools" href="/session-tools">会话工具<span id="session-access-unsaved" class="tab-unsaved" hidden>未保存</span></a>
     </div>
     <div class="nav-group"><h2>运维</h2>
       <a id="nav-updates" class="tab" data-tab="updates" href="/maintenance">服务与诊断</a>
@@ -827,18 +827,18 @@
         </form>
     </section>
     <section id="session-tools" class="panel" aria-labelledby="session-tools-heading" hidden>
-      <div class="section-head"><div><h2 id="session-tools-heading">跨会话工具权限</h2><time id="session-tools-refreshed-at" class="hint list-freshness" aria-live="polite" hidden></time></div><div class="actions"><button class="refresh" data-refresh="session-tools">刷新</button></div></div>
+      <div class="section-head"><div><h2 id="session-tools-heading">会话工具</h2><time id="session-tools-refreshed-at" class="hint list-freshness" aria-live="polite" hidden></time></div><div class="actions"><button class="refresh" data-refresh="session-tools">刷新</button></div></div>
       <div id="session-tools-error" class="list-error" role="status" hidden></div>
         <form id="session-access-form" class="card-form session-access-form">
           <fieldset id="session-access-fields" disabled>
             <div class="defaults-feedback"><label><input id="session-access-enabled" type="checkbox" aria-describedby="session-access-help">向 agent 提供会话工具</label></div>
-            <p id="session-access-help" class="defaults-field-help">包括跨会话协作（新建话题、查找、读取、发送、等待）和受管 Worktree 的查询与创建；结果静默始终提供。开关在重启实例后生效，下方访问范围保存后立即生效。</p>
+            <div id="session-access-help" class="defaults-field-help"><ul class="session-access-description"><li data-requires-item="collaboration-read">跨会话协作：新建话题、查找、读取、发送和等待结果</li><li data-requires-item="worktrees">受管 Worktree 的查询与创建</li></ul><p>开关在重启实例后生效，下方访问范围保存后立即生效。<span data-requires-item="silence">结果静默不受此开关影响。</span></p></div>
             <p id="session-access-restart" role="status" hidden><span id="session-access-state"></span> <a href="/maintenance">服务与诊断</a></p>
-            <details class="panel-explanation"><summary>访问范围说明</summary><p>所有来源聊天共用规则，范围按目标聊天匹配，包含其中的主会话与话题。两组权限互不依赖。</p></details>
+            <details class="panel-explanation"><summary>访问范围说明</summary><p>访问范围在会话工具关闭时仍约束事项工具。所有来源聊天共用规则，范围按目标聊天匹配，包含其中的主会话与话题。两组权限互不依赖。</p></details>
             <div class="session-access-grid">
               <section class="session-access-rule" aria-labelledby="session-access-discovery-heading">
                 <h4 id="session-access-discovery-heading">发现</h4>
-                <p class="session-access-description">列出或搜索会话标识及位置。</p>
+                <ul class="session-access-description"><li data-requires-item="collaboration-discovery">列出或搜索会话标识及位置</li><li data-requires-item="work-item-tools">在事项中显示关联的会话</li><li data-requires-item="worktrees">该聊天的会话查询受管 Worktree</li></ul>
                 <label>目标范围<select id="session-access-discovery-mode"><option value="all">全部</option><option value="only">仅指定聊天</option><option value="exclude">排除指定聊天（黑名单）</option><option value="disabled">关闭</option></select></label>
                 <div id="session-access-discovery-targets" class="session-access-targets" hidden>
                   <div id="session-access-discovery-picker"></div>
@@ -848,7 +848,7 @@
               </section>
               <section class="session-access-rule" aria-labelledby="session-access-readSend-heading">
                 <h4 id="session-access-readSend-heading">读取与发送</h4>
-                <p class="session-access-description">读取、发送消息并等待结果。</p>
+                <ul class="session-access-description"><li data-requires-item="collaboration-read">读取会话并等待结果</li><li data-requires-item="collaboration-send">向会话发送消息</li><li data-requires-item="work-item-tools">将会话关联到事项或取消关联</li><li data-requires-item="worktrees">该聊天的会话创建受管 Worktree</li></ul>
                 <label>目标范围<select id="session-access-readSend-mode"><option value="all">全部</option><option value="only">仅指定聊天</option><option value="exclude">排除指定聊天（黑名单）</option><option value="disabled">关闭</option></select></label>
                 <div id="session-access-readSend-targets" class="session-access-targets" hidden>
                   <div id="session-access-readSend-picker"></div>
@@ -865,7 +865,7 @@
           </fieldset>
           <div class="session-access-footer">
             <p id="session-access-note" class="defaults-field-help" role="status"></p>
-            <div class="actions"><button id="session-access-cancel" class="refresh" type="button" disabled>放弃修改</button><button id="session-access-save" class="action primary" type="submit" disabled>保存权限</button></div>
+            <div class="actions"><button id="session-access-cancel" class="refresh" type="button" disabled>放弃修改</button><button id="session-access-save" class="action primary" type="submit" disabled>保存设置</button></div>
           </div>
         </form>
     </section>

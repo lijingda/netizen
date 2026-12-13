@@ -45,12 +45,14 @@ class SessionToolAccessWebTest(unittest.IsolatedAsyncioTestCase):
             cookies={self.cookie_name: session or self.session}, origin=origin if method == "POST" else None, payload=payload))
         return response.status, json.loads(response.body)
 
-    async def test_access_settings_with_item_only_or_collaboration_only_backend(self):
-        for item in (CapabilityItem.WORK_ITEM_TOOLS, CapabilityItem.COLLABORATION_SEND, CapabilityItem.WORKTREES):
-            policy = BackendPolicy("sample", lambda p: p is Provider.HOST, BackendDeclaration("sample", "Sample", frozenset({item})))
+    async def test_access_settings_with_any_one_governed_tool_group(self):
+        # The switch and both ranges govern collaboration, item and Worktree tools alike.
+        for item in (CapabilityItem.WORK_ITEM_TOOLS, CapabilityItem.COLLABORATION_SEND, CapabilityItem.WORKTREES, None):
+            items = frozenset({item}) if item else frozenset()
+            policy = BackendPolicy("sample", lambda p: p is Provider.HOST, BackendDeclaration("sample", "Sample", items))
             with patch.object(self.app, "_backend_policy", policy), patch.object(self.app._management, "policy", policy):
                 status, view = await self.request()
-                if item is CapabilityItem.WORKTREES:
+                if item is None:
                     self.assertEqual((status, view["code"]), (409, "backend_unsupported"))
                     continue
                 self.assertEqual(status, 200)
