@@ -320,7 +320,9 @@ class ServiceCore:
         policy = BackendPolicy("agy")
         # Listeners remain closed until attach and open_admission complete.
         schedule, session, outcome, items = await self._bind_backend_mcp(policy, lambda meta, use: runtime.caller(meta, use))
-        resources = AgySessionResources(tuple(r.endpoint for r in (schedule, session, items) if r is not None),
+        # A listener left without tools (the session switch off on agy) is not offered to sessions.
+        resources = AgySessionResources(tuple(r.endpoint for r in (schedule, session, items)
+                                              if r is not None and r.endpoint.tool_names),
             outcome=(self._settings.app_id, outcome.endpoint) if outcome is not None else None)
         runtime = AgyOrdinarySessions(self._store, defaults=lambda: progress_card_config.current, resources=resources)
         self._runtime = runtime

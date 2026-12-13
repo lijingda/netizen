@@ -2620,7 +2620,7 @@ create/send 另受[群聊准入](#群聊准入)约束；read、wait 和发现不
 只能在 Admin 修改（[ADR 0120](adr/0120-switch-agent-tool-groups-at-restart.md)）。服务启动时读取一次，
 本进程按该值注册工具，运行期间不变。保存只改配置，不拒绝已注册工具的调用，也不恢复未注册的工具；
 Admin 显示已保存的值和本次启动的值，两者不同时提示重启后生效，保存不自动重启。关闭时会话 MCP 只保留
-后端声明的 `suppress_reply`，instructions 只含它原有的说明段落。agent 与 Side 都不能再调用这些工具，
+后端声明的 `suppress_reply`，instructions 只含它原有的说明段落；没有剩余工具时（如 agy）不向会话提供该 MCP。agent 与 Side 都不能再调用这些工具，
 人工 `/new`、`/resume`、Admin 和飞书 Worktree 表单不受影响。需要立即停止跨会话访问时，使用下述访问范围。
 
 现有实例 YAML 的 `sessionTools.discovery` 与 `sessionTools.readSend` 分别保存
