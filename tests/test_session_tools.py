@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, patch
 from jsonschema import Draft202012Validator
 from mcp.types import CallToolRequestParams
 
+from netizen_cli.admin.port_config import ConfigFileSnapshot
 from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingStore, SideTopicState
 from netizen_cli.domain import FeishuScope, ScopeKind
@@ -27,7 +28,7 @@ from netizen_cli.runtime.contracts import NativeThreadCatalogPage, NativeThreadM
 from netizen_cli.delegation_envelope import delegated_prompt
 from netizen_cli.sessions.errors import SessionToolError
 from netizen_cli.sessions.mcp import INSTRUCTIONS, SUPPRESS_REPLY_INSTRUCTIONS, SessionMcpRunner
-from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule
+from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule, SessionPolicyService
 from netizen_cli.sessions.presentation import fit_result, result_bytes, turn_summary
 from netizen_cli.sessions.schema import TOOL_ARGUMENTS, validate_arguments
 from netizen_cli.sessions.service import SessionService
@@ -583,11 +584,33 @@ class SessionToolTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(found, expected)
         self.catalog.archived.clear()
         self.assertTrue(all(not include_turns for _, include_turns in self.catalog.reads))
-        first = await self.call("list_threads", {"limit": 1})
-        cursor = first["nextCursor"]
-        self.policy.revision = "changed"
-        stale = await self.call("list_threads", {"cursor": cursor})
-        self.assertEqual(stale["error"]["code"], "invalid_cursor")
+
+    async def test_discovery_cursor_tracks_both_ranges_across_switch_and_identical_saves(self):
+        path = Path(self.directory.name) / "instance.yaml"
+        path.write_text("{}\n")
+        policy = SessionPolicyService(config_snapshot=ConfigFileSnapshot.read(path))
+        service = SessionService(bindings=self.store, runtime=self.catalog, codex=object(), app_id="app",
+                                 policy=policy, history=self.catalog)
+        self.binding("chat-b", "third", updated=20)
+        for name in ("list_threads", "list_archived_threads"):
+            with self.subTest(name=name):
+                self.catalog.archived = set(self.catalog.items) if name == "list_archived_threads" else set()
+                policy.update(SessionAccessPolicy(), expected_revision=policy.revision)
+                first = await service.call(name, {"limit": 1}, "source")
+                cursor = first["nextCursor"]
+                self.assertIsNotNone(cursor)
+                off = SessionAccessPolicy(enabled=False)
+                for _ in range(2):
+                    revision = policy.revision
+                    policy.update(off, expected_revision=revision)
+                    self.assertNotEqual(policy.revision, revision)
+                    continued = await service.call(name, {"cursor": cursor, "limit": 1}, "source")
+                    self.assertEqual([item["id"] for item in continued["threads"]], ["target"])
+                for field in ("discovery", "read_send"):
+                    changed = replace(off, **{field: SessionAccessRule("only", ("chat-b",))})
+                    policy.update(changed, expected_revision=policy.revision)
+                    stale = await service.call(name, {"cursor": cursor}, "source")
+                    self.assertEqual(stale["error"]["code"], "invalid_cursor")
 
     async def test_discovery_reads_one_directory_page_and_never_all_candidates(self):
         for index in range(250):

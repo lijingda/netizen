@@ -16,7 +16,7 @@ import sys
 import tempfile
 import threading
 from contextlib import AsyncExitStack, asynccontextmanager, closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -33,7 +33,7 @@ from netizen_cli.bindings import BindingStore
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.mcp_transport import native_subagent_kind, native_thread_id, native_turn_id
 from netizen_cli.schedules.mcp import ScheduleMcpRunner
-from netizen_cli.sessions.policy import SessionPolicyService
+from netizen_cli.sessions.policy import SessionAccessPolicy, SessionPolicyService
 from netizen_cli.sessions.schema import TOOL_ARGUMENTS
 from netizen_cli.work_items.mcp import WorkItemMcpRunner
 from netizen_cli.sessions.mcp import SessionMcpRunner
@@ -95,7 +95,8 @@ class ItemRouter(mount.Router):
         require(f"{label} result reached the model", payload == expected)
 
 
-def verify_catalog(entries, namespace, session, schedule, check=require, *, item_fact=None, sessions_enabled=True):
+def verify_catalog(entries, namespace, session, schedule, check=require, *, item_fact=None, sessions_enabled=True,
+                   session_fact=None):
     require("mock provider observed a catalog", entries)
     expected = {(namespace, name) for name in ITEM_TOOLS} if namespace else set()
     for entry in entries:
@@ -104,7 +105,7 @@ def verify_catalog(entries, namespace, session, schedule, check=require, *, item
         check(item_fact or ("seven tools only in the current netizen_items namespace" if namespace else "item tools gone"),
                 actual == expected and (not namespace or namespace.startswith("mcp__netizen_items_")))
         if sessions_enabled:
-            check("all session tools stay", {(session, name) for name in TOOL_ARGUMENTS} <= tools)
+            check(session_fact or "all session tools stay", {(session, name) for name in TOOL_ARGUMENTS} <= tools)
         else:
             sessions = {(ns, name) for ns, name in tools if ns.startswith("mcp__netizen_sessions_")}
             check("session switch off exposes only suppress_reply", sessions == {(session, "suppress_reply")})
@@ -163,8 +164,8 @@ async def observed_turn(thread, label, action="call"):
 
 
 class ObservedRunner(WorkItemMcpRunner):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, session_tools):
+        super().__init__(session_tools=session_tools)
         self.calls = []
 
     async def _call_tool(self, ctx, params):
@@ -179,16 +180,19 @@ async def boot(root, cwd, env, session, schedule):
     with closing(BindingStore(root / "channel.sqlite3")) as store:
         store.bootstrap_project(alias="project", cwd=str(cwd))
         file = ConfigFileSnapshot.read(root / "instance.yaml")
-        saved = WorkItemSettings.from_mapping(yaml.safe_load(file.content)["workItems"])
-        settings = WorkItemConfigService(saved, editor=ConfigFileEditor(file), tools_loaded=saved.enabled)
-        runner = ObservedRunner() if saved.enabled else None
+        config = yaml.safe_load(file.content)
+        editor = ConfigFileEditor(file)
+        saved = WorkItemSettings.from_mapping(config["workItems"])
+        settings = WorkItemConfigService(saved, editor=editor, tools_loaded=saved.enabled)
+        access = SessionPolicyService(SessionAccessPolicy.from_mapping(config.get("sessionTools", {})), config_editor=editor)
+        runner = ObservedRunner(session.endpoint.tool_names) if saved.enabled else None
         async with AsyncExitStack() as stack:
             overrides = (*session.config_overrides, *schedule.config_overrides)
             tokens = {**session.app_server_env, **schedule.app_server_env}
             if runner:
                 stack.push_async_callback(runner.close)
                 await runner.bind()
-                service = WorkItemService(store, APP, settings, SessionPolicyService(), BackendPolicy("codex"),
+                service = WorkItemService(store, APP, settings, access, BackendPolicy("codex"),
                                           SimpleNamespace(side_snapshot_for_thread=lambda _thread: None))
                 runner.attach(service.call)
                 runner.open_admission()
@@ -196,7 +200,7 @@ async def boot(root, cwd, env, session, schedule):
                 tokens.update(runner.app_server_env)
             async with AsyncCodex(CodexConfig(cwd=str(cwd), env={**env, **tokens},
                                               config_overrides=overrides)) as codex:
-                yield codex, runner, settings, store
+                yield codex, runner, settings, store, access
 
 
 async def probe(case):
@@ -241,6 +245,8 @@ async def probe(case):
             ses_ns, sched_ns = "mcp__" + session.namespace, "mcp__" + schedule.namespace
             cfg = Path(env["CODEX_HOME"]) / "config.toml"
             user_entry = schedule.config_overrides[0].split("=", 1)[1]
+            # user_existing keeps its original listener across schedule runner changes.
+            env.update(schedule.app_server_env)
             cfg.write_text(f"mcp_servers.user_existing={user_entry}\n" + cfg.read_text())
             original = cfg.read_bytes()
             yml = root / "instance.yaml"
@@ -249,11 +255,11 @@ async def probe(case):
             disabled_yaml = other_yaml + b"workItems:\n  enabled: false\n"
             yml.write_bytes(enabled_yaml)
 
-            def start(session_runner=session):
-                return boot(root, cwd, env, session_runner, schedule)
+            def start(session_runner=session, schedule_runner=schedule):
+                return boot(root, cwd, env, session_runner, schedule_runner)
 
             create = {"requestId": "r1", "title": "Probe item", "labels": ["Probe"]}
-            async with start() as (codex, first, settings, store):
+            async with start() as (codex, first, settings, store, _):
                 a = await codex.thread_start(cwd=str(cwd))
                 ba = bind(store, a.id, "chat-a")
                 ns = "mcp__" + first.namespace
@@ -365,7 +371,7 @@ async def probe(case):
                     check("switch off preserves unrelated YAML bytes", yml.read_bytes() == disabled_yaml)
 
             if "restart" in selected:
-                async with start() as (codex, _, settings, store):
+                async with start() as (codex, _, settings, store, _):
                     a = await codex.thread_resume(a.id, include_turns=False)
                     router.requests["off-restart"] = ("create_item", {**create, "requestId": "off-restart"})
                     await observed_turn(a, "off-restart")
@@ -376,7 +382,7 @@ async def probe(case):
                           and item_data(store) == snapshot)
                     settings.update(WorkItemSettings(True), expected_revision=settings.revision)
                     check("switch on preserves unrelated YAML bytes", yml.read_bytes() == enabled_yaml)
-                async with start() as (codex, second, settings, store):
+                async with start() as (codex, second, settings, store, _):
                     a = await codex.thread_resume(a.id, include_turns=False)
                     found = await call(a, second, "on-restart", "list_items", {"currentSession": True})
                     new_ns = "mcp__" + second.namespace
@@ -386,10 +392,27 @@ async def probe(case):
                     check("both session links intact after re-enabling", {r[:2] for r in rows(store, "work_item_sessions")} == {(1, ba), (1, bb)}
                           and [i["itemId"] for i in found["items"]] == ["T-1"])
 
+            expected_yaml = disabled_yaml if case == "switch" else enabled_yaml
             if "session-off" in selected:
-                limited = SessionMcpRunner(enabled=False)
+                async with start() as (codex, items, _, _, access):
+                    thread = await codex.thread_start(cwd=str(cwd))
+                    original_id = thread.id
+                    item_ns = "mcp__" + items.namespace
+                    await observed_turn(thread, "session-on", "final")
+                    verify_catalog(mount.entries_for(router, "session-on"), item_ns, ses_ns, sched_ns, check)
+                    access.update(replace(access.current, enabled=False), expected_revision=access.revision)
+                    check("session switch saved off while active", access.active and not access.current.enabled)
+                    await observed_turn(thread, "session-saved", "final")
+                    verify_catalog(mount.entries_for(router, "session-saved"), item_ns, ses_ns, sched_ns, check,
+                                   session_fact="all session tools remain mounted until restart")
+                saved = SessionAccessPolicy.from_mapping(yaml.safe_load(yml.read_bytes())["sessionTools"])
+                expected_yaml += yaml.safe_dump({"sessionTools": access.current.to_dict()}, sort_keys=False).encode()
+                limited = SessionMcpRunner(enabled=saved.enabled)
                 stack.push_async_callback(limited.close)
                 await limited.bind()
+                restarted_schedule = ScheduleMcpRunner(session_tools=limited.endpoint.tool_names)
+                stack.push_async_callback(restarted_schedule.close)
+                await restarted_schedule.bind()
                 dispatched = []
 
                 async def record(*args, **kwargs):
@@ -398,19 +421,20 @@ async def probe(case):
 
                 limited.attach(record)
                 limited.open_admission()
-                async with start(limited) as (codex, items, _, _):
-                    thread = await codex.thread_start(cwd=str(cwd))
+                async with start(limited, restarted_schedule) as (codex, items, _, _, access):
+                    thread = await codex.thread_resume(original_id, include_turns=False)
+                    check("same Thread resumed after session switch off", thread.id == original_id and not access.active)
                     router.requests["session-off"] = ("create_thread", {"prompt": "unlisted tool"})
                     await observed_turn(thread, "session-off")
                     entries = mount.entries_for(router, "session-off")
                     verify_catalog(entries, "mcp__" + items.namespace, "mcp__" + limited.namespace,
-                                   sched_ns, check, sessions_enabled=False)
+                                   "mcp__" + restarted_schedule.namespace, check, sessions_enabled=False)
                     output = router.outputs[entries[0]["call_id"]]
-                    check("native Thread cannot call create_thread", not dispatched and "create_thread" in output
+                    check("resumed Thread cannot call create_thread", not dispatched and "create_thread" in output
                           and "unsupported call" in output)
 
             check("user MCP config unchanged byte for byte", cfg.read_bytes() == original)
-            check("other instance YAML unchanged byte for byte", yml.read_bytes() in (enabled_yaml, disabled_yaml))
+            check("other instance YAML unchanged byte for byte", yml.read_bytes() == expected_yaml)
         check("mock provider served requests without errors", bool(router.log) and not server.errors)
         version = subprocess.check_output([str(bundled_codex_path()), "--version"], env=env, text=True).strip()
 

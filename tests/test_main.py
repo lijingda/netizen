@@ -23,6 +23,11 @@ from openai_codex import CodexConfig
 
 
 from netizen_cli.sessions.mcp import SessionMcpRunner
+from netizen_cli.sessions.policy import session_tool_names
+from netizen_cli.sessions.schema import TOOL_ARGUMENTS
+from netizen_cli.backends import BackendPolicy, CapabilityItem
+from netizen_cli.schedules import mcp as schedule_mcp
+from netizen_cli.work_items import mcp as item_mcp
 from netizen_cli.session_providers import SessionDirectory, StatusSource
 from netizen_cli.admin.port_config import ConfigFileSnapshot
 from netizen_cli.admin.users import AdminUsers
@@ -873,7 +878,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                     raise self.skill_roots_error
             return SimpleNamespace(prepare_root=prepare_root)
 
-        def make_mcp(policy, *, decode_caller) -> FakeScheduleMcpRunner:
+        def make_mcp(policy, *, decode_caller, session_tools) -> FakeScheduleMcpRunner:
             runner = FakeScheduleMcpRunner(self.schedule_events)
             runner.bind_error = self.mcp_bind_error
             self.mcp_runners.append(runner)
@@ -887,6 +892,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
 
         def make_session_mcp(policy, *, decode_caller, enabled) -> FakeSessionMcpRunner:
             runner = FakeSessionMcpRunner(self.session_events)
+            runner.endpoint = SimpleNamespace(tool_names=session_tool_names(policy, enabled=enabled))
             runner.bind_error = self.session_mcp_bind_error
             self.session_mcp_runners.append(runner)
             return runner
@@ -1073,6 +1079,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
             codex = SimpleNamespace(close=AsyncMock(), __aenter__=AsyncMock())
             cleanup = SimpleNamespace(clean_thread=AsyncMock(), has_running=AsyncMock(), unsubscribe=AsyncMock())
             with (patch("netizen_cli.main.SessionMcpRunner", SessionMcpRunner),
+                  patch("netizen_cli.main.AppServerSideBoundaryControl") as boundary,
                   patch("netizen_cli.main.AsyncCodex", return_value=codex),
                   patch("netizen_cli.main.PinnedExperimentalTerminalCleanup", return_value=cleanup),
                   patch("netizen_cli.main.AppServerThreadSubscriptionControl", return_value=cleanup)):
@@ -1086,8 +1093,60 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                     sessions = core._session_policy.view()
                     self.assertEqual((sessions["enabled"], sessions["active"]), (False, False))
                     self.assertEqual(core._mcp["session"].endpoint.tool_names, ("suppress_reply",))
+                    boundary.assert_called_once_with(codex, can_report_to_parent=False)
                     result = await core._session_service.call("create_thread", {"prompt": "test"}, "source")
                     self.assertEqual(result["error"]["code"], "backend_unsupported")
+                finally:
+                    await core.close()
+
+    async def test_item_and_schedule_guidance_matches_registered_session_tools(self):
+        with (patch("netizen_cli.main.ScheduleMcpRunner", schedule_mcp.ScheduleMcpRunner),
+              patch("netizen_cli.main.SessionMcpRunner", SessionMcpRunner),
+              patch("netizen_cli.main.WorkItemMcpRunner", item_mcp.WorkItemMcpRunner)):
+            for backend in ("codex", "agy"):
+                for enabled in (True, False):
+                    with self.subTest(backend=backend, enabled=enabled), tempfile.TemporaryDirectory() as raw:
+                        core = self._make_core(Path(raw))
+                        core._settings = replace(core._settings, work_items=WorkItemSettings(True),
+                                                 session_tools=replace(core._settings.session_tools, enabled=enabled))
+                        try:
+                            schedule, session, _, items = await core._bind_backend_mcp(BackendPolicy(backend), Mock())
+                            description = (await schedule._list_tools(None, None)).tools[0].description
+                            instructions = schedule._mcp.instructions
+                            guidance = items._mcp.instructions
+                            for tool in TOOL_ARGUMENTS.keys() - set(session.endpoint.tool_names):
+                                self.assertNotIn(tool, guidance + instructions + description)
+                            if backend == "codex":
+                                self.assertEqual(description, schedule_mcp.TOOL_DESCRIPTION)
+                                clause = "; list_worktrees remains the ordinary caller-Project discovery tool"
+                                self.assertEqual(instructions, schedule_mcp.INSTRUCTIONS if enabled else
+                                                 schedule_mcp.INSTRUCTIONS.replace(clause, ""))
+                                self.assertEqual(guidance, item_mcp.INSTRUCTIONS if enabled else
+                                                 item_mcp._ITEM_GUIDANCE + "\n" + item_mcp._AUTHORITY_GUIDANCE)
+                        finally:
+                            await core.close()
+
+    async def test_undeclared_item_tools_skip_listener_but_allow_admin_reads(self):
+        policy = BackendPolicy("codex")
+        declaration = replace(policy.declaration, items=policy.declaration.items - {CapabilityItem.WORK_ITEM_TOOLS})
+        with tempfile.TemporaryDirectory() as raw:
+            core = self._make_core(Path(raw))
+            core._settings = replace(core._settings, work_items=WorkItemSettings(True))
+            codex = SimpleNamespace(close=AsyncMock(), __aenter__=AsyncMock())
+            cleanup = SimpleNamespace(clean_thread=AsyncMock(), has_running=AsyncMock(), unsubscribe=AsyncMock())
+            with (patch("netizen_cli.main.BackendPolicy", return_value=replace(policy, declaration=declaration)),
+                  patch("netizen_cli.main.AsyncCodex", return_value=codex),
+                  patch("netizen_cli.main.PinnedExperimentalTerminalCleanup", return_value=cleanup),
+                  patch("netizen_cli.main.AppServerThreadSubscriptionControl", return_value=cleanup)):
+                await core.start()
+                try:
+                    core.open_admission()
+                    self.item_constructor.assert_not_called()
+                    self.assertNotIn("work-item", core._mcp)
+                    items = core._management.work_item_service()
+                    view = items.config.view()
+                    self.assertEqual((view["enabled"], view["active"], view["toolsLoaded"]), (True, True, False))
+                    self.assertEqual((await items.list_items())["items"], [])
                 finally:
                     await core.close()
 
@@ -1813,9 +1872,10 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                 return False
 
         class FakeBoundaryControl:
-            def __init__(self, codex: object) -> None:
+            def __init__(self, codex: object, *, can_report_to_parent: bool) -> None:
                 boundary_codex.append(codex)
                 self.codex = codex
+                self.can_report_to_parent = can_report_to_parent
 
             async def inject_boundary(self, _thread_id: str, *, parent_thread_id: str) -> None:
                 return None
@@ -1925,6 +1985,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                         core._runtime._side_boundary_control.codex,
                         boundary_codex[0],
                     )
+                    self.assertTrue(core._runtime._side_boundary_control.can_report_to_parent)
                     self.assertIs(
                         core._runtime._thread_subscription_control.codex,
                         subscription_codex[0],

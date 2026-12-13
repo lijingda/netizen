@@ -143,12 +143,12 @@ function assertPageRetained(page) {
 }
 const cases = {
   async session_tool_help() {
-    // Each help line names tools; it is shown exactly when the backend declares them.
-    const missing = new Set((document.body.dataset.missingItems || "").split(" "));
-    const nodes = [...document.querySelectorAll("#session-tools [data-requires-item]")];
-    assert(nodes.length >= 9);
-    for (const node of nodes) assert.equal(node.hidden, missing.has(node.dataset.requiresItem), node.dataset.requiresItem);
-    assert(nodes.some((node) => !node.hidden), "worktree and item lines stay");
+    // Python states the expected line counts for each declared capability set.
+    const shown = (id) => [...document.querySelectorAll(`#session-access-${id}-tools li`)].filter((node) => !node.hidden).length;
+    assert.deepEqual({
+      switch: shown("help"), discovery: shown("discovery"), readSend: shown("readSend"),
+      itemNote: !document.querySelector("#session-access-item-range-note").hidden,
+    }, expectedSessionToolHelp);
   },
   async stored_model_without_speed() {
     serverSessions[0].sessionSettings.turn_settings = null;

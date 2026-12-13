@@ -21,12 +21,27 @@ class SessionSettingsUiTest(unittest.TestCase):
         script = harness_source(
             "index.html", None, before, after,
         )
-        for backend in ("codex", "agy"):
-            policy = BackendPolicy(backend)
-            missing = " ".join(item.value for item in CapabilityItem if not policy.supports(item))
-            with self.subTest(case="session_tool_help", backend=backend):
-                case_script = script.replace(
-                    "// SHIPPED_BACKEND_MISSING_ITEMS\n", f"document.body.dataset.missingItems = {json.dumps(missing)};\n", 1)
+        # Visible help lines per declared capability set: (switch, discovery, readSend, item note).
+        only = {
+            CapabilityItem.COLLABORATION_CREATE: (1, 0, 0, False),
+            CapabilityItem.COLLABORATION_DISCOVERY: (1, 1, 0, False),
+            CapabilityItem.COLLABORATION_READ: (1, 0, 1, False),
+            CapabilityItem.COLLABORATION_SEND: (1, 0, 1, False),
+            CapabilityItem.WORKTREES: (1, 1, 1, False),
+            CapabilityItem.WORK_ITEM_TOOLS: (0, 1, 1, True),
+            CapabilityItem.SILENCE: (0, 0, 0, False),
+        }
+        combinations = [(item.value, frozenset({item}), counts) for item, counts in only.items()]
+        combinations += [("codex", None, (5, 3, 4, True)), ("agy", None, (1, 2, 2, True))]
+        for label, declared, (switch, discovery, read_send, item_note) in combinations:
+            policy = BackendPolicy(label) if declared is None else None
+            missing = " ".join(item.value for item in CapabilityItem
+                               if (not policy.supports(item) if policy else item not in declared))
+            expected = {"switch": switch, "discovery": discovery, "readSend": read_send, "itemNote": item_note}
+            with self.subTest(case="session_tool_help", declared=label):
+                case_script = script.replace("// SHIPPED_BACKEND_MISSING_ITEMS\n",
+                    f"document.body.dataset.missingItems = {json.dumps(missing)};\n"
+                    f"const expectedSessionToolHelp = {json.dumps(expected)};\n", 1)
                 self.assertNotEqual(case_script, script)
                 result = run_harness(self, case_script, timeout=10, args=("-", "session_tool_help"))
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

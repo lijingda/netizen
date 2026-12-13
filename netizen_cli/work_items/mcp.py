@@ -43,13 +43,16 @@ _RETRY = {"create_item": "Retry identical arguments with the same requestId.",
 
 
 class WorkItemMcpRunner(ProcessMcpRunner):
-    def __init__(self, policy: BackendPolicy = BackendPolicy("codex"), *, decode_caller: CallerDecoder = codex_caller) -> None:
+    def __init__(self, policy: BackendPolicy = BackendPolicy("codex"), *, decode_caller: CallerDecoder = codex_caller,
+                 session_tools: tuple[str, ...] | None = None) -> None:
         self._decode_caller = decode_caller
         names = McpToolNames.from_policy(policy)
         tools = names.items
+        if session_tools is None:
+            session_tools = names.sessions
         guidance = "\n".join(line for line in (_ITEM_GUIDANCE,
-            _DELEGATION_GUIDANCE if "create_thread" in names.sessions else "",
-            _HISTORY_GUIDANCE if "read_thread" in names.sessions else "", _AUTHORITY_GUIDANCE) if line)
+            _DELEGATION_GUIDANCE if "create_thread" in session_tools else "",
+            _HISTORY_GUIDANCE if "read_thread" in session_tools else "", _AUTHORITY_GUIDANCE) if line)
         super().__init__(name="Netizen items", namespace_prefix="netizen_items",
                          env_prefix="NETIZEN_ITEMS_MCP_TOKEN", instructions=guidance if tools else "", tool_names=tools)
 

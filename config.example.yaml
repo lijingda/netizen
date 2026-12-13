@@ -25,7 +25,7 @@ channel:
   securityMode: audit
 
 # Session tools for agents: collaboration across sessions and managed worktrees.
-# enabled defaults to true and takes effect at the next restart; suppress_reply is always provided.
+# enabled defaults to true and takes effect at the next restart; suppress_reply stays wherever the backend provides it.
 # The two ranges default to all when omitted. Admin can update them at runtime, and they
 # take effect on the next tool call. These rules do not restrict ordinary chat input.
 # Each mode is all, only, exclude, or disabled; only/exclude use exact chat IDs.
