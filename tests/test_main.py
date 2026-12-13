@@ -22,6 +22,7 @@ from lark_channel import DedupStore, FeishuChannelError, FeishuChannelErrorCode,
 from openai_codex import CodexConfig
 
 
+from netizen_cli.sessions.mcp import SessionMcpRunner
 from netizen_cli.session_providers import SessionDirectory, StatusSource
 from netizen_cli.admin.port_config import ConfigFileSnapshot
 from netizen_cli.admin.users import AdminUsers
@@ -884,7 +885,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
             self.schedulers.append(scheduler)
             return scheduler
 
-        def make_session_mcp(policy, *, decode_caller) -> FakeSessionMcpRunner:
+        def make_session_mcp(policy, *, decode_caller, enabled) -> FakeSessionMcpRunner:
             runner = FakeSessionMcpRunner(self.session_events)
             runner.bind_error = self.session_mcp_bind_error
             self.session_mcp_runners.append(runner)
@@ -1057,6 +1058,39 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.schedule_events.count("mcp:close"), 1)
         self.assertNotIn("mcp:open", self.schedule_events)
 
+    async def test_session_switch_off_and_absent_work_items_at_startup(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            core = self._make_core(root)
+            profile = root / "lark-app" / "config.json"
+            profile.parent.mkdir()
+            profile.write_bytes(encode_lark_app("cli_test", "fake-secret"))
+            profile.chmod(0o600)
+            config = root / "config.yaml"
+            config.write_text(f"instance:\n  projectRoot: {root}\n  dataDir: {root}/data\n"
+                              f"projects:\n  test: {root}/project\nsessionTools:\n  enabled: false\n")
+            core._settings = Settings.from_file(config, {})
+            codex = SimpleNamespace(close=AsyncMock(), __aenter__=AsyncMock())
+            cleanup = SimpleNamespace(clean_thread=AsyncMock(), has_running=AsyncMock(), unsubscribe=AsyncMock())
+            with (patch("netizen_cli.main.SessionMcpRunner", SessionMcpRunner),
+                  patch("netizen_cli.main.AsyncCodex", return_value=codex),
+                  patch("netizen_cli.main.PinnedExperimentalTerminalCleanup", return_value=cleanup),
+                  patch("netizen_cli.main.AppServerThreadSubscriptionControl", return_value=cleanup)):
+                await core.start()
+                try:
+                    core.open_admission()
+                    self.item_constructor.assert_not_called()
+                    self.assertNotIn("work-item", core._mcp)
+                    items = core._management.work_items.config.view()
+                    self.assertEqual((items["enabled"], items["active"], items["toolsLoaded"]), (False, False, False))
+                    sessions = core._session_policy.view()
+                    self.assertEqual((sessions["enabled"], sessions["active"]), (False, False))
+                    self.assertEqual(core._mcp["session"].endpoint.tool_names, ("suppress_reply",))
+                    result = await core._session_service.call("create_thread", {"prompt": "test"}, "source")
+                    self.assertEqual(result["error"]["code"], "backend_unsupported")
+                finally:
+                    await core.close()
+
     async def test_work_item_switch_off_and_bind_failure_skip_mount_and_continue_startup(self):
         for enabled in (False, True):
             with self.subTest(enabled=enabled), tempfile.TemporaryDirectory() as raw:
@@ -1072,7 +1106,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                     await core.start()
                     core.open_admission()
                     view = core._management.work_items.config.view()
-                    self.assertEqual((view["enabled"], view["toolsLoaded"]), (enabled, False))
+                    self.assertEqual((view["enabled"], view["active"], view["toolsLoaded"]), (enabled, enabled, False))
                     self.assertIsNone(core._mcp.get("work-item"))
                     config = constructor.call_args.args[0]
                     self.assertTrue(set(FakeItemMcpRunner.app_server_env).isdisjoint(config.env))
@@ -1163,6 +1197,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
 
         with tempfile.TemporaryDirectory() as raw:
             core = self._make_core(Path(raw))
+            core._settings = replace(core._settings, work_items=WorkItemSettings(True))
             with (
                 patch("netizen_cli.main.AsyncCodex", return_value=codex) as constructor,
                 patch("netizen_cli.main.PinnedExperimentalTerminalCleanup", return_value=cleanup),
@@ -1807,7 +1842,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
 
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
-            configured = settings(root)
+            configured = replace(settings(root), work_items=WorkItemSettings(True))
             store = BindingStore()
             store.bootstrap_project(
                 alias="test", cwd=str(configured.projects["test"].resolve()),
@@ -1874,6 +1909,9 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                 ):
                     captured_environment = dict(os.environ)
                     await core.start()
+                    self.assertTrue(core._session_policy.active)
+                    items = core._management.work_items.config.view()
+                    self.assertEqual((items["enabled"], items["active"], items["toolsLoaded"]), (True, True, True))
                     self.assertIs(core._start_loop, asyncio.get_running_loop())
                     self.assertEqual(os.environ, captured_environment)
                     assert core._runtime is not None

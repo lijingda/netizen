@@ -98,7 +98,8 @@ class AgyAssemblyTests(ScriptedAcpTest):
         project = self.directory / "project"
         project.mkdir()
         config.write_text(json.dumps({"instance": {"backend": "agy", "dataDir": str(self.directory / "state"),
-            "projectRoot": str(self.directory)}, "projects": {"test": str(project)}, "adminWeb": {"host": "127.0.0.1"}}))
+            "projectRoot": str(self.directory)}, "projects": {"test": str(project)}, "adminWeb": {"host": "127.0.0.1"},
+            "workItems": {"enabled": True}}))
         profile = self.directory / "lark-app" / "config.json"
         profile.parent.mkdir(mode=0o700)
         profile.write_bytes(encode_lark_app("cli_test", "fixture"))

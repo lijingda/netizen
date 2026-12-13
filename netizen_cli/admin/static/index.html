@@ -829,9 +829,12 @@
     <section id="session-tools" class="panel" aria-labelledby="session-tools-heading" hidden>
       <div class="section-head"><div><h2 id="session-tools-heading">跨会话工具权限</h2><time id="session-tools-refreshed-at" class="hint list-freshness" aria-live="polite" hidden></time></div><div class="actions"><button class="refresh" data-refresh="session-tools">刷新</button></div></div>
       <div id="session-tools-error" class="list-error" role="status" hidden></div>
-        <p class="defaults-help">设置 Agent 发现、读取和发送本实例会话的范围。</p><details class="panel-explanation"><summary>说明</summary><p>仅控制 Agent 对本实例普通会话的跨会话访问。所有来源聊天共用规则，范围按目标聊天匹配，包含其中的主会话与话题。两组权限互不依赖。</p></details>
         <form id="session-access-form" class="card-form session-access-form">
           <fieldset id="session-access-fields" disabled>
+            <div class="defaults-feedback"><label><input id="session-access-enabled" type="checkbox" aria-describedby="session-access-help">向 agent 提供会话工具</label></div>
+            <p id="session-access-help" class="defaults-field-help">包括跨会话协作（新建话题、查找、读取、发送、等待）和受管 Worktree 的查询与创建；结果静默始终提供。开关在重启实例后生效，下方访问范围保存后立即生效。</p>
+            <p id="session-access-restart" role="status" hidden><span id="session-access-state"></span> <a href="/maintenance">服务与诊断</a></p>
+            <details class="panel-explanation"><summary>访问范围说明</summary><p>所有来源聊天共用规则，范围按目标聊天匹配，包含其中的主会话与话题。两组权限互不依赖。</p></details>
             <div class="session-access-grid">
               <section class="session-access-rule" aria-labelledby="session-access-discovery-heading">
                 <h4 id="session-access-discovery-heading">发现</h4>

@@ -55,18 +55,21 @@ class SessionToolAccessWebTest(unittest.IsolatedAsyncioTestCase):
                     continue
                 self.assertEqual(status, 200)
                 rule = {"mode": "only", "chatIds": ["oc_allowed"]}
-                saved, _ = await self.request("POST", payload=_action_payload(view["saveAction"], discovery=rule, readSend=rule))
+                saved, _ = await self.request("POST", payload=_action_payload(view["saveAction"], enabled=True, discovery=rule, readSend=rule))
                 self.assertEqual(saved, 200)
 
     async def test_authorized_save_updates_both_rules_and_is_one_shot(self) -> None:
         status, view = await self.request()
         self.assertEqual(status, 200)
         self.assertEqual(view["discovery"], {"mode": "all", "chatIds": []})
-        payload = _action_payload(view["saveAction"], discovery={"mode": "disabled"},
+        self.assertEqual((view["enabled"], view["active"]), (True, True))
+        payload = _action_payload(view["saveAction"], enabled=False, discovery={"mode": "disabled"},
                                   readSend={"mode": "exclude", "chatIds": ["oc_private"]})
         status, saved = await self.request("POST", payload=payload)
         self.assertEqual(status, 200)
         self.assertNotEqual(saved["revision"], view["revision"])
+        for snapshot in (saved, (await self.request())[1]):
+            self.assertEqual((snapshot["enabled"], snapshot["active"]), (False, True))
         self.assertFalse(self.policy.current.discovery.allows("oc_public"))
         self.assertTrue(self.policy.current.read_send.allows("oc_public"))
         self.assertFalse(self.policy.current.read_send.allows("oc_private"))
@@ -77,16 +80,16 @@ class SessionToolAccessWebTest(unittest.IsolatedAsyncioTestCase):
         _, stale = await self.request()
         rule = {"mode": "disabled"}
         self.assertEqual((await self.request("POST", payload=_action_payload(
-            first["saveAction"], discovery=rule, readSend=rule)))[0], 200)
+            first["saveAction"], enabled=True, discovery=rule, readSend=rule)))[0], 200)
         status, result = await self.request("POST", payload=_action_payload(
-            stale["saveAction"], discovery={"mode": "all"}, readSend={"mode": "all"}))
+            stale["saveAction"], enabled=True, discovery={"mode": "all"}, readSend={"mode": "all"}))
         self.assertEqual(status, 409)
         self.assertEqual(result["code"], "stale_session_tool_access")
         self.assertFalse(self.policy.current.read_send.allows("oc_any"))
 
     async def test_pending_save_keeps_event_loop_and_configuration_reads_available(self) -> None:
         _, before = await self.request()
-        payload = _action_payload(before["saveAction"],
+        payload = _action_payload(before["saveAction"], enabled=True,
                                   discovery={"mode": "disabled"}, readSend={"mode": "disabled"})
         entered = asyncio.Event()
         release = threading.Event()
@@ -105,7 +108,7 @@ class SessionToolAccessWebTest(unittest.IsolatedAsyncioTestCase):
                 status, during = await asyncio.wait_for(self.request(), timeout=2)
                 self.assertEqual(status, 200)
                 self.assertFalse(saving.done())
-                for key in ("revision", "discovery", "readSend"):
+                for key in ("revision", "enabled", "active", "discovery", "readSend"):
                     self.assertEqual(during[key], before[key])
                 self.assertTrue(self.policy.current.read_send.allows("oc_any"))
             finally:
@@ -119,20 +122,24 @@ class SessionToolAccessWebTest(unittest.IsolatedAsyncioTestCase):
     async def test_requires_identity_same_origin_and_browser_bound_grant(self) -> None:
         self.assertEqual((await self.request(session="not-a-session"))[0], 401)
         _, view = await self.request()
-        payload = _action_payload(view["saveAction"], discovery={"mode": "disabled"}, readSend={"mode": "disabled"})
+        payload = _action_payload(view["saveAction"], enabled=True, discovery={"mode": "disabled"}, readSend={"mode": "disabled"})
         self.assertEqual((await self.request("POST", payload=payload, origin="http://elsewhere.test"))[0], 403)
         self.assertEqual((await self.request("POST", payload=payload, session=self.issue_session()))[0], 409)
         self.assertTrue(self.policy.current.read_send.allows("oc_any"))
 
     async def test_invalid_payload_and_external_edit_preserve_current_policy(self) -> None:
+        for fields in ({}, {"enabled": 1}, {"enabled": "true"}, {"enabled": None}):
+            _, view = await self.request()
+            payload = _action_payload(view["saveAction"], discovery={}, readSend={}, **fields)
+            self.assertEqual((await self.request("POST", payload=payload))[0], 400)
         _, view = await self.request()
-        status, _ = await self.request("POST", payload=_action_payload(view["saveAction"],
+        status, _ = await self.request("POST", payload=_action_payload(view["saveAction"], enabled=True,
             discovery={"mode": "only", "chatIds": "oc_wrong"}, readSend={"mode": "all"}))
         self.assertEqual(status, 400)
         _, view = await self.request()
         changed = "projects: {other: /new}\n"
         self.path.write_text(changed)
-        status, result = await self.request("POST", payload=_action_payload(view["saveAction"],
+        status, result = await self.request("POST", payload=_action_payload(view["saveAction"], enabled=True,
             discovery={"mode": "disabled"}, readSend={"mode": "disabled"}))
         self.assertEqual(status, 409)
         self.assertEqual(result["code"], "configuration_changed")

@@ -48,7 +48,7 @@ class ConfigurationPublicationTest(unittest.TestCase):
              ConfigConflict, lambda: (worktrees.snapshot()[0], worktrees.view(),
                  worktrees.snapshot(), worktrees.root, worktrees.revision, worktrees.editable)),
             ("sessionTools", policy, SessionAccessPolicy(
-                SessionAccessRule("disabled"), SessionAccessRule("exclude", ("chosen",))),
+                SessionAccessRule("disabled"), SessionAccessRule("exclude", ("chosen",)), enabled=False),
              ConfigConflict, lambda: (policy.snapshot()[0], policy.view(), policy.snapshot(),
                  policy.revision, policy.current.discovery.allows("chosen"), policy.current.read_send.allows("chosen"),
                  policy.editable)),
@@ -95,6 +95,8 @@ class ConfigurationPublicationTest(unittest.TestCase):
                         self.assertNotEqual(after[1]["revision"], before[1]["revision"])
                         if section in {"progressCard", "questionNotifications"}:
                             expected_view = {"settings": settings.to_dict(), "editable": True}
+                        elif section == "sessionTools":
+                            expected_view = {**settings.to_dict(), "active": True}
                         elif section == "worktrees":
                             expected_view = {"root": str(settings.root), "effectiveRoot": str(settings.root),
                                              "fetchBeforeCreate": settings.fetch_before_create, "editable": True}

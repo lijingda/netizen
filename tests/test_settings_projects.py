@@ -78,7 +78,8 @@ class SettingsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             path = self.write_config(Path(raw))
             base = path.read_text()
-            for section, enabled in (("", True), ("workItems: {}", True),
+            for section, enabled in (("", False), ("workItems: {}", False),
+                                     ("workItems: {enabled: true}", True),
                                      ("workItems: {enabled: false}", False)):
                 path.write_text(base + section)
                 self.assertEqual(Settings.from_file(path, {}).work_items.enabled, enabled)

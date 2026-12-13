@@ -301,7 +301,7 @@ class ServiceCore:
     ]:
         schedule_mcp = ScheduleMcpRunner(policy, decode_caller=decode_caller)
         await self._bind_mcp("schedule", schedule_mcp)
-        session_mcp = SessionMcpRunner(policy, decode_caller=decode_caller)
+        session_mcp = SessionMcpRunner(policy, decode_caller=decode_caller, enabled=self._settings.session_tools.enabled)
         await self._bind_mcp("session", session_mcp)
         outcome_mcp: OutcomeMcpRunner | None = OutcomeMcpRunner(policy, decode_caller=decode_caller)
         if not await self._bind_mcp("outcome", outcome_mcp, optional=True):

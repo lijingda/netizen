@@ -43,7 +43,7 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
         self.owner = BindingStore(self.root / "test.sqlite3", id_factory=ids.__next__)
         self.addCleanup(self.owner.close)
         self.owner.bootstrap_project(alias="p", cwd="/p")
-        self.config = WorkItemConfigService(WorkItemSettings(), editor=self.editor, tools_loaded=True)
+        self.config = WorkItemConfigService(WorkItemSettings(True), editor=self.editor, tools_loaded=True)
         self.policy = SessionPolicyService(config_editor=self.editor)
         self.sides = {}
         self.supported = True
@@ -356,27 +356,30 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
     async def test_switch_matrix_and_deletion(self):
         await self.call("create_item")
         original = self.config.revision
-        for loaded in (True, False):
-            config = WorkItemConfigService(WorkItemSettings(), editor=self.editor, tools_loaded=loaded)
+        with self.assertRaises(ValueError):
+            WorkItemConfigService(WorkItemSettings(False), editor=self.editor, tools_loaded=True)
+        for active, loaded in ((False, False), (True, False), (True, True)):
+            config = WorkItemConfigService(WorkItemSettings(active), editor=self.editor, tools_loaded=loaded)
             service = WorkItemService(self.owner, "app", config, self.policy, self.backend,
                                       SimpleNamespace(side_snapshot_for_thread=self.sides.get))
             for enabled in (False, True):
                 config.update(WorkItemSettings(enabled), expected_revision=config.revision)
-                if enabled and loaded:
+                if loaded:
                     self.assertEqual((await service.call("list_items", {}, CallerIdentity("caller", is_child=False)))["total"], 1)
                     self.assertEqual((await service.call("list_labels", {}, CallerIdentity("caller", is_child=False)))["labels"], [])
                 else:
                     for name in ("list_items", "list_labels"):
                         with self.assertRaises(WorkItemError) as caught:
                             await service.call(name, {}, CallerIdentity("caller", is_child=False))
-                        self.assertEqual(caught.exception.code, "unavailable" if enabled else "work_items_disabled")
-                if enabled:
+                        self.assertEqual(caught.exception.code, "unavailable" if active else "work_items_disabled")
+                if active:
                     self.assertEqual((await service.list_items())["total"], 1)
                 else:
-                    with self.assertRaises(WorkItemError):
+                    with self.assertRaises(WorkItemError) as caught:
                         await service.list_items()
+                    self.assertEqual(caught.exception.code, "work_items_disabled")
                 self.assertEqual(
-                    config.view(), {"enabled": enabled, "toolsLoaded": loaded, "revision": config.revision}
+                    config.view(), {"enabled": enabled, "active": active, "toolsLoaded": loaded, "revision": config.revision}
                 )
                 self.assertEqual(
                     yaml.safe_load(self.path.read_text()),
@@ -386,9 +389,7 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
             self.config.update(WorkItemSettings(enabled), expected_revision=self.config.revision)
             for name in self.args:
                 result = await self.call(name, {}, meta={})
-                self.assertEqual(
-                    result["error"]["code"], "invalid_call_context" if enabled else "work_items_disabled"
-                )
+                self.assertEqual(result["error"]["code"], "invalid_call_context")
         with self.assertRaises(ConfigConflict):
             self.config.update(WorkItemSettings(), expected_revision=original)
         self.owner.delete_binding(self.source.id)
@@ -396,7 +397,8 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
             self.owner._connection.execute("SELECT count(*) FROM work_item_sessions").fetchone()[0], 0
         )
         self.assertEqual(self.owner._connection.execute("SELECT count(*) FROM work_items").fetchone()[0], 1)
-        self.assertTrue(WorkItemSettings.from_mapping({}).enabled)
+        self.assertFalse(WorkItemSettings().enabled)
+        self.assertFalse(WorkItemSettings.from_mapping({}).enabled)
         for invalid in (None, {"enabled": None}, {"x": True}, {"enabled": 1}, {"enabled": "false"}):
             with self.assertRaises(ValueError):
                 WorkItemSettings.from_mapping(invalid)

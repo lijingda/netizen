@@ -20,9 +20,8 @@ from ..session_handoffs import SessionWorkspace
 from ..session_views import SessionInventoryState, SessionQuery
 from ..worktrees.errors import WorktreeError
 from ..backends import BackendPolicy, CapabilityItem
-from ..mcp_tools import McpToolNames
 from .errors import SessionToolError
-from .policy import SessionAccessPolicy, SessionPolicyService
+from .policy import SessionAccessPolicy, SessionPolicyService, session_tool_names
 from .presentation import fit_result, preview_text, result_bytes, truncate, turn_summary
 from .schema import TOOL_ITEMS, validate_arguments
 from .sources import SIDE_SESSION_TOOLS, SideLookup, resolve_session_source
@@ -81,7 +80,7 @@ class SessionService:
         if directory is None and runtime is not None:
             directory = SessionDirectory.ordered_catalog(lambda **kw: runtime.thread_catalog_page(**kw), None)
         self._directory = directory or SessionDirectory()
-        self._tools = McpToolNames.from_policy(backend_policy).sessions
+        self._tools = session_tool_names(backend_policy, enabled=policy.active)
         self._backend_policy = backend_policy
         self._app_id, self._policy = app_id, policy
         self._create, self._send = create_thread, send_message

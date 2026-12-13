@@ -8,7 +8,7 @@ let acceptDiscard = true;
 let failed = false;
 let gate = null;
 let status = "";
-let remote = { revision: "first", discovery: { mode: "all", chatIds: [] },
+let remote = { revision: "first", enabled: true, active: true, discovery: { mode: "all", chatIds: [] },
   readSend: { mode: "all", chatIds: [] }, saveAction: accessGrant("first") };
 const selectors = new Map();
 window.createChatPicker = (_root, options) => {
@@ -26,7 +26,7 @@ async function api(path, options = {}) {
   if (failed) throw new Error("保存结果未确认");
   if (options.method === "POST") {
     const body = JSON.parse(options.body);
-    remote = { revision: "next", discovery: body.discovery, readSend: body.readSend, saveAction: accessGrant("next") };
+    remote = { revision: "next", enabled: body.enabled, active: remote.active, discovery: body.discovery, readSend: body.readSend, saveAction: accessGrant("next") };
   }
   return structuredClone(remote);
 }
@@ -39,6 +39,15 @@ function change(id, value, event = "change") { element(id).value = value; elemen
   assert.equal(element("unsaved").hidden, true);
   assert.equal(element("save").disabled, true);
   assert.equal(element("discovery-targets").hidden, true);
+  assert.equal(element("enabled").checked, true);
+  assert.equal(element("restart").hidden, true);
+  element("enabled").click();
+  assert.equal(editor.dirty(), true);
+  assert.equal(element("restart").hidden, true, "draft changes do not require a restart");
+  editor.discard();
+  assert.equal(element("enabled").checked, true);
+  assert.equal(editor.dirty(), false);
+  element("enabled").click();
   change("discovery-mode", "only");
   assert.equal(element("discovery-targets").hidden, false);
   assert.equal(element("readSend-targets").hidden, true);
@@ -66,6 +75,11 @@ function change(id, value, event = "change") { element(id).value = value; elemen
   assert.deepEqual(payload.discovery, { mode: "only", chatIds: ["oc_manual", "oc_selected"] });
   assert.deepEqual(payload.readSend, { mode: "exclude", chatIds: ["oc_private"] });
   assert.equal(payload.actionToken, "first");
+  assert.equal(payload.enabled, false);
+  assert.equal(element("enabled").checked, false);
+  assert.equal(element("restart").hidden, false);
+  const savedOff = element("state").textContent;
+  assert(savedOff);
   assert.equal(editor.dirty(), false);
   assert.equal(element("unsaved").hidden, true);
   assert.match(status, /已保存/);
@@ -107,6 +121,15 @@ function change(id, value, event = "change") { element(id).value = value; elemen
   assert.equal(editor.dirty(), false);
   assert.equal(element("unsaved").hidden, true);
   assert.equal(element("readSend-mode").value, "exclude");
+  remote.active = false;
+  await editor.load();
+  assert.equal(element("restart").hidden, true);
+  element("enabled").click();
+  element("form").dispatch("submit");
+  await flush();
+  assert.equal(remote.enabled, true);
+  assert.equal(element("restart").hidden, false);
+  assert.notEqual(element("state").textContent, savedOff);
   editor.expire();
   assert.equal(element("fields").disabled, true);
   assert.equal(element("save").disabled, true);

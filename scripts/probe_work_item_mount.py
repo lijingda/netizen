@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Check work-item tools in an isolated App Server with a loopback model.
+"""Check work-item and session tool switches in an isolated App Server with a loopback model.
 
-Restarts explicitly mount or omit the runner. The ServiceCore switch decision is
-covered separately by its startup test.
+Check all work-item calls before restart, off/on restarts and the suppression-only
+session namespace. ServiceCore startup tests cover omitted workItems in instance YAML.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ from netizen_cli.work_items.settings import WorkItemConfigService, WorkItemSetti
 
 # This expectation is independent of the product's tool registry.
 ITEM_TOOLS = {"create_item", "update_item", "view_item", "list_items", "list_labels", "link_session", "relate_items"}
-CASES = ("mount", "links", "labels", "fork", "subagent", "switch", "restart")
+CASES = ("mount", "links", "labels", "fork", "subagent", "switch", "restart", "session-off")
 APP = "cli_probe"
 
 
@@ -73,6 +73,11 @@ class ItemRouter(mount.Router):
     def tool_call(self, entry, tools):
         label, idx = entry["label"], entry["idx"]
         name, arguments = self.requests[label]
+        if label == "session-off":
+            namespace, = [ns for ns, tool in tools if ns.startswith("mcp__netizen_sessions_") and tool == "suppress_reply"]
+            entry["reply"] = "unlisted-session-call"
+            entry["call_id"] = f"session-off-{idx}"
+            return mount._call(idx, entry["call_id"], namespace, name, arguments)
         namespaces = [ns for ns, tool in tools if ns.startswith("mcp__netizen_items_") and tool == name]
         if not namespaces and label == "off-restart":
             entry["reply"] = "no-item-tool"
@@ -90,7 +95,7 @@ class ItemRouter(mount.Router):
         require(f"{label} result reached the model", payload == expected)
 
 
-def verify_catalog(entries, namespace, session, schedule, check=require, *, item_fact=None):
+def verify_catalog(entries, namespace, session, schedule, check=require, *, item_fact=None, sessions_enabled=True):
     require("mock provider observed a catalog", entries)
     expected = {(namespace, name) for name in ITEM_TOOLS} if namespace else set()
     for entry in entries:
@@ -98,7 +103,11 @@ def verify_catalog(entries, namespace, session, schedule, check=require, *, item
         actual = {(ns, name) for ns, name in tools if name in ITEM_TOOLS or ns.startswith("mcp__netizen_items")}
         check(item_fact or ("seven tools only in the current netizen_items namespace" if namespace else "item tools gone"),
                 actual == expected and (not namespace or namespace.startswith("mcp__netizen_items_")))
-        check("all session tools stay", {(session, name) for name in TOOL_ARGUMENTS} <= tools)
+        if sessions_enabled:
+            check("all session tools stay", {(session, name) for name in TOOL_ARGUMENTS} <= tools)
+        else:
+            sessions = {(ns, name) for ns, name in tools if ns.startswith("mcp__netizen_sessions_")}
+            check("session switch off exposes only suppress_reply", sessions == {(session, "suppress_reply")})
         check("schedule tool stays", (schedule, "cron_manage") in tools)
         check("user tool with the same name stays", ("mcp__user_existing", "cron_manage") in tools)
 
@@ -166,13 +175,13 @@ class ObservedRunner(WorkItemMcpRunner):
 
 
 @asynccontextmanager
-async def boot(root, cwd, env, session, schedule, *, mounted):
+async def boot(root, cwd, env, session, schedule):
     with closing(BindingStore(root / "channel.sqlite3")) as store:
         store.bootstrap_project(alias="project", cwd=str(cwd))
         file = ConfigFileSnapshot.read(root / "instance.yaml")
         saved = WorkItemSettings.from_mapping(yaml.safe_load(file.content)["workItems"])
-        settings = WorkItemConfigService(saved, editor=ConfigFileEditor(file), tools_loaded=mounted)
-        runner = ObservedRunner() if mounted else None
+        settings = WorkItemConfigService(saved, editor=ConfigFileEditor(file), tools_loaded=saved.enabled)
+        runner = ObservedRunner() if saved.enabled else None
         async with AsyncExitStack() as stack:
             overrides = (*session.config_overrides, *schedule.config_overrides)
             tokens = {**session.app_server_env, **schedule.app_server_env}
@@ -240,11 +249,11 @@ async def probe(case):
             disabled_yaml = other_yaml + b"workItems:\n  enabled: false\n"
             yml.write_bytes(enabled_yaml)
 
-            def start(*, mounted):
-                return boot(root, cwd, env, session, schedule, mounted=mounted)
+            def start(session_runner=session):
+                return boot(root, cwd, env, session_runner, schedule)
 
             create = {"requestId": "r1", "title": "Probe item", "labels": ["Probe"]}
-            async with start(mounted=True) as (codex, first, settings, store):
+            async with start() as (codex, first, settings, store):
                 a = await codex.thread_start(cwd=str(cwd))
                 ba = bind(store, a.id, "chat-a")
                 ns = "mcp__" + first.namespace
@@ -333,17 +342,30 @@ async def probe(case):
                         check(f"{label} wrote nothing", item_data(store) == snapshot)
 
                 if "switch" in selected or "restart" in selected:
-                    snapshot = item_data(store)
                     settings.update(WorkItemSettings(False), expected_revision=settings.revision)
-                    off = await call(a, first, "off-live", "create_item", {**create, "requestId": "off"})
-                    check("next call rejected immediately while disabled", off.get("error", {}).get("code")
-                          == "work_items_disabled" and item_data(store) == snapshot)
-                    verify_catalog(mount.entries_for(router, "off-live"), ns, ses_ns, sched_ns, check,
-                                   item_fact="all item tools remain mounted until restart")
+                    view = settings.view()
+                    check("saved off while active and loaded", not view["enabled"] and view["active"] and view["toolsLoaded"])
+                    calls = {
+                        "create_item": {**create, "requestId": "off"},
+                        "update_item": {"itemId": "T-2", "expectedRevision": 1, "title": "After save"},
+                        "relate_items": {"itemId": "T-2", "type": "related_to", "targetItemId": "T-1", "action": "set"},
+                        "view_item": {"itemId": "T-2"},
+                        "list_items": {},
+                        "list_labels": {},
+                        "link_session": {"itemId": "T-2", "action": "unlink"},
+                    }
+                    require("cover all item tools", calls.keys() == ITEM_TOOLS)
+                    for name, args in calls.items():
+                        label = "off-live-" + name.replace("_", "-")
+                        result = await call(a, first, label, name, args)
+                        check(f"{name} still callable until restart", "error" not in result)
+                        verify_catalog(mount.entries_for(router, label), ns, ses_ns, sched_ns, check,
+                                       item_fact="all item tools remain mounted until restart")
+                    snapshot = item_data(store)
                     check("switch off preserves unrelated YAML bytes", yml.read_bytes() == disabled_yaml)
 
             if "restart" in selected:
-                async with start(mounted=False) as (codex, _, settings, store):
+                async with start() as (codex, _, settings, store):
                     a = await codex.thread_resume(a.id, include_turns=False)
                     router.requests["off-restart"] = ("create_item", {**create, "requestId": "off-restart"})
                     await observed_turn(a, "off-restart")
@@ -354,7 +376,7 @@ async def probe(case):
                           and item_data(store) == snapshot)
                     settings.update(WorkItemSettings(True), expected_revision=settings.revision)
                     check("switch on preserves unrelated YAML bytes", yml.read_bytes() == enabled_yaml)
-                async with start(mounted=True) as (codex, second, settings, store):
+                async with start() as (codex, second, settings, store):
                     a = await codex.thread_resume(a.id, include_turns=False)
                     found = await call(a, second, "on-restart", "list_items", {"currentSession": True})
                     new_ns = "mcp__" + second.namespace
@@ -363,6 +385,29 @@ async def probe(case):
                     check("all work-item data intact after re-enabling", item_data(store) == snapshot)
                     check("both session links intact after re-enabling", {r[:2] for r in rows(store, "work_item_sessions")} == {(1, ba), (1, bb)}
                           and [i["itemId"] for i in found["items"]] == ["T-1"])
+
+            if "session-off" in selected:
+                limited = SessionMcpRunner(enabled=False)
+                stack.push_async_callback(limited.close)
+                await limited.bind()
+                dispatched = []
+
+                async def record(*args, **kwargs):
+                    dispatched.append(args)
+                    return {}
+
+                limited.attach(record)
+                limited.open_admission()
+                async with start(limited) as (codex, items, _, _):
+                    thread = await codex.thread_start(cwd=str(cwd))
+                    router.requests["session-off"] = ("create_thread", {"prompt": "unlisted tool"})
+                    await observed_turn(thread, "session-off")
+                    entries = mount.entries_for(router, "session-off")
+                    verify_catalog(entries, "mcp__" + items.namespace, "mcp__" + limited.namespace,
+                                   sched_ns, check, sessions_enabled=False)
+                    output = router.outputs[entries[0]["call_id"]]
+                    check("native Thread cannot call create_thread", not dispatched and "create_thread" in output
+                          and "unsupported call" in output)
 
             check("user MCP config unchanged byte for byte", cfg.read_bytes() == original)
             check("other instance YAML unchanged byte for byte", yml.read_bytes() in (enabled_yaml, disabled_yaml))
