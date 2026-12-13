@@ -39,7 +39,7 @@ let selectorUnmounts = 0;
 let selectorOnSelect = null;
 let accessSaveGate = null;
 let scheduleListGate = null;
-let accessRules = { revision: "access-first", discovery: { mode: "all", chatIds: [] },
+let accessRules = { revision: "access-first", enabled: true, active: true, discovery: { mode: "all", chatIds: [] },
   readSend: { mode: "all", chatIds: [] } };
 document.head = document.querySelector("head");
 const appendScript = document.head.append.bind(document.head);
@@ -110,7 +110,7 @@ fetch = async (path, options = {}) => {
     if (options.method === "POST") {
       if (accessSaveGate) await accessSaveGate.promise;
       const body = JSON.parse(options.body);
-      accessRules = { revision: "access-next", discovery: body.discovery, readSend: body.readSend };
+      accessRules = { revision: "access-next", enabled: body.enabled, active: accessRules.active, discovery: body.discovery, readSend: body.readSend };
     }
     data = { ...structuredClone(accessRules), saveAction: adminGrant };
   }

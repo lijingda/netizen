@@ -367,16 +367,23 @@ def _error(code: str, message: str) -> CallToolResult:
 class ScheduleMcpRunner(ProcessMcpRunner):
     """The scheduled-plan adapter over the shared process MCP transport."""
 
-    def __init__(self, policy: BackendPolicy = BackendPolicy("codex"), *, decode_caller: CallerDecoder = codex_caller) -> None:
+    def __init__(self, policy: BackendPolicy = BackendPolicy("codex"), *, decode_caller: CallerDecoder = codex_caller,
+                 session_tools: tuple[str, ...] | None = None) -> None:
         self._decode_caller = decode_caller
         self._policy = policy
-        tools = McpToolNames.from_policy(policy).schedules
+        names = McpToolNames.from_policy(policy)
+        tools = names.schedules
+        if session_tools is None:
+            session_tools = names.sessions
         full = policy.supports(CapabilityItem.SCHEDULE_TOPIC, CapabilityItem.SCHEDULE_BINDING, CapabilityItem.ARCHIVE,
                                CapabilityItem.MODEL_INTENT, CapabilityItem.CATCH_UP, CapabilityItem.WORKTREES)
         guidance = "Use cron_manage to manage saved plans. Follow its schema. Use the saved revision and reuse request_id on retry."
         self._description = TOOL_DESCRIPTION if full else guidance
+        instructions = INSTRUCTIONS if full else guidance
+        if "list_worktrees" not in session_tools:
+            instructions = instructions.replace("; list_worktrees remains the ordinary caller-Project discovery tool", "")
         super().__init__(name="Netizen scheduled tasks", namespace_prefix="netizen_scheduler",
-                         env_prefix="NETIZEN_SCHEDULE_MCP_TOKEN", instructions=(INSTRUCTIONS if full else guidance) if tools else "",
+                         env_prefix="NETIZEN_SCHEDULE_MCP_TOKEN", instructions=instructions if tools else "",
                          tool_names=tools)
 
     @property

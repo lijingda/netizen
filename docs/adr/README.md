@@ -95,10 +95,11 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 
 | ADR | 标题 | 类型 | 状态 | 修订 |
 | --- | --- | --- | --- | --- |
-| [0081](0081-coordinate-ordinary-sessions-with-native-external-messages.md) | 普通会话协作使用原生工具形态与 ExternalMessage | 架构决策 | 有效 | 被 [0083](0083-page-native-session-history-through-a-narrow-read-adapter.md)、[0092](0092-restrict-execution-to-enabled-group-chats-on-demand.md) 修订 |
+| [0081](0081-coordinate-ordinary-sessions-with-native-external-messages.md) | 普通会话协作使用原生工具形态与 ExternalMessage | 架构决策 | 有效 | 被 [0083](0083-page-native-session-history-through-a-narrow-read-adapter.md)、[0092](0092-restrict-execution-to-enabled-group-chats-on-demand.md)、[0120](0120-switch-agent-tool-groups-at-restart.md) 修订 |
 | [0085](0085-manage-worktrees-independently-of-sessions.md) | Worktree 作为独立受管资源，会话使用实际工作目录 | 架构决策 | 有效 |  |
-| [0114](0114-link-work-items-to-ordinary-sessions.md) | 用与普通会话关联的事项跟踪跨会话工作 | 架构决策 | 有效 | 修订 [0008](0008-use-python-sdk-for-native-turn-control.md)、[0023](0023-keep-service-environment-authoritative-for-tools.md) |
+| [0114](0114-link-work-items-to-ordinary-sessions.md) | 用与普通会话关联的事项跟踪跨会话工作 | 架构决策 | 有效 | 修订 [0008](0008-use-python-sdk-for-native-turn-control.md)、[0023](0023-keep-service-environment-authoritative-for-tools.md)，[0120](0120-switch-agent-tool-groups-at-restart.md) 修订本条 |
 | [0115](0115-collaborate-with-other-bots-through-feishu-mentions.md) | 用飞书 @ 承载 Agent 与其他机器人的协作 | 架构决策 | 有效 | 修订 [0063](0063-mention-task-initiators-in-terminal-results.md)，[0118](0118-carry-runtime-guidance-in-each-input-wrapper.md) 修订本条的提示承载方式 |
+| [0120](0120-switch-agent-tool-groups-at-restart.md) | 按组开关 agent 工具，开关在重启后生效 | 架构决策 | 有效 | 修订 [0081](0081-coordinate-ordinary-sessions-with-native-external-messages.md)、[0114](0114-link-work-items-to-ordinary-sessions.md) |
 
 ## 消息输入
 

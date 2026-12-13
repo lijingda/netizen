@@ -13,11 +13,15 @@ window.NetizenSessionAccess = (() => {
   const closePickers = () => { for (const chat of chats.values()) chat.close(); };
   const editor = window.createConfigEditor({
     node, path: "/api/v1/session-tool-access", savePath: "/api/v1/session-tool-access/save",
-    definition: () => Object.fromEntries(groups.map((group) => [group, {
-      mode: node(`${group}-mode`).value, chatIds: listed(group) ? chats.get(group).ids() : [],
-    }])),
+    definition: () => ({
+      enabled: node("enabled").checked,
+      ...Object.fromEntries(groups.map((group) => [group, {
+        mode: node(`${group}-mode`).value, chatIds: listed(group) ? chats.get(group).ids() : [],
+      }])),
+    }),
     initialize() { for (const chat of chats.values()) chat.initialize(); },
     restore(snapshot) {
+      node("enabled").checked = Boolean(snapshot?.enabled);
       for (const group of groups) {
         if (snapshot) {
           node(`${group}-mode`).value = snapshot[group].mode;
@@ -25,6 +29,12 @@ window.NetizenSessionAccess = (() => {
         }
       }
       closePickers();
+    },
+    accepted({enabled, active}) {
+      node("restart").hidden = enabled === active;
+      node("state").textContent = enabled
+        ? "已保存为开启，重启实例后 agent 才能使用会话工具。"
+        : "已保存为关闭，重启实例后生效；在此之前 agent 仍可使用会话工具。";
     },
     render() {
       for (const group of groups) {
@@ -34,11 +44,12 @@ window.NetizenSessionAccess = (() => {
         chats.get(group).render(disabled);
       }
     },
-    loaded: "保存后立即应用于新的工具访问。",
-    saved: "跨会话工具权限已保存并生效。",
-    savedStatus: "跨会话工具权限已保存。",
+    loaded: "",
+    saved: "会话工具设置已保存。",
+    savedStatus: "会话工具设置已保存。",
     failed: "请刷新核对当前权限后再保存；本次修改未自动重试。",
   });
+  node("enabled").addEventListener("change", editor.changed);
   for (const group of groups) {
     for (const field of ["mode", "chats"]) {
       node(`${group}-${field}`).addEventListener(field === "mode" ? "change" : "input", editor.changed);

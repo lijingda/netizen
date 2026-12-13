@@ -1,7 +1,7 @@
 const baseItems = "/api/v1/work-items";
 const definitions = [["todo","待开始"], ["in_progress","进行中"], ["needs_user","待用户处理"],
   ["done","已完成"], ["cancelled","已取消"]].map(([value, label], i) => ({ value, label, order: i, ended: i > 2 }));
-const settingsFixture = { enabled: scenario !== "settings", toolsLoaded: false, editable: true,
+const settingsFixture = { enabled: scenario !== "settings", active: scenario !== "settings", toolsLoaded: false, editable: true,
   statuses: definitions, dependencyFilters: [{value:"met", label:"满足（测试）"}, {value:"unmet", label:"未满足（测试）"}],
   relationTypes: [{value:"depends_on", directed:true, forwardLabel:"依赖", reverseLabel:"被依赖"},
     {value:"part_of", directed:true, forwardLabel:"属于", reverseLabel:"包含"},
@@ -54,18 +54,23 @@ const typed = async text => { field("label-input").value = text; field("label-in
   assert.equal(state.tab, "items");
   if (scenario === "settings") {
     const messages = [
-      [false,false,"已完全关闭，已有数据会保留。"], [false,true,"已关闭，新调用会被拒绝。重启实例后，agent 将不再看到这些工具。"],
-      [true,false,"已开启，但 agent 工具未加载。重启实例后会再次尝试加载。"], [true,true,"已开启，agent 可以使用事项工具。"],
+      [false,false,false,"已关闭，已有数据会保留。"],
+      [true,false,false,"已保存为开启，重启实例后生效。"],
+      [false,true,false,"已保存为关闭，重启实例后生效。"],
+      [false,true,true,"已保存为关闭，重启实例后生效；在此之前 agent 仍可使用事项工具。"],
+      [true,true,false,"已开启，但 agent 工具未加载。重启实例后会再次尝试加载。"],
+      [true,true,true,"已开启，agent 可以使用事项工具。"],
     ];
     assert.equal(reads().length, 0);
-    for (const [enabled,toolsLoaded,message] of messages) {
-      Object.assign(settingsFixture, {enabled,toolsLoaded});
+    for (const [enabled,active,toolsLoaded,message] of messages) {
+      Object.assign(settingsFixture, {enabled,active,toolsLoaded});
       const before = reads().length;
       await refreshItems();
+      assert.equal(field("enabled").checked, enabled);
       assert.equal(field("state").textContent, message);
-      assert.equal(field("maintenance").hidden, enabled === toolsLoaded);
-      assert.equal(field("content").hidden, !enabled);
-      assert.equal(reads().length - before, enabled ? 3 : 0);
+      assert.equal(field("maintenance").hidden, !(enabled !== active || (active && !toolsLoaded)));
+      assert.equal(field("content").hidden, !active);
+      assert.equal(reads().length - before, active ? 3 : 0);
     }
     field("enabled").click(); assert.equal(window.NetizenWorkItems.dirty(), true);
     confirmResponder = () => false;
@@ -74,11 +79,27 @@ const typed = async text => { field("label-input").value = text; field("label-in
     await selectTab("projects"); await selectTab("items");
     assert.equal(field("enabled").checked, false);
     assert.equal(window.NetizenWorkItems.dirty(), true);
+    const beforeSave = reads().length;
     field("form").dispatch("submit"); await flush();
-    assert.equal(field("content").hidden, true);
+    assert.equal(settingsFixture.enabled, false);
+    assert.equal(field("content").hidden, false);
+    assert.equal(field("maintenance").hidden, false);
+    assert.equal(reads().length, beforeSave);
+    await apply();
+    assert.equal(reads().length, beforeSave + 3);
     assert.equal(reads().some(r => r.method !== "GET"), false);
     assert.equal(itemRequests.filter(r => r.method === "POST").length, 1);
-    settingsFixture.enabled = true;
+    Object.assign(settingsFixture, {active:false, toolsLoaded:false});
+    await refreshItems();
+    assert.equal(field("content").hidden, true);
+    const inactiveReads = reads().length;
+    field("enabled").click();
+    field("form").dispatch("submit"); await flush();
+    assert.equal(settingsFixture.enabled, true);
+    assert.equal(field("content").hidden, true);
+    assert.equal(field("maintenance").hidden, false);
+    assert.equal(reads().length, inactiveReads);
+    settingsFixture.active = true;
     await refreshItems();
     const before = reads().length;
     settingsGate = () => { throw Error("settings unavailable"); };

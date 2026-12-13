@@ -92,13 +92,14 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertFalse(policy.supports(CapabilityItem.SUBSCRIPTION_STATUS))
         self.assertTrue(BackendPolicy("codex").supports(CapabilityItem.BACKGROUND_WORK))
 
-    async def assembled(self, *steps):
+    async def assembled(self, *steps, session_tools=True):
         self.script(*steps)
         config = self.directory / "config.yaml"
         project = self.directory / "project"
         project.mkdir()
         config.write_text(json.dumps({"instance": {"backend": "agy", "dataDir": str(self.directory / "state"),
-            "projectRoot": str(self.directory)}, "projects": {"test": str(project)}, "adminWeb": {"host": "127.0.0.1"}}))
+            "projectRoot": str(self.directory)}, "projects": {"test": str(project)}, "adminWeb": {"host": "127.0.0.1"},
+            "workItems": {"enabled": True}, "sessionTools": {"enabled": session_tools}}))
         profile = self.directory / "lark-app" / "config.json"
         profile.parent.mkdir(mode=0o700)
         profile.write_bytes(encode_lark_app("cli_test", "fixture"))
@@ -117,6 +118,22 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.addAsyncCleanup(self.core.close)
         self.core.open_admission()
         return self.core.application, self.core._backend.ordinary
+
+    async def offered_servers(self, *, session_tools):
+        _, runtime = await self.assembled(session_tools=session_tools)
+        return {e.namespace.rsplit("_", 1)[0]: e.tool_names for e in runtime.resources._endpoints}
+
+    async def test_session_switch_on_offers_the_worktree_tools(self):
+        offered = await self.offered_servers(session_tools=True)
+        self.assertEqual(offered["netizen_sessions"], ("list_worktrees", "create_worktree"))
+        self.assertEqual(offered["netizen_scheduler"], ("cron_manage",))
+        self.assertIn("netizen_items", offered)
+
+    async def test_session_switch_off_offers_no_empty_session_server(self):
+        offered = await self.offered_servers(session_tools=False)
+        self.assertNotIn("netizen_sessions", offered)
+        self.assertEqual(offered["netizen_scheduler"], ("cron_manage",))
+        self.assertIn("netizen_items", offered)
 
     async def test_feishu_commands_show_only_available_controls_and_native_effects(self):
         app, _ = await self.assembled(*catalogue(self.directory / "model-catalog"), *page())

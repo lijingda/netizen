@@ -63,8 +63,9 @@ class DeploymentAssetsTest(unittest.TestCase):
         self.assertEqual(config["worktrees"], {"fetchBeforeCreate": False})
         self.assertEqual(config["questionNotifications"], {"mentionInitiator": False})
         self.assertEqual(config["groupAccess"], {"mode": "all", "chatIds": []})
-        self.assertEqual(config["workItems"], {"enabled": True})
+        self.assertEqual(config["workItems"], {"enabled": False})
         self.assertEqual(config["sessionTools"], {
+            "enabled": True,
             "discovery": {"mode": "all", "chatIds": []},
             "readSend": {"mode": "all", "chatIds": []},
         })

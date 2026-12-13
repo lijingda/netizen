@@ -369,11 +369,15 @@ async function run() {
           await click("#items-close");
           await click("#items-enabled");
           await click("#items-save");
-          await until("work items disabled", () => evaluate(element("#items-content") + ".hidden && !" + element("#items-enabled") + ".checked"));
+          // The switch applies at restart: content stays and a restart link appears.
+          await until("work items saved off", () => evaluate("!" + element("#items-enabled") + ".checked && !"
+            + element("#items-maintenance") + ".hidden && !" + element("#items-content") + ".hidden"));
+          assert(await evaluate(visible("#items-rows .item-title")));
           await capture("off");
           await click("#items-enabled");
           await click("#items-save");
-          await until("work items enabled", () => evaluate(visible("#items-rows .item-title")));
+          await until("work items saved on", () => evaluate(element("#items-enabled") + ".checked && "
+            + element("#items-maintenance") + ".hidden && " + visible("#items-rows .item-title")));
           result.interactions.push(step + " · board, list, detail, switch");
         }
         if (path === "/maintenance") {

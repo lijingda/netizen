@@ -485,10 +485,10 @@ interrupt 和 cleanup；同时复验 `goal_partial_rollover` 与受影响的取�
 临时 HOME/CODEX_HOME 和本地 mock provider，覆盖点号键隔离、整表反例、冷暖恢复、重启、
 fork、子 agent 拒绝与不可达端点；不替代真实模型的自评时机或飞书展示验收。
 
-事项工具、进程级 MCP、调用方身份或事项开关变化时，运行
+事项工具、进程级 MCP、调用方身份、事项或会话工具开关变化时，运行
 `timeout 300 .venv/bin/python scripts/probe_work_item_mount.py`，可用 `--case` 选取场景、`--output` 保存证据，
 完整验收运行全部场景。它使用生产事项 runner、临时 HOME/CODEX_HOME 和本地 mock provider，检查工具可见性、调用身份、
-会话关联、标签、fork、子 agent 拒绝，以及开关在重启前后的行为。默认 `auto_review` 下创建事项不应触发审核；
+会话关联、标签、fork、子 agent 拒绝，以及事项与会话工具开关在重启前后的工具可见性。默认 `auto_review` 下创建事项不应触发审核；
 同一服务上的反向对照必须能观察到审核，拒绝后不写入数据。启动时是否加载工具由 ServiceCore 启动测试覆盖。它不替代真实模型评测，也不验证真实的 `create_thread` 审批、会话协作
 或飞书送达。修改工具说明时，另按 ADR 0114 用真实模型评测。
 

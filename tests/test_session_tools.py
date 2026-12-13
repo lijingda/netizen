@@ -4,6 +4,7 @@ from netizen_cli.prompt_projection import CONTEXT_PREVIEW_LABEL
 
 import asyncio
 import copy
+import hashlib
 import json
 import tempfile
 import tomllib
@@ -16,6 +17,8 @@ from unittest.mock import AsyncMock, patch
 from jsonschema import Draft202012Validator
 from mcp.types import CallToolRequestParams
 
+from netizen_cli.admin.port_config import ConfigFileSnapshot
+from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingStore, SideTopicState
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.prompt_projection import (
@@ -24,8 +27,8 @@ from netizen_cli.prompt_projection import (
 from netizen_cli.runtime.contracts import NativeThreadCatalogPage, NativeThreadMetadata, SideSessionSnapshot, SideSessionState
 from netizen_cli.delegation_envelope import delegated_prompt
 from netizen_cli.sessions.errors import SessionToolError
-from netizen_cli.sessions.mcp import SessionMcpRunner
-from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule
+from netizen_cli.sessions.mcp import INSTRUCTIONS, SUPPRESS_REPLY_INSTRUCTIONS, SessionMcpRunner
+from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule, SessionPolicyService
 from netizen_cli.sessions.presentation import fit_result, result_bytes, turn_summary
 from netizen_cli.sessions.schema import TOOL_ARGUMENTS, validate_arguments
 from netizen_cli.sessions.service import SessionService
@@ -33,6 +36,8 @@ from netizen_cli.worktrees.errors import WorktreeError
 
 
 class Policy:
+    active = True
+    enabled = True
     revision = "one"
     discovery = None
     read_send = None
@@ -40,7 +45,7 @@ class Policy:
     def snapshot(self):
         def rule(chats):
             return SessionAccessRule() if chats is None else SessionAccessRule("only", tuple(chats))
-        return SessionAccessPolicy(rule(self.discovery), rule(self.read_send)), self.revision
+        return SessionAccessPolicy(rule(self.discovery), rule(self.read_send), enabled=self.enabled), self.revision
 
 
 class Catalog:
@@ -579,11 +584,33 @@ class SessionToolTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(found, expected)
         self.catalog.archived.clear()
         self.assertTrue(all(not include_turns for _, include_turns in self.catalog.reads))
-        first = await self.call("list_threads", {"limit": 1})
-        cursor = first["nextCursor"]
-        self.policy.revision = "changed"
-        stale = await self.call("list_threads", {"cursor": cursor})
-        self.assertEqual(stale["error"]["code"], "invalid_cursor")
+
+    async def test_discovery_cursor_tracks_both_ranges_across_switch_and_identical_saves(self):
+        path = Path(self.directory.name) / "instance.yaml"
+        path.write_text("{}\n")
+        policy = SessionPolicyService(config_snapshot=ConfigFileSnapshot.read(path))
+        service = SessionService(bindings=self.store, runtime=self.catalog, codex=object(), app_id="app",
+                                 policy=policy, history=self.catalog)
+        self.binding("chat-b", "third", updated=20)
+        for name in ("list_threads", "list_archived_threads"):
+            with self.subTest(name=name):
+                self.catalog.archived = set(self.catalog.items) if name == "list_archived_threads" else set()
+                policy.update(SessionAccessPolicy(), expected_revision=policy.revision)
+                first = await service.call(name, {"limit": 1}, "source")
+                cursor = first["nextCursor"]
+                self.assertIsNotNone(cursor)
+                off = SessionAccessPolicy(enabled=False)
+                for _ in range(2):
+                    revision = policy.revision
+                    policy.update(off, expected_revision=revision)
+                    self.assertNotEqual(policy.revision, revision)
+                    continued = await service.call(name, {"cursor": cursor, "limit": 1}, "source")
+                    self.assertEqual([item["id"] for item in continued["threads"]], ["target"])
+                for field in ("discovery", "read_send"):
+                    changed = replace(off, **{field: SessionAccessRule("only", ("chat-b",))})
+                    policy.update(changed, expected_revision=policy.revision)
+                    stale = await service.call(name, {"cursor": cursor}, "source")
+                    self.assertEqual(stale["error"]["code"], "invalid_cursor")
 
     async def test_discovery_reads_one_directory_page_and_never_all_candidates(self):
         for index in range(250):
@@ -984,6 +1011,8 @@ class SessionToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["errors"][0]["code"], "target_not_registered")
 
     async def test_create_permission_and_partial_error_receipt(self):
+        # A saved switch change leaves this process's tools and live range checks intact.
+        self.policy.enabled = False
         self.policy.discovery = set()
         result = await self.call("create_thread", {"prompt": "investigate", "model": "model-a"})
         self.assertEqual(result["threadId"], "created")
@@ -1373,6 +1402,41 @@ class SessionMcpTests(unittest.IsolatedAsyncioTestCase):
 
     async def call(self, name, arguments, meta):
         return await self.runner._call_tool(SimpleNamespace(meta=meta), CallToolRequestParams(name=name, arguments=arguments))
+
+    async def test_session_switch_intersects_supported_tools_and_keeps_original_instructions(self):
+        self.assertEqual(hashlib.sha256(INSTRUCTIONS.encode()).hexdigest(),
+                         "1db6c4219aa82698ecab72267a904f4803915dc4c3114ac9ee13c1f243003cf8")
+        self.assertEqual(SUPPRESS_REPLY_INSTRUCTIONS, INSTRUCTIONS.splitlines(keepends=True)[-1])
+        prompts = {"create_thread", "send_message_to_thread", "create_worktree"}
+        for backend, enabled, expected in (
+            ("codex", True, set(TOOL_ARGUMENTS)),
+            ("codex", False, {"suppress_reply"}),
+            ("agy", True, {"list_worktrees", "create_worktree"}),
+            ("agy", False, set()),
+        ):
+            with self.subTest(backend=backend, enabled=enabled):
+                runner = SessionMcpRunner(BackendPolicy(backend), enabled=enabled)
+                names = [tool.name for tool in (await runner._list_tools(None, None)).tools]
+                self.assertCountEqual(names, expected)
+                runner._url = "http://127.0.0.1:12345/mcp"
+                config = tomllib.loads(runner.config_overrides[0])["mcp_servers"][runner.namespace]
+                self.assertEqual(config["enabled_tools"], names)
+                self.assertEqual(config["tools"], {n: {"approval_mode": "prompt"} for n in expected & prompts})
+                if backend == "codex":
+                    self.assertEqual(runner._mcp.instructions, INSTRUCTIONS if enabled else SUPPRESS_REPLY_INSTRUCTIONS)
+                elif enabled:
+                    self.assertIn(", ".join(names), runner._mcp.instructions)
+                    self.assertNotIn("create_thread", runner._mcp.instructions)
+                else:
+                    self.assertEqual(runner._mcp.instructions, "")
+                if "create_thread" not in expected:
+                    callback = AsyncMock()
+                    runner.attach(callback)
+                    runner._admission = True
+                    result = await runner._call_tool(SimpleNamespace(meta={"threadId": "source"}),
+                        CallToolRequestParams(name="create_thread", arguments={"prompt": "test"}))
+                    self.assertEqual(result.structured_content["error"]["code"], "backend_unsupported")
+                    callback.assert_not_called()
 
     async def test_schemas_limits_names_and_utf8_validation(self):
         listed = await self.runner._list_tools(None, None)

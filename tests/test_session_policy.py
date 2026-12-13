@@ -27,6 +27,17 @@ class SessionPolicyTest(unittest.TestCase):
         self.path.write_text(yaml.safe_dump(self.initial))
         self.service = SessionPolicyService(config_snapshot=ConfigFileSnapshot.read(self.path))
 
+    def test_enabled_is_strict_and_defaults_on(self) -> None:
+        self.assertIs(SessionAccessPolicy.from_mapping({}).enabled, True)
+        for enabled in (True, False):
+            policy = SessionAccessPolicy(enabled=enabled)
+            self.assertIs(policy.to_dict()["enabled"], enabled)
+            self.assertEqual(SessionAccessPolicy.from_mapping(policy.to_dict()), policy)
+            self.assertTrue(policy.discovery.allows("chat") and policy.read_send.allows("chat"))
+        for invalid in (None, 0, 1, "false", "true", [], {}):
+            with self.subTest(invalid=invalid), self.assertRaises(SessionPolicyError):
+                SessionAccessPolicy.from_mapping({"enabled": invalid})
+
     def test_modes_are_independent_and_match_target_chats(self) -> None:
         self.assertTrue(self.service.current.discovery.allows("new-chat"))
         self.assertTrue(self.service.current.read_send.allows("new-chat"))
@@ -50,8 +61,13 @@ class SessionPolicyTest(unittest.TestCase):
 
     def test_save_preserves_other_configuration_and_old_snapshot_conflicts(self) -> None:
         before = self.service.view()
-        policy = SessionAccessPolicy(SessionAccessRule("disabled"), SessionAccessRule("exclude", ("oc_private",)))
+        original = self.path.read_bytes()
+        policy = SessionAccessPolicy(SessionAccessRule("disabled"), SessionAccessRule("exclude", ("oc_private",)),
+                                     enabled=False)
         self.service.update(policy, expected_revision=before["revision"])
+        self.assertTrue(self.path.read_bytes().startswith(original))
+        self.assertEqual(self.service.view(), {"revision": self.service.revision, "active": True, **policy.to_dict()})
+        self.assertFalse(SessionPolicyService(policy).active)
         self.assertEqual(yaml.safe_load(self.path.read_text()), {**self.initial, "sessionTools": policy.to_dict()})
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
         self.assertNotEqual(self.service.revision, before["revision"])

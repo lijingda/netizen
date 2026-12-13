@@ -24,7 +24,7 @@ class WorkItemService:
         self._access, self._backend, self._sides = access, backend, sides
 
     def _require_enabled(self) -> None:
-        if not self.config.current.enabled:
+        if not self.config.active:
             raise WorkItemError("work_items_disabled", "Work items are disabled. Do not retry.")
 
     async def list_items(self, *, statuses: Iterable[Status] | None = None, keyword: str | None = None,

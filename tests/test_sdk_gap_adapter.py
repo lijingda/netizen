@@ -439,20 +439,27 @@ class SdkGapAdapterContractTest(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(hasattr(boundary, "request"))
                 self.assertFalse(hasattr(subscription, "request"))
                 await boundary.inject_boundary("thread-side", parent_thread_id="thread-parent")
+                limited = AppServerSideBoundaryControl(codex, can_report_to_parent=False)
+                await limited.inject_boundary("thread-limited", parent_thread_id="thread-parent")
                 status = await subscription.unsubscribe("thread-side")
             _close_probe_pipes(process)
             gc.collect()
             messages = _messages(log_path)
 
         self.assertEqual(status, ThreadUnsubscribeStatus.UNSUBSCRIBED)
-        inject = next(
+        inject, limited_inject = (
             item for item in messages if item.get("method") == "thread/inject_items"
         )
         text = inject["params"]["items"][0]["content"][0]["text"]
-        self.assertTrue(text.startswith(SIDE_THREAD_BOUNDARY))
-        self.assertIn("Parent native Thread ID: thread-parent", text)
-        self.assertIn("Side native Thread ID: thread-side", text)
-        self.assertIn("send_message_to_thread", text)
+        prefix = SIDE_THREAD_BOUNDARY + "\nParent native Thread ID: thread-parent\nSide native Thread ID: "
+        self.assertEqual(text, prefix + "thread-side\n"
+                         "When the user asks you to report to the parent conversation, use "
+                         "send_message_to_thread with the Parent native Thread ID above. "
+                         "The parent remains subject to ordinary target access and availability rules. "
+                         "This Side cannot itself be a read, wait or message target; it can read/wait "
+                         "for feedback in the parent conversation. Do not report automatically.")
+        self.assertEqual(limited_inject["params"]["items"][0]["content"][0]["text"],
+                         prefix + "thread-limited\nDo not report automatically.")
         self.assertEqual(
             inject["params"],
             {
@@ -474,7 +481,7 @@ class SdkGapAdapterContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(unsubscribe["params"], {"threadId": "thread-side"})
         self.assertEqual(
             [item.get("method") for item in messages if "id" in item],
-            ["initialize", "thread/inject_items", "thread/unsubscribe"],
+            ["initialize", "thread/inject_items", "thread/inject_items", "thread/unsubscribe"],
         )
 
     async def test_all_unsubscribe_terminal_statuses_are_success(self) -> None:

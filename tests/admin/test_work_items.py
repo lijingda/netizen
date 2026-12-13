@@ -34,7 +34,7 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
         self.management = self.env.management
         self.path = self.env.project_root / "config.yaml"
         self.path.write_text("instance: {other: keep}\n")
-        self.config = WorkItemConfigService(WorkItemSettings(), tools_loaded=False,
+        self.config = WorkItemConfigService(WorkItemSettings(True), tools_loaded=False,
                                            editor=ConfigFileEditor(ConfigFileSnapshot.read(self.path)))
         self.service = WorkItemService(self.env.store, "cli_test", self.config, SessionPolicyService(),
                                        self.management.policy, self.env.runtime)
@@ -84,7 +84,7 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.request(suffix, method, auth=False))[0], 401)
         item = self.create("example")
         _, view = await self.request("/settings")
-        self.assertTrue(view["editable"] and view["enabled"])
+        self.assertTrue(view["editable"] and view["enabled"] and view["active"])
         self.assertFalse(view["toolsLoaded"])
         self.assertEqual(view["statuses"], [dict(value=s.value, label=s.label, ended=s.ended, order=s.order) for s in Status])
         self.assertEqual(view["dependencyFilters"], [{"value": "met", "label": "已满足"},
@@ -106,14 +106,13 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await save(await self.grant(), 1))[0], 400)
         code, after = await save(fresh, False)
         self.assertEqual(code, 200, after)
-        self.assertFalse(after["enabled"] or after["toolsLoaded"])
+        self.assertEqual((after["enabled"], after["active"], after["toolsLoaded"]), (False, True, False))
         self.assertNotEqual(after["revision"], view["revision"])
         self.assertEqual(yaml.safe_load(self.path.read_bytes()), {"instance": {"other": "keep"}, "workItems": {"enabled": False}})
         for grant in (old, fresh):
             self.assertEqual((await save(grant, True))[0], 409)
         for suffix in ("", "/detail?itemId=" + item):
-            code, error = await self.request(suffix)
-            self.assertEqual((code, error["code"]), (409, "work_items_disabled"))
+            self.assertEqual((await self.request(suffix))[0], 200)
         self.assertEqual((await save(await self.grant(), True))[0], 200)
         self.assertEqual((await self.request("/detail?itemId=" + item))[0], 200)
         with patch("netizen_cli.admin.port_config.os.replace", side_effect=OSError):
@@ -126,10 +125,21 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((code, error["code"]), (409, "configuration_changed"))
         self.assertEqual(self.path.read_bytes(), conflict)
         self.assertTrue(self.config.current.enabled)
-        self.service.config = WorkItemConfigService(WorkItemSettings(), editor=None, tools_loaded=True)
+        self.service.config = WorkItemConfigService(WorkItemSettings(True), editor=None, tools_loaded=True)
         _, readonly = await self.request("/settings")
         self.assertFalse(readonly["editable"])
         self.assertFalse(readonly["actions"])
+
+    async def test_saving_on_does_not_open_item_content_before_restart(self):
+        self.service.config = WorkItemConfigService(WorkItemSettings(), tools_loaded=False,
+            editor=ConfigFileEditor(ConfigFileSnapshot.read(self.path)))
+        item = self.create("retained")
+        code, view = await self.request("/settings", "POST", {**await self.grant(), "enabled": True})
+        self.assertEqual(code, 200)
+        self.assertEqual((view["enabled"], view["active"], view["toolsLoaded"]), (True, False, False))
+        for suffix in ("", "/detail?itemId=" + item, "/labels"):
+            code, error = await self.request(suffix)
+            self.assertEqual((code, error["code"]), (409, "work_items_disabled"))
 
     async def test_strict_queries_and_bounded_read_errors(self):
         for suffix in ["?extra=x", "/settings?x=1", "?pageSize=10", "?partOf=T-01", "?status=bad",
@@ -207,10 +217,10 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.request(suffix))[0], 400, suffix)
         self.config.update(WorkItemSettings(False), expected_revision=self.config.revision)
         for suffix in ("?label=visible", "/labels"):
-            self.assertEqual((await self.request(suffix))[0], 409)
+            self.assertEqual((await self.request(suffix))[0], 200)
 
     async def test_storage_tool_and_admin_share_label_normalization(self):
-        config = WorkItemConfigService(WorkItemSettings(), editor=None, tools_loaded=True)
+        config = WorkItemConfigService(WorkItemSettings(True), editor=None, tools_loaded=True)
         tools = WorkItemService(self.env.store, "cli_test", config, SessionPolicyService(),
                                 self.management.policy, self.env.runtime)
         caller = CallerIdentity(self.binding.native_thread_id, is_child=False)
@@ -240,7 +250,7 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await self.request("/labels?" + urlencode(dict(keyword=raw))))[0], 400)
 
     async def test_item_word_search_and_character_limit_match_tool(self):
-        config = WorkItemConfigService(WorkItemSettings(), editor=None, tools_loaded=True)
+        config = WorkItemConfigService(WorkItemSettings(True), editor=None, tools_loaded=True)
         tools = WorkItemService(self.env.store, "cli_test", config, SessionPolicyService(),
                                 self.management.policy, self.env.runtime)
         caller = CallerIdentity(self.binding.native_thread_id, is_child=False)

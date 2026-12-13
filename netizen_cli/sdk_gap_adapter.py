@@ -389,10 +389,11 @@ class AppServerThreadDeleteControl:
 class AppServerSideBoundaryControl:
     """Fixed bridge for the App Server method that installs a Side boundary."""
 
-    __slots__ = ("_client", "_inject_response_model")
+    __slots__ = ("_client", "_inject_response_model", "_can_report_to_parent")
 
-    def __init__(self, codex: AsyncCodex) -> None:
+    def __init__(self, codex: AsyncCodex, *, can_report_to_parent: bool = True) -> None:
         client = _initialized_client(codex, capability="side-boundary")
+        self._can_report_to_parent = can_report_to_parent
         inject_params_model = _generated_type(
             "ThreadInjectItemsParams",
             capability="side-boundary",
@@ -420,13 +421,17 @@ class AppServerSideBoundaryControl:
         boundary = (
             SIDE_THREAD_BOUNDARY
             + f"\nParent native Thread ID: {parent_thread_id}"
-            + f"\nSide native Thread ID: {thread_id}"
-            + "\nWhen the user asks you to report to the parent conversation, use "
-              "send_message_to_thread with the Parent native Thread ID above. "
-              "The parent remains subject to ordinary target access and availability rules. "
-              "This Side cannot itself be a read, wait or message target; it can read/wait "
-              "for feedback in the parent conversation. Do not report automatically."
+            + f"\nSide native Thread ID: {thread_id}\n"
         )
+        if self._can_report_to_parent:
+            boundary += (
+                "When the user asks you to report to the parent conversation, use "
+                "send_message_to_thread with the Parent native Thread ID above. "
+                "The parent remains subject to ordinary target access and availability rules. "
+                "This Side cannot itself be a read, wait or message target; it can read/wait "
+                "for feedback in the parent conversation. "
+            )
+        boundary += "Do not report automatically."
         try:
             await self._client.request(
                 _THREAD_INJECT_ITEMS_METHOD,

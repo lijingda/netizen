@@ -20,9 +20,8 @@ from ..session_handoffs import SessionWorkspace
 from ..session_views import SessionInventoryState, SessionQuery
 from ..worktrees.errors import WorktreeError
 from ..backends import BackendPolicy, CapabilityItem
-from ..mcp_tools import McpToolNames
 from .errors import SessionToolError
-from .policy import SessionAccessPolicy, SessionPolicyService
+from .policy import SessionAccessPolicy, SessionPolicyService, session_tool_names
 from .presentation import fit_result, preview_text, result_bytes, truncate, turn_summary
 from .schema import TOOL_ITEMS, validate_arguments
 from .sources import SIDE_SESSION_TOOLS, SideLookup, resolve_session_source
@@ -81,7 +80,7 @@ class SessionService:
         if directory is None and runtime is not None:
             directory = SessionDirectory.ordered_catalog(lambda **kw: runtime.thread_catalog_page(**kw), None)
         self._directory = directory or SessionDirectory()
-        self._tools = McpToolNames.from_policy(backend_policy).sessions
+        self._tools = session_tool_names(backend_policy, enabled=policy.active)
         self._backend_policy = backend_policy
         self._app_id, self._policy = app_id, policy
         self._create, self._send = create_thread, send_message
@@ -144,7 +143,7 @@ class SessionService:
                 source, source_scope = self._binding(native_thread_id, source=True)
             # Admin edits apply to the next call. An admitted operation keeps
             # these immutable rules while native and Channel I/O is in flight.
-            policy, revision = self._policy.snapshot()
+            policy, _ = self._policy.snapshot()
             if tool_name in _WORKTREE_TOOLS:
                 if tool_name == "create_worktree":
                     self._authorize(policy, source_scope.chat_id)
@@ -172,7 +171,7 @@ class SessionService:
                                                             origin_binding_id=source.id, agent_default=True)
             elif tool_name in {"list_threads", "list_archived_threads"}:
                 async with asyncio.timeout(_READ_SECONDS):
-                    return await self._list(data, policy, revision, archived=tool_name == "list_archived_threads")
+                    return await self._list(data, policy, archived=tool_name == "list_archived_threads")
             elif tool_name == "read_thread":
                 self._target(data["threadId"], policy)
                 async with asyncio.timeout(_READ_SECONDS):
@@ -225,9 +224,10 @@ class SessionService:
                     **({"threadId": data["threadId"]} if mutation and "threadId" in locals().get("data", {}) else {}),
                     **({"netizen": {"accepted": None}} if mutation and invoked else {})}
 
-    async def _list(self, data: dict[str, Any], policy: SessionAccessPolicy, revision: str, *, archived: bool) -> dict[str, Any]:
+    async def _list(self, data: dict[str, Any], policy: SessionAccessPolicy, *, archived: bool) -> dict[str, Any]:
         search = data.get("searchTerm", "").strip().casefold()
-        identity = [self._app_id, archived, search, revision]
+        # Only the live ranges affect page membership and summary visibility.
+        identity = _fingerprint([self._app_id, archived, search, policy.discovery.to_dict(), policy.read_send.to_dict()])
         read = self._directory.archived_page if archived else self._directory.active_page
         offset_limit = read.max_page_size if read is not None else NATIVE_SESSION_PAGE_SIZE
         position = _decode_cursor(data.get("cursor"), identity, offset_limit=offset_limit)
@@ -493,17 +493,17 @@ def _native_position(cursor: NativeSessionCursor | None, archived: bool) -> dict
     return None if archived else {"phase": "lazy", "cursor": None}
 
 
-def _encode_cursor(position: dict[str, Any], identity: object) -> str:
-    return base64.urlsafe_b64encode(json.dumps([position, _fingerprint(identity)]).encode()).decode().rstrip("=")
+def _encode_cursor(position: dict[str, Any], identity: str) -> str:
+    return base64.urlsafe_b64encode(json.dumps([position, identity]).encode()).decode().rstrip("=")
 
 
-def _decode_cursor(value: str | None, identity: object, *, offset_limit: int | None = NATIVE_SESSION_PAGE_SIZE) -> dict[str, Any]:
+def _decode_cursor(value: str | None, identity: str, *, offset_limit: int | None = NATIVE_SESSION_PAGE_SIZE) -> dict[str, Any]:
     if value is None:
         return {"phase": "native", "cursor": None, "offset": 0}
     try:
         decoded = json.loads(base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True))
         position, fingerprint = decoded
-        if fingerprint != _fingerprint(identity) or not isinstance(position, dict):
+        if fingerprint != identity or not isinstance(position, dict):
             raise ValueError
         if position.get("phase") == "native" and set(position) == {"phase", "cursor", "offset"}:
             NativeSessionCursor(position["cursor"], position["offset"], offset_limit)

@@ -25,6 +25,19 @@ class WorkItemMountProbeTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             probe.verify_catalog([{"catalog": valid}], None, "session", "schedule")
 
+    def test_session_off_rejects_stale_namespaces_and_unlisted_tools(self):
+        session = "mcp__netizen_sessions_current"
+        valid = {(session, "suppress_reply"), ("schedule", "cron_manage"), ("mcp__user_existing", "cron_manage")}
+
+        def verify(tools):
+            probe.verify_catalog([{"catalog": tools}], None, session, "schedule", sessions_enabled=False)
+
+        verify(valid)
+        for invalid in (valid - {(session, "suppress_reply")}, valid | {(session, "create_thread")},
+                        valid | {("mcp__netizen_sessions_old", "create_thread")}):
+            with self.subTest(tools=invalid), self.assertRaises(AssertionError):
+                verify(invalid)
+
     def test_result_must_be_from_the_current_calling_thread_and_turn(self):
         def call(thread="caller", turn="turn", subagent=None):
             return probe.Call("create_item", thread, turn, subagent, {"currentSessionLinked": True})

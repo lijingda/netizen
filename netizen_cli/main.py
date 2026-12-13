@@ -61,7 +61,7 @@ from .worktrees.settings import WorktreeSettingsService
 from .admin.users import AdminIdentity, AdminUsers, AdminUsersError
 from .admin.feishu import FeishuClient
 from .cli_setup import require_admin_binding, SetupError
-from .backends import BackendPolicy, instance_backend
+from .backends import BackendPolicy, OperationId, instance_backend
 from .domain import NativeCapability
 from .mcp_callers import CallerDecoder
 from .schedules.port import SchedulingPort
@@ -113,7 +113,7 @@ from .work_items.mcp import WorkItemMcpRunner
 from .work_items.service import WorkItemService
 from .work_items.settings import WorkItemConfigService
 from .sessions.mcp import SessionMcpRunner
-from .sessions.policy import SessionPolicyService
+from .sessions.policy import SessionPolicyService, session_tool_names
 from .sessions.service import SessionService
 from .ordinary_sessions import OrdinarySessionPort, SessionShutdownPort
 from .runtime.codex_mcp import codex_caller
@@ -299,16 +299,18 @@ class ServiceCore:
     async def _bind_backend_mcp(self, policy: BackendPolicy, decode_caller: CallerDecoder) -> tuple[
         ScheduleMcpRunner, SessionMcpRunner, OutcomeMcpRunner | None, WorkItemMcpRunner | None,
     ]:
-        schedule_mcp = ScheduleMcpRunner(policy, decode_caller=decode_caller)
+        enabled = self._settings.session_tools.enabled
+        session_tools = session_tool_names(policy, enabled=enabled)
+        schedule_mcp = ScheduleMcpRunner(policy, decode_caller=decode_caller, session_tools=session_tools)
         await self._bind_mcp("schedule", schedule_mcp)
-        session_mcp = SessionMcpRunner(policy, decode_caller=decode_caller)
+        session_mcp = SessionMcpRunner(policy, decode_caller=decode_caller, enabled=enabled)
         await self._bind_mcp("session", session_mcp)
         outcome_mcp: OutcomeMcpRunner | None = OutcomeMcpRunner(policy, decode_caller=decode_caller)
         if not await self._bind_mcp("outcome", outcome_mcp, optional=True):
             outcome_mcp = None
         item_mcp: WorkItemMcpRunner | None = None
-        if self._settings.work_items.enabled:
-            item_mcp = WorkItemMcpRunner(policy, decode_caller=decode_caller)
+        if self._settings.work_items.enabled and policy.declares(OperationId.WORK_ITEM_TOOLS):
+            item_mcp = WorkItemMcpRunner(policy, decode_caller=decode_caller, session_tools=session_tools)
             if not await self._bind_mcp("work-item", item_mcp, optional=True):
                 item_mcp = None
 
@@ -320,7 +322,9 @@ class ServiceCore:
         policy = BackendPolicy("agy")
         # Listeners remain closed until attach and open_admission complete.
         schedule, session, outcome, items = await self._bind_backend_mcp(policy, lambda meta, use: runtime.caller(meta, use))
-        resources = AgySessionResources(tuple(r.endpoint for r in (schedule, session, items) if r is not None),
+        # A listener left without tools (the session switch off on agy) is not offered to sessions.
+        resources = AgySessionResources(tuple(r.endpoint for r in (schedule, session, items)
+                                              if r is not None and r.endpoint.tool_names),
             outcome=(self._settings.app_id, outcome.endpoint) if outcome is not None else None)
         runtime = AgyOrdinarySessions(self._store, defaults=lambda: progress_card_config.current, resources=resources)
         self._runtime = runtime
@@ -431,7 +435,9 @@ class ServiceCore:
         except SdkGapCapabilityUnavailable as error:
             logger.warning("native Goal unavailable: %s", error)
         try:
-            side_boundary_control = AppServerSideBoundaryControl(client)
+            side_boundary_control = AppServerSideBoundaryControl(
+                client, can_report_to_parent="send_message_to_thread" in session_mcp.endpoint.tool_names,
+            )
         except SdkGapCapabilityUnavailable as error:
             logger.warning("native Side unavailable: %s", error)
         try:

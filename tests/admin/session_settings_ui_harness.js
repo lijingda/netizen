@@ -1,5 +1,6 @@
 window.location = { pathname: "/sessions/ordinary", search: "", assign() {} };
 const sessionStorage = { getItem() {}, setItem() {}, removeItem() {} };
+// SHIPPED_BACKEND_MISSING_ITEMS
 if (process.argv[2] === "stored_model_without_speed") {
   document.body.dataset.backendName = "Antigravity";
   document.body.dataset.missingItems = "speed catch-up";
@@ -141,6 +142,14 @@ function assertPageRetained(page) {
   assert.equal(query.get("project"), "netizen");
 }
 const cases = {
+  async session_tool_help() {
+    // Python states the expected line counts for each declared capability set.
+    const shown = (id) => [...document.querySelectorAll(`#session-access-${id}-tools li`)].filter((node) => !node.hidden).length;
+    assert.deepEqual({
+      switch: shown("help"), discovery: shown("discovery"), readSend: shown("readSend"),
+      itemNote: !document.querySelector("#session-access-item-range-note").hidden,
+    }, expectedSessionToolHelp);
+  },
   async stored_model_without_speed() {
     serverSessions[0].sessionSettings.turn_settings = null;
     await loadSessions();

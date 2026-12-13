@@ -79,8 +79,8 @@ async def seed(fixture):
 
     config_path = fixture.project_root / "config.yaml"
     config_path.write_text("instance: {}\n")
-    config = WorkItemConfigService(WorkItemSettings(), editor=ConfigFileEditor(ConfigFileSnapshot.read(config_path)),
-                                   tools_loaded=False)
+    config = WorkItemConfigService(WorkItemSettings(True), editor=ConfigFileEditor(ConfigFileSnapshot.read(config_path)),
+                                   tools_loaded=True)
     fixture.management.work_items = WorkItemService(fixture.store, "cli_test", config, SessionPolicyService(),
                                                     fixture.management.policy, fixture.runtime)
     ids = []

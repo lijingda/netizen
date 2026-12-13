@@ -77,7 +77,7 @@ window.NetizenWorkItems = (() => {
   }
   async function suggestLabels() {
     clearSuggestions();
-    if (!active || !settings?.enabled) return;
+    if (!active || !settings?.active) return;
     const version = suggestionVersion, id = visit, params = new URLSearchParams();
     const keyword = node("label-input").value;
     if (keyword) params.set("keyword", keyword);
@@ -110,23 +110,30 @@ window.NetizenWorkItems = (() => {
     accepted(value) {
       // A save returns an authoritative switch snapshot, even if a page read is in flight.
       if (editor.pending && active && !expired) {
-        ++visit;
+        const changed = settings?.active !== value.active;
+        if (changed) ++visit;
         presentSettings(value);
-        if (value.enabled) startPages();
+        if (changed && value.active) startPages();
       }
     },
   });
   node("enabled").addEventListener("change", editor.changed);
 
+  function switchStatus({enabled, active, toolsLoaded}) {
+    if (!active) return enabled ? "已保存为开启，重启实例后生效。" : "已关闭，已有数据会保留。";
+    if (!enabled) return toolsLoaded
+      ? "已保存为关闭，重启实例后生效；在此之前 agent 仍可使用事项工具。"
+      : "已保存为关闭，重启实例后生效。";
+    return toolsLoaded ? "已开启，agent 可以使用事项工具。" : "已开启，但 agent 工具未加载。重启实例后会再次尝试加载。";
+  }
+
   function presentSettings(value) {
     settings = value;
     node("form").hidden = false;
-    node("state").textContent = value.enabled
-      ? (value.toolsLoaded ? "已开启，agent 可以使用事项工具。" : "已开启，但 agent 工具未加载。重启实例后会再次尝试加载。")
-      : (value.toolsLoaded ? "已关闭，新调用会被拒绝。重启实例后，agent 将不再看到这些工具。" : "已完全关闭，已有数据会保留。");
-    node("maintenance").hidden = value.enabled === value.toolsLoaded;
-    node("content").hidden = !value.enabled;
-    if (value.enabled) renderFilters();
+    node("state").textContent = switchStatus(value);
+    node("maintenance").hidden = value.enabled === value.active && (!value.active || value.toolsLoaded);
+    node("content").hidden = !value.active;
+    if (value.active) renderFilters();
     else {
       window.NetizenList.error("items", "");
       resetPages();
@@ -171,7 +178,7 @@ window.NetizenWorkItems = (() => {
     node("list-status").replaceChildren(); node("page").textContent = "";
   }
   function changeQuery(next) {
-    if (!active || !settings?.enabled) return;
+    if (!active || !settings?.active) return;
     ++visit;
     query = urlQuery(next);
     resetPages();
@@ -228,7 +235,7 @@ window.NetizenWorkItems = (() => {
       }
       if (id !== visit) return false;
       presentSettings(value);
-      if (value.enabled) await startPages();
+      if (value.active) await startPages();
       return true;
     } catch (error) {
       if (id === visit) {
@@ -317,7 +324,7 @@ window.NetizenWorkItems = (() => {
   });
 
   async function readPage(target, selected, cursor = null, history = []) {
-    if (!settings?.enabled || target.busy) return;
+    if (!settings?.active || target.busy) return;
     const id = visit;
     const column = target !== list;
     const render = column ? () => showColumn(target) : () => renderList(target, query.get("pageSize") || 20);
@@ -386,7 +393,7 @@ window.NetizenWorkItems = (() => {
   node("detail").addEventListener("close", () => { if (!node("detail").open) detail = null; });
   node("detail").addEventListener("cancel", e => { e.preventDefault(); closeDetail(); });
   function openDetail(itemId, control) {
-    if (!settings?.enabled) return;
+    if (!settings?.active) return;
     if (!node("detail").open) { opener = control; node("detail").showModal(); }
     detail = { itemId, relations: [], sessions: [], pending: new Set(), errors: {} };
     node("detail-title").textContent = "事项详情";

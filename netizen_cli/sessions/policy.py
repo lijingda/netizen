@@ -7,6 +7,13 @@ from typing import Any, Mapping
 
 from ..chat_access import exact_chat_ids, parse_chat_rule
 from ..admin.port_config import ConfigSection, ConfigFileEditor, ConfigFileSnapshot
+from ..backends import BackendPolicy
+from ..mcp_tools import McpToolNames
+
+
+def session_tool_names(policy: BackendPolicy, *, enabled: bool) -> tuple[str, ...]:
+    supported = McpToolNames.from_policy(policy).sessions
+    return tuple(name for name in supported if enabled or name == "suppress_reply")
 
 
 class SessionPolicyError(ValueError):
@@ -48,16 +55,22 @@ class SessionAccessRule:
 class SessionAccessPolicy:
     discovery: SessionAccessRule = SessionAccessRule()
     read_send: SessionAccessRule = SessionAccessRule()
+    enabled: bool = True
+
+    def __post_init__(self) -> None:
+        if type(self.enabled) is not bool:
+            raise SessionPolicyError("sessionTools.enabled must be a boolean")
 
     def to_dict(self) -> dict[str, Any]:
-        return {"discovery": self.discovery.to_dict(), "readSend": self.read_send.to_dict()}
+        return {"enabled": self.enabled, "discovery": self.discovery.to_dict(), "readSend": self.read_send.to_dict()}
 
     @classmethod
     def from_mapping(cls, value: object) -> SessionAccessPolicy:
-        if not isinstance(value, Mapping) or value.keys() - {"discovery", "readSend"}:
-            raise SessionPolicyError("sessionTools must contain only discovery and readSend")
+        if not isinstance(value, Mapping) or value.keys() - {"enabled", "discovery", "readSend"}:
+            raise SessionPolicyError("sessionTools must contain only enabled, discovery and readSend")
         return cls(SessionAccessRule.from_mapping(value.get("discovery", {})),
-                   SessionAccessRule.from_mapping(value.get("readSend", {})))
+                   SessionAccessRule.from_mapping(value.get("readSend", {})),
+                   enabled=value.get("enabled", True))
 
 
 class SessionPolicyService(ConfigSection[SessionAccessPolicy]):
@@ -73,7 +86,12 @@ class SessionPolicyService(ConfigSection[SessionAccessPolicy]):
         super().__init__(policy, section="sessionTools",
                          editor=config_editor or (ConfigFileEditor(config_snapshot) if config_snapshot else None),
                          conflict_message="session tool access changed; refresh before saving")
+        self._active = policy.enabled
+
+    @property
+    def active(self) -> bool:
+        return self._active
 
     def view(self) -> dict[str, Any]:
         policy, revision = self.snapshot()
-        return {"revision": revision, **policy.to_dict()}
+        return {"revision": revision, "active": self.active, **policy.to_dict()}
