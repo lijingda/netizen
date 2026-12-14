@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
 from .backends import BackendUnsupported, OperationId
@@ -53,8 +53,7 @@ class SessionFormView:
         return f"{model}；可调整{fields}。"
 
     def defaults(self, catalog: ModelCatalog | None) -> SessionSettings:
-        settings = SessionSettings.new_defaults(catalog if self.model_editable else None)
-        return replace(settings, task_feedback=replace(settings.task_feedback, progress_card_enabled=self.progress_editable))
+        return SessionSettings.new_defaults(catalog if self.model_editable else None)
 
     def validate(self, has_model: bool, feedback: BindingTaskFeedback, mode: MentionContextMode | None = None) -> None:
         if mode is MentionContextMode.CATCH_UP and not self.catch_up:
@@ -144,13 +143,12 @@ class SessionSettings:
 
     @classmethod
     def new_defaults(cls, catalog: ModelCatalog | None) -> SessionSettings:
-        feedback = BindingTaskFeedback(progress_card_enabled=True)
         if catalog is None:
-            return cls(task_feedback=feedback)
+            return cls()
         model = catalog.default_model
         return cls(turn_settings=BindingTurnSettings(
             model.id, model.default_effort_id, model.default_service_tier_id,
-        ), task_feedback=feedback)
+        ))
 
     def validate_catalog(self, catalog: ModelCatalog) -> None:
         if self.turn_settings is not None:

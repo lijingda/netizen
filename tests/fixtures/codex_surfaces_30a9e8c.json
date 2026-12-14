@@ -341,7 +341,7 @@
                                               "value": "progress-card:v1:[true,null]"
                                             }
                                           ],
-                                          "initial_option": "progress-card:v1:[true,null]",
+                                          "initial_option": "progress-card:v1:[false,null]",
                                           "width": "fill"
                                         }
                                       ]
@@ -858,7 +858,7 @@
                                               "value": "progress-card:v1:[true,null]"
                                             }
                                           ],
-                                          "initial_option": "progress-card:v1:[true,null]",
+                                          "initial_option": "progress-card:v1:[false,null]",
                                           "width": "fill"
                                         }
                                       ]

@@ -185,13 +185,13 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.store.active_binding(self.app._scope(FakeMessage("", message_id="om_scope")).key))
 
     async def test_new_form_keeps_native_defaults_instead_of_chat_settings(self):
-        self.save(settings=SessionSettings(task_feedback=BindingTaskFeedback(True, False, False)))
+        self.save(settings=SessionSettings(task_feedback=BindingTaskFeedback(True, True, False)))
         await self.app.handle_message(FakeMessage("/new", message_id="om_new"))
         card = self.channel.replies[-1][1]
         self.assertIsInstance(card, OutboundCard)
         values = new_form_values(card)
         self.assertEqual(values["new_task_reactions"], "task-feedback:v2:off")
-        self.assertTrue(values["new_progress_card"].startswith("progress-card:v1:[true,"))
+        self.assertTrue(values["new_progress_card"].startswith("progress-card:v1:[false,"))
         self.assertEqual(values["new_completion_mention"], "task-feedback:v2:on")
 
     async def test_first_catchup_input_is_origin_and_subsequent_input_reads_window(self):

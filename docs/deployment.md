@@ -1793,7 +1793,7 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
    disabled 项不出现。P2P 表单不显示
    @ 时读取的消息范围；群主线和普通群话题显示“仅这条 @ 消息（默认）”与“自动带上期间
    的群聊讨论”，下拉框下方有灰色说明。四个 Task Feedback 控件在所有普通 Scope 都显示
-   且 Reaction Pulse 默认关闭、回复消息类型默认卡片、过程展示和结束提及默认开启。选择 inherit Codex 时不保存
+   且 Reaction Pulse 默认关闭、回复消息类型默认为普通消息、过程展示和结束提及默认开启。选择 inherit Codex 时不保存
    Model/Effort/Speed override；选择实际 Model 时三项必须与本机 `models` phase 一致并
    全部保存。模型目录不可用时仍显示可提交的
    Project + inherit + Task Feedback 表单。成功卡片显示 Project、会话短 ID、Model 来源、
