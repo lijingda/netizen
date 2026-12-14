@@ -16,6 +16,7 @@ from netizen_cli.deployment.update_protocol import (
     read_operation, write_operation,
 )
 from netizen_cli.management.updates import InstalledPackage, UpdateError, UpdateService
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class MaintenanceTest(unittest.IsolatedAsyncioTestCase):
@@ -34,7 +35,8 @@ class MaintenanceTest(unittest.IsolatedAsyncioTestCase):
 
     def make_service(self) -> UpdateService:
         result = UpdateService(root=self.root, home=self.home, current=self.current,
-                               executor=self.executor, binding_matches=self.binding)
+                               executor=self.executor, binding_matches=self.binding,
+            binding_diagnostic_fields=CODEX_POLICY.declaration.binding_diagnostic_fields)
         self.addAsyncCleanup(result.close)
         return result
 

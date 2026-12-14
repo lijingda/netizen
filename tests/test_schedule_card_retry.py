@@ -9,7 +9,7 @@ from lark_channel.channel.channel import _card_action_identity
 from lark_channel.channel.safety.pipeline import SafetyPipeline
 
 from netizen_cli.bindings import BindingQueryBusy
-from netizen_cli.cards.scheduled import decode_schedule_action, schedule_form_card, schedule_manager_card
+from netizen_cli.cards.scheduled import schedule_manager_card
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.management.chat_directory import AvailableChat, AvailableChatPage
 
@@ -20,6 +20,7 @@ from tests.support.channel_cards import (
     form_values,
     option_value,
 )
+from tests.support.codex_policy import CODEX_POLICY, decode_schedule_action, schedule_form_card
 
 
 class ScheduleCardRetryTest(unittest.IsolatedAsyncioTestCase):
@@ -68,7 +69,7 @@ class ScheduleCardRetryTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_binding_directory_failure_does_not_block_new_topic_form(self):
-        manager = schedule_manager_card(self.scope, {"plans": []})
+        manager = schedule_manager_card(self.scope, {"plans": []}, backend_name=CODEX_POLICY.display_name)
         with patch.object(self.fixture.store, "query_bindings", side_effect=BindingQueryBusy("busy")):
             await self.push(value=callback(manager, "新建独立话题任务"))
         form = self.restored_form()
@@ -83,7 +84,7 @@ class ScheduleCardRetryTest(unittest.IsolatedAsyncioTestCase):
         current = AvailableChat(self.scope.chat_id, "当前群", "group", False)
         other = AvailableChat("oc_other", "另一个群", "group", False)
         self.fixture.management.query_available_chats = AsyncMock(return_value=AvailableChatPage((current, other), None))
-        manager = schedule_manager_card(self.scope, {"plans": []})
+        manager = schedule_manager_card(self.scope, {"plans": []}, backend_name=CODEX_POLICY.display_name)
         await self.push(value=callback(manager, "新建独立话题任务"))
         opened = SimpleNamespace(card=self.fixture.channel.updates[-1][1])
         self.assertIn("查找群聊", [button["text"]["content"] for button in elements(opened.card, "button")])
@@ -133,7 +134,8 @@ class ScheduleCardRetryTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_noncurrent_binding_create_form_and_crud_keep_the_selected_target(self):
         original = self.new_binding()
-        manager = schedule_manager_card(self.scope, {"plans": []}, current_binding_id=original.id)
+        manager = schedule_manager_card(self.scope, {"plans": []}, current_binding_id=original.id,
+            backend_name=CODEX_POLICY.display_name)
         create = callback(manager, "在当前 Agent 会话中定时执行")
         self.new_binding()  # Switching before opening is not a management restriction.
         await self.push(value=create)
@@ -202,7 +204,8 @@ class ScheduleCardRetryTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["ok"], result)
         plan = result["plan"]
         self.assertTrue(plan["can_run_now"])
-        button = callback(schedule_manager_card(self.scope, {"plans": [plan]}, selected=result), "立即运行")
+        button = callback(schedule_manager_card(self.scope, {"plans": [plan]}, selected=result,
+            backend_name=CODEX_POLICY.display_name), "立即运行")
         replacement = self.new_binding()
         await self.push(value=button)
         self.assertEqual(claims, [])
@@ -298,7 +301,8 @@ class ScheduleCardRetryTest(unittest.IsolatedAsyncioTestCase):
         plan_id = self.fixture.manager_plan("可暂停")
         manage = self.fixture.management.schedules.manage
         result = await manage({"mode": "view", "plan_id": plan_id}, source="card")
-        value = callback(schedule_manager_card(self.scope, {"plans": [result["plan"]]}, selected=result), "暂停")
+        value = callback(schedule_manager_card(self.scope, {"plans": [result["plan"]]}, selected=result,
+            backend_name=CODEX_POLICY.display_name), "暂停")
         lost = False
         async def lose_first_update_response(request, **kwargs):
             nonlocal lost
@@ -323,7 +327,8 @@ class ScheduleCardRetryTest(unittest.IsolatedAsyncioTestCase):
         claims = self.fixture.enable_manual_claims()
         manage = self.fixture.management.schedules.manage
         result = await manage({"mode": "view", "plan_id": plan_id}, source="card")
-        value = callback(schedule_manager_card(self.scope, {"plans": [result["plan"]]}, selected=result), "立即运行")
+        value = callback(schedule_manager_card(self.scope, {"plans": [result["plan"]]}, selected=result,
+            backend_name=CODEX_POLICY.display_name), "立即运行")
         lost = False
 
         async def lose_first_trigger_response(request, **kwargs):

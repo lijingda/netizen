@@ -27,6 +27,7 @@ from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management import InstanceManagementService, ManagementRuntimePort, ScopeCoordinator
 from netizen_cli.projects import ProjectError, ProjectRegistry, UnknownProject
 from tests.management.test_service import FakeManagementRuntime
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class ProjectRuntime(FakeManagementRuntime):
@@ -112,6 +113,7 @@ class ProjectDeletionServiceTest(unittest.IsolatedAsyncioTestCase):
             projects=self.projects,
             runtime=self.runtime, **self.runtime.read_providers(),  # type: ignore[arg-type]
             scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         self.tasks: list[asyncio.Task[object]] = []
 

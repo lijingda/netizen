@@ -157,6 +157,7 @@ from tests.support.channel_cards import (
 )
 from tests.support.legacy_bindings import legacy_admin_lazy_binding
 from tests.support.channel_fixtures import channel_fixture, side_channel_fixture
+from tests.support.codex_policy import CODEX_POLICY
 
 PULSE_ON = BindingTaskFeedback(reaction_pulse_enabled=True)
 
@@ -554,9 +555,10 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         projects = ProjectRegistry(store=store, project_root=self.project_root, projects={})
         ordinary = CodexOrdinarySessions(runtime)
         management = InstanceManagementService(
-            **codex_read_providers(runtime),
+            **codex_read_providers(runtime, CODEX_POLICY),
             bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
             scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         self.addAsyncCleanup(management.close)
         root = self.project_root / "team 中文"
@@ -2358,11 +2360,12 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         restarted_runtime.binding_store = self.store
         ordinary = CodexOrdinarySessions(restarted_runtime)
         restarted_management = InstanceManagementService(
-            **codex_read_providers(restarted_runtime),
+            **codex_read_providers(restarted_runtime, CODEX_POLICY),
             bindings=self.store,
             projects=self.projects,
             runtime=ManagementRuntimePort(restarted_runtime, ordinary=ordinary),  # type: ignore[arg-type]
             scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         self.addAsyncCleanup(restarted_management.close)
         restarted_app = CodexTestChannel(
@@ -2424,11 +2427,12 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         restarted_runtime.binding_store = self.store
         ordinary = CodexOrdinarySessions(restarted_runtime)
         restarted_management = InstanceManagementService(
-            **codex_read_providers(restarted_runtime),
+            **codex_read_providers(restarted_runtime, CODEX_POLICY),
             bindings=self.store,
             projects=self.projects,
             runtime=ManagementRuntimePort(restarted_runtime, ordinary=ordinary),  # type: ignore[arg-type]
             scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         self.addAsyncCleanup(restarted_management.close)
         restarted_app = CodexTestChannel(

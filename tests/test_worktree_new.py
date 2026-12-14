@@ -22,6 +22,7 @@ from netizen_cli.worktrees.settings import WorktreeSettingsService
 from tests.support.channel_cards import _card_button_value, _elements, direct_card_event, form_controls, form_values
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_messages import FakeMessage
+from tests.support.codex_policy import CODEX_FORM
 
 
 SCOPE = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
@@ -52,13 +53,14 @@ def values(choice: str = "project", **extra) -> dict:
 
 def decode(payload, value=None):
     return decode_card_form(scope=SCOPE, message_id="om_card", sender_id="ou_user",
-                            tag="button", form_value=payload, value=value)
+                            tag="button", form_value=payload, value=value, form_view=CODEX_FORM)
 
 
 def load_value():
     card = new_binding_card(
         scope=SCOPE, projects=(Project("test", Path("/project"), True, 1),),
         allow_workspace_selection=True,
+        form_view=CODEX_FORM,
     )
     return _card_button_value(card, "加载 worktree 选项")
 
@@ -81,6 +83,7 @@ class WorktreeNewCardTest(unittest.TestCase):
             scope=SCOPE, projects=(Project("test", Path("/project"), True, 1),),
             initial_project_alias="test", allow_context_mode=False,
             workspace_options=data, allow_workspace_selection=True,
+            form_view=CODEX_FORM,
         )
 
     def test_non_git_projects_hide_workspace_and_branch_fields(self):

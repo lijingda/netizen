@@ -34,7 +34,6 @@ from netizen_cli.session_handoffs import SessionHandoffs, SessionRelease, requir
 from netizen_cli.runtime.contracts import (ReleaseDisposition, StopDisposition, ThreadDeleteUnavailable, ThreadLifecycleError,
     ThreadRunningConfiguration, ThreadStopping, TurnObservationUnavailable)
 from netizen_cli.session_providers import SessionNames
-from netizen_cli.session_settings import SessionFormView
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from tests.support.channel_cards import (
     _card_button_value,
@@ -44,6 +43,8 @@ from tests.support.channel_cards import (
 )
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_messages import FakeMessage
+from netizen_cli.runtime.codex.mcp import codex_caller
+from tests.support.codex_policy import CODEX_FORM
 
 
 class EntryClassificationTest(unittest.TestCase):
@@ -321,11 +322,14 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fx.runtime.submit_calls, [])
         with self.assertRaises(BackendUnsupported):
             await self.fx.app.dispatch_scheduled_run(Mock())
-        runner = SessionMcpRunner(policy)
+        runner = SessionMcpRunner(policy, decode_caller=codex_caller)
         self.assertEqual([t.name for t in (await runner._list_tools(None, None)).tools], ["suppress_reply"])
-        for mcp, name in ((runner, "create_thread"), (ScheduleMcpRunner(policy), "cron_manage"),
-                          (OutcomeMcpRunner(policy), "report_run_outcome"),
-                          (WorkItemMcpRunner(policy), "create_item")):
+        for mcp, name in (
+            (runner, "create_thread"),
+            (ScheduleMcpRunner(policy, decode_caller=codex_caller), "cron_manage"),
+            (OutcomeMcpRunner(policy, decode_caller=codex_caller), "report_run_outcome"),
+            (WorkItemMcpRunner(policy, decode_caller=codex_caller), "create_item"),
+        ):
             if mcp is not runner:
                 self.assertEqual((await mcp._list_tools(None, None)).tools, [])
             mcp._callback, mcp._admission = AsyncMock(), True
@@ -547,7 +551,7 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
 
     def test_model_and_progress_authority_are_independent(self):
         for model_editable, progress_editable in ((True, False), (False, True)):
-            view = SessionFormView(model_editable, progress_editable)
+            view = replace(CODEX_FORM, model_editable=model_editable, progress_editable=progress_editable)
             feedback = view.defaults(None).task_feedback
             self.assertFalse(feedback.progress_card_enabled)
             view.validate(model_editable, feedback)

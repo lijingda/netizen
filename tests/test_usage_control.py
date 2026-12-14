@@ -23,6 +23,7 @@ from netizen_cli.experience import InvalidInteraction, command_help, parse_messa
 from netizen_cli.runtime.codex.sdk_gap_adapter import facade_migration_requirements
 from tests.support.channel_fixtures import channel_fixture, side_channel_fixture
 from tests.support.channel_messages import FakeMessage
+from tests.support.codex_policy import CODEX_POLICY
 
 
 SNAPSHOT = AccountRateLimitsSnapshot((
@@ -41,6 +42,7 @@ class UsagePresentationTest(unittest.TestCase):
                 scope=FeishuScope("app", "chat", ScopeKind.DIRECT),
                 message_id="message", sender_id="sender", text=text,
                 available_capabilities=capabilities,
+                policy=CODEX_POLICY,
             )
         with self.assertRaises(InvalidInteraction):
             parse("/usage")
@@ -48,11 +50,12 @@ class UsagePresentationTest(unittest.TestCase):
         self.assertEqual(parse("/usage", capability).name, ControlName.USAGE)
         with self.assertRaises(InvalidInteraction):
             parse("/usage reset", capability)
-        self.assertNotIn("/usage", command_help())
-        self.assertIn("/usage", command_help(capability))
-        self.assertNotIn("/usage", side_command_help(requires_mention=False))
+        self.assertNotIn("/usage", command_help(policy=CODEX_POLICY))
+        self.assertIn("/usage", command_help(capability, policy=CODEX_POLICY))
+        self.assertNotIn("/usage", side_command_help(requires_mention=False, policy=CODEX_POLICY))
         self.assertIn("/usage", side_command_help(
             requires_mention=False, available_capabilities=capability,
+            policy=CODEX_POLICY,
         ))
 
     def test_account_facade_is_in_repository_migration_gate(self) -> None:

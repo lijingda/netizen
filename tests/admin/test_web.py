@@ -116,6 +116,7 @@ from netizen_cli.management.chat_directory import AvailableChat, AvailableChatPa
 from netizen_cli.management.updates import UpdateError
 from netizen_cli.projects import Project
 from netizen_cli.runtime.codex.sdk_gap_adapter import ThreadDeleteRejected
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class FakeFeishuClient:
@@ -503,13 +504,9 @@ class FakeManagement:
 
 class AdminSessionPresentationTest(unittest.TestCase):
     def test_stop_and_release_render_every_shared_disposition(self) -> None:
-        self.assertEqual(
-            len(set(map(_stop_disposition_message, StopDisposition))),
-            len(StopDisposition),
-        )
-        self.assertTrue(
-            all(_stop_disposition_message(item) for item in StopDisposition)
-        )
+        messages = [_stop_disposition_message(item, CODEX_POLICY.declaration) for item in StopDisposition]
+        self.assertEqual(len(set(messages)), len(StopDisposition))
+        self.assertTrue(all(messages))
         self.assertTrue(
             all(_release_disposition_message(item) for item in ReleaseDisposition)
         )

@@ -36,6 +36,7 @@ from tests.test_codex_runtime import (
     FakeTerminalCleanup,
     token_usage_notification,
 )
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class NamingThread(FakeThread):
@@ -626,10 +627,11 @@ class RuntimeThreadNamingTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.codex.write_entered.wait(), 2)
         coordinator = ScopeCoordinator()
         service = InstanceManagementService(
-            **codex_read_providers(self.runtime),
+            **codex_read_providers(self.runtime, CODEX_POLICY),
             bindings=self.store,
             projects=ProjectRegistry(store=self.store, project_root=self.cwd, projects={}),
             runtime=ManagementRuntimePort(self.runtime, ordinary=CodexOrdinarySessions(self.runtime)), scope_coordinator=coordinator,
+            policy=CODEX_POLICY,
         )
         try:
             calls = (

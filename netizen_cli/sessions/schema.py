@@ -175,7 +175,7 @@ def field_items(name: str) -> dict[str, CapabilityItem]:
     return {**FIELD_ITEMS, "model": CapabilityItem.MODEL_INTENT if name == "create_thread" else CapabilityItem.MODEL_APPLY}
 
 
-def validate_arguments(name: str, arguments: Any, policy: BackendPolicy = BackendPolicy("codex")) -> dict[str, Any]:
+def validate_arguments(name: str, arguments: Any, policy: BackendPolicy) -> dict[str, Any]:
     model = TOOL_ARGUMENTS.get(name)
     if model is None:
         raise SessionToolError("unknown_tool", "Unknown session tool.")

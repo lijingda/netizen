@@ -43,6 +43,7 @@ from tests.support.channel_cards import (
     form_values,
     manager_form,
 )
+from tests.support.codex_policy import CODEX_POLICY
 
 
 # Topic-mode chats carry a real topic ID even for a top-level user topic.
@@ -89,9 +90,9 @@ class ScheduleScopeMatrixTest(unittest.IsolatedAsyncioTestCase):
             channel.get_chat_info = get_chat_info
             ordinary = CodexOrdinarySessions(runtime)
             management = InstanceManagementService(bindings=store, projects=projects,
-                **codex_read_providers(runtime),
+                **codex_read_providers(runtime, CODEX_POLICY),
                 runtime=ManagementRuntimePort(runtime, ordinary=ordinary), scope_coordinator=ScopeCoordinator(),
-                chat_directory=FakeChatTargetDirectory(channel))
+                chat_directory=FakeChatTargetDirectory(channel), policy=CODEX_POLICY)
             app = CodexTestChannel(app_id="app", channel=channel, runtime=runtime, ordinary=ordinary,
                 bindings=store, projects=projects, management=management)
             scheduler = Scheduler(store, runtime, "app", app.dispatch_scheduled_run)

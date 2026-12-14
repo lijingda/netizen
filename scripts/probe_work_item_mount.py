@@ -39,6 +39,9 @@ from netizen_cli.work_items.mcp import WorkItemMcpRunner
 from netizen_cli.sessions.mcp import SessionMcpRunner
 from netizen_cli.work_items.service import WorkItemService
 from netizen_cli.work_items.settings import WorkItemConfigService, WorkItemSettings
+from netizen_cli.runtime.codex.mcp import codex_caller
+
+CODEX_POLICY = BackendPolicy("codex")
 
 # This expectation is independent of the product's tool registry.
 ITEM_TOOLS = {"create_item", "update_item", "view_item", "list_items", "list_labels", "link_session", "relate_items"}
@@ -165,7 +168,7 @@ async def observed_turn(thread, label, action="call"):
 
 class ObservedRunner(WorkItemMcpRunner):
     def __init__(self, session_tools):
-        super().__init__(session_tools=session_tools)
+        super().__init__(CODEX_POLICY, decode_caller=codex_caller, session_tools=session_tools)
         self.calls = []
 
     async def _call_tool(self, ctx, params):
@@ -192,7 +195,7 @@ async def boot(root, cwd, env, session, schedule):
             if runner:
                 stack.push_async_callback(runner.close)
                 await runner.bind()
-                service = WorkItemService(store, APP, settings, access, BackendPolicy("codex"),
+                service = WorkItemService(store, APP, settings, access, CODEX_POLICY,
                                           SimpleNamespace(side_snapshot_for_thread=lambda _thread: None))
                 runner.attach(service.call)
                 runner.open_admission()
@@ -238,7 +241,8 @@ async def probe(case):
             # Only loopback requests may connect, including any auxiliary native model.
             for key in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
                 env[key] = "http://127.0.0.1:1"
-            session, schedule = SessionMcpRunner(), ScheduleMcpRunner()
+            session = SessionMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
+            schedule = ScheduleMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
             for runner in (session, schedule):
                 stack.push_async_callback(runner.close)
                 await runner.bind()
@@ -407,10 +411,10 @@ async def probe(case):
                                    session_fact="all session tools remain mounted until restart")
                 saved = SessionAccessPolicy.from_mapping(yaml.safe_load(yml.read_bytes())["sessionTools"])
                 expected_yaml += yaml.safe_dump({"sessionTools": access.current.to_dict()}, sort_keys=False).encode()
-                limited = SessionMcpRunner(enabled=saved.enabled)
+                limited = SessionMcpRunner(CODEX_POLICY, decode_caller=codex_caller, enabled=saved.enabled)
                 stack.push_async_callback(limited.close)
                 await limited.bind()
-                restarted_schedule = ScheduleMcpRunner(session_tools=limited.endpoint.tool_names)
+                restarted_schedule = ScheduleMcpRunner(CODEX_POLICY, decode_caller=codex_caller, session_tools=limited.endpoint.tool_names)
                 stack.push_async_callback(restarted_schedule.close)
                 await restarted_schedule.bind()
                 dispatched = []

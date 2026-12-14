@@ -87,6 +87,7 @@ from netizen_cli.projects import ProjectRegistry
 from netizen_cli.model_settings import ModelCatalogError, TurnModelSettings
 from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettingsError
 from netizen_cli.management.service import _project_binding_status
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class FakeManagementRuntime:
@@ -412,6 +413,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             projects=self.projects,
             runtime=self.runtime, stored_models=self.runtime,  # type: ignore[arg-type]
             scope_coordinator=self.coordinator,
+            policy=CODEX_POLICY,
         )
         self.scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
         self.other_scope = FeishuScope("cli_test", "oc_other", ScopeKind.DIRECT)
@@ -431,6 +433,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             **self.runtime.read_providers(),
             bindings=self.store, projects=self.projects, runtime=self.runtime,
             scope_coordinator=self.coordinator, chat_directory=directory,
+            policy=CODEX_POLICY,
         )
         try:
             self.assertIs(await service.query_available_chats(query="群", page_token="first"), page)
@@ -1455,6 +1458,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             runtime=self.runtime,  # type: ignore[arg-type]
             scope_coordinator=self.coordinator,
             chat_labels=labels,
+            policy=CODEX_POLICY,
         )
         try:
             first = await service.query_sessions(
@@ -1509,6 +1513,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             **self.runtime.read_providers(),
             bindings=self.store, projects=self.projects, runtime=self.runtime,
             scope_coordinator=self.coordinator, chat_labels=provider,
+            policy=CODEX_POLICY,
         )
         self.addAsyncCleanup(service.close)
 

@@ -84,7 +84,7 @@ def defaults_card(
     notice: str | None = None,
     notice_is_error: bool = False,
     *,
-    form_view: SessionFormView = SessionFormView(),
+    form_view: SessionFormView,
     workspace_options: Mapping[str, Any] | None = None,
     workspace_error: str | None = None,
     allow_workspace_selection: bool = False,
@@ -222,7 +222,7 @@ def _request(scope: FeishuScope, state: Mapping[str, Any], mode: str) -> dict[st
     return result
 
 
-def decode_defaults_action(scope: FeishuScope, value: Any, form: Any = None, *, form_view: SessionFormView = SessionFormView()) -> dict[str, Any]:
+def decode_defaults_action(scope: FeishuScope, value: Any, form: Any = None, *, form_view: SessionFormView) -> dict[str, Any]:
     """Decode strict form values; the caller verifies the real card location."""
     if form is not None and form != {}:
         load_workspace = value is not None and value != {}

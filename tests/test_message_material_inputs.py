@@ -54,6 +54,7 @@ from tests.support.channel_messages import (
     plain_prompt_projection,
 )
 from tests.support.channel_runtime import StubRuntime
+from tests.support.codex_policy import CODEX_POLICY
 
 
 def card_content(text: str) -> InteractiveContent:
@@ -129,11 +130,12 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
         )
         ordinary = CodexOrdinarySessions(self.runtime)
         self.management = InstanceManagementService(
-            **codex_read_providers(self.runtime),
+            **codex_read_providers(self.runtime, CODEX_POLICY),
             bindings=self.store,
             projects=self.projects,
             runtime=ManagementRuntimePort(self.runtime, ordinary=ordinary),
             scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         self.app = CodexTestChannel(
             app_id="cli_test",

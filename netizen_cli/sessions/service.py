@@ -65,7 +65,7 @@ class SessionService:
                  send_message: Callable[..., Awaitable[dict[str, Any]]] | None = None,
                  reads: SessionReads | None = None, history: ThreadHistory | None = None, worktrees: Any = None,
                  directory: SessionDirectory | None = None, sides: SideLookup | None = None, workspace: SessionWorkspace | None = None,
-                 backend_policy: BackendPolicy = BackendPolicy("codex"),
+                 backend_policy: BackendPolicy,
                  suppress_reply: Callable[..., Awaitable[dict[str, Any]]] | None = None) -> None:
         if codex is not None:
             if reads is not None:

@@ -54,6 +54,9 @@ from scripts.probe_python_sdk import (
     _public_final_response,
     _wait_for_thread_visibility,
 )
+from netizen_cli.backends import BackendPolicy
+
+CODEX_POLICY = BackendPolicy("codex")
 
 
 class _DeleteOnce:
@@ -103,11 +106,12 @@ async def _scenario(
         on_completion=on_completion,
     )
     service = InstanceManagementService(
-        **codex_read_providers(runtime),
+        **codex_read_providers(runtime, CODEX_POLICY),
         bindings=store,
         projects=projects,
         runtime=ManagementRuntimePort(runtime, ordinary=CodexOrdinarySessions(runtime)),
         scope_coordinator=ScopeCoordinator(),
+        policy=CODEX_POLICY,
     )
     bindings = []
     persisted_ids: list[str] = []

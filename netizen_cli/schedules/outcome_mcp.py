@@ -13,7 +13,6 @@ from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, Pa
 from ..backends import BackendPolicy
 from ..mcp_callers import CallerDecoder
 from ..mcp_tools import McpToolNames
-from ..runtime.codex.mcp import codex_caller
 from ..mcp_transport import EmbeddedMcpRunner
 
 logger = logging.getLogger(__name__)
@@ -33,7 +32,7 @@ def _result(value: dict[str, Any]) -> CallToolResult:
 
 
 class OutcomeMcpRunner(EmbeddedMcpRunner):
-    def __init__(self, policy: BackendPolicy = BackendPolicy("codex"), *, decode_caller: CallerDecoder = codex_caller) -> None:
+    def __init__(self, policy: BackendPolicy, *, decode_caller: CallerDecoder) -> None:
         self._decode_caller = decode_caller
         self._opening_only = policy.declaration.opening_only_assessment
         tools = McpToolNames.from_policy(policy).outcomes

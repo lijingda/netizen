@@ -13,6 +13,8 @@ from mcp.types import CallToolRequestParams
 
 from netizen_cli.schedules.mcp import CREATE_EXAMPLE, MAX_BODY_BYTES, ScheduleMcpRunner, _Arguments, _tool_schema
 from netizen_cli.schedules.models import ScheduleRule
+from netizen_cli.runtime.codex.mcp import codex_caller
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class ScheduleMcpTests(unittest.IsolatedAsyncioTestCase):
@@ -24,7 +26,7 @@ class ScheduleMcpTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
             return {"ok": True, "thread_id": thread_id, "plans": []}
 
-        self.runner = ScheduleMcpRunner()
+        self.runner = ScheduleMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
         self.runner.attach(manage)
         await self.runner.bind()
         token = next(iter(self.runner.app_server_env.values()))
@@ -98,7 +100,7 @@ class ScheduleMcpTests(unittest.IsolatedAsyncioTestCase):
         def decode(meta, use):
             self.assertEqual(use, "schedule")
             return CallerIdentity(meta.get("session"))
-        runner = ScheduleMcpRunner(decode_caller=decode)
+        runner = ScheduleMcpRunner(CODEX_POLICY, decode_caller=decode)
         async def manage(request, session):
             return {"caller": session}
         runner.attach(manage)
@@ -118,7 +120,7 @@ class ScheduleMcpTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_auto_archive_schema_and_calls_preserve_boolean_intent(self):
         self.runner.open_admission()
-        validator = Draft202012Validator(_tool_schema())
+        validator = Draft202012Validator(_tool_schema(CODEX_POLICY))
         for value in (False, True):
             request = {**CREATE_EXAMPLE, "auto_archive": value}
             self.assertFalse(list(validator.iter_errors(request)))
@@ -144,7 +146,7 @@ class ScheduleMcpTests(unittest.IsolatedAsyncioTestCase):
     async def test_binding_target_arguments_preserve_source_identity_and_exact_selection(self):
         self.runner.open_admission()
         base = {**CREATE_EXAMPLE, "target_kind": "binding"}
-        validator = Draft202012Validator(_tool_schema())
+        validator = Draft202012Validator(_tool_schema(CODEX_POLICY))
         for request, thread_id in (
             (base, "ordinary-thread"),
             ({**base, "target_binding_id": "exact-binding-id"}, "side-thread"),
@@ -166,7 +168,7 @@ class ScheduleMcpTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_workspace_policy_and_project_options_reach_management_without_normalization(self):
         self.runner.open_admission()
-        validator = Draft202012Validator(_tool_schema())
+        validator = Draft202012Validator(_tool_schema(CODEX_POLICY))
         for workspace in ({"mode": "project"}, {"mode": "existing", "worktree_id": "exact-worktree"},
                           {"mode": "new"}, {"mode": "new", "ref": "refs/heads/main"}):
             request = {**CREATE_EXAMPLE, "workspace": workspace, "expected_project_revision": 4}
@@ -181,7 +183,7 @@ class ScheduleMcpTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_workspace_and_binding_or_manual_overrides_never_reach_management(self):
         self.runner.open_admission()
-        validator = Draft202012Validator(_tool_schema())
+        validator = Draft202012Validator(_tool_schema(CODEX_POLICY))
         invalid = [
             {**CREATE_EXAMPLE, "workspace": value} for value in (
                 None, {}, {"mode": "project", "worktree_id": "id"}, {"mode": "existing"},
@@ -238,7 +240,7 @@ class ScheduleMcpTests(unittest.IsolatedAsyncioTestCase):
         result = await self.call(request, {"threadId": "calling-thread"})
         self.assertFalse(result["isError"])
         self.assertEqual(self.requests, [(request, "calling-thread")])
-        validator = Draft202012Validator(_tool_schema())
+        validator = Draft202012Validator(_tool_schema(CODEX_POLICY))
         self.assertFalse(list(validator.iter_errors(request)))
         for invalid in (
             {key: value for key, value in request.items() if key != "expected_revision"},
@@ -453,7 +455,7 @@ class ScheduleMcpTests(unittest.IsolatedAsyncioTestCase):
         env_key, = self.runner.app_server_env
         self.assertEqual(entry["bearer_token_env_var"], env_key)
         self.assertNotIn(self.runner.app_server_env[env_key], override)
-        other = ScheduleMcpRunner()
+        other = ScheduleMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
         self.assertNotEqual(other.namespace, self.runner.namespace)
         self.assertNotEqual(other.app_server_env, self.runner.app_server_env)
 
@@ -468,7 +470,7 @@ class ScheduleMcpTests(unittest.IsolatedAsyncioTestCase):
 
 class ScheduleMcpSchemaTests(unittest.TestCase):
     def test_recurring_cutoff_accepts_set_omitted_and_clear_shapes(self):
-        validator = Draft202012Validator(_tool_schema())
+        validator = Draft202012Validator(_tool_schema(CODEX_POLICY))
         for rule in (
             {"kind": "daily", "at": "09:00"},
             {"kind": "weekly", "at": "09:00", "weekdays": [0, 6]},
@@ -481,7 +483,7 @@ class ScheduleMcpSchemaTests(unittest.TestCase):
                     self.assertEqual(_Arguments.model_validate(request).model_dump(exclude_unset=True), request)
 
     def test_recurring_cutoff_rejects_invalid_types_and_once_usage(self):
-        validator = Draft202012Validator(_tool_schema())
+        validator = Draft202012Validator(_tool_schema(CODEX_POLICY))
         invalid = [{"kind": "daily", "at": "09:00", "end_at": value} for value in ("", 123, True)]
         invalid.append({"kind": "once", "at": "2030-01-02T09:00+08:00", "end_at": "2030-01-31T23:59+08:00"})
         for rule in invalid:
@@ -497,7 +499,7 @@ class ScheduleMcpSchemaTests(unittest.TestCase):
         _Arguments.model_validate(request)
 
     def test_session_settings_schema_requires_strict_values_and_complete_model_triple(self):
-        schema = _tool_schema()
+        schema = _tool_schema(CODEX_POLICY)
         self.assertIs(schema["$defs"]["_SessionSettingsArguments"]["properties"]["progress_card_enabled"]["default"], False)
         validator = Draft202012Validator(schema)
         for settings in ({}, {"process_enabled": False}, {"turn_settings": None}, {"progress_card_enabled": False}, {"completion_mention_enabled": False}, {
@@ -516,7 +518,7 @@ class ScheduleMcpSchemaTests(unittest.TestCase):
                     _Arguments.model_validate(request)
 
     def test_paging_limit_accepts_service_bounds_and_rejects_invalid_sizes(self):
-        validator = Draft202012Validator(_tool_schema())
+        validator = Draft202012Validator(_tool_schema(CODEX_POLICY))
         for request in ({"mode": "list"}, {"mode": "runs", "plan_id": "plan-one"}):
             for limit in (1, 20, 50):
                 with self.subTest(request=request, limit=limit):
@@ -532,7 +534,7 @@ class ScheduleMcpSchemaTests(unittest.TestCase):
             self.assertEqual(_Arguments.model_validate({**request, "limit": None}).model_dump(exclude_none=True), request)
 
     def test_schedule_schema_and_parser_accept_shared_rule_shapes_and_valid_example(self):
-        validator = Draft202012Validator(_tool_schema())
+        validator = Draft202012Validator(_tool_schema(CODEX_POLICY))
         validator.validate(CREATE_EXAMPLE)
         for schedule in (
             {"kind": "once", "at": "2030-01-02T09:00+08:00"},
@@ -546,7 +548,7 @@ class ScheduleMcpSchemaTests(unittest.TestCase):
             ScheduleRule.from_dict({**schedule, "timezone": "UTC", **({"anchor": 0} if schedule["kind"] == "interval" else {})})
 
     def test_schedule_schema_rejects_misspelled_and_missing_or_mistyped_rule_fields(self):
-        validator = Draft202012Validator(_tool_schema())
+        validator = Draft202012Validator(_tool_schema(CODEX_POLICY))
         for schedule in (
             {"type": "once", "at": "2030-01-02T09:00+08:00"},
             {"kind": "once"},
@@ -576,7 +578,7 @@ class ScheduleMcpCancellationTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 settled.set()
 
-        runner = ScheduleMcpRunner()
+        runner = ScheduleMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
         runner.attach(manage)
         runner._loop = asyncio.get_running_loop()
         runner._server_task = asyncio.create_task(asyncio.Event().wait())

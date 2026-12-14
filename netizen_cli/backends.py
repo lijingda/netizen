@@ -600,8 +600,8 @@ def command_operation(command: str, *, archived: bool = False) -> OperationId | 
 @dataclass(frozen=True, slots=True, init=False)
 class BackendPolicy:
     backend: str
-    providers: Callable[[Provider], bool] | None = None
-    declaration: BackendDeclaration = CODEX_DECLARATION
+    providers: Callable[[Provider], bool] | None
+    declaration: BackendDeclaration
 
     def __init__(self, backend: str, providers: Callable[[Provider], bool] | None = None,
                  declaration: BackendDeclaration | None = None) -> None:

@@ -369,7 +369,7 @@ class CodexOrdinaryPortContractTests(CatchUpContract, OrdinaryPortContract, unit
         )
         self.ordinary = CodexOrdinarySessions(self.runtime)
         self.port = ManagementRuntimePort(self.runtime, ordinary=self.ordinary)
-        self.management_options = codex_read_providers(self.runtime)
+        self.management_options = codex_read_providers(self.runtime, BackendPolicy(self.backend))
 
         self.addAsyncCleanup(self.runtime.cancel_tasks)
         self.addCleanup(self.runtime.close_admission)

@@ -11,7 +11,7 @@ from typing import Any
 
 from lark_channel import OutboundCard
 
-from ..backends import BackendDeclaration, BackendPolicy, CODEX_DECLARATION, OperationId
+from ..backends import BackendDeclaration, BackendPolicy, OperationId
 from ..bindings import (
     BindingTaskFeedback,
     BindingTurnSettings,
@@ -141,7 +141,7 @@ def settings_card(
     scope: FeishuScope,
     projects: tuple[Project, ...],
     project_root: str,
-    backend_name: str = CODEX_DECLARATION.display_name,
+    backend_name: str,
     section: SettingsSection = SettingsSection.PROJECTS,
     notice: str | None = None,
     notice_is_error: bool = False,
@@ -347,7 +347,7 @@ def _new_binding_form(
     projects: tuple[Project, ...],
     catalog: ModelCatalog | None,
     *,
-    form_view: SessionFormView = SessionFormView(),
+    form_view: SessionFormView,
     initial_project_alias: str | None,
     allow_context_mode: bool,
     message_context_mode: MentionContextMode,
@@ -705,7 +705,7 @@ def _binding_config_form(
 
 def _model_settings_form_elements(
     *,
-    form_view: SessionFormView = SessionFormView(),
+    form_view: SessionFormView,
     prefix: str,
     catalog: ModelCatalog,
     turn_settings: BindingTurnSettings | None = None,
@@ -787,7 +787,7 @@ def _context_mode_form_elements(
     *,
     prefix: str,
     initial_mode: MentionContextMode,
-    backend_name: str = "Codex",
+    backend_name: str,
 ) -> list[dict[str, Any]]:
     return [
         _form_label("@ 时读取的消息范围"),
@@ -916,7 +916,7 @@ def _decode_task_feedback_fields(payload: Mapping[str, Any], *, prefix: str) -> 
 
 def session_settings_form_elements(
     *,
-    form_view: SessionFormView = SessionFormView(),
+    form_view: SessionFormView,
     prefix: str,
     settings: SessionSettings,
     catalog: ModelCatalog | None,
@@ -1081,7 +1081,7 @@ def _form_submit_button(*, name: str, label: str) -> dict[str, Any]:
 
 def new_binding_card(
     *,
-    form_view: SessionFormView = SessionFormView(),
+    form_view: SessionFormView,
     scope: FeishuScope,
     projects: tuple[Project, ...],
     initial_project_alias: str | None = None,
@@ -1146,7 +1146,7 @@ def new_binding_card(
 
 def config_card(
     *,
-    form_view: SessionFormView = SessionFormView(),
+    form_view: SessionFormView,
     scope: FeishuScope,
     binding_id: str,
     short_id: str,
@@ -1281,7 +1281,7 @@ def _delete_description(backend: BackendDeclaration) -> str:
 
 def delete_binding_card(
     *,
-    backend: BackendDeclaration = CODEX_DECLARATION,
+    backend: BackendDeclaration,
     scope: FeishuScope,
     binding_id: str,
     short_id: str,
@@ -1336,7 +1336,7 @@ def delete_binding_card(
 
 def sessions_delete_binding_card(
     *,
-    backend: BackendDeclaration = CODEX_DECLARATION,
+    backend: BackendDeclaration,
     scope: FeishuScope,
     binding_id: str,
     short_id: str,
@@ -1396,7 +1396,7 @@ def sessions_delete_binding_card(
 
 def archived_sessions_card(
     *,
-    backend: BackendDeclaration = CODEX_DECLARATION,
+    backend: BackendDeclaration,
     scope: FeishuScope,
     sessions: tuple[ArchivedSessionCardItem, ...],
     native_delete_available: bool, allow_restore: bool = True,
@@ -1439,7 +1439,7 @@ def archived_sessions_card(
 
 def archived_sessions_delete_binding_card(
     *,
-    backend: BackendDeclaration = CODEX_DECLARATION,
+    backend: BackendDeclaration,
     scope: FeishuScope,
     binding_id: str,
     short_id: str,
@@ -1981,7 +1981,7 @@ def binding_created_card(
     settings: TurnModelSettings | None = None,
     message_context_mode: MentionContextMode = MentionContextMode.CURRENT_ONLY,
     task_feedback: BindingTaskFeedback | None = None,
-    form_view: SessionFormView = SessionFormView(),
+    form_view: SessionFormView,
     workspace_cwd: str | None = None,
 ) -> OutboundCard:
     builder = _builder(
@@ -2020,7 +2020,7 @@ def binding_configured_card(
     settings: TurnModelSettings | None,
     message_context_mode: MentionContextMode = MentionContextMode.CURRENT_ONLY,
     task_feedback: BindingTaskFeedback | None = None,
-    form_view: SessionFormView = SessionFormView(),
+    form_view: SessionFormView,
 ) -> OutboundCard:
     builder = _builder(
         "会话配置已保存",
@@ -2048,7 +2048,7 @@ def _model_source_summary(settings: TurnModelSettings | None, form_view: Session
     )
 
 
-def _context_mode_summary(mode: MentionContextMode, backend_name: str = "Codex") -> str:
+def _context_mode_summary(mode: MentionContextMode, backend_name: str) -> str:
     if mode is MentionContextMode.CATCH_UP:
         return (
             "@ 时读取的消息范围：自动带上期间的群聊讨论。"
@@ -2382,7 +2382,7 @@ def decode_card_form(
     tag: str,
     form_value: Any,
     value: Any = None,
-    form_view: SessionFormView = SessionFormView(),
+    form_view: SessionFormView,
 ) -> CardControlIntent:
     if not isinstance(form_value, Mapping):
         raise CardActionError("卡片表单值必须是对象。")

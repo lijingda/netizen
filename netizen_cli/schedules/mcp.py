@@ -29,7 +29,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from ..backends import BackendPolicy, CapabilityItem
 from ..mcp_callers import CallerDecoder
 from ..mcp_tools import McpToolNames
-from ..runtime.codex.mcp import codex_caller
 from ..mcp_transport import ProcessMcpRunner
 from ..mcp_transport import MAX_BODY_BYTES  # noqa: F401 - re-exported with the schedule MCP limits
 from ..worktrees.policy import WorkspacePolicy, WorkspacePolicyError
@@ -210,7 +209,7 @@ class _Arguments(BaseModel):
         return self
 
 
-def _tool_schema(policy: BackendPolicy = BackendPolicy("codex")) -> dict[str, Any]:
+def _tool_schema(policy: BackendPolicy) -> dict[str, Any]:
     schema = _Arguments.model_json_schema()
     # Keep the advertised conditional requirements identical to validation.
     schema["allOf"] = [
@@ -367,7 +366,7 @@ def _error(code: str, message: str) -> CallToolResult:
 class ScheduleMcpRunner(ProcessMcpRunner):
     """The scheduled-plan adapter over the shared process MCP transport."""
 
-    def __init__(self, policy: BackendPolicy = BackendPolicy("codex"), *, decode_caller: CallerDecoder = codex_caller,
+    def __init__(self, policy: BackendPolicy, *, decode_caller: CallerDecoder,
                  session_tools: tuple[str, ...] | None = None) -> None:
         self._decode_caller = decode_caller
         self._policy = policy

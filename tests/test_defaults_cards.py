@@ -4,6 +4,7 @@ import base64
 import copy
 import json
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from netizen_cli.cards.callbacks import CardActionError, _new_model_reference
@@ -12,8 +13,9 @@ from netizen_cli.cards.defaults import defaults_card, decode_defaults_action, is
 from netizen_cli.domain import FeishuScope, MentionContextMode, ScopeKind
 from netizen_cli.model_settings import EffortOption, ModelCatalog, ModelOption, ServiceTierOption
 from netizen_cli.projects import Project
-from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionFormView, SessionSettings
+from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettings
 from tests.support.channel_cards import callback, elements, form_controls, form_values, option_value
+from tests.support.codex_policy import CODEX_FORM
 
 
 class DefaultsCardsTest(unittest.TestCase):
@@ -33,9 +35,9 @@ class DefaultsCardsTest(unittest.TestCase):
                        "workspace": {"mode": "project"}, "revision": 3, "position": None}
         self.view = {"exact": self.record, "effective": self.record, "chat_kind": "group", "match_error": None}
 
-    def card(self, *, view=None, projects=None, catalog=True, scope=None, **kwargs):
+    def card(self, *, view=None, projects=None, catalog=True, scope=None, form_view=CODEX_FORM, **kwargs):
         return defaults_card(scope or self.scope, view or self.view,
-            self.projects if projects is None else projects, self.catalog if catalog else None, **kwargs)
+            self.projects if projects is None else projects, self.catalog if catalog else None, form_view=form_view, **kwargs)
 
     @staticmethod
     def project_field(card):
@@ -50,7 +52,7 @@ class DefaultsCardsTest(unittest.TestCase):
         return result
 
     def test_defaults_keep_model_and_effort_without_a_speed_control(self):
-        view = SessionFormView(speed=False)
+        view = replace(CODEX_FORM, speed=False)
         card = self.card(form_view=view)
         fields = form_values(card)
         self.assertIn("defaults_session_effort", fields)
@@ -63,7 +65,7 @@ class DefaultsCardsTest(unittest.TestCase):
         self.assertEqual(len(elements(card.card, "form")), 1)
         form = form_values(card)
         self.assertTrue(is_defaults_card_action({}, form))
-        self.assertEqual(decode_defaults_action(self.scope, {}, form), {
+        self.assertEqual(decode_defaults_action(self.scope, {}, form, form_view=CODEX_FORM), {
             "mode": "save", "kind": "chat", "chat_id": "oc_group", "id": "defaults-1",
             "expected_revision": 3, "project": "work", "expected_project_revision": 2,
             "session_settings": self.settings.to_dict(),
@@ -76,7 +78,7 @@ class DefaultsCardsTest(unittest.TestCase):
         rule = {**self.record, "id": "rule-2", "kind": "group_name", "chat_id": None, "keyword": "oncall", "position": 0}
         view = {**self.view, "exact": None, "effective": rule}
         card = self.card(view=view)
-        request = decode_defaults_action(self.scope, {}, form_values(card))
+        request = decode_defaults_action(self.scope, {}, form_values(card), form_view=CODEX_FORM)
         self.assertEqual(request["session_settings"], rule["session_settings"])
         self.assertEqual(request["kind"], "chat")
         self.assertIsNone(request["expected_revision"])
@@ -94,7 +96,7 @@ class DefaultsCardsTest(unittest.TestCase):
             defaults_session_progress_card=enabled,
             defaults_session_completion_mention="task-feedback:v2:on",
             defaults_session_context_mode="context-mode:v1:current-only")
-        request = decode_defaults_action(self.scope, {}, form)
+        request = decode_defaults_action(self.scope, {}, form, form_view=CODEX_FORM)
         self.assertEqual(request["session_settings"], SessionSettings(task_feedback=BindingTaskFeedback(progress_card_enabled=True)).to_dict())
         self.assertEqual(request["expected_revision"], self.record["revision"])
 
@@ -107,9 +109,9 @@ class DefaultsCardsTest(unittest.TestCase):
                 self.assertNotIn("initial_option", field)
                 form = form_values(card)
                 with self.assertRaises(CardActionError):
-                    decode_defaults_action(self.scope, {}, form)
+                    decode_defaults_action(self.scope, {}, form, form_view=CODEX_FORM)
                 form[field["name"]] = field["options"][0]["value"]
-                request = decode_defaults_action(self.scope, {}, form)
+                request = decode_defaults_action(self.scope, {}, form, form_view=CODEX_FORM)
                 self.assertEqual(request["session_settings"], SessionSettings.new_defaults(self.catalog if catalog else None).to_dict())
                 self.assertIsNone(request["expected_revision"])
                 self.assertNotIn("删除默认配置", str(card.card))
@@ -121,13 +123,13 @@ class DefaultsCardsTest(unittest.TestCase):
             },
         }}
         card = self.card(view={**self.view, "exact": invalid, "effective": invalid}, projects=[], catalog=False)
-        saved = decode_defaults_action(self.scope, {}, form_values(card))
+        saved = decode_defaults_action(self.scope, {}, form_values(card), form_view=CODEX_FORM)
         self.assertEqual(saved["project"], "removed")
         self.assertIsNone(saved["expected_project_revision"])
         self.assertEqual(saved["session_settings"], invalid["session_settings"])
         value = callback(card, "删除默认配置")
         self.assertTrue(is_defaults_card_action(value))
-        self.assertEqual(decode_defaults_action(self.scope, value), {
+        self.assertEqual(decode_defaults_action(self.scope, value, form_view=CODEX_FORM), {
             "mode": "delete", "kind": "chat", "chat_id": "oc_group", "id": "defaults-1", "expected_revision": 3,
         })
         self.assertNotIn("behaviors", elements(card.card, "form")[0])
@@ -141,7 +143,8 @@ class DefaultsCardsTest(unittest.TestCase):
         project = option_value(self.project_field(card)["initial_option"])
         self.assertEqual(project["project"], "work")
         self.assertIsNone(project["project_revision"])
-        self.assertEqual(decode_defaults_action(self.scope, {}, form_values(card))["session_settings"], settings)
+        self.assertEqual(decode_defaults_action(self.scope, {}, form_values(card),
+            form_view=CODEX_FORM)["session_settings"], settings)
 
     def test_p2p_main_and_topic_hide_and_reject_catchup(self):
         direct = FeishuScope("app", "oc_direct", ScopeKind.DIRECT)
@@ -154,11 +157,12 @@ class DefaultsCardsTest(unittest.TestCase):
                 field = self.project_field(card)
                 form[field["name"]] = field["options"][0]["value"]
                 self.assertNotIn("defaults_session_context_mode", form)
-                request = decode_defaults_action(scope, {}, form)
+                request = decode_defaults_action(scope, {}, form, form_view=CODEX_FORM)
                 self.assertEqual(request["chat_id"], "oc_direct")
                 self.assertEqual(request["session_settings"]["message_context_mode"], "current-only")
                 with self.assertRaises(CardActionError):
-                    decode_defaults_action(scope, {}, {**form, "defaults_session_context_mode": "context-mode:v1:catch-up"})
+                    decode_defaults_action(scope, {}, {**form, "defaults_session_context_mode": "context-mode:v1:catch-up"},
+                        form_view=CODEX_FORM)
 
     def test_scope_and_chat_id_cannot_be_redirected_from_form(self):
         card = self.card()
@@ -167,15 +171,15 @@ class DefaultsCardsTest(unittest.TestCase):
         same_chat_other_topic = FeishuScope("app", self.scope.chat_id, ScopeKind.TOPIC, "omt_other")
         for changed_scope in (other, same_chat_other_topic):
             with self.subTest(scope=changed_scope), self.assertRaises(CardActionError):
-                decode_defaults_action(changed_scope, {}, form)
+                decode_defaults_action(changed_scope, {}, form, form_view=CODEX_FORM)
         with self.assertRaises(CardActionError):
-            decode_defaults_action(self.scope, {}, self.replace_metadata(form, chat_id="other"))
+            decode_defaults_action(self.scope, {}, self.replace_metadata(form, chat_id="other"), form_view=CODEX_FORM)
         delete = callback(card, "删除默认配置")
         for changed_scope in (other, same_chat_other_topic):
             with self.subTest(scope=changed_scope), self.assertRaises(CardActionError):
-                decode_defaults_action(changed_scope, delete)
+                decode_defaults_action(changed_scope, delete, form_view=CODEX_FORM)
         with self.assertRaises(CardActionError):
-            decode_defaults_action(self.scope, {**delete, "chat_id": "other"})
+            decode_defaults_action(self.scope, {**delete, "chat_id": "other"}, form_view=CODEX_FORM)
 
     def test_strict_revision_version_and_form_shapes(self):
         form = form_values(self.card())
@@ -199,18 +203,22 @@ class DefaultsCardsTest(unittest.TestCase):
             malformed.append(modified)
         for modified in malformed:
             with self.subTest(form=modified), self.assertRaises(CardActionError):
-                decode_defaults_action(self.scope, {}, modified)
+                decode_defaults_action(self.scope, {}, modified, form_view=CODEX_FORM)
         with self.assertRaises(CardActionError):
-            decode_defaults_action(self.scope, callback(self.card(), "删除默认配置"), form)
+            decode_defaults_action(self.scope, callback(self.card(), "删除默认配置"), form, form_view=CODEX_FORM)
 
     def test_rerender_changes_transport_identity_not_request(self):
         first, second = self.card(), self.card()
         first_form, second_form = form_values(first), form_values(second)
         self.assertNotEqual(first_form.keys(), second_form.keys())
-        self.assertEqual(decode_defaults_action(self.scope, {}, first_form), decode_defaults_action(self.scope, {}, second_form))
+        self.assertEqual(decode_defaults_action(self.scope, {}, first_form,
+            form_view=CODEX_FORM), decode_defaults_action(self.scope, {}, second_form,
+            form_view=CODEX_FORM))
         first_delete, second_delete = callback(first, "删除默认配置"), callback(second, "删除默认配置")
         self.assertNotEqual(first_delete["nonce"], second_delete["nonce"])
-        self.assertEqual(decode_defaults_action(self.scope, first_delete), decode_defaults_action(self.scope, second_delete))
+        self.assertEqual(decode_defaults_action(self.scope, first_delete,
+            form_view=CODEX_FORM), decode_defaults_action(self.scope, second_delete,
+            form_view=CODEX_FORM))
 
     def test_unconfigured_without_projects_explains_setup_without_empty_select(self):
         view = {**self.view, "exact": None, "effective": None}
@@ -261,13 +269,14 @@ class DefaultsCardsTest(unittest.TestCase):
         ):
             with self.subTest(workspace=workspace):
                 card = self.workspace_card(workspace, workspace_options=self.workspace_options())
-                request = decode_defaults_action(self.scope, {}, form_values(card))
+                request = decode_defaults_action(self.scope, {}, form_values(card), form_view=CODEX_FORM)
                 self.assertEqual(request["workspace"], workspace)
                 self.assertEqual(request["session_settings"], self.settings.to_dict())
                 self.assertNotIn("wt-missing", str(card.card))
                 self.assertIn("加载 worktree 选项", str(card.card))
         card = self.workspace_card({"mode": "new", "ref": "abc123"}, workspace_options=self.workspace_options())
-        self.assertEqual(decode_defaults_action(self.scope, {}, form_values(card))["workspace"]["ref"], "abc123")
+        self.assertEqual(decode_defaults_action(self.scope, {}, form_values(card),
+            form_view=CODEX_FORM)["workspace"]["ref"], "abc123")
 
     def test_missing_workspace_and_failed_catalog_preserve_policy_and_delete(self):
         workspace = {"mode": "existing", "worktree_id": "wt-removed"}
@@ -276,9 +285,10 @@ class DefaultsCardsTest(unittest.TestCase):
                 card = self.workspace_card(workspace, workspace_options=options, workspace_error="目录查询失败")
                 self.assertIn("wt-removed", str(card.card))
                 self.assertIn("保留原配置", str(card.card))
-                request = decode_defaults_action(self.scope, {}, form_values(card))
+                request = decode_defaults_action(self.scope, {}, form_values(card), form_view=CODEX_FORM)
                 self.assertEqual(request["workspace"], workspace)
-                self.assertEqual(decode_defaults_action(self.scope, callback(card, "删除默认配置"))["mode"], "delete")
+                self.assertEqual(decode_defaults_action(self.scope, callback(card, "删除默认配置"),
+                    form_view=CODEX_FORM)["mode"], "delete")
 
     def test_load_preserves_draft_policy_settings_and_configuration_revision(self):
         card = self.workspace_card({"mode": "new"}, workspace_options=self.workspace_options())
@@ -289,13 +299,13 @@ class DefaultsCardsTest(unittest.TestCase):
                     defaults_session_completion_mention="task-feedback:v2:on",
                     defaults_session_context_mode="context-mode:v1:current-only",
                     defaults_worktree_ref="refs/heads/main")
-        request = decode_defaults_action(self.scope, callback(card, "加载 worktree 选项"), form)
+        request = decode_defaults_action(self.scope, callback(card, "加载 worktree 选项"), form, form_view=CODEX_FORM)
         self.assertEqual(request["mode"], "load_workspace")
         self.assertEqual(request["workspace"], {"mode": "new", "ref": "refs/heads/main"})
         updated = {**self.record, "revision": 6}
         refreshed = self.card(view={**self.view, "exact": updated, "effective": updated}, draft=request,
                               workspace_options=self.workspace_options(), allow_workspace_selection=True, catalog=False)
-        saved = decode_defaults_action(self.scope, {}, form_values(refreshed))
+        saved = decode_defaults_action(self.scope, {}, form_values(refreshed), form_view=CODEX_FORM)
         self.assertEqual(saved["expected_revision"], 3)
         self.assertEqual(saved["workspace"], request["workspace"])
         self.assertEqual(saved["session_settings"], request["session_settings"])
@@ -308,13 +318,14 @@ class DefaultsCardsTest(unittest.TestCase):
         project = self.project_field(card)
         form[project["name"]] = project["options"][1]["value"]
         with self.assertRaisesRegex(CardActionError, "重新加载"):
-            decode_defaults_action(self.scope, {}, form)
-        request = decode_defaults_action(self.scope, callback(card, "加载 worktree 选项"), form)
+            decode_defaults_action(self.scope, {}, form, form_view=CODEX_FORM)
+        request = decode_defaults_action(self.scope, callback(card, "加载 worktree 选项"), form, form_view=CODEX_FORM)
         self.assertEqual(request["project"], "other")
         self.assertEqual(request["workspace"], {"mode": "project"})
         refreshed = self.card(draft=request, projects=[*self.projects, other], allow_workspace_selection=True,
                               workspace_options=self.workspace_options(projectAlias="other", projectRevision=4))
-        self.assertEqual(decode_defaults_action(self.scope, {}, form_values(refreshed))["workspace"], {"mode": "project"})
+        self.assertEqual(decode_defaults_action(self.scope, {}, form_values(refreshed),
+            form_view=CODEX_FORM)["workspace"], {"mode": "project"})
 
     def test_load_ignores_invalid_old_workspace_but_save_rejects_it(self):
         card = self.workspace_card({"mode": "new"}, workspace_options=self.workspace_options())
@@ -332,9 +343,9 @@ class DefaultsCardsTest(unittest.TestCase):
         for fields in malformed:
             with self.subTest(fields=fields):
                 with self.assertRaises(CardActionError):
-                    decode_defaults_action(self.scope, {}, fields)
+                    decode_defaults_action(self.scope, {}, fields, form_view=CODEX_FORM)
                 self.assertEqual(
-                    decode_defaults_action(self.scope, callback(card, "加载 worktree 选项"), fields)["mode"],
+                    decode_defaults_action(self.scope, callback(card, "加载 worktree 选项"), fields, form_view=CODEX_FORM)["mode"],
                     "load_workspace",
                 )
 
@@ -365,8 +376,8 @@ class DefaultsCardsTest(unittest.TestCase):
         self.assertEqual([item["name"] for item in form_controls(form["elements"][-1])], ["defaults_save"])
         self.assertFalse(any(button.get("behaviors", [{}])[0].get("value", {}).get("action") == "delete"
                              for button in elements(form, "button")))
-        self.assertEqual(decode_defaults_action(self.scope, callback(card, "删除默认配置"))["mode"], "delete")
-        request = decode_defaults_action(self.scope, {}, form_values(card))
+        self.assertEqual(decode_defaults_action(self.scope, callback(card, "删除默认配置"), form_view=CODEX_FORM)["mode"], "delete")
+        request = decode_defaults_action(self.scope, {}, form_values(card), form_view=CODEX_FORM)
         self.assertEqual(request["chat_id"], self.scope.chat_id)
         self.assertEqual(request["session_settings"], self.settings.to_dict())
         self.assertEqual(request["workspace"], {"mode": "new", "ref": "refs/heads/main"})
@@ -384,6 +395,7 @@ class DefaultsCardsTest(unittest.TestCase):
                         controls = session_settings_form_elements(
                             prefix="test", settings=settings, catalog=catalog,
                             allow_context_mode=allow_context, grouped=grouped,
+                            form_view=CODEX_FORM,
                         )
                         fields = {item["name"]: item["initial_option"] for item in form_controls(controls)
                                   if item["tag"] == "select_static"}

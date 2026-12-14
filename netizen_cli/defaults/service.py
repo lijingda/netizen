@@ -39,7 +39,7 @@ _FIELDS = {
 class SessionDefaultsService:
     def __init__(
         self, *, bindings: BindingStore, projects: ProjectRegistry,
-        runtime: StoredModelSettings | None, app_id: str, form_view: SessionFormView = SessionFormView(), chat_info: Any = None, blocking_io: Any = None,
+        runtime: StoredModelSettings | None, app_id: str, form_view: SessionFormView, chat_info: Any = None, blocking_io: Any = None,
         chat_target_validator: ChatTargetValidator | None = None,
         worktrees: Callable[[], WorktreeService | None] | None = None,
     ) -> None:

@@ -115,7 +115,7 @@ class ScheduleService:
         default_timezone: str | None = None,
         chat_target_validator: ChatTargetValidator | None = None,
         worktrees: Callable[[], WorktreeService | None] | None = None,
-        policy: BackendPolicy = BackendPolicy("codex"), stored_models: StoredModelSettings | None = None,
+        policy: BackendPolicy, stored_models: StoredModelSettings | None = None,
     ) -> None:
         self._policy = policy
         self.app_id = app_id

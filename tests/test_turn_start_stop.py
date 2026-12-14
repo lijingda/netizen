@@ -26,6 +26,7 @@ from tests.test_codex_runtime import (
     FakeBackgroundTerminalInspector, FakeTerminalCleanup, FakeThreadSubscriptionControl, provider_error,
 )
 from tests.test_session_external_runtime import ExternalCodex, ExternalThread
+from tests.support.codex_policy import CODEX_POLICY
 
 
 START_ACK = "本轮正在启动，Codex 确认启动后将立即中断。"
@@ -88,9 +89,10 @@ class StopCase:
         self.cwd = cwd
         ordinary = CodexOrdinarySessions(self.runtime)
         self.management = InstanceManagementService(
-            **codex_read_providers(self.runtime),
+            **codex_read_providers(self.runtime, CODEX_POLICY),
             bindings=store, projects=projects, runtime=ManagementRuntimePort(self.runtime, ordinary=ordinary),
             scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         self.channel = FakeChannel()
         self.app = CodexTestChannel(

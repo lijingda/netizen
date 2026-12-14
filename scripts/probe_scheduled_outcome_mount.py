@@ -29,6 +29,10 @@ from netizen_cli.schedules.mcp import ScheduleMcpRunner
 from netizen_cli.schedules.outcome_mcp import OutcomeMcpRunner, TOOL
 from netizen_cli.sessions.mcp import SessionMcpRunner
 from netizen_cli.runtime.codex.sdk_gap_adapter import AppServerThreadSubscriptionControl
+from netizen_cli.backends import BackendPolicy
+from netizen_cli.runtime.codex.mcp import codex_caller
+
+CODEX_POLICY = BackendPolicy("codex")
 
 MARK = re.compile(r"PROBE\[([a-z0-9_-]+):(call|final|spawn)\]")
 CHILD = re.compile(r"CHILD-TASK\[([a-z0-9_-]+)\]")
@@ -38,7 +42,7 @@ class ObservedOutcomeRunner(OutcomeMcpRunner):
     """Capture native caller classification and the production handler's decision."""
 
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(CODEX_POLICY, decode_caller=codex_caller)
         self.calls = []
 
     async def _call_tool(self, ctx, params):
@@ -234,7 +238,8 @@ async def probe(case: str) -> dict:
 
     selected = CASES if case == "all" else (case,)
     router = Router()
-    session, schedule = SessionMcpRunner(), ScheduleMcpRunner()
+    session = SessionMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
+    schedule = ScheduleMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
     outcome, rotated = ObservedOutcomeRunner(), ObservedOutcomeRunner()
     router.process_namespaces = {
         "session": ("mcp__" + session.namespace, "suppress_reply"),

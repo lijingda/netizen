@@ -63,6 +63,7 @@ from netizen_cli.quoted_context import (
     quoted_message_id,
 )
 from netizen_cli.turn_files import TurnFile
+from tests.support.codex_policy import CODEX_POLICY
 
 
 def _elements(value: object, tag: str) -> list[dict[str, object]]:
@@ -248,7 +249,7 @@ class LarkSdkContractTest(unittest.IsolatedAsyncioTestCase):
     async def test_project_form_nonce_participates_in_sdk_identity(self) -> None:
         scope = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
         cards = tuple(
-            settings_card(scope=scope, projects=(), project_root="/srv/projects")
+            settings_card(scope=scope, projects=(), project_root="/srv/projects", backend_name=CODEX_POLICY.display_name)
             for _ in range(2)
         )
         first_mode, second_mode = (

@@ -33,6 +33,8 @@ from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.group_access import GroupAccessRule, GroupAccessService
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_results import sent_result
+from netizen_cli.runtime.codex.mcp import codex_caller
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
@@ -104,6 +106,7 @@ class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
             bindings=self.store, runtime=self.runtime, reads=AsyncMock(spec=CodexSessionReads), app_id="cli_test",
             policy=self.policy, create_thread=self.app.create_session_thread,
             send_message=self.app.send_session_message,
+            backend_policy=CODEX_POLICY,
         )
 
     def queue_topic(self, *, promote=False):
@@ -454,7 +457,7 @@ class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
                     submission.release_receipt_attempt()
 
             self.app._present_receipt.side_effect = blocked_display
-            runner = SessionMcpRunner()
+            runner = SessionMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
             runner._admission = True
             runner._callback = self.service.call
             result = await runner._call_tool(
@@ -723,7 +726,7 @@ class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
                     await asyncio.Event().wait()
 
                 self.channel.update_card = AsyncMock(side_effect=blocked_update)
-                runner = SessionMcpRunner()
+                runner = SessionMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
                 runner._admission = True
                 runner._callback = self.service.call
                 with patch("netizen_cli.sessions.mcp.asyncio.timeout", side_effect=timeout):

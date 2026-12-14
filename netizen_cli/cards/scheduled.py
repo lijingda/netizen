@@ -17,7 +17,6 @@ from zoneinfo import ZoneInfo
 
 from lark_channel import OutboundCard
 
-from ..backends import CODEX_DECLARATION
 from ..domain import FeishuScope, MentionContextMode, ScopeKind
 from ..model_settings import ModelCatalog
 from ..management.chat_directory import AvailableChat
@@ -167,9 +166,9 @@ class ScheduleFormDraft:
     settings: SessionSettings
     target: ChatTargetDraft
     allow_context_mode: bool
+    form_view: SessionFormView
     session_fields: dict[str, str] | None = None
     workspace_fields: dict[str, str] | None = None
-    form_view: SessionFormView = SessionFormView()
 
 
 def schedule_navigation(value: Any = None) -> dict[str, Any]:
@@ -233,7 +232,7 @@ def is_schedule_card_action(value: Any, form: Any = None) -> bool:
 
 
 def decode_schedule_action(*, scope: FeishuScope, value: Any, form: Any = None,
-                           form_view: SessionFormView = SessionFormView()) -> ScheduleCardAction:
+                           form_view: SessionFormView) -> ScheduleCardAction:
     if form is not None and form != {}:
         return _decode_form(scope, form, value=value, form_view=form_view)
     if not isinstance(value, Mapping) or set(value) != {"kind", "v", "scope", "action", "payload", "request_id", "navigation", "nonce"}:
@@ -341,7 +340,7 @@ def _navigation_form(scope: FeishuScope, *, kind: str, label: str, options: Sequ
 def schedule_manager_card(scope: FeishuScope, result: dict[str, Any], *, navigation: Any = None,
                           selected: dict[str, Any] | None = None, runs: dict[str, Any] | None = None,
                           notice: str | None = None, current_binding_id: str | None = None,
-                          allow_new_topic: bool = True, archive: bool = True, speed: bool = True, backend_name: str = CODEX_DECLARATION.display_name) -> OutboundCard:
+                          allow_new_topic: bool = True, archive: bool = True, speed: bool = True, backend_name: str) -> OutboundCard:
     state = schedule_navigation(navigation)
     plan = selected.get("plan") if selected else None
     if plan is not None:
@@ -530,7 +529,7 @@ def _select(name: str, label: str, options: Sequence[tuple[str, str]], selected:
 
 
 def schedule_form_card(scope: FeishuScope, *, projects: Sequence[Project], default_timezone: str | None,
-                       form_view: SessionFormView = SessionFormView(),
+                       form_view: SessionFormView,
                        plan: Mapping[str, Any] | None = None,
                        target_binding_id: str | None = None,
                        initial_project: str | None = None, session_settings: SessionSettings | Mapping[str, Any] | None = None,
@@ -909,7 +908,7 @@ def _plan_form_metadata(form: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def read_schedule_form(scope: FeishuScope, form: Mapping[str, Any], *,
-                       form_view: SessionFormView = SessionFormView()) -> ScheduleFormDraft:
+                       form_view: SessionFormView) -> ScheduleFormDraft:
     """Validate native form shape, not whether incomplete business data can save."""
     name, identity = _form_identity(scope, form)
     if identity[1] != "p":
@@ -994,9 +993,11 @@ def read_schedule_form(scope: FeishuScope, form: Mapping[str, Any], *,
     settings = SessionSettings() if binding_target else _read_draft_settings(session_fields)
     if workspace_fields:
         read_workspace_reference(workspace_fields.get("cron_workspace"))
-    return ScheduleFormDraft(scope, meta, fields, settings, target,
-        "cron_session_context_mode" in session_fields, None if binding_target else session_fields,
-        None if binding_target else workspace_fields, form_view)
+    return ScheduleFormDraft(
+        scope, meta, fields, settings, target, "cron_session_context_mode" in session_fields,
+        form_view=form_view, session_fields=None if binding_target else session_fields,
+        workspace_fields=None if binding_target else workspace_fields,
+    )
 
 
 def refresh_schedule_workspace(
@@ -1059,7 +1060,7 @@ def _decode_form(scope: FeishuScope, form: Any, *, value: Any, form_view: Sessio
             raise CardActionError("定时任务选项无效，请重新选择。")
         return ScheduleCardAction("list", {}, identity[2], schedule_navigation(choice))
     if isinstance(value, Mapping) and value.get("action") in {"search_chats", "page_chats", "load_workspace"}:
-        action = decode_schedule_action(scope=scope, value=value)
+        action = decode_schedule_action(scope=scope, value=value, form_view=form_view)
         draft = read_schedule_form(scope, form, form_view=form_view)
         meta = draft.meta
         if meta.get("target_kind") == "binding":
@@ -1170,7 +1171,7 @@ def _decode_auto_archive(value: Any) -> bool:
 
 def schedule_retry_card(*, app_id: str, chat_id: str, value: Any, form: Any,
                         notice: str, projects: Sequence[Project],
-                        scope: FeishuScope | None = None, form_view: SessionFormView = SessionFormView(),
+                        scope: FeishuScope | None = None, form_view: SessionFormView,
                         catalog: ModelCatalog | None = None, catalog_error: str | None = None,
                         chats: Sequence[AvailableChat] = (), chat_avatar_keys: Mapping[str, str] | None = None,
                         chat_snapshot: ChatSearchSnapshot | None = None, chat_page: int = 0,
@@ -1193,14 +1194,14 @@ def schedule_retry_card(*, app_id: str, chat_id: str, value: Any, form: Any,
         if scope is None:
             raise CardActionError("暂时无法确认卡片位置，请稍后重新发送 /cron。")
         original_scope = scope
-        decoded = decode_schedule_action(scope=scope, value=value, form=form)
+        decoded = decode_schedule_action(scope=scope, value=value, form=form, form_view=form_view)
     else:
         if not isinstance(value, Mapping):
             raise CardActionError("无法恢复缺少身份的定时任务操作。")
         original_scope = _retry_scope(value.get("scope"), app_id=app_id, chat_id=chat_id)
         if scope is not None and scope != original_scope:
             raise CardActionError("卡片位置已改变，请重新发送 /cron。")
-        decoded = decode_schedule_action(scope=original_scope, value=value)
+        decoded = decode_schedule_action(scope=original_scope, value=value, form_view=form_view)
     retry = _button(original_scope, "重试刚才的操作", decoded.action, decoded.payload, navigation=decoded.navigation, primary=True)
     retry["behaviors"][0]["value"].update(request_id=decoded.request_id)
     builder = _builder("定时任务", "上次操作尚未确认")

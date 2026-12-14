@@ -74,6 +74,10 @@ from scripts.probe_python_sdk import (
     _confirm_interrupted_turn, _prove_thread_absent_from_all_catalogs,
     _status_value, _thread_status_type,
 )
+from netizen_cli.backends import BackendPolicy
+from netizen_cli.runtime.codex.mcp import codex_caller
+
+CODEX_POLICY = BackendPolicy("codex")
 
 
 class ProbeFailure(RuntimeError):
@@ -536,6 +540,7 @@ async def _mcp_recovery_phase(cwd: Path, model: str, store: BindingStore) -> dic
     recorder = McpRecorder(ScheduleService(
         bindings=store, runtime=None, app_id="probe", chat_info=FakeFeishu(), default_timezone="UTC",
         chat_target_validator=FakeFeishu().validate_target,
+        policy=CODEX_POLICY,
     ))
     native_ids: set[str] = set()
     attempted: set[str] = set()
@@ -544,7 +549,7 @@ async def _mcp_recovery_phase(cwd: Path, model: str, store: BindingStore) -> dic
     parent_id = None
     parent_plan = None
     for generation in range(2):
-        runner = ScheduleMcpRunner()
+        runner = ScheduleMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
         codex = None
         owned = None
         preserve_for_resume = False
@@ -658,9 +663,10 @@ async def _dispatch_phase(codex: AsyncCodex, cwd: Path, store: BindingStore, own
                            thread_subscription_control=AppServerThreadSubscriptionControl(codex), thread_delete_control=owned)
     ordinary = CodexOrdinarySessions(runtime)
     management = InstanceManagementService(
-        **codex_read_providers(runtime),
+        **codex_read_providers(runtime, CODEX_POLICY),
         bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
         scope_coordinator=ScopeCoordinator(), chat_directory=channel,
+        policy=CODEX_POLICY,
     )
     application = ChannelApplication(
         app_id="probe", channel=channel, modules=codex_channel_modules(runtime), ordinary=ordinary,
@@ -769,9 +775,10 @@ async def _manual_phase(
                            thread_subscription_control=AppServerThreadSubscriptionControl(codex), thread_delete_control=owned)
     ordinary = CodexOrdinarySessions(runtime)
     management = InstanceManagementService(
-        **codex_read_providers(runtime),
+        **codex_read_providers(runtime, CODEX_POLICY),
         bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
         scope_coordinator=ScopeCoordinator(), chat_directory=channel,
+        policy=CODEX_POLICY,
     )
     application = ChannelApplication(
         app_id="probe", channel=channel, modules=codex_channel_modules(runtime), ordinary=ordinary,
@@ -788,7 +795,7 @@ async def _manual_phase(
     scheduler = Scheduler(store, runtime, "probe", application.dispatch_scheduled_run, lambda: clock[0])
     service = ScheduleService(bindings=store, runtime=runtime, app_id="probe", chat_info=channel,
                               wall_clock=lambda: clock[0], default_timezone="UTC",
-                              chat_target_validator=channel.validate_target)
+                              chat_target_validator=channel.validate_target, policy=CODEX_POLICY)
     service.set_run_now_handler(scheduler.run_now)
     service.set_refresh_handler(scheduler.refresh)
     plan_id = None
@@ -882,9 +889,10 @@ async def _binding_phase(
     )
     ordinary = CodexOrdinarySessions(runtime)
     management = InstanceManagementService(
-        **codex_read_providers(runtime),
+        **codex_read_providers(runtime, CODEX_POLICY),
         bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
         scope_coordinator=ScopeCoordinator(), chat_directory=channel,
+        policy=CODEX_POLICY,
     )
     application = ChannelApplication(
         app_id="probe", channel=channel, modules=codex_channel_modules(runtime), ordinary=ordinary, bindings=store,
@@ -1059,11 +1067,12 @@ async def _worktree_phase(root: Path) -> dict[str, object]:
                 )
                 ordinary = CodexOrdinarySessions(runtime)
                 management = InstanceManagementService(
-                    **codex_read_providers(runtime),
+                    **codex_read_providers(runtime, CODEX_POLICY),
                     bindings=store, projects=projects,
                     runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
                     scope_coordinator=ScopeCoordinator(), chat_directory=channel,
                     root=root / "instance",
+                    policy=CODEX_POLICY,
                 )
                 management.enable_worktrees(settings=WorktreeSettingsService(
                     default_root=root / "managed-worktrees",
@@ -1283,7 +1292,7 @@ async def probe(*, phase: str, model: str | None, timeout: float) -> dict[str, A
                     fixture_paths.add(str(cwd))
                     store = BindingStore(Path(temporary) / (selected + ".sqlite3"))
                     store.register_project(alias="probe", cwd=str(cwd))
-                    runner = ScheduleMcpRunner() if selected in {"mcp", "manual"} else None
+                    runner = ScheduleMcpRunner(CODEX_POLICY, decode_caller=codex_caller) if selected in {"mcp", "manual"} else None
                     codex = None
                     owned = None
                     try:
@@ -1291,8 +1300,11 @@ async def probe(*, phase: str, model: str | None, timeout: float) -> dict[str, A
                             result[selected] = await _mcp_recovery_phase(cwd, model, store)
                             continue
                         if selected == "mcp":
-                            recorder = McpRecorder(ScheduleService(bindings=store, runtime=None, app_id="probe", chat_info=FakeFeishu(), default_timezone="UTC",
-                                                                 chat_target_validator=FakeFeishu().validate_target))
+                            recorder = McpRecorder(ScheduleService(
+                                bindings=store, runtime=None, app_id="probe", chat_info=FakeFeishu(),
+                                default_timezone="UTC", chat_target_validator=FakeFeishu().validate_target,
+                                policy=CODEX_POLICY,
+                            ))
                             runner.attach(recorder.manage)
                             await runner.bind()
                             runner.open_admission()

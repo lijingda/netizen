@@ -31,6 +31,7 @@ from tests.support.channel_cards import callback, elements, form_values
 from tests.support.channel_fixtures import channel_fixture, side_channel_fixture
 from tests.support.channel_messages import FakeMessage, plain_prompt_projection, quoted_inbound
 from tests.support.channel_results import sent_result
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
@@ -144,7 +145,7 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
                              project_alias="test", chats=(target,) if target else (),
                              target_mode="group" if target else "current",
                              target_choice=target.chat_id if target else "",
-                             landing=landing, source_action=source_action)
+                             landing=landing, source_action=source_action, backend_name=CODEX_POLICY.display_name)
         return self.event(form={**form_values(card), "fork_name_v6": "新方案"},
                           value=callback(card, "创建分支"))
 

@@ -9,7 +9,7 @@ from typing import Any
 
 from lark_channel import OutboundCard
 
-from ..backends import BackendDeclaration, CapabilityItem, CODEX_DECLARATION
+from ..backends import BackendDeclaration, CapabilityItem
 from ..domain import ControlIntent, ControlName, FeishuScope
 from .callbacks import (
     CardActionError, _builder, _button_row, _repeatable_callback_button, _plain, session_stop_button,
@@ -42,10 +42,10 @@ class StatusCommandAction:
     command: ControlIntent
     snapshot: dict[str, Any]
 
-    def card(self, backend: BackendDeclaration = CODEX_DECLARATION) -> OutboundCard:
+    def card(self, backend: BackendDeclaration) -> OutboundCard:
         """Renew transport nonces while preserving the original display snapshot."""
         if self.target_kind == "side":
-            return side_status_card(scope=self.command.scope, side_id=self.target_id, **self.snapshot)
+            return side_status_card(backend=backend, scope=self.command.scope, side_id=self.target_id, **self.snapshot)
         return session_status_card(scope=self.command.scope, binding_id=self.target_id, backend=backend, **self.snapshot)
 
 
@@ -117,7 +117,7 @@ def _decode_snapshot(target_kind: str, value: Any) -> dict[str, Any]:
 
 def _command_buttons(
     scope: FeishuScope, target_kind: str, target_id: str, snapshot: dict[str, Any],
-    backend: BackendDeclaration = CODEX_DECLARATION,
+    backend: BackendDeclaration,
 ) -> dict[str, Any]:
     commands = _SIDE_COMMANDS if target_kind == "side" else _BINDING_COMMANDS
     buttons = []
@@ -143,7 +143,7 @@ def _status_card(card: dict[str, Any]) -> OutboundCard:
 
 def session_status_card(
     *,
-    backend: BackendDeclaration = CODEX_DECLARATION,
+    backend: BackendDeclaration,
     scope: FeishuScope,
     binding_id: str,
     short_id: str,
@@ -240,6 +240,7 @@ def render_session_status(view: SessionStatusView, controls: tuple[dict[str, Any
 
 def side_status_card(
     *,
+    backend: BackendDeclaration,
     scope: FeishuScope,
     side_id: str,
     short_id: str,
@@ -260,7 +261,7 @@ def side_status_card(
     builder.raw(_command_buttons(scope, "side", side_id, {
         "short_id": short_id, "parent_short_id": parent_short_id,
         "state": state, "turn_state": turn_state, "git_branch_lines": git_branch_lines,
-    }))
+    }, backend))
     builder.markdown("<font color='grey'>本次查询快照 · 按钮与对应命令的处理方式相同</font>")
     return _status_card(builder.to_dict())
 

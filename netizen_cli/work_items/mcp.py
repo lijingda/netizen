@@ -11,7 +11,6 @@ from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, Pa
 from ..backends import BackendPolicy
 from ..mcp_callers import CallerDecoder
 from ..mcp_tools import McpToolNames
-from ..runtime.codex.mcp import codex_caller
 from ..mcp_transport import ProcessMcpRunner
 from .errors import WorkItemError
 from .pages import text_content
@@ -43,7 +42,7 @@ _RETRY = {"create_item": "Retry identical arguments with the same requestId.",
 
 
 class WorkItemMcpRunner(ProcessMcpRunner):
-    def __init__(self, policy: BackendPolicy = BackendPolicy("codex"), *, decode_caller: CallerDecoder = codex_caller,
+    def __init__(self, policy: BackendPolicy, *, decode_caller: CallerDecoder,
                  session_tools: tuple[str, ...] | None = None) -> None:
         self._decode_caller = decode_caller
         names = McpToolNames.from_policy(policy)

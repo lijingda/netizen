@@ -83,6 +83,7 @@ from tests.support.channel_results import (
 from tests.support.channel_fixtures import scheduled_channel_fixture
 from tests.support.presenter_traces import expect_presenter_trace
 from tests.support.process_transport import ProcessTransport
+from tests.support.codex_policy import CODEX_POLICY, decode_schedule_action, schedule_form_card
 
 
 class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
@@ -1542,7 +1543,6 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(callback(all_plans, "新建独立话题任务")["navigation"], {"filter": "all"})
 
     async def test_form_save_survives_new_application_without_server_draft(self):
-        from netizen_cli.cards.scheduled import decode_schedule_action, schedule_form_card
         scope = FeishuScope("app", "oc_group", ScopeKind.GROUP)
         editor = schedule_form_card(scope, projects=self.projects.list(enabled_only=True),
             default_timezone="UTC", navigation={"filter": "all"})
@@ -1626,7 +1626,8 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         service = self.management.schedules
         result = await service.manage({"mode": "view", "plan_id": claim.plan.id}, source="card")
         from netizen_cli.cards.scheduled import schedule_manager_card
-        detail = schedule_manager_card(FeishuScope("app", "oc_group", ScopeKind.GROUP), {"plans": [result["plan"]]}, selected=result)
+        detail = schedule_manager_card(FeishuScope("app", "oc_group", ScopeKind.GROUP), {"plans": [result["plan"]]}, selected=result,
+            backend_name=CODEX_POLICY.display_name)
         self.store.schedules.update(claim.plan.id, expected_revision=1, request_id="rename", changes={"name": "新名称"}, now=160)
         await self.card_action(value=callback(detail, "暂停"))
         self.assertTrue(self.store.schedules.get(claim.plan.id).enabled)
@@ -1636,7 +1637,8 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         claim = self.claim()
         result = await self.management.schedules.manage({"mode": "view", "plan_id": claim.plan.id}, source="card")
         from netizen_cli.cards.scheduled import schedule_manager_card
-        detail = schedule_manager_card(FeishuScope("app", "oc_group", ScopeKind.GROUP), {"plans": [result["plan"]]}, selected=result)
+        detail = schedule_manager_card(FeishuScope("app", "oc_group", ScopeKind.GROUP), {"plans": [result["plan"]]}, selected=result,
+            backend_name=CODEX_POLICY.display_name)
         self.channel.card_update_results.append(sent_result("om_card", chat_id="oc_group", success=False, code=230099))
         with self.assertLogs("netizen_cli.channel_app", level="ERROR"):
             await self.card_action(value=callback(detail, "暂停"), form={})
@@ -1646,7 +1648,6 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("卡片刷新失败", str(self.channel.updates[-1]))
 
     async def test_invalid_form_redraws_with_inputs_and_validation_error(self):
-        from netizen_cli.cards.scheduled import schedule_form_card
         scope = FeishuScope("app", "oc_group", ScopeKind.GROUP)
         card = schedule_form_card(scope, projects=self.projects.list(enabled_only=True), default_timezone="UTC")
         form = form_values(card)
@@ -1667,7 +1668,6 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(plan.name, plan.instructions) for plan in plans], [("保留我的输入", "保留完整任务内容")])
 
     async def test_topic_group_card_direct_save_defaults_to_current_group(self):
-        from netizen_cli.cards.scheduled import schedule_form_card
         self.channel.chat_types["oc_group"] = "topic"
         scope = FeishuScope("app", "oc_group", ScopeKind.TOPIC, "omt_source")
         form = form_values(schedule_form_card(scope, projects=self.projects.list(enabled_only=True), default_timezone="UTC"))

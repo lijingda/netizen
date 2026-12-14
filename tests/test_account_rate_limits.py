@@ -27,6 +27,7 @@ from netizen_cli.runtime.codex.sdk_gap_adapter import (
     SdkFacadeMigrationRequired,
     SdkGapCapabilityUnavailable,
 )
+from tests.support.codex_policy import CODEX_POLICY
 
 
 def _bucket(used: int = 37, **kwargs: object) -> dict[str, object]:
@@ -264,7 +265,7 @@ class AccountRateLimitsTest(unittest.IsolatedAsyncioTestCase):
                         if multiple else {"rateLimits": bucket}
                     )
                     snapshot = await _adapter(payload).read()
-                    text = account_usage_card(snapshot).card["body"]["elements"][0]["content"]
+                    text = account_usage_card(snapshot, CODEX_POLICY.display_name).card["body"]["elements"][0]["content"]
                     self.assertIn(expected, text)
                     self.assertIn("1791600000000", text)
                     if unlimited:

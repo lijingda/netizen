@@ -8,18 +8,17 @@ from pathlib import Path
 from netizen_cli.cards.callbacks import CardActionError
 from netizen_cli.cards.controls import decode_card_form, new_binding_card, session_settings_form_elements
 from netizen_cli.cards.defaults import defaults_card, decode_defaults_action
-from netizen_cli.cards.scheduled import (
-    decode_schedule_action, read_schedule_form, schedule_draft_card, schedule_form_card,
-)
+from netizen_cli.cards.scheduled import read_schedule_form, schedule_draft_card
 from netizen_cli.channel_app import _goal_reply_activity
 from netizen_cli.domain import FeishuScope, GoalOperationState, ScopeKind
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.projects import Project
 from netizen_cli.runtime.contracts import GoalActivitySnapshot
-from netizen_cli.session_settings import BindingTaskFeedback, SessionFormView, SessionSettings
+from netizen_cli.session_settings import BindingTaskFeedback, SessionSettings
 from tests.support.channel_cards import direct_card_event, elements, form_values, new_form_values
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_messages import FakeMessage
+from tests.support.codex_policy import CODEX_FORM, decode_schedule_action, schedule_form_card
 
 
 CUSTOM = ProgressCardSettings(
@@ -50,7 +49,7 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
         }
         return defaults_card(self.scope,
             {"exact": record, "effective": record, "chat_kind": "group", "match_error": None},
-            self.projects, None)
+            self.projects, None, form_view=CODEX_FORM)
 
     def test_defaults_form_toggles_keep_admin_presentation_choices(self):
         card = self.defaults_card()
@@ -58,7 +57,7 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
             with self.subTest(enabled=enabled):
                 fields = form_values(card)
                 fields["defaults_session_progress_card"] = self.toggle(card, "defaults_session_progress_card", enabled=enabled)
-                result = decode_defaults_action(self.scope, {}, fields)
+                result = decode_defaults_action(self.scope, {}, fields, form_view=CODEX_FORM)
                 actual = SessionSettings.from_dict(result["session_settings"])
                 self.assertFalse(actual.task_feedback.process_enabled)
                 self.assertEqual(actual.task_feedback.progress_card_settings, CUSTOM)
@@ -80,7 +79,7 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
                 fields["cron_kind"] = "daily"
                 fields[next(name for name in fields if name.startswith("cron_instructions"))] = "修改指令"
                 fields["cron_session_progress_card"] = self.toggle(card, "cron_session_progress_card", enabled=False)
-                draft = read_schedule_form(self.scope, fields)
+                draft = read_schedule_form(self.scope, fields, form_view=CODEX_FORM)
                 self.assertEqual(draft.settings.task_feedback.progress_card_settings, CUSTOM)
                 redrawn = schedule_draft_card(draft, projects=self.projects)
                 result = decode_schedule_action(scope=self.scope, value=None, form=form_values(redrawn))
@@ -93,10 +92,10 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
         for settings in (None, ProgressCardSettings(), CUSTOM):
             with self.subTest(settings=settings):
                 card = new_binding_card(scope=self.scope, projects=self.projects, initial_project_alias="work",
-                    task_feedback=replace(self.settings.task_feedback, progress_card_settings=settings))
+                    task_feedback=replace(self.settings.task_feedback, progress_card_settings=settings), form_view=CODEX_FORM)
                 fields = form_values(card)
                 intent = decode_card_form(scope=self.scope, message_id="om_form", sender_id="ou_user",
-                    tag="button", form_value=fields)
+                    tag="button", form_value=fields, form_view=CODEX_FORM)
                 self.assertFalse(intent.process_enabled)
                 self.assertEqual(intent.progress_card_settings, settings)
                 self.assertTrue(intent.progress_card_enabled)
@@ -104,18 +103,19 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
                 self.assertTrue(fields["new_progress_card"].startswith("progress-card:v1:"))
                 self.assertLessEqual(len(fields["new_progress_card"]), 128)
                 redrawn = new_binding_card(scope=self.scope, projects=self.projects, initial_project_alias="work",
-                    settings_draft={name: value for name, value in fields.items() if name != "new_project"})
+                    settings_draft={name: value for name, value in fields.items() if name != "new_project"},
+                    form_view=CODEX_FORM)
                 fields = form_values(redrawn)
                 fields["new_progress_card"] = self.toggle(redrawn, "new_progress_card", enabled=False)
                 self.assertTrue(fields["new_progress_card"].startswith("progress-card:v1:"))
                 intent = decode_card_form(scope=self.scope, message_id="om_redrawn", sender_id="ou_user",
-                    tag="button", form_value=fields)
+                    tag="button", form_value=fields, form_view=CODEX_FORM)
                 self.assertFalse(intent.process_enabled)
                 self.assertEqual(intent.progress_card_settings, settings)
                 self.assertFalse(intent.progress_card_enabled)
 
     def test_unavailable_progress_controls_are_hidden_and_decode_neutral_values(self):
-        view = SessionFormView(progress_editable=False)
+        view = replace(CODEX_FORM, progress_editable=False)
         card = new_binding_card(scope=self.scope, projects=self.projects, initial_project_alias="work", form_view=view)
         fields = form_values(card)
         self.assertNotIn("new_progress_card", fields)
@@ -132,25 +132,26 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
     def test_selects_carry_a_placeholder_only_without_a_selection(self):
         # Hidden placeholders still count toward Feishu's component limit.
         fields = session_settings_form_elements(prefix="cron_session", settings=self.settings, catalog=None,
-            allow_context_mode=True, settings_draft={"cron_session_process": ""})
+            allow_context_mode=True, settings_draft={"cron_session_process": ""}, form_view=CODEX_FORM)
         selects = [item for item in fields if item["tag"] == "select_static"]
         self.assertEqual([item["name"] for item in selects if "placeholder" in item], ["cron_session_process"])
         self.assertEqual([item["name"] for item in selects if "initial_option" not in item], ["cron_session_process"])
         self.assertGreater(len(selects), 1)
 
     def test_old_configuration_card_requires_the_process_field(self):
-        card = new_binding_card(scope=self.scope, projects=self.projects, initial_project_alias="work")
+        card = new_binding_card(scope=self.scope, projects=self.projects, initial_project_alias="work", form_view=CODEX_FORM)
         fields = form_values(card)
         del fields["new_process"]
         with self.assertRaisesRegex(CardActionError, "字段不完整或包含未知字段"):
-            decode_card_form(scope=self.scope, message_id="om_form", sender_id="ou_user", tag="button", form_value=fields)
+            decode_card_form(scope=self.scope, message_id="om_form", sender_id="ou_user", tag="button", form_value=fields,
+                form_view=CODEX_FORM)
 
     def test_legacy_feedback_values_keep_default_presentation(self):
-        card = new_binding_card(scope=self.scope, projects=self.projects, initial_project_alias="work")
+        card = new_binding_card(scope=self.scope, projects=self.projects, initial_project_alias="work", form_view=CODEX_FORM)
         fields = form_values(card)
         fields["new_progress_card"] = "task-feedback:v2:on"
         intent = decode_card_form(scope=self.scope, message_id="om_form", sender_id="ou_user",
-            tag="button", form_value=fields)
+            tag="button", form_value=fields, form_view=CODEX_FORM)
         self.assertEqual(intent.progress_card_settings, ProgressCardSettings())
 
     def test_defaults_and_schedule_forms_keep_unspecified_settings(self):
@@ -158,7 +159,7 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
         card = self.defaults_card()
         fields = form_values(card)
         fields["defaults_session_progress_card"] = self.toggle(card, "defaults_session_progress_card", enabled=False)
-        result = decode_defaults_action(self.scope, {}, fields)
+        result = decode_defaults_action(self.scope, {}, fields, form_view=CODEX_FORM)
         self.assertIsNone(result["session_settings"]["progress_card_settings"])
 
         card = schedule_form_card(self.scope, projects=self.projects, default_timezone="UTC",
@@ -167,7 +168,7 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
         fields[next(name for name in fields if name.startswith("cron_name"))] = "日报"
         fields["cron_kind"] = "daily"
         fields[next(name for name in fields if name.startswith("cron_instructions"))] = "检查项目"
-        draft = read_schedule_form(self.scope, fields)
+        draft = read_schedule_form(self.scope, fields, form_view=CODEX_FORM)
         redrawn = schedule_draft_card(draft, projects=self.projects)
         fields = form_values(redrawn)
         fields["cron_session_progress_card"] = self.toggle(redrawn, "cron_session_progress_card", enabled=False)
@@ -188,11 +189,11 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
             with self.subTest(values=values), self.assertRaises(CardActionError):
                 decode_defaults_action(self.scope, {}, {
                     **fields, "defaults_session_progress_card": "progress-card:v1:" + json.dumps(values),
-                })
+                }, form_view=CODEX_FORM)
         with self.assertRaises(CardActionError):
             decode_defaults_action(self.scope, {}, {
                 **fields, "defaults_session_progress_card": "progress-card:v1:" + "[" * 129,
-            })
+            }, form_view=CODEX_FORM)
 
     def test_goal_reply_projection_keeps_captured_settings(self):
         snapshot = GoalActivitySnapshot(
@@ -219,7 +220,7 @@ class ProgressCardConfigurationChannelTest(unittest.IsolatedAsyncioTestCase):
         scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
         feedback = BindingTaskFeedback(progress_card_enabled=True, process_enabled=False, progress_card_settings=CUSTOM)
         card = new_binding_card(scope=scope, projects=fixture.projects.list(enabled_only=True),
-            initial_project_alias="test", task_feedback=feedback, allow_context_mode=False)
+            initial_project_alias="test", task_feedback=feedback, allow_context_mode=False, form_view=CODEX_FORM)
         await fixture.app.handle_card_action(direct_card_event(fixture.channel, form_values(card)))
         self.assertEqual(fixture.store.active_binding(scope.key).task_feedback, feedback)
         self.assertEqual(fixture.runtime.submit_calls, [])

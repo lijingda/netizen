@@ -10,7 +10,7 @@ from lark_channel import OutboundCard
 from ..account_rate_limits import AccountMonthlyCreditLimit, AccountRateLimitsSnapshot, AccountRateLimitWindow
 
 
-def account_usage_card(snapshot: AccountRateLimitsSnapshot, display_name: str = "Codex") -> OutboundCard:
+def account_usage_card(snapshot: AccountRateLimitsSnapshot, display_name: str) -> OutboundCard:
     lines = ["共享账号额度；重置时间按你的客户端时区显示。"]
     buckets = sorted(
         snapshot.buckets,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .backends import BackendUnsupported, OperationId
@@ -24,8 +24,8 @@ class SessionFormView:
     """Authority for the model triple and progress fields on ordinary forms."""
     model_editable: bool = True
     progress_editable: bool = True
-    inherited_source: str = "继承 Codex"
-    backend_name: str = "Codex"
+    inherited_source: str = field(kw_only=True)
+    backend_name: str = field(kw_only=True)
     catch_up: bool = True
     speed: bool = True
     archive: bool = True
@@ -35,7 +35,8 @@ class SessionFormView:
     def from_operations(cls, allows: Callable[[OperationId], bool], *, inherited_source: str, backend_name: str,
                         catch_up: bool = True) -> SessionFormView:
         stored = allows(OperationId.STORED_MODEL)
-        return cls(stored, allows(OperationId.REPLY_CARD), inherited_source, backend_name, catch_up,
+        return cls(stored, allows(OperationId.REPLY_CARD), inherited_source=inherited_source,
+                   backend_name=backend_name, catch_up=catch_up,
                    speed=allows(OperationId.SPEED), archive=allows(OperationId.ARCHIVE),
                    archived_directory=allows(OperationId.ARCHIVED))
 

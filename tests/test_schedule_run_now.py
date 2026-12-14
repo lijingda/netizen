@@ -12,6 +12,7 @@ from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.schedules.scheduler import Scheduler
 from netizen_cli.schedules.service import ScheduleService
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class ScheduleRunNowTest(unittest.IsolatedAsyncioTestCase):
@@ -38,6 +39,7 @@ class ScheduleRunNowTest(unittest.IsolatedAsyncioTestCase):
         self.service = ScheduleService(
             bindings=self.store, runtime=self.runtime, app_id="app",
             wall_clock=lambda: self.now, default_timezone="UTC",
+            policy=CODEX_POLICY,
         )
         self.service.set_run_now_handler(self.scheduler.run_now)
         self.service.set_refresh_handler(self.scheduler.refresh)
@@ -146,10 +148,10 @@ class ScheduleRunNowTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(request=request):
                 result = await self.trigger(**request)
                 self.assertEqual(result["error"]["code"], code)
-        foreign = ScheduleService(bindings=self.store, runtime=self.runtime, app_id="other")
+        foreign = ScheduleService(bindings=self.store, runtime=self.runtime, app_id="other", policy=CODEX_POLICY)
         foreign.set_run_now_handler(self.scheduler.run_now)
         self.assertEqual((await foreign.manage(self.request))["error"]["code"], "not_found")
-        unbound = ScheduleService(bindings=self.store, runtime=self.runtime, app_id="app")
+        unbound = ScheduleService(bindings=self.store, runtime=self.runtime, app_id="app", policy=CODEX_POLICY)
         self.assertEqual((await unbound.manage(self.request))["error"]["code"], "unavailable")
         self.scheduler.close_admission()
         self.assertEqual((await self.trigger())["error"]["code"], "unavailable")

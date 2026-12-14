@@ -719,7 +719,7 @@ class InstanceManagementService:
         progress_card_config: ProgressCardConfigService | None = None,
         attachment_store: AttachmentStore | None = None,
         question_notification_config: QuestionNotificationConfigService | None = None,
-        policy: BackendPolicy = BackendPolicy("codex"),
+        policy: BackendPolicy,
         conversation_records: ConversationRecords | None = None,
         stored_models: StoredModelSettings | None = None,
         deletions: BindingDeletion | None = None,

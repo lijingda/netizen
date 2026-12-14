@@ -14,6 +14,7 @@ from netizen_cli.worktrees.policy import WorkspacePolicy
 from tests.test_agy_execution import expect_prompt, response
 from tests.support.agy_channel import AgyChannelFixture
 from tests.test_agy_process import ScriptedAcpTest
+from netizen_cli.backends import BackendPolicy
 
 
 def configs(model="a", effort="small"):
@@ -96,7 +97,7 @@ class SessionResourcesTests(AgyChannelFixture, ScriptedAcpTest):
             self.assertEqual(caller(child, use).session_id, "child")
         with self.assertRaises(ValueError):
             caller({**meta, "antigravity.google/parent_conversation_id": None}, "work_item")
-        runner = OutcomeMcpRunner(decode_caller=caller)
+        runner = OutcomeMcpRunner(BackendPolicy("agy"), decode_caller=caller)
         callback = AsyncMock(return_value={"recorded": True})
         runner.attach(callback)
         runner._admission = True  # Exercise the registered tool handler without opening a listener.

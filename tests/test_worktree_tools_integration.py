@@ -20,6 +20,7 @@ from netizen_cli.sessions.service import SessionService
 from netizen_cli.worktrees.errors import WorktreeError
 from netizen_cli.worktrees.settings import WorktreeSettingsService
 from tests.support.channel_fixtures import channel_fixture
+from tests.support.codex_policy import CODEX_POLICY
 
 
 @unittest.skipUnless(shutil.which("git"), "Git is required")
@@ -54,6 +55,7 @@ class WorktreeToolIntegrationTest(unittest.IsolatedAsyncioTestCase):
             bindings=self.store, runtime=self.fixture.runtime, reads=AsyncMock(spec=CodexSessionReads), app_id="cli_test",
             policy=SessionPolicyService(policy), create_thread=self.create_thread, send_message=AsyncMock(),
             worktrees=self.worktrees,
+            backend_policy=CODEX_POLICY,
         )
 
     def git(self, *args, cwd=None):

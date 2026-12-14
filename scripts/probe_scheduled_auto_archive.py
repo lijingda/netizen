@@ -51,6 +51,9 @@ from scripts.probe_scheduled_tasks import FakeFeishu
 from scripts.probe_sdk_partial_answers import (
     isolated_config, message_events, mock_provider, response_events,
 )
+from netizen_cli.backends import BackendPolicy
+
+CODEX_POLICY = BackendPolicy("codex")
 
 
 ANSWER = "SCHEDULE-AUTO-ARCHIVE-RESULT"
@@ -134,9 +137,10 @@ async def _case(root: Path, name: str, *, manual: bool, auto_archive: bool,
                 )
                 ordinary = CodexOrdinarySessions(runtime)
                 management = InstanceManagementService(
-                    **codex_read_providers(runtime),
+                    **codex_read_providers(runtime, CODEX_POLICY),
                     bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
                     scope_coordinator=ScopeCoordinator(), chat_directory=channel,
+                    policy=CODEX_POLICY,
                 )
                 application = ChannelApplication(
                     app_id="probe", channel=channel, modules=codex_channel_modules(runtime), ordinary=ordinary, bindings=store,
@@ -160,6 +164,7 @@ async def _case(root: Path, name: str, *, manual: bool, auto_archive: bool,
                     bindings=store, runtime=runtime, app_id="probe", chat_info=channel,
                     wall_clock=lambda: clock[0], default_timezone="UTC",
                     chat_target_validator=channel.validate_target,
+                    policy=CODEX_POLICY,
                 )
                 service.set_run_now_handler(scheduler.run_now)
                 service.set_refresh_handler(scheduler.refresh)

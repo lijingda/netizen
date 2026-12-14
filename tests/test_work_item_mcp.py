@@ -31,6 +31,8 @@ from netizen_cli.work_items.schema import TOOLS, CreateItem
 from netizen_cli.mcp_callers import CallerIdentity
 from netizen_cli.work_items.service import WorkItemService
 from netizen_cli.work_items.settings import WorkItemConfigService, WorkItemSettings
+from netizen_cli.runtime.codex.mcp import codex_caller
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
@@ -58,7 +60,7 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
         )
         self.source = self.binding("app", "private", "caller")
         self.other = self.binding("another", "public", "foreign")
-        self.runner = WorkItemMcpRunner()
+        self.runner = WorkItemMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
         self.runner.attach(self.service.call)
         self.runner._admission = True
         self.args = {
@@ -116,9 +118,9 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
         return result.structured_content
 
     async def test_decoded_native_caller_contract(self):
-        sessions = sessions_mcp.SessionMcpRunner()
-        schedules = schedules_mcp.ScheduleMcpRunner()
-        outcomes = OutcomeMcpRunner()
+        sessions = sessions_mcp.SessionMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
+        schedules = schedules_mcp.ScheduleMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
+        outcomes = OutcomeMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
         effects = []
 
         async def capture(*args, **kwargs):
@@ -169,7 +171,9 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_codex_metadata_validation_is_specific_to_each_tool(self):
         from unittest.mock import AsyncMock
-        session, cron, outcome = sessions_mcp.SessionMcpRunner(), schedules_mcp.ScheduleMcpRunner(), OutcomeMcpRunner()
+        session = sessions_mcp.SessionMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
+        cron = schedules_mcp.ScheduleMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
+        outcome = OutcomeMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
         for runner in (session, cron, outcome):
             runner.attach(AsyncMock(return_value={"accepted": True}))
             runner._admission = True
@@ -194,7 +198,7 @@ class ItemMcpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(use, "work_item")
             return CallerIdentity(meta["source"], is_child=meta.get("child", False))
 
-        self.runner = WorkItemMcpRunner(decode_caller=decode)
+        self.runner = WorkItemMcpRunner(CODEX_POLICY, decode_caller=decode)
         self.runner.attach(self.service.call)
         self.runner._admission = True
         for name, child in itertools.product(("list_items", "create_item"), (True, None)):

@@ -26,7 +26,7 @@ class CodexReadProviders(TypedDict):
     conversation_records: ExactThreadRecords
 
 
-def codex_read_providers(runtime: CodexRuntime, policy: BackendPolicy = BackendPolicy("codex")) -> CodexReadProviders:
+def codex_read_providers(runtime: CodexRuntime, policy: BackendPolicy) -> CodexReadProviders:
     return CodexReadProviders(
         directory=SessionDirectory.ordered_catalog(lambda **kw: runtime.thread_catalog_page(**kw), lambda thread: runtime.thread_summary(thread)),
         status_source=codex_status_source(runtime, policy),

@@ -33,6 +33,9 @@ from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
 from netizen_cli.runtime.codex.thread_history import AppServerThreadHistory
 from probe_sdk_partial_answers import isolated_config, message_events, mock_provider, response_events
+from netizen_cli.backends import BackendPolicy
+
+CODEX_POLICY = BackendPolicy("codex")
 
 
 def runtime_for(codex, store):
@@ -393,9 +396,10 @@ async def sparse_search_case(root: Path) -> dict:
             async with AsyncCodex(CodexConfig(cwd=str(cwd), env=env)) as codex:
                 runtime = runtime_for(codex, store)
                 management = InstanceManagementService(
-                    **codex_read_providers(runtime),
+                    **codex_read_providers(runtime, CODEX_POLICY),
                     bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=CodexOrdinarySessions(runtime)),
                     scope_coordinator=ScopeCoordinator(), root=root,
+                    policy=CODEX_POLICY,
                 )
                 try:
                     for index in range(count):

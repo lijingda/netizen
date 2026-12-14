@@ -18,6 +18,7 @@ from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.schedules.scheduler import Scheduler
 from netizen_cli.schedules.service import ScheduleService
 from tests.support.chat_targets import FakeChatTargetDirectory
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class ChatInfoFixture:
@@ -91,6 +92,7 @@ class ScheduleServiceTest(unittest.IsolatedAsyncioTestCase):
             chat_info=self.chats, wall_clock=lambda: self.now,
             default_timezone="Asia/Shanghai",
             chat_target_validator=self.chat_targets.validate_target,
+            policy=CODEX_POLICY,
         )
 
     def binding(self, chat_id, thread_id, *, app_id="app", direct=False):
@@ -744,6 +746,7 @@ class ScheduleServiceTest(unittest.IsolatedAsyncioTestCase):
                 bindings=self.store, runtime=self.runtime, app_id="app",
                 chat_info=self.chats, wall_clock=lambda: self.now,
                 chat_target_validator=self.chat_targets.validate_target,
+                policy=CODEX_POLICY,
             )
         missing = await service.manage(self.create_request(), native_thread_id="native-a")
         self.assertEqual(missing["error"]["code"], "timezone_required")
@@ -1127,7 +1130,7 @@ class ScheduleServiceTest(unittest.IsolatedAsyncioTestCase):
         self.store.release_scheduled_initial_turn(binding.id, "initial-turn")
         self.store.schedules.set_run(run_id, delivery_state="sent")
         self.store.schedules.record_self_reported_outcome(run_id, binding.id, "succeeded")
-        service = ScheduleService(bindings=self.store, app_id="app", reader=SchedulingPort())
+        service = ScheduleService(bindings=self.store, app_id="app", reader=SchedulingPort(), policy=CODEX_POLICY)
         value = (await service.manage({"mode": "runs", "plan_id": plan["id"]}))["runs"][0]
         self.assertEqual((value["status"], value["delivery_state"], value["agent_self_assessment"]),
                          ("unavailable", "sent", "succeeded"))

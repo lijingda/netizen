@@ -17,6 +17,7 @@ from netizen_cli.projects import ProjectRegistry
 from tests.admin import test_web as fixture
 from tests.management.test_chat_labels import FakeChatInfo, FakeChatLabelProvider, FakeChatMember
 from tests.support.chat_targets import FakeChatTargetDirectory
+from tests.support.codex_policy import CODEX_FORM, CODEX_POLICY
 
 
 class FakeDefaults:
@@ -218,6 +219,7 @@ class AdminDefaultsTest(unittest.IsolatedAsyncioTestCase):
         management = InstanceManagementService(
             bindings=store, projects=ProjectRegistry(store=store, project_root=self.root, projects={"test": self.root}),
             runtime=SimpleNamespace(), directory=SessionDirectory(), status_source=StatusSource(self.fail), scope_coordinator=ScopeCoordinator(), chat_labels=provider,
+            policy=CODEX_POLICY,
         )
         self.addAsyncCleanup(management.close)
         management.defaults = self.defaults
@@ -260,6 +262,7 @@ class AdminDefaultsTest(unittest.IsolatedAsyncioTestCase):
         management = InstanceManagementService(
             bindings=store, projects=projects, runtime=SimpleNamespace(),
             directory=SessionDirectory(), status_source=StatusSource(self.fail), scope_coordinator=ScopeCoordinator(), root=self.root,
+            policy=CODEX_POLICY,
         )
         management.enable_defaults(app_id="cli_test")
         self.runner.application._management = management
@@ -338,6 +341,7 @@ class AdminDefaultsTest(unittest.IsolatedAsyncioTestCase):
         self.management.defaults = SessionDefaultsService(
             bindings=store, projects=projects, runtime=SimpleNamespace(), app_id="cli_test", chat_info=chat_info,
             chat_target_validator=FakeChatTargetDirectory(chat_info).validate_target,
+            form_view=CODEX_FORM,
         )
         session = await self.login()
         settings = {**self.defaults.records[0]["session_settings"], "process_enabled": False}

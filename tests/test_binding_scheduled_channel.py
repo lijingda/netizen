@@ -51,6 +51,7 @@ from tests.support.channel_cards import elements
 from tests.support.channel_messages import FakeChannel, FakeMessage, FakeMessageHistory
 from tests.support.channel_results import sent_result
 from tests.test_codex_runtime import FakeCodex, FakeGoalControl, FakeTerminalCleanup, FakeThread
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
@@ -81,9 +82,10 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         )
         ordinary = CodexOrdinarySessions(self.runtime)
         self.management = InstanceManagementService(
-            **codex_read_providers(self.runtime),
+            **codex_read_providers(self.runtime, CODEX_POLICY),
             bindings=self.store, projects=self.projects,
             runtime=ManagementRuntimePort(self.runtime, ordinary=ordinary), scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         self.app = CodexTestChannel(
             app_id="app", channel=self.channel, runtime=self.runtime, ordinary=ordinary,

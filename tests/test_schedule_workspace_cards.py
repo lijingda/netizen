@@ -7,14 +7,15 @@ from pathlib import Path
 
 from netizen_cli.cards.callbacks import CardActionError
 from netizen_cli.cards.scheduled import (
-    decode_schedule_action, read_schedule_form, refresh_schedule_workspace,
-    schedule_draft_card, schedule_form_card, schedule_manager_card, schedule_retry_card,
+    read_schedule_form, refresh_schedule_workspace,
+    schedule_draft_card, schedule_manager_card, schedule_retry_card,
 )
 from netizen_cli.cards.workspace import workspace_reference
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.projects import Project
 from netizen_cli.session_settings import SessionSettings
 from tests.support.channel_cards import callback, elements, form_values
+from tests.support.codex_policy import CODEX_FORM, CODEX_POLICY, decode_schedule_action, schedule_form_card
 
 
 class ScheduleWorkspaceCardsTest(unittest.TestCase):
@@ -74,7 +75,7 @@ class ScheduleWorkspaceCardsTest(unittest.TestCase):
         values[next(key for key in values if key.startswith("cron_instructions"))] = ""
         values.update(cron_every_minutes="not-yet-valid", cron_target_mode="id",
             cron_chat_id="oc_pending", cron_chat_query="草稿查询")
-        before = read_schedule_form(self.scope, values)
+        before = read_schedule_form(self.scope, values, form_view=CODEX_FORM)
         load = decode_schedule_action(scope=self.scope, value=callback(card, "加载 worktree 选项"), form=values)
         self.assertEqual(load.action, "load_workspace")
         for options in (None, {**self.options, "projectRevision": 5}):
@@ -82,7 +83,7 @@ class ScheduleWorkspaceCardsTest(unittest.TestCase):
                 refreshed = refresh_schedule_workspace(load.payload["draft"], options)
                 rendered = schedule_draft_card(refreshed, projects=[self.project], workspace_options=options,
                     workspace_error="暂时读取失败" if options is None else None)
-                after = read_schedule_form(self.scope, form_values(rendered))
+                after = read_schedule_form(self.scope, form_values(rendered), form_view=CODEX_FORM)
                 self.assertEqual({key: value for key, value in after.fields.items() if key != "cron_project"},
                     {key: value for key, value in before.fields.items() if key != "cron_project"})
                 self.assertEqual(after.target, before.target)
@@ -101,7 +102,7 @@ class ScheduleWorkspaceCardsTest(unittest.TestCase):
         values["cron_project"] = project_control["options"][1]["value"]
         with self.assertRaisesRegex(CardActionError, "重新加载"):
             decode_schedule_action(scope=self.scope, value=None, form=values)
-        original = read_schedule_form(self.scope, values)
+        original = read_schedule_form(self.scope, values, form_view=CODEX_FORM)
         draft = refresh_schedule_workspace(original, {
             "projectAlias": "other", "projectRevision": 2, "isGit": False, "items": [], "branches": [],
         })
@@ -117,7 +118,7 @@ class ScheduleWorkspaceCardsTest(unittest.TestCase):
         values = form_values(self.editor(policy, workspace_options=self.options))
         original = decode_schedule_action(scope=self.scope, value=None, form=values)
         scope, retried = schedule_retry_card(app_id=self.scope.app_id, chat_id=self.scope.chat_id,
-            scope=self.scope, value=None, form=values, projects=[], notice="读取失败")
+            scope=self.scope, value=None, form=values, projects=[], notice="读取失败", form_view=CODEX_FORM)
         self.assertEqual(scope, self.scope)
         self.assertEqual(decode_schedule_action(scope=self.scope, value=None, form=form_values(retried)), original)
 
@@ -139,7 +140,7 @@ class ScheduleWorkspaceCardsTest(unittest.TestCase):
         with self.assertRaises(CardActionError):
             decode_schedule_action(scope=self.scope, value=None, form=values)
         with self.assertRaises(CardActionError):
-            read_schedule_form(self.scope, values)
+            read_schedule_form(self.scope, values, form_view=CODEX_FORM)
 
     def test_unavailable_plan_and_retained_run_resources_remain_inspectable(self):
         plan = {**self.plan, "workspace": {"mode": "existing", "worktree_id": "wt-deleted"},
@@ -150,7 +151,7 @@ class ScheduleWorkspaceCardsTest(unittest.TestCase):
                 "worktree": {"id": "wt-unknown", "root": "/tmp/retained", "cwd": "/tmp/retained/src"}},
             {"error_code": "workspace_handoff_failed", "worktree_id": "wt-removed",
                 "worktree": {"id": "wt-removed", "root": None, "cwd": None}},
-        ]})
+        ]}, backend_name=CODEX_POLICY.display_name)
         text = str(card.card)
         for retained in ("wt-deleted", "目录不存在", "wt-unknown", "/tmp/retained/src", "wt-removed", "待确认"):
             self.assertIn(retained, text)
@@ -165,7 +166,7 @@ class ScheduleWorkspaceCardsTest(unittest.TestCase):
         with self.assertRaises(CardActionError):
             self.editor(workspace_options=options)
         card = self.editor(workspace_options=self.options)
-        draft = read_schedule_form(self.scope, form_values(card))
+        draft = read_schedule_form(self.scope, form_values(card), form_view=CODEX_FORM)
         with self.assertRaises(CardActionError):
             schedule_draft_card(draft, projects=[self.project], workspace_options=options)
         self.assertEqual(len(options["items"]), 180)

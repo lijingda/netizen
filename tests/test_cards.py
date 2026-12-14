@@ -90,6 +90,7 @@ from netizen_cli.turn_activity import (
 )
 from netizen_cli.turn_files import TurnFile
 from tests.support.channel_cards import form_controls
+from tests.support.codex_policy import CODEX_FORM, CODEX_POLICY
 
 
 class CardCodecTest(unittest.TestCase):
@@ -376,6 +377,7 @@ class CardCodecTest(unittest.TestCase):
             form_value={
                 "rename_name_v1__binding-123": "  Release   review  ",
             },
+            form_view=CODEX_FORM,
         )
         self.assertEqual(renamed.name, CardControlName.RENAME_BINDING)
         self.assertEqual(renamed.binding_id, "binding-123")
@@ -390,6 +392,7 @@ class CardCodecTest(unittest.TestCase):
                     "rename_name_v1__binding-123": "Release",
                     "extra": "forbidden",
                 },
+                form_view=CODEX_FORM,
             )
 
     def test_activate_binding_round_trips_exact_binding_id(self) -> None:
@@ -906,7 +909,8 @@ class CardCodecTest(unittest.TestCase):
             if prefix == "new":
                 form["new_project"] = "project:v1:test:3"
             def decode(values):
-                return decode_card_form(scope=self.scope, message_id="om_card", sender_id="ou_user", tag="button", form_value=values)
+                return decode_card_form(scope=self.scope, message_id="om_card", sender_id="ou_user", tag="button", form_value=values,
+                    form_view=CODEX_FORM)
             with self.subTest(prefix=prefix), self.assertRaisesRegex(CardActionError, "已过期"):
                 decode(form)
             for enabled in (False, True):
@@ -936,6 +940,7 @@ class CardCodecTest(unittest.TestCase):
                 "new_progress_card": "task-feedback:v2:off",
                 "new_completion_mention": "task-feedback:v2:on",
             },
+            form_view=CODEX_FORM,
         )
         self.assertEqual(created.name, CardControlName.CREATE_BINDING)
         self.assertEqual(created.project_alias, "test")
@@ -969,6 +974,7 @@ class CardCodecTest(unittest.TestCase):
                 "config_progress_card": "task-feedback:v2:on",
                 "config_completion_mention": "task-feedback:v2:on",
             },
+            form_view=CODEX_FORM,
         )
         self.assertEqual(configured.name, CardControlName.CONFIGURE_BINDING)
         self.assertEqual(
@@ -1005,6 +1011,7 @@ class CardCodecTest(unittest.TestCase):
                 "new_progress_card": "task-feedback:v2:off",
                 "new_completion_mention": "task-feedback:v2:on",
             },
+            form_view=CODEX_FORM,
         )
         catalog = decode_card_form(
             scope=self.scope,
@@ -1022,6 +1029,7 @@ class CardCodecTest(unittest.TestCase):
                 "new_progress_card": "task-feedback:v2:on",
                 "new_completion_mention": "task-feedback:v2:on",
             },
+            form_view=CODEX_FORM,
         )
         configured = decode_card_form(
             scope=self.scope,
@@ -1039,6 +1047,7 @@ class CardCodecTest(unittest.TestCase):
                 "config_progress_card": "task-feedback:v2:on",
                 "config_completion_mention": "task-feedback:v2:on",
             },
+            form_view=CODEX_FORM,
         )
 
         for intent in (minimal, catalog, configured):
@@ -1147,6 +1156,7 @@ class CardCodecTest(unittest.TestCase):
                     sender_id="ou_user",
                     tag="button",
                     form_value=form_value,
+                    form_view=CODEX_FORM,
                 )
 
     def test_fetched_card_recovers_direct_group_and_topic_scope(self) -> None:
@@ -2439,6 +2449,7 @@ class CardRendererTest(unittest.TestCase):
             scope=self.scope,
             projects=self.projects,
             project_root="/home/user/projects",
+            backend_name=CODEX_POLICY.display_name,
         )
         self.assertIsInstance(outbound, OutboundCard)
         self.assertEqual(outbound.card["schema"], "2.0")
@@ -2499,11 +2510,13 @@ class CardRendererTest(unittest.TestCase):
             scope=self.scope,
             projects=self.projects,
             project_root="/home/user/projects",
+            backend_name=CODEX_POLICY.display_name,
         )
         second = settings_card(
             scope=self.scope,
             projects=self.projects,
             project_root="/home/user/projects",
+            backend_name=CODEX_POLICY.display_name,
         )
 
         def callback_values(card: OutboundCard) -> dict[str, dict[str, object]]:
@@ -2607,6 +2620,7 @@ class CardRendererTest(unittest.TestCase):
             scope=self.scope,
             projects=self.projects,
             project_root="/home/user/projects",
+            backend_name=CODEX_POLICY.display_name,
         )
         forms = _elements(outbound.card, "form")
         self.assertEqual(
@@ -2636,11 +2650,13 @@ class CardRendererTest(unittest.TestCase):
             scope=self.scope,
             projects=self.projects,
             project_root="/home/user/projects",
+            backend_name=CODEX_POLICY.display_name,
         ).card
         large = settings_card(
             scope=self.scope,
             projects=many,
             project_root="/home/user/projects",
+            backend_name=CODEX_POLICY.display_name,
         ).card
 
         self.assertEqual(
@@ -2667,6 +2683,7 @@ class CardRendererTest(unittest.TestCase):
             projects=tuple(project for project in self.projects if project.enabled),
             catalog=self.catalog,
             allow_context_mode=True,
+            form_view=CODEX_FORM,
         )
         serialized = str(outbound.card)
         self.assertEqual(_elements(outbound.card, "collapsible_panel"), [])
@@ -2757,6 +2774,7 @@ class CardRendererTest(unittest.TestCase):
             initial_project_alias="test",
             catalog=self.catalog,
             allow_context_mode=True,
+            form_view=CODEX_FORM,
         )
         preferred_form = next(
             item
@@ -2784,17 +2802,20 @@ class CardRendererTest(unittest.TestCase):
                                 scope=self.scope, projects=self.projects[:2], catalog=catalog,
                                 initial_project_alias="test", allow_context_mode=allow_context,
                                 message_context_mode=context, task_feedback=feedback,
+                                form_view=CODEX_FORM,
                             )
                             form = _elements(card.card, "form")[0]
                             fields = {item["name"]: item for item in form_controls(form)}
                             expected = card_controls._task_feedback_form_elements(prefix="new", initial=feedback)
                             if allow_context:
-                                expected += card_controls._context_mode_form_elements(prefix="new", initial_mode=context)
+                                expected += card_controls._context_mode_form_elements(prefix="new", initial_mode=context,
+                                    backend_name=CODEX_POLICY.display_name)
                             if catalog is not None:
                                 expected += card_controls._model_settings_form_elements(
                                     prefix="new", catalog=catalog,
                                     model_value_encoder=callbacks._new_model_reference,
                                     inherit_initial_when_unset=False,
+                                    form_view=CODEX_FORM,
                                 )
                             else:
                                 self.assertEqual(fields["new_model"]["initial_option"], "new-model:v1:inherit")
@@ -2812,7 +2833,7 @@ class CardRendererTest(unittest.TestCase):
                             values = {name: field["initial_option"] for name, field in fields.items()
                                       if field["tag"] == "select_static"}
                             decoded = decode_card_form(scope=self.scope, message_id="om_card", sender_id="ou_user",
-                                                       tag="button", form_value=values)
+                                                       tag="button", form_value=values, form_view=CODEX_FORM)
                             self.assertEqual(decoded.project_alias, "test")
                             self.assertEqual(decoded.message_context_mode, context if allow_context else MentionContextMode.CURRENT_ONLY)
                             self.assertEqual((decoded.reaction_pulse_enabled, decoded.progress_card_enabled,
@@ -2824,7 +2845,7 @@ class CardRendererTest(unittest.TestCase):
                             self.assertEqual(decoded.service_tier_id, "priority-v2" if catalog is not None else None)
 
     def test_new_layout_is_expanded_and_keeps_model_above_paired_effort_speed(self) -> None:
-        card = new_binding_card(scope=self.scope, projects=self.projects[:2], catalog=self.catalog)
+        card = new_binding_card(scope=self.scope, projects=self.projects[:2], catalog=self.catalog, form_view=CODEX_FORM)
         form = _elements(card.card, "form")[0]
         sections = form["elements"][:-1]
         self.assertEqual([item["columns"][0]["elements"][0]["content"] for item in sections],
@@ -2859,6 +2880,7 @@ class CardRendererTest(unittest.TestCase):
                 projects=projects,
                 catalog=self.catalog,
                 allow_context_mode=True,
+                form_view=CODEX_FORM,
             )
             with self.subTest(count=count):
                 forms = _elements(outbound.card, "form")
@@ -2893,12 +2915,14 @@ class CardRendererTest(unittest.TestCase):
             projects=self.projects[:2],
             catalog=self.catalog,
             allow_context_mode=True,
+            form_view=CODEX_FORM,
         )
         p2p = new_binding_card(
             scope=direct,
             projects=self.projects[:2],
             catalog=self.catalog,
             allow_context_mode=False,
+            form_view=CODEX_FORM,
         )
         p2p_config = config_card(
             scope=direct,
@@ -2911,6 +2935,7 @@ class CardRendererTest(unittest.TestCase):
             message_context_mode=MentionContextMode.CURRENT_ONLY,
             allow_context_mode=False,
             catalog=self.catalog,
+            form_view=CODEX_FORM,
         )
 
         self.assertIn("new_context_mode", str(group.card))
@@ -2944,6 +2969,7 @@ class CardRendererTest(unittest.TestCase):
                 ],
                 "new_completion_mention": p2p_fields["new_completion_mention"]["initial_option"],
             },
+            form_view=CODEX_FORM,
         )
         self.assertEqual(
             decoded.message_context_mode,
@@ -2977,6 +3003,7 @@ class CardRendererTest(unittest.TestCase):
                 completion_mention_enabled=False,
             ),
             allow_context_mode=True,
+            form_view=CODEX_FORM,
         )
         self.assertEqual(_elements(outbound.card, "collapsible_panel"), [])
         form = next(
@@ -3046,6 +3073,7 @@ class CardRendererTest(unittest.TestCase):
                     message_context_mode=MentionContextMode.CATCH_UP,
                     task_feedback=BindingTaskFeedback(True, False, False),
                     allow_context_mode=allow_context, catalog=self.catalog,
+                    form_view=CODEX_FORM,
                 )
                 form = _elements(card.card, "form")[0]
                 groups = [[item["name"] for item in form_controls(section)]
@@ -3060,6 +3088,7 @@ class CardRendererTest(unittest.TestCase):
                 decoded = decode_card_form(
                     scope=self.scope, message_id="om_config", sender_id="ou_user",
                     tag="button", form_value=values,
+                    form_view=CODEX_FORM,
                 )
                 self.assertEqual(decoded.name, CardControlName.CONFIGURE_BINDING)
                 self.assertEqual(decoded.binding_id, "11111111-0000-0000-0000-000000000001")
@@ -3092,6 +3121,7 @@ class CardRendererTest(unittest.TestCase):
                     reaction_pulse_enabled=True,
                     progress_card_enabled=True,
                 ),
+                form_view=CODEX_FORM,
             ).card
         )
 
@@ -3109,6 +3139,7 @@ class CardRendererTest(unittest.TestCase):
                 project_alias="test",
                 settings=None,
                 message_context_mode=MentionContextMode.CURRENT_ONLY,
+                form_view=CODEX_FORM,
             ).card
         )
         self.assertIn("继承 Codex", inherited)
@@ -3122,6 +3153,7 @@ class CardRendererTest(unittest.TestCase):
                 project_alias="none",
                 settings=None,
                 message_context_mode=MentionContextMode.CATCH_UP,
+                form_view=CODEX_FORM,
             ).card
         )
         self.assertIn("none", created)
@@ -3145,6 +3177,7 @@ class CardRendererTest(unittest.TestCase):
             catalog=self.catalog,
             context_revision=3,
             allow_context_mode=True,
+            form_view=CODEX_FORM,
         )
 
         rendered = str(outbound.card)
@@ -3159,6 +3192,7 @@ class CardRendererTest(unittest.TestCase):
             catalog=None,
             catalog_error="模型目录暂不可用。",
             allow_context_mode=True,
+            form_view=CODEX_FORM,
         )
         serialized = str(outbound.card)
         form = next(
@@ -3199,6 +3233,7 @@ class CardRendererTest(unittest.TestCase):
             allow_context_mode=True,
             catalog=None,
             catalog_error="模型目录暂不可用。",
+            form_view=CODEX_FORM,
         )
         config_form = next(
             item
@@ -3959,6 +3994,7 @@ class CardRendererTest(unittest.TestCase):
             short_id="11111111",
             project_alias="test",
             title="Release review",
+            backend=CODEX_POLICY.declaration,
         )
         materialized_delete = delete_binding_card(
             scope=self.scope,
@@ -3967,6 +4003,7 @@ class CardRendererTest(unittest.TestCase):
             project_alias="test",
             title="Release review",
             native_thread_id="native-one",
+            backend=CODEX_POLICY.declaration,
         )
         archived = archived_sessions_card(
             scope=self.scope,
@@ -3980,6 +4017,7 @@ class CardRendererTest(unittest.TestCase):
                 ),
             ),
             native_delete_available=True,
+            backend=CODEX_POLICY.declaration,
         )
 
         rename_fields = [
@@ -4299,10 +4337,12 @@ class CardRendererTest(unittest.TestCase):
         materialized = sessions_delete_binding_card(
             **common,
             native_thread_id="native-one",
+            backend=CODEX_POLICY.declaration,
         )
         lazy = sessions_delete_binding_card(
             **common,
             native_thread_id=None,
+            backend=CODEX_POLICY.declaration,
         )
 
         self.assertEqual(materialized.card["header"]["template"], "red")
@@ -4355,6 +4395,7 @@ class CardRendererTest(unittest.TestCase):
             project_alias="test",
             title="Archived work",
             native_thread_id="native-one",
+            backend=CODEX_POLICY.declaration,
         )
 
         self.assertEqual(card.card["header"]["template"], "red")
