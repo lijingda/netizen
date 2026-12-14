@@ -7,13 +7,16 @@ from unittest.mock import AsyncMock, patch
 
 from lark_channel import OutboundPost, OutboundSender
 
+from netizen_cli.bindings import BindingTurnSettings
 from netizen_cli.process_messages import Created, Ok
+from netizen_cli.runtime.agy.models import apply_opening_settings
 from netizen_cli.runtime.contracts import ThreadActivityChanged
 from tests.support.agy_channel import AgyChannelFixture
 from tests.support.channel_cards import elements
 from tests.support.channel_results import sent_result
 from tests.test_agy_execution import DAEMON, ERROR, UNFINISHED_NOTE, USAGE, expect_prompt, response, text_update, update_batch
 from tests.test_agy_process import ScriptedAcpTest
+from tests.test_agy_session_resources import configs
 
 
 class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
@@ -207,15 +210,92 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
 
     async def test_gates_rechecked_after_native_attachment_before_first_prompt(self):
         await self.channel()
-        self.script(*self.new_session({"barrier": "release"}))
+        self.script(*self.new_session({"barrier": "release"}),
+                    {"expect": "session/close", "params": {"sessionId": "s"}}, {"reply": "session/close", "result": {}})
         owner = asyncio.create_task(self.message("opener"))
         await self.at_barrier()
         self.blocked.return_value = True
         (self.directory / "release").touch()
         await asyncio.wait_for(owner, 4)
-        self.assertEqual(self.store.get(self.binding.id).native_thread_id, "s")
+        self.assertIsNone(self.store.get(self.binding.id).native_thread_id)
+        self.assertFalse(self.runtime.attached)
         self.assertEqual(self.transport.reactions, [])
         self.assertIn("会话状态正在变更", self.transport.replies[0][1])
+
+    def new_binding(self, settings=None):
+        return self.store.create_channel_binding(scope=self.store.get_scope(self.binding.scope_key).scope,
+            project_alias="test", creator_id="ou_user", turn_settings=settings, task_feedback=self.binding.task_feedback)
+
+    async def switched_during_creation(self, settings):
+        await self.channel()
+        target = self.new_binding(settings)
+        self.script(*self.new_session({"barrier": "release"}),
+                    {"expect": "session/close", "params": {"sessionId": "s"}}, {"reply": "session/close", "result": {}}, "exit")
+        owner = asyncio.create_task(self.message("opener"))
+        await self.at_barrier()
+        connection = await self.runtime.process.acquire()
+        self.new_binding()
+        with patch.object(connection.client, "prompt") as prompt, patch.object(
+                connection.client, "close_session", wraps=connection.client.close_session) as close:
+            (self.directory / "release").touch()
+            await asyncio.wait_for(owner, 4)
+            prompt.assert_not_called()
+            close.assert_called_once_with(session_id="s")
+        await asyncio.wait_for(self.runtime.process.wait_for_exit(connection.generation), 4)
+        self.assertIn("当前会话已切换", self.transport.replies[0][1])
+        self.assertIsNone(self.store.get(target.id).native_thread_id)
+        self.script({"expect": "session/new"}, {"reply": "session/new", "result": {
+            "sessionId": "fresh", "configOptions": configs("b")}}, expect_prompt("retry", "fresh"), response("retry"))
+        self.assertIsNone((await self.runtime.activate_exact(target.id)).native_thread_id)
+        await self.message("retry")
+        self.assertEqual(self.store.get(target.id).native_thread_id, "fresh")
+        self.assertEqual(len(self.starts()), 2)
+
+    async def test_switch_during_creation_keeps_binding_lazy_across_restart(self):
+        await self.switched_during_creation(None)
+
+    async def test_switch_during_creation_with_settings_keeps_binding_lazy_across_restart(self):
+        await self.switched_during_creation(BindingTurnSettings("b", "small", "default"))
+
+    async def drift_before_dispatch(self, *, existing):
+        await self.channel()
+        target = self.new_binding(BindingTurnSettings("b", "small", "default"))
+        creation = self.new_session()
+        creation[-1]["result"]["configOptions"] = configs("b")
+        self.script(*creation, *([expect_prompt("first"), response("first")] if existing else []),
+                    {"expect": "session/list"},
+                    {"update": {"sessionUpdate": "config_option_update", "configOptions": configs("a")}},
+                    {"reply": "session/list", "result": {"sessions": []}},
+                    *([] if existing else [{"expect": "session/close"}, {"reply": "session/close", "result": {}}]))
+        if existing:
+            await self.message("first")
+            await self.runtime._delivery.drain()
+        configured, release = asyncio.Event(), asyncio.Event()
+
+        async def configure(*args):
+            await apply_opening_settings(*args)
+            configured.set()
+            await release.wait()
+
+        client = (await self.runtime.process.acquire()).client
+        with (patch("netizen_cli.runtime.agy.ordinary.apply_opening_settings", configure),
+              patch.object(client, "prompt") as prompt, patch.object(client, "close_session", wraps=client.close_session) as close):
+            async with asyncio.timeout(5):
+                owner = asyncio.create_task(self.message("drift"))
+                await configured.wait()
+                await client.list_sessions()
+                release.set()
+                await owner
+            prompt.assert_not_called()
+            self.assertEqual(close.call_count, int(not existing))
+        self.assertEqual(self.store.get(target.id).native_thread_id, "s" if existing else None)
+        self.assertEqual(self.transport.replies[-1], ("drift", "无法确认模型设置，本条消息未发送。请重发或通过 /config 修改。"))
+
+    async def test_model_drift_before_first_prompt_closes_provisional_session(self):
+        await self.drift_before_dispatch(existing=False)
+
+    async def test_model_drift_before_next_segment_refuses_only_that_input(self):
+        await self.drift_before_dispatch(existing=True)
 
     async def test_slow_accepted_reaction_precedes_terminal_without_holding_native_observation(self):
         await self.channel(cards=True)

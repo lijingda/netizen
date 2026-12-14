@@ -570,6 +570,30 @@ class AgyAssemblyTests(ScriptedAcpTest):
         await app.handle_message(FakeMessage("human input", message_id="human", chat_id="chat", chat_type="group", thread_id="topic"))
         self.assertEqual(self.store.get(binding.id).native_thread_id, "fresh")
 
+    async def test_scheduled_opening_requires_held_reservation_before_registering_new_session(self):
+        _, runtime = await self.assembled(
+            {"expect": "session/new"}, {"barrier": "release"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+            {"expect": "session/close", "params": {"sessionId": "s"}}, {"reply": "session/close", "result": {}})
+        plan = self.store.schedules.create(workspace=WorkspacePolicy(), name="plan", instructions="work", project_alias="test",
+            app_id="cli_test", chat_id="chat", schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
+            request_id="scheduled", now=100)
+        run_id = self.store.schedules.claim_due(plan.plan_id, app_id="cli_test", now=160).run.id
+        self.store.schedules.set_run(run_id, phase="publishing_topic", root_message_id="root", topic_id="topic", origin_message_id="seed")
+        binding = self.store.create_scheduled_binding(run_id=run_id, scope=FeishuScope("cli_test", "chat", ScopeKind.TOPIC, "topic"))
+        task = asyncio.create_task(runtime.submit_initial(run_id=run_id, binding=binding, cwd=self.directory, input="scheduled",
+            owner_id="scheduler", origin=ScheduledOrigin("cli_test", "chat", "seed", ScheduledConversation("topic"), plan.plan_id, run_id)))
+        await self.at_barrier()
+        self.store.schedules.set_run(run_id, barrier="unknown", error_code="initial_start_unknown")
+        client = (await runtime.process.acquire()).client
+        with patch.object(client, "prompt") as prompt, patch.object(client, "close_session", wraps=client.close_session) as close:
+            (self.directory / "release").touch()
+            with self.assertRaises(ScheduledInitialStartConflict):
+                await asyncio.wait_for(task, 4)
+            prompt.assert_not_called()
+            close.assert_called_once_with(session_id="s")
+        self.assertIsNone(self.store.get(binding.id).native_thread_id)
+        self.assertFalse(runtime.attached)
+
     async def test_unanswered_scheduled_opening_keeps_unknown_receipt_through_exit(self):
         app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
             expect_prompt("scheduled"), "disconnect", {"barrier": "exit"}, "exit")

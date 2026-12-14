@@ -102,11 +102,14 @@ class SessionMetadata:
     commands: frozenset[str] = frozenset()
     commands_reported: asyncio.Event = field(default_factory=asyncio.Event)
     context_usage: ContextWindowUsage | None = None
+    model_options: NativeModelOptions | None = None
 
     def update(self, event: object) -> None:
         if isinstance(event, schema.AvailableCommandsUpdate):
             self.commands = frozenset(command.name for command in event.available_commands)
             self.commands_reported.set()
+        elif isinstance(event, schema.ConfigOptionUpdate):
+            self.model_options = model_options(event.config_options)
         elif isinstance(event, schema.UsageUpdate) and type(event.used) is int and event.used >= 0:
             window = event.size if type(event.size) is int and event.size > 0 else None
             self.context_usage = ContextWindowUsage(event.used, window)
@@ -126,7 +129,7 @@ class SessionStream:
         self._request_lifetime: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self._release_opening = release_opening
         self.metadata = SessionMetadata()
-        self.model_options = options
+        self._initial_options = options
         self.binding_id = binding_id
         self.session_id = session_id
         self.cwd = cwd
@@ -139,6 +142,14 @@ class SessionStream:
         self.segment: Segment | None = None
         self._cancelling: Segment | None = None
         self._background_tools: set[str] = set()
+
+    @property
+    def model_options(self) -> NativeModelOptions:
+        return self.metadata.model_options or self._initial_options
+
+    @model_options.setter
+    def model_options(self, options: NativeModelOptions) -> None:
+        self.metadata.model_options = options
 
     @property
     def background_work(self) -> int:
@@ -157,9 +168,7 @@ class SessionStream:
         # Tool completion can outlive its segment, even during compaction.
         if isinstance(event, (schema.ToolCallStart, schema.ToolCallProgress)) and event.status in ("completed", "failed"):
             self._background_tools.discard(event.tool_call_id)
-        if isinstance(event, schema.ConfigOptionUpdate):
-            self.model_options = model_options(event.config_options)
-        elif isinstance(event, schema.UsageUpdate):
+        if isinstance(event, schema.UsageUpdate):
             segment = self.segment
             if (segment is not None and segment.execution.origin is None and segment is not self._cancelling
                     and segment.idle_check is None and not segment.activity.running_tools
@@ -205,6 +214,7 @@ class SessionStream:
     async def prompt(
         self, input: PreparedPrompt, owner_id: str, origin: object, dispatched: Callable[[PendingInput], None], *,
         cursor: ContextCursorCommit | None = None, initial_run_id: str | None = None,
+        before_open: Callable[[], None] | None = None,
     ) -> None:
         blocks = _blocks(input)
         segment = self.segment
@@ -214,6 +224,8 @@ class SessionStream:
             raise TurnObservationUnavailable("暂时无法确认当前任务的状态。")
         if initial_run_id is not None and segment is not None and segment.execution.origin is not None:
             raise ScheduledInitialStartConflict("本次定时任务需要单独开始。")
+        if before_open is not None and (segment is None or segment.execution.origin is None):
+            before_open()
         if segment is not None and segment.execution.origin is None:
             self._end_background_display(segment)
             segment = None
