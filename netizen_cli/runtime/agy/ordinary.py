@@ -471,8 +471,6 @@ class AgyOrdinarySessions(AgySessions):
                     await asyncio.wait(tasks)
                 return True
         except TimeoutError:
-            if not self._accepting:
-                self._delivery.shutdown_timed_out = True
             return False
 
     async def cancel_tasks(self) -> None:

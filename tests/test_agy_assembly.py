@@ -551,20 +551,20 @@ class AgyAssemblyTests(ScriptedAcpTest):
                     release.set()
                     await closing
         self.assertEqual(results, [not expire])
-        (mid, card), = self.channel.updates
-        self.assertEqual(mid, "running-card")
         notices = [(anchor, text) for anchor, text in self.channel.replies if isinstance(text, str)]
         if expire:
-            self.assertIn("结果未知", str(card))
-            self.assertEqual(notices, [("opening", "服务正在停止，本次执行的结果未知。")])
+            self.assertIn("结果未知", str(self.channel.updates))
+            self.assertIn(("opening", "服务正在停止，本次执行的结果未知。"), notices)
         else:
+            (mid, card), = self.channel.updates
+            self.assertEqual(mid, "running-card")
             self.assertIn("任务已中断", str(card))
             self.assertEqual(notices, [])
 
     async def test_shutdown_drains_terminal_waiting_on_typing(self):
         await self.shutdown_with_pending_typing(expire=False)
 
-    async def test_shutdown_owns_unknown_notice_after_typing_exceeds_budget(self):
+    async def test_shutdown_reports_unknown_when_typing_exceeds_budget(self):
         await self.shutdown_with_pending_typing(expire=True)
 
     async def test_service_message_opens_and_delivers_and_closed_tools_cannot_write(self):

@@ -435,6 +435,45 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
     async def test_supersession_uses_the_receipt_of_a_started_post_to_finish_only_that_card(self):
         await self.supersede_background(during_post=True)
 
+    async def test_shutdown_timeout_preserves_feedback_before_display_registration(self):
+        await self.channel(policy=BackendPolicy("agy"))
+        self.transport.send_results.append(sent_result("background", chat_id="oc_direct"))
+        self.script(*self.new_session(), expect_prompt("first"), response("first"),
+                    *update_batch(text_update("wake"), USAGE),
+                    expect_prompt("second"), {"expect": "session/cancel"}, response("second", "cancelled"))
+        await self.message("first")
+        await self.runtime._delivery.drain()
+        stream = self.runtime.attached["s"]
+        sending, release = asyncio.Event(), asyncio.Event()
+        send = self.transport.send
+
+        async def background_send(*args, **kwargs):
+            sending.set()
+            await release.wait()
+            return await send(*args, **kwargs)
+
+        with (patch.object(self.transport, "send", background_send),
+              patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 0)):
+            async with asyncio.timeout(8):
+                try:
+                    await stream.connection.client.list_sessions()
+                    await sending.wait()
+                    second = asyncio.create_task(self.message("second"))
+                    await self.until(lambda: stream.segment and stream.segment.execution.origin is not None)
+                    turn_id = stream.segment.execution.target.turn_id
+                    self.runtime.close_admission()
+                    await self.runtime.interrupt_all()
+                    await second
+                    self.assertIsNone(stream.segment)
+                    self.assertFalse(await self.runtime.wait_idle(0))
+                    self.assertFalse(any(key.turn_id == turn_id for key in self.app._progress_cards._sessions))
+                    await self.app.close()
+                finally:
+                    release.set()
+                await self.runtime._delivery.drain()
+        replies = [text for anchor, text in self.transport.replies if anchor == "second"]
+        self.assertTrue(any("任务已中断" in text or "结果未知" in text for text in replies), replies)
+
     async def test_background_stop_ends_its_card_and_later_execution_opens_another(self):
         await self.channel(cards=True)
         sync = {"reply": "session/list", "result": {"sessions": []}}

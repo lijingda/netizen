@@ -25,7 +25,6 @@ class AgyDelivery:
         self._opening: dict[PresentationKey, tuple[Segment, asyncio.Task[None]]] = {}
         self._superseding: dict[str, asyncio.Task[None]] = {}
         self._tasks: set[asyncio.Task[None]] = set()
-        self.shutdown_timed_out = False
 
     @property
     def tasks(self) -> tuple[asyncio.Task[None], ...]:
@@ -92,9 +91,7 @@ class AgyDelivery:
             await receipt_attempt.wait()
             for receipt in tuple(segment.stop_receipts):
                 await receipt.wait()
-            # After the shutdown deadline, the presenter owns the unknown notice.
-            if not self.shutdown_timed_out:
-                await self.channel.handle_ordinary_completion(conclusion)
+            await self.channel.handle_ordinary_completion(conclusion)
 
         self._schedule(end())
 
