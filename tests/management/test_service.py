@@ -10,7 +10,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from netizen_cli.runtime.contracts import NativeConversationPage
+from netizen_cli.runtime.contracts import (
+    ActiveGoalSnapshot,
+    BindingRuntimeSnapshot,
+    GoalControlError,
+    GoalSnapshot,
+    NativeConversationPage,
+)
 from netizen_cli.session_providers import ExactThreadRecords, SessionDirectory, StatusSource
 from netizen_cli.bindings import (
     BindingContextRevisionConflict,
@@ -25,9 +31,7 @@ from netizen_cli.bindings import (
 )
 from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.codex_runtime import (
-    ActiveGoalSnapshot,
     ActiveTurnSnapshot,
-    BindingRuntimeSnapshot,
     NativeThreadCatalogState,
     NativeThreadCatalogPage,
     NativeThreadMetadata,
@@ -82,7 +86,6 @@ from netizen_cli.chat_targets import ValidatedChatTarget
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.model_settings import ModelCatalogError, TurnModelSettings
 from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettingsError
-from netizen_cli.sdk_gap_adapter import GoalControlError, GoalSnapshot
 from netizen_cli.management.service import _project_binding_status
 
 

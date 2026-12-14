@@ -46,7 +46,7 @@ from .domain import (
 from .progress_card_settings import ProgressCardSettings
 from .runtime.thread_naming import ThreadNamer
 # Preserve existing public imports as aliases of the shared contract types.
-from .runtime.codex_contracts import ActiveGoalSnapshot, BindingRuntimeSnapshot, GoalOutcome, CompletionHandler
+from .runtime.codex_contracts import CompletionHandler
 from .runtime.contracts import (
     NativeCodex,
     RuntimeClosed,
@@ -163,10 +163,8 @@ from .runtime.shutdown import ShutdownRuntime
 
 
 __all__ = [
-    "ActiveGoalSnapshot",
     "ActiveState",
     "ActiveTurnSnapshot",
-    "BindingRuntimeSnapshot",
     "CodexRuntime",
     "CompactSubmission",
     "CompactionFailed",
@@ -181,7 +179,6 @@ __all__ = [
     "GoalFinalizationStatus",
     "GoalNotFound",
     "GoalOperationState",
-    "GoalOutcome",
     "GoalStateUnknown",
     "GoalSubmission",
     "NativeThreadCatalog",

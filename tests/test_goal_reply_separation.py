@@ -18,8 +18,12 @@ from netizen_cli.domain import (
 )
 from netizen_cli.partial_answers import PartialAnswer
 from netizen_cli.process_activity import ObservedProcessItem
-from netizen_cli.runtime.codex_contracts import ActiveGoalSnapshot, GoalOutcome
-from netizen_cli.runtime.contracts import GoalFinalizationStatus, GoalSubmission
+from netizen_cli.runtime.contracts import (
+    ActiveGoalSnapshot,
+    GoalFinalizationStatus,
+    GoalOutcome,
+    GoalSubmission,
+)
 from tests.support.presenter_traces import expect_presenter_trace
 from tests.support.channel_cards import _elements, direct_button_event
 from tests.support.channel_fixtures import channel_fixture

@@ -19,9 +19,9 @@ from pydantic import ValidationError
 from netizen_cli.sdk_gap_adapter import SdkFacadeMigrationRequired, SdkGapCapabilityUnavailable
 from netizen_cli.thread_history import (
     AppServerThreadHistory,
-    ThreadHistoryUnavailable,
     facade_migration_requirements,
 )
+from netizen_cli.runtime.contracts import ThreadHistoryUnavailable
 
 
 _SERVER = r'''

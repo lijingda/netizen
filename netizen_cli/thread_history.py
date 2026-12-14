@@ -1,13 +1,14 @@
 """Removable, read-only pagination ports on the initialized SDK connection."""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal
 
 from openai_codex import AsyncCodex, AsyncThread
 
 if TYPE_CHECKING:
     from openai_codex.generated.v2_all import ThreadItemsListResponse, ThreadTurnsListResponse
 
+from .runtime.contracts import ThreadHistoryUnavailable
 from .sdk_gap_adapter import (
     SdkFacadeMigrationRequired,
     _generated_type,
@@ -16,19 +17,6 @@ from .sdk_gap_adapter import (
 )
 
 _CAPABILITY = "thread-history-pages"
-
-
-class ThreadHistoryUnavailable(RuntimeError):
-    """A native page cannot be used as an exact history projection."""
-
-
-class ThreadHistory(Protocol):
-    async def list_turns(self, thread_id: str, *, cursor: str | None = None,
-                         limit: int = 1, items_view: Literal["full", "summary"] = "full"
-                         ) -> ThreadTurnsListResponse: ...
-
-    async def list_items(self, thread_id: str, turn_id: str, *, limit: int = 20
-                         ) -> ThreadItemsListResponse: ...
 
 
 def facade_migration_requirements() -> tuple[str, ...]:

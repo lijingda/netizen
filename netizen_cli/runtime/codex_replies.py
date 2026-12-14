@@ -13,10 +13,11 @@ from ..error_messages import describe_error
 from ..file_evidence import FileEvidence
 from ..ordinary_sessions import OrdinaryCompletionHandler, OrdinaryConclusion
 from .codex_activity import goal_reply_activity
-from .codex_contracts import CompletionHandler, GoalOutcome, RuntimeOutcome
+from .codex_contracts import CompletionHandler, RuntimeOutcome
 from .codex_errors import native_turn_failure
 from .codex_files import completed_file_evidence
 from .contracts import (
+    GoalOutcome,
     GoalFinalizationStatus, GoalStateUnknown, SideTurnOutcome, TerminalStateUnknown,
     TurnObservationUnavailableOutcome, TurnOutcome,
 )

@@ -71,7 +71,6 @@ from netizen_cli.bindings import (
 from netizen_cli.codex_runtime import (
     ActiveState,
     ActiveTurnSnapshot,
-    BindingRuntimeSnapshot,
     NativeThreadCatalogState,
     NativeThreadMetadata,
     ReleaseDisposition,
@@ -88,7 +87,7 @@ from netizen_cli.codex_runtime import (
     ThreadOccupied,
 )
 from netizen_cli.domain import GoalStatus, MentionContextMode, ScopeKind
-from netizen_cli.runtime.contracts import ThreadCatalogError
+from netizen_cli.runtime.contracts import BindingRuntimeSnapshot, GoalSnapshot, ThreadCatalogError
 from netizen_cli.session_settings import BindingTaskFeedback, SessionSettings
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.management import (
@@ -116,7 +115,7 @@ from netizen_cli.management.service import _project_binding_status
 from netizen_cli.management.chat_directory import AvailableChat, AvailableChatPage, ChatDirectoryError
 from netizen_cli.management.updates import UpdateError
 from netizen_cli.projects import Project
-from netizen_cli.sdk_gap_adapter import GoalSnapshot, ThreadDeleteRejected
+from netizen_cli.sdk_gap_adapter import ThreadDeleteRejected
 
 
 class FakeFeishuClient:
@@ -2343,7 +2342,7 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status, 200, result)
             self.assertEqual(read.call_args.kwargs["cursor"], "opaque")
             self.assertEqual(read.call_args.kwargs["limit"], 10)
-            from netizen_cli.thread_history import ThreadHistoryUnavailable
+            from netizen_cli.runtime.contracts import ThreadHistoryUnavailable
             from openai_codex import CodexError
 
             from netizen_cli.codex_runtime import CodexRuntime

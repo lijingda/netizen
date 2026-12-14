@@ -20,6 +20,7 @@ from ..domain import (
 from ..error_messages import describe_error
 from .codex_errors import native_turn_failure
 from .contracts import (
+    TaskPatchChildren,
     TerminalCleanupFailed,
     TurnInterruptFailed,
     TerminalStateUnknown,
@@ -28,7 +29,7 @@ from .contracts import (
     TurnOutcome,
     TurnObservationUnavailableOutcome,
 )
-from ..turn_patch_children import TaskPatchChildren, collect_turn_patch_children
+from ..turn_patch_children import collect_turn_patch_children
 
 from . import limits
 from .native_values import (

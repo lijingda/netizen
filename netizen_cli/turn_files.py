@@ -14,7 +14,7 @@ from typing import Literal
 
 from .file_evidence import DiffPath, FileEvidence, OutputPath
 from .pagination import ItemPage, PageError, paginate_items
-from .turn_patch_children import TaskPatchChildren
+from .runtime.contracts import TaskPatchChildren
 
 
 TURN_FILE_PAGE_SIZE = 8

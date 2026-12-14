@@ -17,7 +17,7 @@ from netizen_cli.cards import (
     turn_progress_card_from_manifest,
 )
 from netizen_cli.bindings import BindingTaskFeedback
-from netizen_cli.codex_runtime import GoalOutcome
+from netizen_cli.runtime.contracts import GoalOutcome
 from netizen_cli.completion_mention import valid_completion_mention_user_id
 from netizen_cli.domain import (
     FeishuScope,

@@ -9,7 +9,8 @@ from openai_codex.errors import InvalidRequestError
 
 from ..sessions.errors import SessionToolError
 from ..sessions.presentation import native_json
-from ..thread_history import AppServerThreadHistory, ThreadHistory
+from ..thread_history import AppServerThreadHistory
+from .contracts import ThreadHistory
 
 
 class CodexSessionReads:

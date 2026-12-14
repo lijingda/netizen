@@ -81,7 +81,8 @@ from netizen_cli.model_settings import (
     ServiceTierOption,
     TurnModelSettings,
 )
-from netizen_cli.sdk_gap_adapter import GoalSnapshot, GoalStatus
+from netizen_cli.sdk_gap_adapter import GoalStatus
+from netizen_cli.runtime.contracts import GoalSnapshot
 from netizen_cli.turn_activity import (
     TurnActivityEntrySnapshot,
     TurnActivityKind,

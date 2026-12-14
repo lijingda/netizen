@@ -32,6 +32,8 @@ from .messages import _send_result_error_code
 from ..file_inputs import FileInputError
 from ..defaults import DefaultConfigurationError
 from ..runtime.contracts import (
+    GoalControlError,
+    SkillCatalogError,
     InputRejected, InputRejectedWithResult, InputResultUnknown, InputResultUnknownWithResult,
     ContextBoundaryCommitFailed,
     GoalNotFound,
@@ -89,8 +91,6 @@ from ..message_history import (
 from ..message_projection import (
     HistoricalMessageError,
 )
-from ..sdk_gap_adapter import SkillCatalogError
-from ..sdk_gap_adapter import GoalControlError
 from ..schedules.models import Run, ScheduleError
 
 from .app_values import (

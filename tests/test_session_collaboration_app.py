@@ -22,10 +22,11 @@ from netizen_cli.domain import (
     FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind, SessionAgentOrigin,
 )
 from netizen_cli.runtime.contracts import (
+    GoalControlError,
     ModelProviderRejected, GoalStateUnknown, NativeThreadMetadata, ScheduledInitialStartConflict, Submission, SubmitDisposition,
     TurnObservationUnavailable, ThreadArchived,
 )
-from netizen_cli.sdk_gap_adapter import GoalControlError, GoalMutationStateUnknown
+from netizen_cli.sdk_gap_adapter import GoalMutationStateUnknown
 from netizen_cli.sessions.errors import SessionToolError
 from netizen_cli.delegation_envelope import SIDE_SOURCE_NOTICE, parse_delegated_prompt
 from netizen_cli.progress_card_settings import ProgressCardSettings

@@ -18,8 +18,11 @@ from ..domain import (
     GoalOperationState,
     GoalStatus,
 )
-from .codex_contracts import GoalOutcome
 from .contracts import (
+    TaskPatchChildren,
+    GoalControlError,
+    GoalSnapshot,
+    GoalOutcome,
     ModelProviderRejected,
     NativeThread,
     RuntimeClosed,
@@ -42,12 +45,9 @@ from .contracts import (
     StopAcknowledger,
 )
 from ..sdk_gap_adapter import (
-    GoalControlError,
     GoalMutationStateUnknown,
     GoalMutationRejected,
-    GoalSnapshot,
 )
-from ..turn_patch_children import TaskPatchChildren
 
 from . import limits
 from .native_values import (

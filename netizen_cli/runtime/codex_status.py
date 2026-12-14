@@ -11,7 +11,7 @@ from ..bindings import ThreadBinding
 from ..model_settings import ModelCatalogError
 from ..session_providers import ExactThreadRecords, SessionDirectory, StatusSource
 from ..session_views import Availability, ContextUsageField, ModelStatusFields, SessionField
-from .codex_contracts import BindingRuntimeSnapshot
+from .contracts import BindingRuntimeSnapshot
 
 if TYPE_CHECKING:
     from ..codex_runtime import CodexRuntime

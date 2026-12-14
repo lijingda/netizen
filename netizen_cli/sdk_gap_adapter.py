@@ -27,7 +27,9 @@ from openai_codex.models import Notification
 from pydantic import ValidationError
 
 from .domain import GoalStatus
-from .runtime.contracts import ThreadDeleteRejected as ThreadDeleteRejected
+from .runtime.contracts import (
+    GoalControlError, GoalSnapshot, SkillCatalogError, ThreadDeleteRejected as ThreadDeleteRejected,
+)
 from .progress_card_settings import ProgressCardSettings
 from .runtime.codex_activity import project_turn_activity_notification
 from .turn_activity import (
@@ -61,14 +63,6 @@ class SdkGapCapabilityUnavailable(RuntimeError):
 
 class SdkFacadeMigrationRequired(RuntimeError):
     """The public facade now has a candidate API and the shim must be reviewed."""
-
-
-class SkillCatalogError(RuntimeError):
-    """The native Skills catalog could not be used safely for one cwd."""
-
-
-class GoalControlError(RuntimeError):
-    """A Goal operation failed before a successful semantic result."""
 
 
 class GoalMutationRejected(GoalControlError):
@@ -123,18 +117,6 @@ class SkillCatalog(Protocol):
         *,
         force_reload: bool = True,
     ) -> SkillCatalogSnapshot: ...
-
-
-@dataclass(frozen=True, slots=True)
-class GoalSnapshot:
-    thread_id: str
-    objective: str
-    status: GoalStatus
-    token_budget: int | None
-    tokens_used: int
-    time_used_seconds: int
-    created_at: int
-    updated_at: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -1110,7 +1092,7 @@ def facade_migration_requirements() -> tuple[str, ...]:
     """Return public facade candidates that require deleting a gap shim."""
 
     from openai_codex import AsyncThread
-    from .account_rate_limits import facade_migration_requirements as account_migrations
+    from .runtime.codex_account_rate_limits import facade_migration_requirements as account_migrations
     from .thread_history import facade_migration_requirements as history_migrations
 
     requirements: list[str] = []

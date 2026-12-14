@@ -28,9 +28,13 @@ from ..delegation_envelope import SIDE_SOURCE_NOTICE, recognize_delegated_output
 from ..management_errors import ConversationReadError
 from ..model_settings import ModelCatalog, ModelCatalogError, TurnModelSettings
 from ..prompt_projection import ConversationInput, project_conversation_parts
-from ..thread_history import AppServerThreadHistory, ThreadHistoryUnavailable
-from .contracts import NativeAnswerImage, NativeLatestAnswer, NativeConversationPage, NativeConversationTurn
+from ..thread_history import AppServerThreadHistory
 from .contracts import (
+    NativeAnswerImage,
+    NativeLatestAnswer,
+    NativeConversationPage,
+    NativeConversationTurn,
+    ThreadHistoryUnavailable,
     NativeThread,
     RuntimeClosed,
     ThreadNotMaterialized,

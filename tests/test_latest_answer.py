@@ -12,10 +12,9 @@ from openai_codex.generated.v2_all import ThreadItem, ThreadItemsListResponse
 from pydantic import ValidationError
 
 from netizen_cli.codex_runtime import CodexRuntime
-from netizen_cli.runtime.contracts import NativeAnswerImage, NativeLatestAnswer
+from netizen_cli.runtime.contracts import NativeAnswerImage, NativeLatestAnswer, ThreadHistoryUnavailable
 from netizen_cli.runtime.state import RUNTIME_LOGGER_NAME
 from netizen_cli.delegation_envelope import SIDE_SOURCE_NOTICE, delegated_prompt
-from netizen_cli.thread_history import ThreadHistoryUnavailable
 
 
 def message(text, phase=None, kind="agentMessage"):
@@ -463,7 +462,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_optional_image_read_errors_preserve_summary_and_warn_without_content(self):
         from openai_codex import CodexError
-        from netizen_cli.thread_history import ThreadHistoryUnavailable
+        from netizen_cli.runtime.contracts import ThreadHistoryUnavailable
         from netizen_cli.runtime.state import RUNTIME_LOGGER_NAME
 
         summary = SimpleNamespace(data=[self.turn("latest", answer="private answer ![image](/image.png)")], next_cursor="next")

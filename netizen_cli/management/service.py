@@ -65,8 +65,10 @@ from ..codex_runtime import CodexRuntime
 from ..session_settings import SessionSettingsError
 from ..ordinary_sessions import OrdinarySessionPort, StopPreview
 from ..runtime.turn_start import StartedTurn, TurnStartAttempt
-from ..runtime.codex_contracts import BindingRuntimeSnapshot
 from ..runtime.contracts import (
+    GoalControlError,
+    GoalSnapshot,
+    BindingRuntimeSnapshot,
     ActiveTurnSnapshot,
     NativeConversationPage,
     RuntimeClosed,
@@ -103,7 +105,6 @@ from ..projects import (
     StaleProject,
     UnknownProject,
 )
-from ..sdk_gap_adapter import GoalControlError, GoalSnapshot
 from ..schedules.port import SchedulingPort
 from ..schedules.service import ScheduleService
 from ..defaults.service import SessionDefaultsService

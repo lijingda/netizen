@@ -43,6 +43,7 @@ from ..cards.scheduled import (
     schedule_trigger_instructions,
 )
 from ..runtime.contracts import (
+    SkillCatalogError,
     InputRejected,
     GoalNotFound,
     GoalNotMaterialized,
@@ -74,7 +75,6 @@ from ..projects import ProjectError
 from ..message_history import (
     MessageHistoryUnavailable,
 )
-from ..sdk_gap_adapter import SkillCatalogError
 from ..skill_references import parse_skill_references
 from ..schedules.service import require_plan
 from ..schedules.models import Claim, Plan, Run, ScheduleConflict, ScheduleError

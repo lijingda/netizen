@@ -27,7 +27,7 @@ from .schema import TOOL_ITEMS, validate_arguments
 from .sources import SIDE_SESSION_TOOLS, SideLookup, resolve_session_source
 
 if TYPE_CHECKING:
-    from ..thread_history import ThreadHistory
+    from ..runtime.contracts import ThreadHistory
 
 logger = logging.getLogger(__name__)
 _READ_SECONDS = 10.0

@@ -47,7 +47,7 @@ from netizen_cli.channel.session_pages import SessionCardPage
 from netizen_cli.channel import input_preparation
 from netizen_cli.channel.input_preparation import MessageInputPreparer
 from netizen_cli.channel import reactions, reply_presenter
-from netizen_cli.turn_patch_children import TaskPatchChildren, TurnPatchBatch
+from netizen_cli.runtime.contracts import TaskPatchChildren, TurnPatchBatch
 from netizen_cli.bindings import (
     BindingStore,
     BindingNotFound,

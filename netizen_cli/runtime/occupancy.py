@@ -13,6 +13,8 @@ from ..domain import (
     GoalStatus,
 )
 from .contracts import (
+    GoalControlError,
+    GoalSnapshot,
     NativeThread,
     RuntimeClosed,
     ThreadCompacting,
@@ -23,10 +25,6 @@ from .contracts import (
     ThreadReleaseStateUnknown,
     ThreadSubscriptionState,
     ReleaseDisposition,
-)
-from ..sdk_gap_adapter import (
-    GoalControlError,
-    GoalSnapshot,
 )
 
 from ..session_handoffs import require_release_idle

@@ -29,10 +29,9 @@ from netizen_cli.session_deletion import SessionDeletion
 from netizen_cli.session_handoffs import SessionHandoffs
 from netizen_cli.ordinary_sessions import OrdinarySessionPort
 from netizen_cli.projects import ProjectRegistry
-from netizen_cli.runtime.contracts import Submission, SubmitDisposition
+from netizen_cli.runtime.contracts import GoalSnapshot, Submission, SubmitDisposition
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.schedules.scheduler import Scheduler
-from netizen_cli.sdk_gap_adapter import GoalSnapshot
 from tests.support.channel_messages import FakeChannel, FakeMessage, FakeMessageHistory
 from tests.support.channel_results import sent_result
 from tests.support.channel_runtime import StubRuntime

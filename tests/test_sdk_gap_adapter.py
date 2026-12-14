@@ -31,7 +31,6 @@ from netizen_cli.sdk_gap_adapter import (
     AppServerSkillRoots,
     AppServerThreadDeleteControl,
     AppServerThreadSubscriptionControl,
-    GoalControlError,
     GoalMutationRejected,
     GoalMutationStateUnknown,
     GoalStatus,
@@ -44,6 +43,7 @@ from netizen_cli.sdk_gap_adapter import (
     ThreadUnsubscribeStatus,
     facade_migration_requirements,
 )
+from netizen_cli.runtime.contracts import GoalControlError
 from netizen_cli.turn_activity import (
     TurnActivityKind,
     TurnActivityNotificationProjection,

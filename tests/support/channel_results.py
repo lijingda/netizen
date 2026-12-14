@@ -13,7 +13,8 @@ from netizen_cli.codex_runtime import (
     SideTurnActivitySnapshot,
     TurnActivitySnapshot,
 )
-from netizen_cli.sdk_gap_adapter import GoalSnapshot, GoalStatus
+from netizen_cli.sdk_gap_adapter import GoalStatus
+from netizen_cli.runtime.contracts import GoalSnapshot
 from netizen_cli.turn_activity import TurnActivityEntrySnapshot
 from netizen_cli.turn_plan_observer import TurnPlanStepSnapshot
 

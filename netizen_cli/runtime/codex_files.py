@@ -8,7 +8,7 @@ from openai_codex.generated.v2_all import FileChangeThreadItem
 
 from ..file_evidence import FileEvidence, OutputPath, PatchCount
 from ..turn_files import _aggregate_paths, _parse_diff_block
-from ..turn_patch_children import TaskPatchChildren
+from .contracts import TaskPatchChildren
 
 # Retain the diagnostic category used for file-projection failures.
 logger = logging.getLogger("netizen_cli.turn_files")

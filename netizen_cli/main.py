@@ -92,7 +92,7 @@ from .management import (
 )
 from .management.chat_directory import FeishuChatDirectory
 from .message_history import FeishuMessageHistoryReader
-from .account_rate_limits import AppServerAccountRateLimits
+from .runtime.codex_account_rate_limits import AppServerAccountRateLimits
 from .projects import ProjectError, ProjectRegistry
 from .sdk_gap_adapter import (
     AppServerGoalControl,

@@ -39,6 +39,8 @@ from .thread_naming import ThreadNamer
 from .turn_start import TurnStartAttempt, acknowledge_stop
 from .codex_contracts import RuntimeOutcome, CompletionHandler
 from .contracts import (
+    GoalControlError,
+    GoalSnapshot,
     StopAcknowledger,
     NativeTurnHandle,
     NativeThread,
@@ -57,9 +59,7 @@ from .contracts import (
 )
 from ..sdk_gap_adapter import (
     GoalControl,
-    GoalControlError,
     GoalHandle,
-    GoalSnapshot,
     GoalStreamTerminal,
     SideBoundaryControl,
     ThreadDeleteControl,

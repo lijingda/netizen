@@ -10,14 +10,14 @@ from netizen_cli.bindings import BindingTaskFeedback
 from netizen_cli.channel.reply_events import PresentationKey, ReplyTarget, TurnResult
 from netizen_cli.file_evidence import DiffPath, OutputPath
 from netizen_cli.partial_answers import PartialAnswer
-from netizen_cli.runtime.codex_contracts import GoalOutcome
 from netizen_cli.runtime.codex_files import completed_file_evidence
 from netizen_cli.runtime.codex_replies import codex_completion_handler, ordinary_conclusion
 from netizen_cli.runtime.contracts import (
+    TaskPatchChildren,
+    GoalOutcome,
     CompactionOutcome, GoalFinalizationStatus, SideTurnOutcome, TerminalStateUnknown, TurnObservationUnavailableOutcome, TurnOutcome,
 )
 
-from netizen_cli.turn_patch_children import TaskPatchChildren
 from tests.support.channel_results import (
     completed_turn_result, file_change_item, goal_activity_snapshot, side_turn_activity_snapshot, turn_activity_snapshot,
 )

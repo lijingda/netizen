@@ -8,9 +8,9 @@ from unittest.mock import patch
 from openai_codex.generated.v2_all import ThreadItem, ThreadReadResponse, Turn
 
 from netizen_cli.turn_patch_children import (
-    TaskPatchChildren,
     collect_turn_patch_children,
 )
+from netizen_cli.runtime.contracts import TaskPatchChildren
 
 
 def _patch(item_id: str = "patch", *, status: str = "completed") -> ThreadItem:

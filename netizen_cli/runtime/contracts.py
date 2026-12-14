@@ -6,21 +6,20 @@ locks, subscriptions or persistence.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 import time
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from ..bindings import BindingTaskFeedback, SideTopicState
-from ..domain import ActiveState, GoalOperationState, MessageContextAnchor
+from ..domain import ActiveState, GoalOperationState, GoalStatus, MessageContextAnchor
 from ..partial_answers import PartialAnswer
 from ..prompt_projection import ConversationInput
 from ..progress_card_settings import ProgressCardSettings
 from ..process_activity import ObservedProcessItem
 from ..turn_activity import TurnActivityEntrySnapshot, TurnPlanStepSnapshot
-from ..turn_patch_children import TaskPatchChildren
 
 
 class NativeTurnHandle(Protocol):
@@ -66,6 +65,37 @@ class NativeCodex(Protocol):
     ) -> NativeThread: ...
 
     async def models(self, *, include_hidden: bool = False) -> object: ...
+
+
+class ThreadHistoryUnavailable(RuntimeError):
+    """A native page cannot be used as an exact history projection."""
+
+
+class ThreadTurnPage(Protocol):
+    @property
+    def data(self) -> Sequence[object]: ...
+
+    @property
+    def next_cursor(self) -> str | None: ...
+
+
+class ThreadItemEntry(Protocol):
+    @property
+    def item(self) -> object: ...
+
+
+class ThreadItemPage(Protocol):
+    @property
+    def data(self) -> Sequence[ThreadItemEntry]: ...
+
+
+class ThreadHistory(Protocol):
+    async def list_turns(self, thread_id: str, *, cursor: str | None = None,
+                         limit: int = 1, items_view: Literal["full", "summary"] = "full"
+                         ) -> ThreadTurnPage: ...
+
+    async def list_items(self, thread_id: str, turn_id: str, *, limit: int = 20
+                         ) -> ThreadItemPage: ...
 
 
 class RuntimeClosed(RuntimeError):
@@ -144,6 +174,14 @@ class CompactionStateUnknown(RuntimeError):
 
 class TerminalStateUnknown(RuntimeError):
     pass
+
+
+class SkillCatalogError(RuntimeError):
+    """The native Skills catalog could not be used safely for one cwd."""
+
+
+class GoalControlError(RuntimeError):
+    """A Goal operation failed before a successful semantic result."""
 
 
 class SkillReferenceError(RuntimeError):
@@ -722,6 +760,101 @@ class ContextCursorCommit:
     def __post_init__(self) -> None:
         if self.expected_context_revision < 1:
             raise ValueError("expected context revision must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class GoalSnapshot:
+    thread_id: str
+    objective: str
+    status: GoalStatus
+    token_budget: int | None
+    tokens_used: int
+    time_used_seconds: int
+    created_at: int
+    updated_at: int
+
+
+@dataclass(frozen=True, slots=True)
+class TurnPatchBatch:
+    thread_id: str
+    turn_id: str
+    cwd: Path
+    items: tuple[object, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class TaskPatchChildren:
+    batches: tuple[TurnPatchBatch, ...] = ()
+    complete: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveGoalSnapshot:
+    binding_id: str
+    thread_id: str
+    logical_turn_id: str | None
+    owner_id: str
+    state: GoalOperationState
+    persisted: GoalSnapshot | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BindingRuntimeSnapshot:
+    """One immutable, process-local view of an ordinary Binding's activity."""
+
+    binding_id: str
+    activity_revision: int
+    turn: ActiveTurnSnapshot | None
+    goal: ActiveGoalSnapshot | None
+    compacting: bool
+    lifecycle: ThreadLifecycleSnapshot | None
+    subscription: ThreadSubscriptionSnapshot | None
+    context_window_usage: ContextWindowUsage | None
+    idle_stop_label: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.binding_id:
+            raise ValueError("Binding runtime snapshot identity must not be empty")
+        if self.activity_revision < 0:
+            raise ValueError("Binding runtime snapshot revision must be non-negative")
+
+
+@dataclass(frozen=True, slots=True)
+class GoalOutcome:
+    binding_id: str
+    thread_id: str
+    logical_turn_id: str | None
+    owner_id: str
+    origin: object
+    goal: GoalSnapshot | None = None
+    final_physical_turn_id: str | None = None
+    final_turn_status: str | None = None
+    final_items: tuple[object, ...] = ()
+    final_response: str | None = None
+    # Latest aggregate diff captured for the exact final physical Turn by the
+    # existing Goal notification consumer. It is never reconstructed from
+    # persisted Turn history or stored by Netizen.
+    turn_diff: str | None = None
+    error: BaseException | None = None
+    background_cleanup_requested: bool = False
+    task_feedback: BindingTaskFeedback = BindingTaskFeedback()
+    feedback_revision: int = 1
+    activity: GoalActivitySnapshot | None = None
+    finalization: GoalFinalizationStatus = GoalFinalizationStatus.NOT_APPLICABLE
+    finalization_error: BaseException | None = None
+    patch_children: TaskPatchChildren = TaskPatchChildren()
+    partial_answers: tuple[PartialAnswer, ...] = ()
+    cwd: Path | None = None
+
+    def __post_init__(self) -> None:
+        if self.feedback_revision < 1:
+            raise ValueError("feedback revision must be positive")
+        if self.activity is not None and (
+            self.activity.binding_id != self.binding_id
+            or self.activity.thread_id != self.thread_id
+            or self.activity.logical_turn_id != self.logical_turn_id
+        ):
+            raise ValueError("Goal outcome activity belongs to another Goal run")
 
 
 @dataclass(frozen=True, slots=True)

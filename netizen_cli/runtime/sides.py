@@ -21,6 +21,7 @@ from ..domain import (
     ActiveState,
 )
 from .contracts import (
+    TaskPatchChildren,
     ModelProviderRejected,
     RuntimeClosed,
     ThreadStopping,
@@ -50,7 +51,6 @@ from .contracts import (
 )
 from ..turn_activity import SIDE_ACTIVITY_QUEUE_HIGH_WATER
 from .codex_activity import project_question
-from ..turn_patch_children import TaskPatchChildren
 
 from ..prompt_inputs import PreparedPrompt
 from .native_inputs import to_codex_input

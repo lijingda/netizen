@@ -41,7 +41,6 @@ from netizen_cli.codex_runtime import (
     ExternalGoalActive,
     GoalFinalizationStatus,
     GoalNotFound,
-    GoalOutcome,
     GoalOperationState,
     GoalStateUnknown,
     NativeThreadCatalogState,
@@ -113,7 +112,6 @@ from netizen_cli.sdk_gap_adapter import (
     GoalMutationRejected,
     GoalMutationStateUnknown,
     GoalPauseAck,
-    GoalSnapshot,
     GoalStatus,
     GoalStreamTerminal,
     SkillCatalogSnapshot,
@@ -121,7 +119,7 @@ from netizen_cli.sdk_gap_adapter import (
     ThreadUnsubscribeStateUnknown,
     ThreadUnsubscribeStatus,
 )
-from netizen_cli.turn_patch_children import TaskPatchChildren, TurnPatchBatch
+from netizen_cli.runtime.contracts import GoalOutcome, GoalSnapshot, TaskPatchChildren, TurnPatchBatch
 from netizen_cli.partial_answers import PartialAnswer
 from netizen_cli.prompt_inputs import PreparedPrompt, PromptImage
 from netizen_cli.turn_plan_observer import (

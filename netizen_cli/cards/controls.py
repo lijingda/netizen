@@ -38,7 +38,7 @@ from ..session_inventory import NATIVE_SESSION_PAGE_SIZE
 from ..projects import Project
 from ..progress_card_settings import ProgressCardSettings
 from ..session_settings import SessionFormView, SessionSettings
-from ..sdk_gap_adapter import GoalSnapshot
+from ..runtime.contracts import GoalSnapshot
 from .callbacks import (
     session_stop_button,
     ACTION_VERSION,

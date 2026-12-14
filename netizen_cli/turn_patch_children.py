@@ -10,7 +10,6 @@ import logging
 import asyncio
 from collections import deque
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
 from openai_codex import AsyncThread
@@ -25,26 +24,14 @@ from openai_codex.generated.v2_all import (
     ThreadSpawnSubAgentSource,
 )
 
+from .runtime.contracts import TaskPatchChildren, TurnPatchBatch
+
 
 logger = logging.getLogger(__name__)
 
 
 _MAX_CHILDREN = 32
 _READ_TIMEOUT_SECONDS = 3.0
-
-
-@dataclass(frozen=True, slots=True)
-class TurnPatchBatch:
-    thread_id: str
-    turn_id: str
-    cwd: Path
-    items: tuple[object, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class TaskPatchChildren:
-    batches: tuple[TurnPatchBatch, ...] = ()
-    complete: bool = True
 
 
 def _item(value: object) -> object:

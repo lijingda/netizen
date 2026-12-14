@@ -9,8 +9,9 @@ from ..activity_accumulator import ActivityAccumulator
 from ..partial_answers import PartialAnswer
 from .codex_activity import goal_reply_activity
 from .codex_partials import partial_answers_from_items
-from .codex_contracts import ActiveGoalSnapshot, BindingRuntimeSnapshot
 from .contracts import (
+    ActiveGoalSnapshot,
+    BindingRuntimeSnapshot,
     SideSessionState,
     ActiveTurnSnapshot,
     TurnProgressSnapshot,

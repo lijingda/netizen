@@ -16,8 +16,14 @@ from netizen_cli.cards.questions import render_question_card
 from netizen_cli.channel.question_inputs import CardAnswerOrigin
 from netizen_cli.domain import FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind
 from netizen_cli.message_history import MessageHistoryStats, MessageHistoryWindow
-from netizen_cli.runtime.contracts import ContextBoundaryCommitFailed, SteerRace, Submission, SubmitDisposition, TurnStartFailed
-from netizen_cli.sdk_gap_adapter import GoalControlError
+from netizen_cli.runtime.contracts import (
+    ContextBoundaryCommitFailed,
+    GoalControlError,
+    SteerRace,
+    Submission,
+    SubmitDisposition,
+    TurnStartFailed,
+)
 from netizen_cli.question_notifications import QuestionNotificationConfigService, QuestionNotificationSettings
 from netizen_cli.user_questions import BindingQuestionTarget, QuestionRequest, UserQuestion
 from tests.support.channel_cards import callback, elements, form_values

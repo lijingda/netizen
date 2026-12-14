@@ -16,7 +16,7 @@ from .runtime.contracts import (
 )
 
 if TYPE_CHECKING:
-    from .runtime.codex_contracts import BindingRuntimeSnapshot
+    from .runtime.contracts import BindingRuntimeSnapshot
     from .runtime.contracts import SideLifecycleOutcome, SideSessionSnapshot
     from .bindings import SideTopicState
     from .session_providers import PersistentForkProvider

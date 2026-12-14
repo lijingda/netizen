@@ -17,7 +17,8 @@ from netizen_cli.codex_runtime import (
     SubmitDisposition, ThreadCatalogError,
 )
 from netizen_cli.domain import FeishuScope, ScopeKind
-from netizen_cli.sdk_gap_adapter import GoalControlError, GoalStatus
+from netizen_cli.sdk_gap_adapter import GoalStatus
+from netizen_cli.runtime.contracts import GoalControlError
 from netizen_cli.worktrees.models import WorktreeConflict
 from tests import test_codex_runtime as fixtures
 
