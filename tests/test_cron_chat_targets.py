@@ -7,6 +7,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
+from netizen_cli.backends import CapabilityItem
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.cards.scheduled import _element_count, decode_schedule_action, read_schedule_form
 from netizen_cli.cards.workspace import workspace_reference
@@ -196,6 +197,10 @@ class CronChatTargetsTest(unittest.IsolatedAsyncioTestCase):
         # display, not silently replaced with the management card's chat.
         self.management.query_available_chats.reset_mock()
         self.management.validate_available_chat = AsyncMock(return_value=self.other)
+        # The saved group must still be selected when catch-up is unavailable.
+        policy = self.management.schedules._policy
+        declaration = replace(policy.declaration, items=policy.declaration.items - {CapabilityItem.CATCH_UP})
+        self.management.schedules._policy = replace(policy, declaration=declaration)
         edited = await self.editor(plan_id=saved.id)
         self.management.query_available_chats.assert_not_awaited()
         self.management.validate_available_chat.assert_awaited_once_with("oc_other")

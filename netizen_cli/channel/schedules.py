@@ -502,7 +502,7 @@ class ScheduleChannel(SessionToolChannel):
                     raise ScheduleError(chat_info_error["message"])
                 catalog_error = options.get("model_catalog_error")
                 chat_options = {} if fixed_target_id is not None or target == scope.chat_id else await self._schedule_chat_options(
-                    target_chat_id=target if options["context_mode_available"] is True else None,
+                    target_chat_id=target if options["chat_kind"] == "group" else None,
                 )
                 if chat_info_error:
                     chat_options["chat_directory_error"] = (

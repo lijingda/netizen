@@ -174,6 +174,16 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertNotIn("Thread", str(delete["body"]))
         self.assertEqual(delete["header"]["template"], "red")
 
+    async def test_group_form_options_keep_chat_kind_without_catch_up(self):
+        await self.assembled(*catalogue(self.directory / "model-catalog"), *catalogue())
+        management = self.core._management
+        self.channel.chat_types["oc_group"] = "topic"
+        for service in (management.defaults, management.schedules):
+            with self.subTest(service=type(service).__name__):
+                options = await service.manage({"mode": "options", "chat_id": "oc_group"})
+                self.assertEqual(options["chat_kind"], "group")
+                self.assertIs(options["context_mode_available"], False)
+
     async def test_context_usage_and_background_work_on_status_are_scoped_to_the_attachment(self):
         from netizen_cli.session_views import Availability
 
