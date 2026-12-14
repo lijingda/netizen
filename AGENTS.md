@@ -28,6 +28,8 @@ The usage guides are not implementation guides.
 ### Runtime and sessions
 
 - [Backend contract](docs/design.md#后端契约): core native facts, capability modules and how a module is added (ADR 0111).
+  Codex lives in `netizen_cli/runtime/codex/`, agy in `netizen_cli/runtime/agy/`; `tests/test_backend_boundaries.py`
+  keeps their SDK imports apart. agy specifics: [Antigravity adapter](docs/design.md#antigravity-适配器).
 - [Identity](docs/design.md#scopebinding-与会话配置): Scope, Binding and Thread relationships, plus session configuration.
 - [Admission](docs/design.md#锁与输入准入): locks and which Turn may accept an input.
 - [Observation](docs/design.md#普通-turn-终态与观测恢复): ordinary Turn terminals and bounded observation recovery.
@@ -169,8 +171,8 @@ The usage guides are not implementation guides.
   These public overrides must not write user configuration, replace user
   MCP entries, or override developer/base instructions. Fresh Codex Threads use the public SDK's `auto_review` default;
   persistent forks retain native inherited permissions without client overrides. Start agy with `--dangerously-skip-permissions`
-  (turbo), which auto-approves `ask` and honors `deny`. agy Bindings keep the same Model/Effort intent
-  and write it to the native session before each new segment, because agy keeps it only per process. Never write user configuration.
+  (turbo), which auto-approves `ask` and honors `deny`. agy keeps Model/Effort only per process, so its
+  Bindings store the intent and write it before each new segment. Never write user configuration.
 - Work items describe work and link to Bindings (ADR 0114). They never start, stop or
   authorize work. Only item creation auto-links the calling session. Derive caller identity
   for every MCP tool only from native call metadata (`_meta` on agy). Subagents can't use the tools, and Sides have limited
