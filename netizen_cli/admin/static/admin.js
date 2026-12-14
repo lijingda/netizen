@@ -2332,11 +2332,10 @@ function chatTarget(prefix, onChange = null) {
       render();
       if (chatId && node("chat-kind").value === "group" && !chat?.avatarUrl) void hydrateAvatar(chatId, current);
     },
-    resolveKind(contextAvailable) {
-      if (contextAvailable == null || !node("chat").value.trim()) return;
-      const kind = contextAvailable ? "group" : "p2p";
+    resolveKind(kind) {
+      if (!["group", "p2p"].includes(kind) || !node("chat").value.trim() || node("chat-kind").value === kind) return;
       // Existing/manual values stay in ID mode unless the user chooses the picker.
-      if (node("chat-kind").value !== kind) node("chat-manual").checked = true;
+      node("chat-manual").checked = true;
       node("chat-kind").value = kind;
       render();
     },
@@ -2465,12 +2464,13 @@ function renderDefaultSettings() {
   if (!editor) return;
   const settings = editor.settings;
   const turn = settings.turn_settings;
+  const privateChat = editor.kind === "chat" && chatTarget("defaults").kind() === "p2p";
   const model = renderSessionSettingsFields(defaultsInput, settings, editor.models, editor.contextAvailable,
-    editor.kind === "chat" && chatTarget("defaults").kind() === "p2p" && settings.message_context_mode === "current-only");
+    privateChat && settings.message_context_mode === "current-only");
   renderDefaultWorkspace();
   const notes = [editor.loading ? "正在读取配置…" : "", editor.sourceNote, editor.error, editor.catalogError];
   if (turn && !model) notes.push("已保存的模型当前不可用，选择保持不变；可显式选择其他模型。");
-  if (editor.contextAvailable === false) notes.push("单聊不支持补齐未读上下文，请使用当前消息。");
+  if (privateChat) notes.push("单聊不支持补齐未读上下文，请使用当前消息。");
   defaultsInput("note").textContent = notes.filter(Boolean).join(" ");
   defaultsInput("note").classList.toggle("error", Boolean(editor.error));
   defaultsInput("save").disabled = defaultsBusy || editor.loading || !editor.action || !defaultWorkspaceAvailable()
@@ -2571,7 +2571,7 @@ async function loadDefaultOptions(resolveChat = false) {
     editor.contextAvailable = data.context_mode_available;
     editor.workspaceOptions = data.workspace_options || null;
     editor.workspaceError = data.workspace_options_error || "";
-    if (editor.kind === "chat") chatTarget("defaults").resolveKind(editor.contextAvailable);
+    if (editor.kind === "chat") chatTarget("defaults").resolveKind(data.chat_kind);
     editor.catalogError = typeof data.model_catalog_error === "string"
       ? data.model_catalog_error : data.model_catalog_error?.message || "";
     if (!editor.record && !editor.touched && !view?.effective) editor.settings = structuredClone(data.session_settings);
@@ -3449,7 +3449,7 @@ function resetScheduleEndOffset() {
 }
 
 function defaultScheduleSessionSettings() {
-  return { turn_settings: null, reaction_pulse_enabled: false, progress_card_enabled: !replyCardUnavailable, process_enabled: true, completion_mention_enabled: true,
+  return { turn_settings: null, reaction_pulse_enabled: false, progress_card_enabled: false, process_enabled: true, completion_mention_enabled: true,
     message_context_mode: "current-only", progress_card_settings: null };
 }
 
@@ -3647,14 +3647,15 @@ function renderScheduleSessionSettings() {
   if (!editor) return;
   const settings = editor.sessionDraft;
   const current = settings.turn_settings;
+  const privateChat = scheduleTargetKind() !== "binding" && chatTarget("schedule").kind() === "p2p";
   const model = renderSessionSettingsFields(scheduleInput, settings, editor.models, editor.contextAvailable,
-    chatTarget("schedule").kind() === "p2p" && settings.message_context_mode === "current-only");
+    privateChat && settings.message_context_mode === "current-only");
   scheduleInput("session-summary").textContent = scheduleSessionSummary(settings, editor.models);
   const notes = [];
   if (editor.catalogMessage) notes.push(editor.catalogMessage);
   if (editor.chatMessage) notes.push(editor.chatMessage);
   if (current && !model && !editor.catalogMessage) notes.push("已保存的模型当前不可用，原配置保持不变。可调整其他配置，或显式选择新模型。");
-  if (editor.contextAvailable === false) notes.push("私聊目标不支持补齐未读上下文；请选择当前消息后保存。");
+  if (privateChat) notes.push("私聊目标不支持补齐未读上下文；请选择当前消息后保存。");
   scheduleInput("session-note").textContent = notes.join(" ");
 }
 
@@ -3734,7 +3735,7 @@ async function loadScheduleSessionOptions() {
     editor.chatMessage = data.chat_info_error?.message || "";
     editor.workspaceOptions = data.workspace_options || null;
     editor.workspaceError = data.workspace_options_error || null;
-    if (scheduleTargetKind() !== "binding") chatTarget("schedule").resolveKind(editor.contextAvailable);
+    if (scheduleTargetKind() !== "binding") chatTarget("schedule").resolveKind(data.chat_kind);
     editor.catalogMessage = data.model_catalog_error
       ? `${data.model_catalog_error.message} 已有配置保持不变，仍可调整其他项目。` : "";
     if (!editor.plan && !editor.settingsTouched) {

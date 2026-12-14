@@ -24,6 +24,7 @@ let chatItems = [exact];
 let groupItems = rules;
 let chatHasMore = true;
 let emptyChatOffsets = new Set();
+let chatKind = "group";
 let contextAvailable = true;
 let viewExact = null;
 let viewEffective = rules[0];
@@ -67,7 +68,7 @@ async function fixtureResponse(path, options = {}) {
     const result = { models: [{ id: "available-model", display_name: "Available model", default_effort_id: "medium",
       default_service_tier_id: "default", efforts: [{ id: "medium" }], service_tiers: [{ id: "default", name: "Standard" }] }],
     session_settings: { ...settings, turn_settings: null, message_context_mode: "current-only" },
-    model_catalog_error: null, context_mode_available: contextAvailable,
+    model_catalog_error: null, chat_kind: query.has("chat_id") ? chatKind : null, context_mode_available: contextAvailable,
     workspace_options: workspaceOptions[query.get("project")] || null,
     workspace_options_error: workspaceErrors[query.get("project")] || null };
     if (pendingWorkspace[query.get("project")]) return pauseRequest(pendingWorkspace[query.get("project")], result);
@@ -227,6 +228,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(posts.at(-1).body.rule_ids, ["second", "first", "third"]);
   assert.equal(posts.at(-1).body.order_revision, undefined);
 
+  chatKind = "p2p";
   contextAvailable = false;
   openDefaultEditor("chat", state.defaults.chat.items[0]);
   await flush();
@@ -516,6 +518,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   assert(defaultsInput("chat-body").textContent.includes("oc_exact"));
 
   // Exact defaults share the remote group picker, while p2p remains explicit ID entry.
+  chatKind = "group";
   contextAvailable = true;
   viewExact = null;
   viewEffective = null;
@@ -537,9 +540,14 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
     "opening the drawer does not request the group directory");
   defaultsInput("group").click();
   await flush();
+  contextAvailable = false; // Group on a backend without catch-up.
   defaultsInput("group-picker").querySelector(".chat-picker-option").click();
   await flush();
   assert.equal(defaultsInput("chat").value, "oc_picker");
+  assert.equal(defaultsInput("chat-kind").value, "group");
+  assert.equal(defaultsInput("group-picker").hidden, false);
+  assert.doesNotMatch(defaultsInput("note").textContent, /单聊|私聊/);
+  contextAvailable = true;
   assert.equal(defaultsInput("group-picker").querySelector(".chat-picker-selected-avatar").querySelector("img").src,
     "https://example.feishucdn.com/picker.jpg");
   assert(gets.some((path) => path.includes("mode=view&chat_id=oc_picker")));
@@ -587,6 +595,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   assert.match(idHelp.textContent, /不是用户 ID/);
   assert.match(idHelp.textContent, /与本机器人的聊天/);
   assert.equal(defaultsInput("context-field").hidden, true);
+  chatKind = "p2p";
   contextAvailable = false;
   defaultsInput("chat").value = "oc_p2p";
   defaultsInput("chat").dispatch("input");
@@ -597,6 +606,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   await closeDefaultEditor();
 
   // Unknown saved targets stay visible and locked through failed/unresolved metadata.
+  chatKind = null;
   contextAvailable = null;
   const unresolved = { ...exact, chat: { chatLabel: "旧目标", chatType: null, chatMode: null } };
   openDefaultEditor("chat", unresolved);
@@ -607,6 +617,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   assert.equal(defaultsInput("chat").disabled, true);
   assert.equal(idHelp.hidden, true, "read-only saved IDs should not look like editable targets");
   assert.match(defaultsInput("chat-help").textContent, /保留原聊天 ID/);
+  chatKind = "group";
   contextAvailable = true;
   await loadDefaultOptions();
   assert.equal(defaultsInput("chat-kind").value, "group");
@@ -623,7 +634,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   target.set({ chatId: "oc_group", chat: { chatType: "group", chatMode: "p2p" } });
   assert.equal(target.kind(), "group");
   target.set({ chatId: "oc_corrected", chat: { chatType: "p2p" } });
-  target.resolveKind(true);
+  target.resolveKind("group");
   assert.equal(target.kind(), "group");
   assert.equal(defaultsInput("chat").value, "oc_corrected");
   assert.equal(defaultsInput("chat-field").hidden, false, "correcting a typed target must not hide its ID behind an empty picker");
@@ -676,6 +687,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   target.close();
 
   // An unavailable avatar does not disable editing or saving an existing exact rule.
+  chatKind = "group";
   contextAvailable = true;
   pendingAvatar = {};
   const unavailableExisting = pendingAvatar;
@@ -697,6 +709,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   // do not produce spurious confirmations, including asynchronously read defaults.
   pendingOptions = {};
   openDefaultEditor("group_name");
+  assert.equal(defaultsInput("progress").value, "message");
   assert.equal(defaultEditorHasChanges(), false);
   pendingOptions.resolve();
   pendingOptions = null;

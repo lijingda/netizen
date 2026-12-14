@@ -842,8 +842,8 @@ def _task_feedback_form_elements(
             name=f"{prefix}_progress_card",
             placeholder="选择回复消息类型",
             options=(
-                ("普通消息", _progress_card_reference(False, initial.progress_card_settings)),
-                ("卡片（默认）", _progress_card_reference(True, initial.progress_card_settings)),
+                ("普通消息（默认）", _progress_card_reference(False, initial.progress_card_settings)),
+                ("卡片", _progress_card_reference(True, initial.progress_card_settings)),
             ),
             initial_option=_progress_card_reference(
                 initial.progress_card_enabled, initial.progress_card_settings,

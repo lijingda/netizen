@@ -1843,7 +1843,7 @@ Markdown 正文中将它显示为文件名，可附页码、幻灯片、工作�
 普通 Binding 每个新 Turn，以及 Goal 新 logical run，在 exact admission 中捕获当时的 Binding
 Task Feedback；Side 则在创建时一次性冻结 Parent 当时的 Task Feedback 并供所有 Side Turn
 沿用。运行中或 Side 创建后修改 Parent 配置不会改变已经捕获的 operation。新建会话默认
-关闭 Reaction Pulse、选择卡片，并开启过程展示和 Completion Mention。`progress_card_enabled` 为 true 时选择卡片，为 false 时选择普通消息。
+关闭 Reaction Pulse、选择普通消息，并开启过程展示和 Completion Mention。`progress_card_enabled` 为 true 时选择卡片，为 false 时选择普通消息。
 Reaction Pulse 单独控制 `THINKING` 闪烁。普通、Side 与 Goal 的生命周期表情始终尽力展示。
 Goal 管理卡独立于任务反馈。Completion Mention 在普通/Side 终态和 Goal 逻辑终态
 提及 admission 捕获的真人发起人；停止、执行状态未知、系统定时输入新建的 Turn 和机器人
@@ -3783,7 +3783,7 @@ UUID 保证重复点击不重复发消息，这些动作不加 nonce。SDK 改�
 
 `/new` 卡片只保留一个 form 和一个 Project 下拉框，包含全部 enabled Projects，以及
 Model、Effort、Speed、Reaction Pulse、回复消息类型、过程展示和 Completion Mention；群聊和群话题再增加 Mention
-Context Mode。Reaction Pulse 默认关闭，回复消息类型默认为卡片，过程展示和 Completion Mention 默认开启，四项可独立修改。
+Context Mode。Reaction Pulse 默认关闭，回复消息类型默认为普通消息，过程展示和 Completion Mention 默认开启，四项可独立修改。
 已有 Binding 保留各自的选择；
 结束提及的默认值与升级见 ADR 0063。默认 mode 是
 `current-only`，P2P 不显示 mode 字段。Model 下拉包含稳定的 `inherit Codex` sentinel；

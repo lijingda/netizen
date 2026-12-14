@@ -37,6 +37,7 @@ const models = [{ id: "native-default", display_name: "Native default", default_
   service_tiers: [{ id: "default", name: "Standard" }, { id: "priority", name: "Fast" }] }];
 let catalogError = null;
 let chatInfoError = null;
+let chatKind = "group";
 let contextAvailable = true;
 const fixturePlan = () => ({
   id: "plan-exact", revision: 7, name: "<b>Report</b>",
@@ -92,7 +93,9 @@ async function fixtureResponse(path, options = {}) {
   const mode = query.get("mode") || "list";
   if (mode === "options") {
     const result = { ok: true, session_settings: structuredClone(defaultSessionSettings),
-      models: catalogError ? [] : structuredClone(models), context_mode_available: chatInfoError ? null : contextAvailable,
+      models: catalogError ? [] : structuredClone(models),
+      chat_kind: !chatInfoError && query.has("chat_id") ? chatKind : null,
+      context_mode_available: chatInfoError ? null : contextAvailable,
       chat_info_error: chatInfoError,
       model_catalog_error: catalogError, workspace_options: workspaceOptions.get(query.get("project")) || null,
       workspace_options_error: workspaceErrors.get(query.get("project")) || null };
@@ -669,6 +672,7 @@ async function chooseScheduleTarget(value) {
   changeScheduleSessionSettings("model");
   assert.deepEqual(scheduleSessionPatch(), { turn_settings: null });
   catalogError = null;
+  chatKind = "p2p";
   contextAvailable = false;
   await openScheduleEditor(fixturePlan());
   assert.equal(scheduleInput("context").value, "current-only");
@@ -676,6 +680,7 @@ async function chooseScheduleTarget(value) {
   assert.match(scheduleInput("session-note").textContent, /私聊.*不支持/);
 
   // Recurring deadlines are canonicalized by the backend and shown in summaries.
+  chatKind = "group";
   contextAvailable = true;
   const deadlinePlan = fixturePlan();
   deadlinePlan.schedule = { ...deadlinePlan.schedule, end_at: "2030-03-01T18:00+08:00" };
@@ -1144,6 +1149,7 @@ async function chooseScheduleTarget(value) {
   assert.equal(scheduleRunStatus("input_unknown"), "输入接收情况待确认");
 
   // The new-topic flow uses the same group picker and an explicit, explained p2p mode.
+  chatKind = "group";
   contextAvailable = true;
   await openScheduleEditor();
   assert.equal(scheduleInput("chat-kind").value, "group");
@@ -1154,9 +1160,14 @@ async function chooseScheduleTarget(value) {
   assert.equal(scheduleInput("group-picker").querySelector(".chat-picker-empty-option"), null);
   scheduleInput("group").click();
   await flush();
+  contextAvailable = false; // Group on a backend without catch-up.
   scheduleInput("group-picker").querySelector(".chat-picker-option").click();
   await flush();
   assert.equal(scheduleInput("chat").value, "oc_picker");
+  assert.equal(scheduleInput("chat-kind").value, "group");
+  assert.equal(scheduleInput("group-picker").hidden, false);
+  assert.doesNotMatch(scheduleInput("session-note").textContent, /单聊|私聊/);
+  contextAvailable = true;
   assert.equal(scheduleInput("group-picker").querySelector(".chat-picker-selected-avatar").querySelector("img").src,
     "https://example.feishucdn.com/schedule.jpg");
   scheduleInput("group").click();
@@ -1200,6 +1211,7 @@ async function chooseScheduleTarget(value) {
   assert.equal(scheduleInput("chat").value, "oc_typed_group");
   await closeScheduleEditor();
 
+  chatKind = null;
   contextAvailable = null;
   await openScheduleEditor(fixturePlan());
   assert.equal(scheduleInput("chat-kind").value, "unknown");
@@ -1207,6 +1219,7 @@ async function chooseScheduleTarget(value) {
   assert.equal(scheduleInput("chat").value, "oc_other");
   assert.match(scheduleInput("chat-help").textContent, /保留原聊天 ID/);
   assert.equal(idHelp.hidden, false, "unresolved editable targets must retain their ID help");
+  chatKind = "p2p";
   contextAvailable = false;
   await loadScheduleSessionOptions();
   assert.equal(scheduleInput("chat-kind").value, "p2p");
@@ -1221,6 +1234,7 @@ async function chooseScheduleTarget(value) {
   await closeScheduleEditor();
 
   // Duplicate submissions are rejected before an outstanding group-validation read.
+  chatKind = "group";
   contextAvailable = true;
   await openNewScheduleEditor();
   await previewSchedule();

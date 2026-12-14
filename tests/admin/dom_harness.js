@@ -59,10 +59,15 @@ class Element {
       return this.querySelectorAll(ancestor).flatMap((node) => node.querySelectorAll(descendant));
     }
     const selectors = selector.split(",").map((value) => value.trim());
-    return this.children.flatMap((child) => [
-      ...(selectors.some((s) => child.matches(s)) ? [child] : []),
-      ...child.querySelectorAll(selector),
-    ]);
+    const matches = [];
+    function visit(node) {
+      for (const child of node.children) {
+        if (selectors.some((s) => child.matches(s))) matches.push(child);
+        visit(child);
+      }
+    }
+    visit(this);
+    return matches;
   }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   closest(selector) { return this.matches(selector) ? this : this.parentElement?.closest(selector) || null; }

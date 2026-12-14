@@ -316,12 +316,15 @@ class SessionDefaultsTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_options_p2p_and_model_outage(self):
         options = await self.service.manage({"mode": "options"})
+        self.assertIsNone(options["chat_kind"])
         self.assertTrue(options["context_mode_available"])
         self.assertEqual(options["models"][0]["id"], "model")
         self.assertEqual(options["session_settings"]["turn_settings"]["model_id"], "model")
+        self.assertFalse(options["session_settings"]["progress_card_enabled"])
         self.runtime.model_catalog.side_effect = RuntimeError("offline")
         self.chats.get_chat_info.return_value = SimpleNamespace(chat_mode="p2p")
         options = await self.service.manage({"mode": "options", "chat_id": "oc_chat"})
+        self.assertEqual(options["chat_kind"], "p2p")
         self.assertFalse(options["context_mode_available"])
         self.assertEqual(options["models"], [])
         self.assertIsNotNone(options["model_catalog_error"])

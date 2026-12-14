@@ -267,7 +267,7 @@ class SessionDefaultsService:
         self, chat_id: str | None, *, project: str | None = None,
         expected_project_revision: int | None = None,
     ) -> dict[str, Any]:
-        kind = (await self._chat(chat_id))[0] if chat_id is not None else "group"
+        kind = (await self._chat(chat_id))[0] if chat_id is not None else None
         catalog = None
         error = None
         try:
@@ -289,6 +289,7 @@ class SessionDefaultsService:
             except Exception:
                 workspace_error = "worktree 选项暂不可用，请稍后刷新。"
         return {"models": _models(catalog, speed=self._form.speed), "session_settings": self._form.defaults(catalog).to_dict(),
+                "chat_kind": kind,
                 "context_mode_available": self._form.catch_up and kind != "p2p", "model_catalog_error": error,
                 "workspace_options": workspace_options, "workspace_options_error": workspace_error}
 
