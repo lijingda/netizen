@@ -109,11 +109,11 @@
             <h4>本次删除范围</h4>
             <dl class="project-delete-summary">
               <div><dt>关联会话</dt><dd id="project-delete-sessions"></dd></div>
-              <div data-codex-only><dt>临时会话（Side）</dt><dd id="project-delete-sides"></dd></div>
-              <div data-codex-only><dt>定时计划</dt><dd id="project-delete-plans"></dd></div>
-              <div data-codex-only><dt>交接或未决的定时执行</dt><dd id="project-delete-runs"></dd></div>
+              <div data-requires-item="side"><dt>临时会话（Side）</dt><dd id="project-delete-sides"></dd></div>
+              <div><dt>定时计划</dt><dd id="project-delete-plans"></dd></div>
+              <div><dt>交接或未决的定时执行</dt><dd id="project-delete-runs"></dd></div>
             </dl>
-            <p class="hint" data-codex-only>包含所有归档会话，不受会话页面筛选影响。临时会话将结束并移除；定时计划删除后，后续会话清理失败也不会恢复计划。</p>
+            <p class="hint"><span data-requires-item="archive">包含所有归档会话，不受会话页面筛选影响。</span><span data-requires-item="side">临时会话将结束并移除。</span>定时计划删除后，后续会话清理失败也不会恢复计划。</p>
             <div class="project-delete-preserved"><strong>原项目代码目录保留</strong><code id="project-delete-cwd"></code></div>
           </div>
           <section id="project-delete-worktree-option" class="project-delete-worktree-option" hidden>
