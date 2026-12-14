@@ -13,15 +13,16 @@ from netizen_cli.bindings import BindingTurnSettings
 from netizen_cli.domain import FeishuScope, ScheduledConversation, ScheduledOrigin, ScopeKind
 from netizen_cli.process_messages import Created, Ok
 from netizen_cli.runtime.agy.models import apply_opening_settings
-from netizen_cli.runtime.contracts import ThreadActivityChanged
+from netizen_cli.runtime.contracts import InputResultUnknown, RuntimeClosed, ThreadActivityChanged
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from tests.support.agy_channel import AgyChannelFixture
 from tests.support.channel_cards import elements
 from tests.support.channel_messages import PNG
 from tests.support.channel_results import sent_result
+from tests.test_agy_catalog import page
 from tests.test_agy_execution import DAEMON, ERROR, UNFINISHED_NOTE, USAGE, expect_prompt, response, text_update, update_batch
-from tests.test_agy_process import ScriptedAcpTest
+from tests.test_agy_process import INITIALIZE, ScriptedAcpTest, handshake
 from tests.test_agy_session_resources import configs
 
 
@@ -68,6 +69,30 @@ class ScheduledOpeningTests(AgyChannelFixture, ScriptedAcpTest):
 
     async def test_run_handoff_failure_keeps_registered_session_for_retry(self):
         await self.check_registered_failure(self.runtime.run_handoff, "register")
+
+    async def test_shutdown_during_initialize_releases_the_run_before_creation(self):
+        self.steps(INITIALIZE, {"barrier": "initialized"}, {"reply": "initialize", "result": handshake()}, *page())
+        owner = asyncio.create_task(self.submit_initial())
+        await self.at_barrier()
+        self.runtime.close_admission()
+        (self.directory / "initialized").touch()
+        with self.assertRaises(RuntimeClosed):
+            await owner
+        # The peer expects list as the first request after initialization.
+        await (await self.runtime.process.acquire()).client.list_sessions()
+        run = self.store.schedules.get_run(self.run_id)
+        self.assertEqual((run.barrier, run.error_code), ("released", "input_rejected"))
+        self.assertIsNone(self.store.get(self.scheduled.id).native_thread_id)
+        self.assertIsNone(self.store.scheduled_initial_reservation(self.scheduled.id))
+
+    async def test_lost_creation_response_keeps_the_run_unknown(self):
+        self.script({"expect": "session/new"}, "exit")
+        with self.assertRaises(InputResultUnknown):
+            await self.submit_initial()
+        run = self.store.schedules.get_run(self.run_id)
+        self.assertEqual((run.barrier, run.error_code), ("unknown", "initial_start_unknown"))
+        self.assertTrue(self.runtime.uncertain_attachment(self.scheduled.id))
+        self.assertEqual(self.store.scheduled_initial_reservation(self.scheduled.id), self.run_id)
 
 
 class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):

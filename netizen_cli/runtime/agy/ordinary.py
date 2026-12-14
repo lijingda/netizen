@@ -317,12 +317,18 @@ class AgyOrdinarySessions(AgySessions):
             if attempt is not None:
                 self._starting[bid] = attempt
             handed_off = False
-            settings = self._bindings.get(bid).turn_settings
+            attachment_admitted = False
             provisional: SessionStream | None = None
 
+            def before_attach() -> None:
+                nonlocal attachment_admitted
+                revalidate(binding.native_thread_id)
+                attachment_admitted = True
+
             try:
+                settings = self._bindings.get(bid).turn_settings
                 stream = await self.attach_locked(bid, Path(binding.working_cwd) if binding.working_cwd else cwd,
-                                                  before_attach=lambda: revalidate(binding.native_thread_id), defer_new=True)
+                                                  before_attach=before_attach, defer_new=True)
                 if binding.native_thread_id is None:
                     provisional = stream
 
@@ -385,8 +391,8 @@ class AgyOrdinarySessions(AgySessions):
                     raise
             except BaseException as error:
                 if initial_run_id is not None and not handed_off:
-                    self._admission.fail_initial(initial_run_id, bid, begun=True,
-                        rejected=provisional is not None or isinstance(error, (InputRejected, AgyUnavailable)))
+                    unknown = attachment_admitted and self.uncertain_attachment(bid)
+                    self._admission.fail_initial(initial_run_id, bid, begun=True, rejected=not unknown)
                 if isinstance(error, AgyUnavailable):
                     raise InputRejected(str(error)) from error
                 raise
