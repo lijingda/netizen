@@ -14,7 +14,7 @@ from ...process_activity import ProcessActivityWindow
 from ...progress_card_settings import MAX_OPERATION_ROWS
 from ...turn_activity import (
     ACTIVITY_PLAN_LIMIT, ACTIVITY_TEXT_HARD_LIMIT, TurnActivityEvent, TurnActivityKind, TurnActivityStatus,
-    TurnPlanStepSnapshot, TurnPlanStepState, sanitize_activity_text,
+    TurnPlanStepSnapshot, TurnPlanStepState, operation_summary, sanitize_activity_operation_text, sanitize_activity_text,
 )
 from ..contracts import TurnActivitySnapshot
 
@@ -40,7 +40,7 @@ class SegmentActivity:
         self._timestamp = 0
         self._text_open = False
         self._last_text_in_window = False
-        self._tools: dict[str, tuple[TurnActivityKind, TurnActivityStatus]] = {}
+        self._tools: dict[str, tuple[TurnActivityKind, TurnActivityStatus, str | None]] = {}
         # An active tool may outlive the bounded window of displayed operations.
         self.running_tools: set[str] = set()
 
@@ -113,14 +113,20 @@ class SegmentActivity:
         self._end_text()
         if isinstance(event, (schema.ToolCallStart, schema.ToolCallProgress)):
             # ACP progress frames are patches. Keep only the last bounded, safe projection.
-            kind, state = self._tools.pop(event.tool_call_id, (TurnActivityKind.TOOL, TurnActivityStatus.IN_PROGRESS))
+            settings = self.feedback.progress_card_settings
+            assert settings is not None
+            limit = settings.operation_max_chars
+            kind, state, title = self._tools.pop(
+                event.tool_call_id, (TurnActivityKind.TOOL, TurnActivityStatus.IN_PROGRESS, None))
             if event.kind:
                 kind = {"execute": TurnActivityKind.COMMAND, "edit": TurnActivityKind.FILE_CHANGE}.get(
                     event.kind, TurnActivityKind.TOOL)
             if event.status:
                 state = {"completed": TurnActivityStatus.COMPLETED, "failed": TurnActivityStatus.FAILED}.get(
                     event.status, TurnActivityStatus.IN_PROGRESS)
-            self._tools[event.tool_call_id] = kind, state
+            if event.title is not None:
+                title = sanitize_activity_operation_text(event.title, limit=limit)
+            self._tools[event.tool_call_id] = kind, state, title
             if isinstance(event, schema.ToolCallStart) or event.status is not None:
                 if state is TurnActivityStatus.IN_PROGRESS:
                     self.running_tools.add(event.tool_call_id)
@@ -128,7 +134,12 @@ class SegmentActivity:
                     self.running_tools.discard(event.tool_call_id)
             if len(self._tools) > MAX_OPERATION_ROWS:
                 del self._tools[next(iter(self._tools))]
-            self.window.observe((TurnActivityEvent("tool:" + event.tool_call_id, kind, state, now),), self.feedback)
+            text = title
+            if title and kind is TurnActivityKind.COMMAND:
+                text = operation_summary("执行命令", title, limit=limit)
+            elif title and kind is TurnActivityKind.FILE_CHANGE:
+                text = operation_summary("修改文件", title, limit=limit)
+            self.window.observe((TurnActivityEvent("tool:" + event.tool_call_id, kind, state, now, text),), self.feedback)
         elif isinstance(event, (schema.AgentPlanUpdate, schema.AgentPlanContentUpdate, schema.AgentPlanRemovedUpdate)):
             entries = (event.entries if isinstance(event, schema.AgentPlanUpdate) else event.plan.entries
                        if isinstance(event, schema.AgentPlanContentUpdate) and isinstance(event.plan, schema.PlanUpdateItems)

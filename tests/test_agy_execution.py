@@ -1,16 +1,18 @@
 import asyncio
 from itertools import permutations
+from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from acp import schema
 
-from netizen_cli.bindings import BindingConflict, BindingStore
+from netizen_cli.bindings import BindingConflict, BindingStore, BindingTaskFeedback
 from netizen_cli.domain import ActiveState, FeishuScope, ScopeKind
 from netizen_cli.ordinary_sessions import BackgroundActivity
 from netizen_cli.progress_card_settings import MAX_OPERATION_ROWS, ProgressCardSettings
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.prompt_inputs import PreparedPrompt, PromptImage
 from netizen_cli.runtime.admission import OrdinaryAdmission
+from netizen_cli.runtime.agy.activity import SegmentActivity
 from netizen_cli.runtime.agy.sessions import AgySessions
 from netizen_cli.runtime.contracts import (
     InputRejected, InputResultUnknown, StopDisposition, SubmitDisposition, ThreadStopping, TurnObservationUnavailable,
@@ -45,6 +47,46 @@ USAGE = {"update": {"sessionUpdate": "usage_update", "used": 1, "size": 2}}
 def update_batch(*updates):
     return ({"expect": "session/list"},
             {"batch": [*updates, {"reply": "session/list", "result": {"sessions": []}}]})
+
+
+class ToolActivityTests(TestCase):
+    def setUp(self):
+        self.settings = ProgressCardSettings(operation_max_chars=24)
+        self.activity = SegmentActivity(BindingTaskFeedback(progress_card_settings=self.settings), background=False)
+
+    def observe(self, event):
+        self.activity.update(event)
+        row = self.activity.snapshot_window().operations(self.settings)[-1]
+        return row.kind.value, row.text
+
+    def test_title_patches_are_independent_per_call(self):
+        cases = (
+            ("execute", "ls -la", "command", "执行命令 · ls -la"),
+            ("edit", "File a.py", "fileChange", "修改文件 · File a.py"),
+            ("read", "File b.py", "tool", "File b.py"),
+            (None, "Lookup", "tool", "Lookup"),
+        )
+        for i, (kind, title, expected_kind, text) in enumerate(cases):
+            start = schema.ToolCallStart(tool_call_id=str(i), kind=kind, title=title)
+            self.assertEqual(self.observe(start), (expected_kind, text))
+        for i, (_, _, expected_kind, text) in enumerate(cases):
+            patch = schema.ToolCallProgress(tool_call_id=str(i), status="completed")
+            self.assertEqual(self.observe(patch), (expected_kind, text))
+        self.assertEqual(self.observe(schema.ToolCallProgress(tool_call_id="0", title="pwd")),
+                         ("command", "执行命令 · pwd"))
+        self.assertEqual(self.observe(schema.ToolCallProgress(tool_call_id="0", kind="read")), ("tool", "pwd"))
+        self.assertEqual(self.observe(schema.ToolCallProgress(tool_call_id="0", title="")), ("tool", None))
+
+    def test_title_preview_filters_before_truncation_and_omits_blank_details(self):
+        limit = self.settings.operation_max_chars
+        for kind, prefix in (("execute", "执行命令 · "), ("edit", "修改文件 · "), ("search", "")):
+            with self.subTest(kind=kind):
+                def preview(title):
+                    return self.observe(schema.ToolCallStart(tool_call_id=kind, kind=kind, title=title))[1]
+
+                self.assertIsNone(preview(" \t\n"))
+                self.assertEqual(preview("x" * limit + " --token abc123"), prefix + "[敏感内容已隐藏]")
+                self.assertEqual(preview("x" * (limit + 1)), prefix + "x" * (limit - len(prefix) - 1) + "…")
 
 
 class ExecutionTests(ScriptedAcpTest):
@@ -334,7 +376,7 @@ class ExecutionTests(ScriptedAcpTest):
         usage = {"update": {"sessionUpdate": "usage_update", "used": 2, "size": 5}}
         before = [text_update("\n\nfirst"), text_update(" phase"), usage, text_update("\n\nsecond phase  "),
                   text_update("thought-sentinel", kind="agent_thought_chunk"),
-                  {"update": {"sessionUpdate": "tool_call", "toolCallId": "tool", "title": "title-sentinel",
+                  {"update": {"sessionUpdate": "tool_call", "toolCallId": "tool", "title": "ls -la",
                               "kind": "execute", "rawInput": {"value": "input-sentinel"}}},
                   {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "tool", "status": "completed",
                               "rawOutput": "output-sentinel"}},
@@ -361,7 +403,8 @@ class ExecutionTests(ScriptedAcpTest):
                          (proof.turn_id, "opener", "final"))
         self.assertEqual([row.text for row in outcome.activity.commentary], ["first phase\n\nsecond phase"])
         self.assertEqual([s.step for s in outcome.activity.steps], ["plan"])
-        self.assertEqual([(r.kind.value, r.status.value) for r in outcome.activity.operations], [("command", "completed")])
+        self.assertEqual([(r.kind.value, r.status.value, r.text) for r in outcome.activity.operations],
+                         [("command", "completed", "执行命令 · ls -la")])
         self.assertNotIn("sentinel", repr(outcome))
         if split:
             await stream.connection.client.list_sessions()
