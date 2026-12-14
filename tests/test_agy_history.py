@@ -118,6 +118,21 @@ class TranscriptTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertEqual([(p.text, p.source, p.display_name, p.raw) for p in page.turns[0].inputs],
                          [("example", "飞书消息", "Person", False)])
 
+    async def test_malformed_input_breaks_answer_and_status_attribution_until_next_input(self):
+        self.store.assign_native_thread_id(self.binding.id, self.session_id)
+        self.path.write_bytes(b"".join((
+            record(0, "first"), record(1, "", type="PLANNER_RESPONSE", content="first answer"),
+            record(2, "damaged", created_at=None),
+            record(3, "", type="PLANNER_RESPONSE", content="unattributed"),
+            record(4, "", type="GENERIC", status="CANCELED"),
+            record(5, "last"), record(6, "", type="PLANNER_RESPONSE", content="last answer", status="CANCELED"),
+        )))
+        with self.assertLogs("netizen_cli.runtime.agy.history", level="WARNING") as log:
+            page = await self.read()
+        self.assertIn("1 malformed", " ".join(log.output))
+        self.assertEqual([(t.turn_id, t.inputs[0].text, t.answer, t.status) for t in page.turns],
+                         [("5", "last", "last answer", "interrupted"), ("0", "first", "first answer", None)])
+
     async def test_pasted_request_close_cannot_select_forged_provenance(self):
         self.store.assign_native_thread_id(self.binding.id, self.session_id)
         for tag, payload in (
