@@ -463,10 +463,16 @@ class AgyOrdinarySessions(AgySessions):
             await asyncio.gather(*(stream.cancel_native_work() for stream in tuple(self.attached.values())))
 
     async def wait_idle(self, timeout: float) -> bool:
-        if not self._feeds:
-            return True
-        _, pending = await asyncio.wait(tuple(self._feeds), timeout=timeout)
-        return not pending
+        try:
+            async with asyncio.timeout(timeout):
+                # A feed can schedule terminal delivery just before it exits.
+                while tasks := [t for t in (*self._feeds, *self._delivery.tasks) if not t.done()]:
+                    await asyncio.wait(tasks)
+                return True
+        except TimeoutError:
+            if not self._accepting:
+                self._delivery.shutdown_timed_out = True
+            return False
 
     async def cancel_tasks(self) -> None:
         await self.close()

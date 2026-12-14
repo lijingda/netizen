@@ -477,6 +477,69 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertIn("任务已中断", str(card))
         self.assertNotIn("结果未知", str((self.channel.updates, self.channel.replies)))
 
+    async def shutdown_with_pending_typing(self, *, expire):
+        app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+            expect_prompt("opening"), {"expect": "session/cancel"}, response("opening", "cancelled"))
+        self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user",
+            task_feedback=BindingTaskFeedback(progress_card_enabled=True, completion_mention_enabled=False))
+        self.channel.reply_results.append(sent_result("running-card", chat_id="oc_direct"))
+        typing, release, published, draining, unknown = (asyncio.Event() for _ in range(5))
+        add, reply, wait = self.channel.add_reaction, self.channel.reply, runtime.wait_idle
+        results = []
+
+        async def gated_add(anchor, emoji):
+            if emoji == "Typing":
+                typing.set()
+                await release.wait()
+            return await add(anchor, emoji)
+
+        async def record_reply(message, content, opts=None):
+            result = await reply(message, content, opts)
+            if "结果未知" in str(content):
+                unknown.set()
+            published.set()
+            return result
+
+        async def wait_idle(timeout):
+            await owner  # The cancelled prompt handed off its terminal while Typing is still blocked.
+            draining.set()
+            results.append(await wait(0 if expire else timeout))
+            return results[-1]
+
+        with (patch.object(self.channel, "add_reaction", gated_add), patch.object(self.channel, "reply", record_reply),
+              patch.object(runtime, "wait_idle", wait_idle)):
+            async with asyncio.timeout(8):
+                owner = asyncio.create_task(app.handle_message(FakeMessage("work", message_id="opening")))
+                await typing.wait()
+                await published.wait()
+                closing = asyncio.create_task(self.core.close())
+                try:
+                    await draining.wait()
+                    if expire:
+                        await unknown.wait()
+                    else:
+                        self.assertEqual(results, [])
+                finally:
+                    release.set()
+                    await closing
+        self.assertEqual(results, [not expire])
+        (mid, card), = self.channel.updates
+        self.assertEqual(mid, "running-card")
+        notices = [(anchor, text) for anchor, text in self.channel.replies if isinstance(text, str)]
+        if expire:
+            self.assertIn("结果未知", str(card))
+            self.assertEqual(notices, [("opening", "服务正在停止，本次执行的结果未知。")])
+        else:
+            self.assertIn("任务已中断", str(card))
+            self.assertEqual(notices, [])
+
+    async def test_shutdown_drains_terminal_waiting_on_typing(self):
+        await self.shutdown_with_pending_typing(expire=False)
+
+    async def test_shutdown_owns_unknown_notice_after_typing_exceeds_budget(self):
+        await self.shutdown_with_pending_typing(expire=True)
+
     async def test_service_message_opens_and_delivers_and_closed_tools_cannot_write(self):
         app, runtime = await self.assembled({"expect": "session/new", "params": {"additionalDirectories": [str(self.skill_root)]}},
             {"reply": "session/new", "result": {"sessionId": "synthetic", "configOptions": configs()}},
