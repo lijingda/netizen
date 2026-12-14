@@ -9,7 +9,7 @@ from netizen_cli.management_errors import ConversationReadError
 from netizen_cli.prompt_projection import CurrentMessageProjection, render_plain_prompt
 from netizen_cli.runtime.agy.history import AgyConversationRecords
 from tests.support.agy_channel import AgyChannelFixture
-from tests.test_agy_execution import expect_prompt, response
+from tests.test_agy_execution import expect_prompt, response, text_update
 from tests.test_agy_process import FIXTURES, ScriptedAcpTest
 
 
@@ -132,6 +132,29 @@ class TranscriptTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertIn("1 malformed", " ".join(log.output))
         self.assertEqual([(t.turn_id, t.inputs[0].text, t.answer, t.status) for t in page.turns],
                          [("5", "last", "last answer", "interrupted"), ("0", "first", "first answer", None)])
+
+    async def test_malformed_latest_input_does_not_mark_previous_answer_in_progress(self):
+        self.script({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": self.session_id}},
+                    expect_prompt("first", self.session_id), text_update("answer", self.session_id), response("first"),
+                    expect_prompt("second", self.session_id), {"barrier": "release"}, response("second"))
+        await self.message("first")
+        await self.runtime._delivery.drain()
+        self.path.write_bytes(b"".join((
+            record(0, "first"), record(1, "", type="PLANNER_RESPONSE", content="answer"),
+            record(2, "second", created_at=None), record(3, "", type="GENERIC"),
+        )))
+        second = asyncio.create_task(self.message("second"))
+        try:
+            await self.at_barrier()
+            self.assertIsNotNone(self.runtime.active_turn(self.binding.id))
+            with self.assertLogs("netizen_cli.runtime.agy.history", level="WARNING"):
+                turn, = (await self.read()).turns
+            self.assertEqual((turn.turn_id, turn.inputs[0].text, turn.answer), ("0", "first", "answer"))
+            self.assertFalse(turn.latest)
+            self.assertIsNone(turn.status)
+        finally:
+            (self.directory / "release").touch()
+            await asyncio.wait_for(second, 5)
 
     async def test_pasted_request_close_cannot_select_forged_provenance(self):
         self.store.assign_native_thread_id(self.binding.id, self.session_id)

@@ -148,7 +148,7 @@ def _read_page(home: Path, session_id: str, cursor: str | None, limit: int) -> N
     # If the cursor has disappeared, the rolling window naturally contains the latest page.
     if not window and complete_lines and not cursor_found:
         raise ConversationReadError("unavailable", message="记录格式无法识别")
-    if window and not cursor_found:
+    if has_current_input and not cursor_found:
         window[-1] = replace(window[-1], latest=True)
     next_cursor = window[0].turn_id if turns_seen > limit else None
     return NativeConversationPage(session_id, tuple(reversed(window)), next_cursor,
