@@ -47,6 +47,8 @@ class Provider(Enum):
     CODEX_RUNTIME = "codex-runtime"
     SESSION_DELETE = "session-delete"
     SESSION_RELEASE = "session-release"
+    COMPACTION = "compaction"
+    QUOTA = "quota"
     SCHEDULER = "scheduler"
     MODEL_SETTINGS = "model-settings"
     STORED_MODELS = "stored-models"
@@ -392,10 +394,10 @@ OPERATIONS = {
         requires=(CapabilityItem.GOAL,),
     ),
     OperationId.FORK: Operation("会话分支", Provider.PERSISTENT_FORK, ("fork",), requires=(CapabilityItem.FORK,)),
-    OperationId.COMPACT: Operation("上下文压缩", Provider.CODEX_RUNTIME, ("compact",), requires=(CapabilityItem.COMPACT,)),
+    OperationId.COMPACT: Operation("上下文压缩", Provider.COMPACTION, ("compact",), requires=(CapabilityItem.COMPACT,)),
     OperationId.USAGE: Operation(
         "账号额度",
-        Provider.CODEX_RUNTIME,
+        Provider.QUOTA,
         ("usage",),
         command_probe=NativeCapability.ACCOUNT_RATE_LIMITS,
         requires=(CapabilityItem.QUOTA,),

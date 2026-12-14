@@ -34,6 +34,7 @@ from ..attachments import AttachmentStore
 from .chat_labels import ChatLabel, ChatLabelProvider, ChatLabelResolver
 from .chat_directory import AvailableChat, AvailableChatPage, ChatDirectory, ChatDirectoryError
 from ..chat_targets import ValidatedChatTarget
+from ..channel.modules import ChannelModules
 from .coordination import ScopeCoordinator
 from .updates import UpdateService
 from ..bindings import (
@@ -733,6 +734,7 @@ class InstanceManagementService:
         self.forks = self.handoffs.forks
         self.removal_sides = self.handoffs.live_sides if policy.supports(CapabilityItem.SIDE) else None
         self.names = runtime.names if isinstance(runtime, ManagementRuntimePort) else SessionNames.from_runtime(runtime)
+        self.channel_modules: ChannelModules | None = None
         self.policy = policy.bind(self.has_provider)
         self.stored_models = stored_models
         if self.stored_models is None and isinstance(runtime, ManagementRuntimePort) and policy.supports(CapabilityItem.MODEL_INTENT):
@@ -923,6 +925,10 @@ class InstanceManagementService:
                 return True
             case Provider.SESSION_RELEASE:
                 return self.handoffs.release is not None
+            case Provider.COMPACTION:
+                return self.channel_modules is not None and self.channel_modules.compaction is not None
+            case Provider.QUOTA:
+                return self.channel_modules is not None and self.channel_modules.quota is not None
             case Provider.SESSION_DELETE | Provider.CODEX_RUNTIME:
                 return True
             case Provider.SCHEDULER:

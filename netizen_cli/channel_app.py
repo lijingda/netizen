@@ -134,6 +134,7 @@ class ChannelApplication(ChannelEntry):
         self._app_id = app_id
         self._channel = channel
         self._chat_avatars = ChatAvatarImages(channel)
+        management.channel_modules = modules
         self._policy = management.policy
         self._session_form = management.session_form
         self._modules = modules

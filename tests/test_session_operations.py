@@ -219,6 +219,45 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         result["missingOne"] = {name: sorted(c.value for c in resolved(probes | {name: None})) for name in probes}
         assert_reference(self, "probe_surfaces", result)
 
+    async def test_compaction_and_quota_require_their_own_channel_ports(self):
+        from netizen_cli.runtime.codex_channel import codex_channel_modules
+        from tests.support.channel_fixtures import side_channel_fixture
+
+        for port, operation, other in (
+            ("compaction", OperationId.COMPACT, OperationId.USAGE),
+            ("quota", OperationId.USAGE, OperationId.COMPACT),
+        ):
+            def modules(runtime):
+                return replace(codex_channel_modules(runtime), **{port: None})
+
+            with self.subTest(port=port), patch("tests.support.codex_channel.codex_channel_modules", modules):
+                async with side_channel_fixture() as fx:
+                    fx.runtime.available_capabilities = frozenset(NativeCapability)
+                    policy = fx.management.policy
+                    self.assertTrue(policy.declares(operation))
+                    self.assertTrue(policy.allows(other))
+                    for surface in ("command", "card", "api"):
+                        with self.assertRaises(BackendUnsupported):
+                            policy.require(operation, surface)
+                    command = "/" + operation.value
+
+                    async def send(text, topic=None):
+                        message = FakeMessage(text, message_id=f"om-{topic}-{text[1:]}", chat_id="oc-direct",
+                                              thread_id=topic, mentioned_bot=False)
+                        await fx.app.handle_message(message)
+                        return fx.channel.replies[-1][1]
+
+                    self.assertNotIn(command, str(await send("/help")))
+                    self.assertIn("不支持", str(await send(command)))
+                    if operation is OperationId.USAGE:
+                        source = FakeMessage("/side", message_id="om-side", chat_id="oc-direct", mentioned_bot=False)
+                        fx.binding_for(source)
+                        fx.queue_promoted_topic(chat_id="oc-direct", root_id="om-root", seed_id="om-seed", topic_id="omt-side")
+                        await fx.app.handle_message(source)
+                        self.assertIsNotNone(fx.store.side_topic_for_source(app_id="cli_test", source_message_id=source.id))
+                        self.assertNotIn(command, str(await send("/help", "omt-side")))
+                        self.assertIn("不支持", str(await send(command, "omt-side")))
+
     async def test_records_port_supplies_safe_diagnostic_to_admin(self):
         from netizen_cli.management_errors import ConversationReadError
 
