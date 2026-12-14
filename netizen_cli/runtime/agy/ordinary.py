@@ -336,7 +336,7 @@ class AgyOrdinarySessions(AgySessions):
                     await apply_opening_settings(stream, settings, check_stream)
 
                 def before_open() -> None:
-                    # No yield from final validation through registration and the native send.
+                    # No yield up to the public SDK call. The SDK may wait on its send lock before writing the frame.
                     if settings is not None:
                         require_opening_settings(stream.model_options, settings)
                     if initial_run_id is not None:
@@ -395,7 +395,8 @@ class AgyOrdinarySessions(AgySessions):
                     self._starting.pop(bid)
                     if not attempt.resolved.is_set():
                         attempt.resolve(StartFailure.REJECTED)
-                if provisional is not None and not handed_off:
+                if (provisional is not None and not handed_off
+                        and self.pending_metadata.get(provisional.session_id) is provisional.metadata):
                     await self.close_provisional(provisional.connection, provisional.session_id)
 
     def capture_turn_start(self, binding_id: str) -> TurnStartAttempt | None:

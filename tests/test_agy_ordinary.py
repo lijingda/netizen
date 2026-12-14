@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sqlite3
 from contextlib import ExitStack
 from itertools import permutations
 from types import SimpleNamespace
@@ -7,10 +8,14 @@ from unittest.mock import AsyncMock, patch
 
 from lark_channel import OutboundPost, OutboundSender
 
+from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingTurnSettings
+from netizen_cli.domain import FeishuScope, ScheduledConversation, ScheduledOrigin, ScopeKind
 from netizen_cli.process_messages import Created, Ok
 from netizen_cli.runtime.agy.models import apply_opening_settings
 from netizen_cli.runtime.contracts import ThreadActivityChanged
+from netizen_cli.schedules.models import ScheduleRule
+from netizen_cli.worktrees.policy import WorkspacePolicy
 from tests.support.agy_channel import AgyChannelFixture
 from tests.support.channel_cards import elements
 from tests.support.channel_messages import PNG
@@ -18,6 +23,51 @@ from tests.support.channel_results import sent_result
 from tests.test_agy_execution import DAEMON, ERROR, UNFINISHED_NOTE, USAGE, expect_prompt, response, text_update, update_batch
 from tests.test_agy_process import ScriptedAcpTest
 from tests.test_agy_session_resources import configs
+
+
+class ScheduledOpeningTests(AgyChannelFixture, ScriptedAcpTest):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        await self.channel(policy=BackendPolicy("agy"))
+        plan = self.store.schedules.create(workspace=WorkspacePolicy(), name="plan", instructions="work", project_alias="test",
+            app_id="cli_test", chat_id="chat", schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
+            request_id="scheduled", now=100)
+        self.run_id = self.store.schedules.claim_due(plan.plan_id, app_id="cli_test", now=160).run.id
+        self.store.schedules.set_run(self.run_id, phase="publishing_topic", root_message_id="root", topic_id="topic",
+                                     origin_message_id="seed")
+        self.scheduled = self.store.create_scheduled_binding(run_id=self.run_id,
+            scope=FeishuScope("cli_test", "chat", ScopeKind.TOPIC, "topic"))
+        self.origin = ScheduledOrigin("cli_test", "chat", "seed", ScheduledConversation("topic"), plan.plan_id, self.run_id)
+
+    async def submit_initial(self):
+        return await self.runtime.submit_initial(run_id=self.run_id, binding=self.scheduled, cwd=self.directory,
+            input="scheduled", owner_id="scheduler", origin=self.origin)
+
+    async def check_registered_failure(self, target, method):
+        self.script(*self.new_session())
+        client = (await self.runtime.process.acquire()).client
+        with (patch.object(client, "prompt") as prompt, patch.object(client, "close_session") as close,
+              patch.object(target, method, side_effect=sqlite3.OperationalError("write failed")),
+              self.assertRaisesRegex(sqlite3.OperationalError, "write failed")):
+            await self.submit_initial()
+        prompt.assert_not_called()
+        close.assert_not_called()
+        self.assertEqual(self.store.get(self.scheduled.id).native_thread_id, "s")
+        stream = self.runtime.attached["s"]
+        self.assertFalse(self.runtime.pending_metadata)
+        self.assertIsNone(stream.segment)
+        self.assertIsNone(self.runtime._host.current(self.scheduled.id))
+        run = self.store.schedules.get_run(self.run_id)
+        self.assertEqual((run.barrier, run.error_code), ("released", "input_rejected"))
+        await self.runtime.activate_exact(self.scheduled.id)
+        self.assertIs(self.runtime.attached["s"], stream)
+        self.assertEqual(self.store.get(self.scheduled.id).working_cwd, str(self.directory))
+
+    async def test_workspace_sync_failure_keeps_registered_session_for_retry(self):
+        await self.check_registered_failure(self.store, "sync_native_workspace")
+
+    async def test_run_handoff_failure_keeps_registered_session_for_retry(self):
+        await self.check_registered_failure(self.runtime.run_handoff, "register")
 
 
 class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):

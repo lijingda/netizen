@@ -205,10 +205,10 @@ class AgySessions:
         if new:
             self._bindings.worktrees.require_cwd_not_deleting(stream.cwd)
             self._admission.register_target(stream.binding_id, stream.session_id)
-            self.pending_metadata.pop(stream.session_id, None)
+        self.attached[stream.session_id] = stream
+        self.pending_metadata.pop(stream.session_id, None)
         self._bindings.sync_native_workspace(stream.binding_id, expected_native_thread_id=stream.session_id,
                                               working_cwd=str(stream.cwd))
-        self.attached[stream.session_id] = stream
 
     async def close_provisional(self, handle: AgyConnection, session_id: str) -> None:
         # No prompt was sent. This empty session cannot be found by the cold cwd lookup.
