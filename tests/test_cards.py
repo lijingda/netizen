@@ -2742,7 +2742,7 @@ class CardRendererTest(unittest.TestCase):
         )
         self.assertEqual(
             fields["new_progress_card"]["initial_option"],
-            "progress-card:v1:[true,null]",
+            "progress-card:v1:[false,null]",
         )
         self.assertNotIn("new_prompt", fields)
         self.assertEqual(len(_elements(outbound.card, "form")), 1)
@@ -2949,7 +2949,7 @@ class CardRendererTest(unittest.TestCase):
             MentionContextMode.CURRENT_ONLY,
         )
         self.assertFalse(decoded.reaction_pulse_enabled)
-        self.assertTrue(decoded.progress_card_enabled)
+        self.assertFalse(decoded.progress_card_enabled)
         self.assertTrue(decoded.completion_mention_enabled)
 
     def test_config_card_targets_exact_binding_and_uses_live_catalog_options(

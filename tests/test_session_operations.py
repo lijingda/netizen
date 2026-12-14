@@ -510,8 +510,14 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         for model_editable, progress_editable in ((True, False), (False, True)):
             view = SessionFormView(model_editable, progress_editable)
             feedback = view.defaults(None).task_feedback
-            self.assertEqual(feedback.progress_card_enabled, progress_editable)
+            self.assertFalse(feedback.progress_card_enabled)
             view.validate(model_editable, feedback)
+            card = replace(feedback, progress_card_enabled=True)
+            if progress_editable:
+                view.validate(model_editable, card)
+            else:
+                with self.assertRaises(BackendUnsupported):
+                    view.validate(model_editable, card)
             if not model_editable:
                 with self.assertRaises(BackendUnsupported):
                     view.validate(True, feedback)

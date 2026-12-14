@@ -497,7 +497,9 @@ class ScheduleMcpSchemaTests(unittest.TestCase):
         _Arguments.model_validate(request)
 
     def test_session_settings_schema_requires_strict_values_and_complete_model_triple(self):
-        validator = Draft202012Validator(_tool_schema())
+        schema = _tool_schema()
+        self.assertIs(schema["$defs"]["_SessionSettingsArguments"]["properties"]["progress_card_enabled"]["default"], False)
+        validator = Draft202012Validator(schema)
         for settings in ({}, {"process_enabled": False}, {"turn_settings": None}, {"progress_card_enabled": False}, {"completion_mention_enabled": False}, {
             "turn_settings": {"model_id": "model-a", "effort_id": "low", "service_tier_id": "default"},
             "message_context_mode": "catch-up",

@@ -698,7 +698,7 @@ class AdminSchedulesTest(unittest.IsolatedAsyncioTestCase):
         defaults = created["plan"]["session_settings"]
         self.assertEqual(defaults, {
             "turn_settings": {"model_id": "native-model", "effort_id": "medium", "service_tier_id": "default"},
-            "reaction_pulse_enabled": False, "progress_card_enabled": True, "process_enabled": False, "completion_mention_enabled": True, "message_context_mode": "current-only",
+            "reaction_pulse_enabled": False, "progress_card_enabled": False, "process_enabled": False, "completion_mention_enabled": True, "message_context_mode": "current-only",
             "progress_card_settings": None,
         })
         plan = (await self.page(session))["plans"][0]
@@ -718,10 +718,10 @@ class AdminSchedulesTest(unittest.IsolatedAsyncioTestCase):
         plan = (await self.page(session))["plans"][0]
         status, _, configured = await self.json_post("/api/v1/schedules/update", session, {
             **fixture._action_payload(plan["actions"]["update"]),
-            "definition": {"session_settings": {"progress_card_enabled": False}, "auto_archive": False},
+            "definition": {"session_settings": {"progress_card_enabled": True}, "auto_archive": False},
         })
         self.assertEqual(status, 200, configured)
-        self.assertEqual(configured["plan"]["session_settings"], {**defaults, "progress_card_enabled": False})
+        self.assertEqual(configured["plan"]["session_settings"], {**defaults, "progress_card_enabled": True})
         self.assertIs(configured["plan"]["auto_archive"], False)
         plan = (await self.page(session))["plans"][0]
         status, _, deleted = await self.json_post("/api/v1/schedules/delete", session,

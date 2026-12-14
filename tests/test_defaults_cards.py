@@ -88,14 +88,14 @@ class DefaultsCardsTest(unittest.TestCase):
         card = self.card()
         form = form_values(card)
         progress = next(item for item in form_controls(card.card) if item["name"] == "defaults_session_progress_card")
-        enabled = next(option["value"] for option in progress["options"] if option["text"]["content"] == "卡片（默认）")
+        enabled = next(option["value"] for option in progress["options"] if option["text"]["content"] == "卡片")
         form.update(defaults_session_model="new-model:v1:inherit",
             defaults_session_task_reactions="task-feedback:v2:off",
             defaults_session_progress_card=enabled,
             defaults_session_completion_mention="task-feedback:v2:on",
             defaults_session_context_mode="context-mode:v1:current-only")
         request = decode_defaults_action(self.scope, {}, form)
-        self.assertEqual(request["session_settings"], SessionSettings.new_defaults(None).to_dict())
+        self.assertEqual(request["session_settings"], SessionSettings(task_feedback=BindingTaskFeedback(progress_card_enabled=True)).to_dict())
         self.assertEqual(request["expected_revision"], self.record["revision"])
 
     def test_unconfigured_leaves_project_blank_and_uses_ordinary_new_defaults(self):

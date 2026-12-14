@@ -39,7 +39,7 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
     @staticmethod
     def toggle(card, field, *, enabled):
         select = next(item for item in elements(card.card, "select_static") if item["name"] == field)
-        label = "卡片（默认）" if enabled else "普通消息"
+        label = "卡片" if enabled else "普通消息（默认）"
         return next(option["value"] for option in select["options"] if option["text"]["content"] == label)
 
     def defaults_card(self):

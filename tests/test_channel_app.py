@@ -6899,9 +6899,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
             binding.turn_settings,
             BindingTurnSettings("future-model", "ultra", "priority-v2"),
         )
-        self.assertEqual(
-            binding.task_feedback, BindingTaskFeedback(progress_card_enabled=True)
-        )
+        self.assertEqual(binding.task_feedback, BindingTaskFeedback(progress_card_enabled=False))
         self.assertEqual(self.runtime.submit_calls, [])
         rendered = str(self.channel.updates[-1][1])
         self.assertIn("会话创建成功", rendered)
@@ -7097,25 +7095,23 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         binding = self.store.active_binding(scope.key)
         self.assertIsNotNone(binding)
         self.assertIsNone(binding.turn_settings)
-        self.assertEqual(
-            binding.task_feedback, BindingTaskFeedback(progress_card_enabled=True)
-        )
+        self.assertEqual(binding.task_feedback, BindingTaskFeedback(progress_card_enabled=False))
 
-    async def test_new_can_explicitly_disable_progress_card(self) -> None:
+    async def test_new_can_explicitly_choose_card_replies(self) -> None:
         await self.app.handle_message(FakeMessage("/new", message_id="om_picker"))
         card = self.channel.replies[-1][1]
         values = new_form_values(card)
-        self.assertTrue(values["new_progress_card"].startswith("progress-card:v1:[true,"))
+        self.assertTrue(values["new_progress_card"].startswith("progress-card:v1:[false,"))
         control = next(item for item in form_controls(card.card) if item["name"] == "new_progress_card")
         values["new_progress_card"] = next(
-            option["value"] for option in control["options"] if option["text"]["content"] == "普通消息"
+            option["value"] for option in control["options"] if option["text"]["content"] == "卡片"
         )
 
         await self.app.handle_card_action(direct_card_event(self.channel, values))
 
         scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
         binding = self.store.active_binding(scope.key)
-        self.assertEqual(binding.task_feedback, BindingTaskFeedback())
+        self.assertEqual(binding.task_feedback, BindingTaskFeedback(progress_card_enabled=True))
         self.assertIsNone(binding.native_thread_id)
         self.assertEqual(self.runtime.submit_calls, [])
 

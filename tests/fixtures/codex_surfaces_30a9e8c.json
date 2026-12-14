@@ -329,19 +329,19 @@
                                             {
                                               "text": {
                                                 "tag": "plain_text",
-                                                "content": "普通消息"
+                                                "content": "普通消息（默认）"
                                               },
                                               "value": "progress-card:v1:[false,null]"
                                             },
                                             {
                                               "text": {
                                                 "tag": "plain_text",
-                                                "content": "卡片（默认）"
+                                                "content": "卡片"
                                               },
                                               "value": "progress-card:v1:[true,null]"
                                             }
                                           ],
-                                          "initial_option": "progress-card:v1:[true,null]",
+                                          "initial_option": "progress-card:v1:[false,null]",
                                           "width": "fill"
                                         }
                                       ]
@@ -846,19 +846,19 @@
                                             {
                                               "text": {
                                                 "tag": "plain_text",
-                                                "content": "普通消息"
+                                                "content": "普通消息（默认）"
                                               },
                                               "value": "progress-card:v1:[false,null]"
                                             },
                                             {
                                               "text": {
                                                 "tag": "plain_text",
-                                                "content": "卡片（默认）"
+                                                "content": "卡片"
                                               },
                                               "value": "progress-card:v1:[true,null]"
                                             }
                                           ],
-                                          "initial_option": "progress-card:v1:[true,null]",
+                                          "initial_option": "progress-card:v1:[false,null]",
                                           "width": "fill"
                                         }
                                       ]
@@ -1750,14 +1750,14 @@
                                             {
                                               "text": {
                                                 "tag": "plain_text",
-                                                "content": "普通消息"
+                                                "content": "普通消息（默认）"
                                               },
                                               "value": "progress-card:v1:[false,null]"
                                             },
                                             {
                                               "text": {
                                                 "tag": "plain_text",
-                                                "content": "卡片（默认）"
+                                                "content": "卡片"
                                               },
                                               "value": "progress-card:v1:[true,null]"
                                             }

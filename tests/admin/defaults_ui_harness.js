@@ -709,6 +709,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   // do not produce spurious confirmations, including asynchronously read defaults.
   pendingOptions = {};
   openDefaultEditor("group_name");
+  assert.equal(defaultsInput("progress").value, "message");
   assert.equal(defaultEditorHasChanges(), false);
   pendingOptions.resolve();
   pendingOptions = null;
