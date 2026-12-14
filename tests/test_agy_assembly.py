@@ -225,6 +225,33 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertEqual(await background_work(binding), BackgroundWork(0))
         self.assertEqual(context(binding, False).availability, Availability.UNOBSERVED)
 
+    async def test_cold_resume_keeps_early_commands_only_for_the_successful_attachment(self):
+        row = {"sessionId": "s", "cwd": str(self.directory / "project")}
+        commands = {"update": {"sessionUpdate": "available_commands_update",
+                               "availableCommands": [{"name": "compact", "description": "Compact"}]}}
+        app, runtime = await self.assembled(
+            *page(row), {"expect": "session/resume"},
+            {"batch": [{"update": {"sessionUpdate": "usage_update", "used": 42, "size": 100}},
+                       {"reply": "session/resume", "error": {"code": -32603, "message": "rejected"}}]},
+            *page(row), {"expect": "session/resume"},
+            {"batch": [commands, {"session": "other", "update": {"sessionUpdate": "available_commands_update",
+                                                                  "availableCommands": []}},
+                       {"reply": "session/resume", "result": {}}]},
+            {"expect": "session/prompt", "as": "compact", "params": {"sessionId": "s",
+                "prompt": [{"type": "text", "text": "/compact"}]}}, response("compact"), {"expect": "session/cancel"})
+        binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user")
+        self.store.assign_native_thread_id(binding.id, "s")
+        await app.handle_message(FakeMessage("/compact", message_id="rejected"))
+        self.assertIn("未接受", str(self.channel.replies[-1]))
+        self.assertFalse(runtime.pending_metadata)
+        self.assertFalse(runtime.attached)
+        await app.handle_message(FakeMessage("/compact", message_id="retry"))
+        self.assertTrue(await runtime.wait_idle(5))
+        self.assertFalse(runtime.pending_metadata)
+        self.assertIsNone(runtime.attached["s"].metadata.context_usage)
+        self.assertEqual(self.channel.replies[-1], ("retry", "会话上下文压缩已完成。"))
+
     async def test_native_compaction_reserves_the_session_and_suppresses_ordinary_display(self):
         row = {"sessionId": "s", "cwd": str(self.directory / "project")}
         commands = {"update": {"sessionUpdate": "available_commands_update",

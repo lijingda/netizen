@@ -78,7 +78,7 @@ class AgySessions:
         self.number: int | None = None
         self._generation: object | None = None
         self.attached: dict[str, SessionStream] = {}
-        # A successful fork is attached before Feishu publishes its Binding.
+        # A new, resumed or forked session can report metadata before stream publication.
         self.pending_metadata: dict[str, SessionMetadata] = {}
         self.unadopted: dict[str, tuple[Path, AgyConnection]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
@@ -160,12 +160,20 @@ class AgySessions:
         if before_attach is not None:
             before_attach()
         params = self.resources.for_binding(self._bindings, binding_id)
+        pending = None
         try:
             if session_id is None:
                 created = await handle.client.new_session(cwd=str(cwd), **params)
                 session_id, options = created.session_id, created.config_options
             else:
-                resumed = await handle.client.resume_session(session_id=session_id, cwd=str(cwd), **params)
+                pending = SessionMetadata()
+                self.pending_metadata[session_id] = pending
+                try:
+                    resumed = await handle.client.resume_session(session_id=session_id, cwd=str(cwd), **params)
+                finally:
+                    # An exit can retire this generation while resume is outstanding.
+                    if self.pending_metadata.get(session_id) is pending:
+                        del self.pending_metadata[session_id]
                 options = resumed.config_options
         except RequestError:
             raise InputRejected("agy 未接受创建或恢复会话的请求。") from None
@@ -181,6 +189,11 @@ class AgySessions:
                 await self.close_provisional(handle, session_id)
             raise
         self._uncertain.pop(binding_id, None)
+        if pending is not None:
+            if options is not None:
+                # The response is newer than any preceding configuration notification.
+                pending.model_options = stream.model_options
+            stream.metadata = pending
         if binding.native_thread_id is None and defer_new:
             # Notifications can arrive while the first input is still being prepared.
             self.pending_metadata[session_id] = stream.metadata
