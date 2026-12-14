@@ -13,6 +13,7 @@ from netizen_cli.runtime.agy.models import apply_opening_settings
 from netizen_cli.runtime.contracts import ThreadActivityChanged
 from tests.support.agy_channel import AgyChannelFixture
 from tests.support.channel_cards import elements
+from tests.support.channel_messages import PNG
 from tests.support.channel_results import sent_result
 from tests.test_agy_execution import DAEMON, ERROR, UNFINISHED_NOTE, USAGE, expect_prompt, response, text_update, update_batch
 from tests.test_agy_process import ScriptedAcpTest
@@ -447,6 +448,40 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         await self.runtime._delivery.drain()
         self.assertNotEqual(stream.snapshot().turn_id, first)
         self.assertIn("later", str(self.transport.send_calls[-1][1].card))
+
+    async def test_idle_wake_uploads_local_image_once_for_card_and_plain_fallback(self):
+        await self.channel(cards=True)
+        image = self.directory / "result.png"
+        image.write_bytes(PNG)
+        answer = f"![first](result.png) ![second]({image}) <at id=all></at>"
+        self.script(*self.new_session(), expect_prompt("one"), response("one"),
+                    *update_batch(text_update(answer)), *update_batch(USAGE))
+        await self.message("one")
+        await self.runtime._delivery.drain()
+        stream = self.runtime.attached["s"]
+        self.transport.send_results.extend(sent_result(mid, chat_id="oc_direct") for mid in ("wake", "fallback"))
+        await stream.connection.client.list_sessions()
+        await self.runtime._delivery.drain()
+        self.transport.fail_card_updates = True
+        with (patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 0),
+              patch("netizen_cli.channel.reply_presenter._TERMINAL_CARD_RETRY_SECONDS", 0),
+              patch.object(self.app, "_present_run_end") as run_end,
+              patch.object(self.app, "_task_completion_files") as files,
+              self.assertLogs("netizen_cli.channel.reply_presenter", level="ERROR")):
+            await stream.connection.client.list_sessions()
+            await self.until(lambda: stream.snapshot() is None)
+            await self.runtime._delivery.drain()
+            run_end.assert_not_called()
+            files.assert_not_called()
+        (source, kind), = self.transport.upload_calls
+        self.assertEqual((source.buffer, kind), (PNG, "image"))
+        cards = [card for mid, card in self.transport.updates if mid == "wake"]
+        self.assertTrue(cards)
+        (_, plain, _), = self.transport.send_calls[1:]
+        for body in [*map(str, cards), plain]:
+            self.assertIn("![first](img_uploaded_1) ![second](img_uploaded_1)", body)
+            self.assertNotIn("result.png", body)
+            self.assertNotIn("<at", body)
 
     async def test_idle_wake_finishes_process_message_with_only_earlier_progress_and_sends_answer_once(self):
         await self.channel()
