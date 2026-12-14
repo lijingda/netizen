@@ -613,7 +613,7 @@ class ScheduleService:
                     "source_binding_id": binding.id if binding else None,
                     "binding_targets": targets, "bindings_truncated": truncated,
                     "binding_options_error": binding_error,
-                    "chat_info_error": chat_error,
+                    "chat_kind": kind, "chat_info_error": chat_error,
                     "context_mode_available": self._policy.supports(CapabilityItem.CATCH_UP) and (kind != "p2p" if kind is not None else None),
                     "model_catalog_error": error}, catalog
         except (BackendUnsupported, InvalidSkillReference, ScheduleError, SessionSettingsError, BindingNotFound, ScopeNotFound) as error:
