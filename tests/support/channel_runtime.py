@@ -12,10 +12,10 @@ from netizen_cli.bindings import (
     ThreadBinding,
 )
 from netizen_cli.ordinary_sessions import PreparedPrompt
-from netizen_cli.runtime.codex_activity import goal_reply_activity
-from netizen_cli.runtime.native_inputs import to_codex_input
+from netizen_cli.runtime.codex.activity import goal_reply_activity
+from netizen_cli.runtime.codex.native_inputs import to_codex_input
 from netizen_cli.runtime.turn_start import StartedTurn
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     ActiveTurnSnapshot,
     CompactSubmission,
     ContextWindowUsage,

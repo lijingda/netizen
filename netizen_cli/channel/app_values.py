@@ -29,8 +29,8 @@ from ..domain import (
     ScopeKind,
     TurnFileActionIntent,
 )
-from ..runtime.codex_activity import goal_reply_activity
-from ..runtime.codex_replies import outcome_completion_mention_user_id
+from ..runtime.codex.activity import goal_reply_activity
+from ..runtime.codex.replies import outcome_completion_mention_user_id
 from ..turn_files import (
     TurnFileError,
 )

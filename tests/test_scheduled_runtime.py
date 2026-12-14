@@ -15,7 +15,7 @@ from openai_codex import AsyncCodex, CodexConfig, ImageInput, InternalRpcError, 
 
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.bindings import BindingNotFound, BindingStore, ProjectDisabled
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     ModelProviderRejected, ActiveState, CodexRuntime, RuntimeClosed, ScheduledInitialStartConflict,
     ScheduledTurnReadError, SkillReferenceError, SubmitDisposition, ThreadLifecycleState,
     ThreadLifecycleStateUnknown, TurnObservationUnavailable, TurnStartFailed,
@@ -44,7 +44,7 @@ class ScheduledRuntimeTest(unittest.IsolatedAsyncioTestCase):
         # Behavioral fixtures replace the public handle constructor, rather
         # than inventing a Thread-read method on the high-level Codex facade.
         reader = patch(
-            "netizen_cli.runtime.state.AsyncThread",
+            "netizen_cli.runtime.codex.state.AsyncThread",
             side_effect=lambda codex, thread_id: FakeThread(thread_id, codex),
         )
         reader.start()
@@ -158,7 +158,7 @@ class ScheduledRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.codex.complete_immediately = True
         error = sqlite3.OperationalError("private query detail")
         with patch.object(self.store.schedules, "new_topic_run_for_binding", side_effect=error), \
-                self.assertLogs("netizen_cli.codex_runtime", "WARNING") as logs:
+                self.assertLogs("netizen_cli.runtime.codex.runtime", "WARNING") as logs:
             first = await self.start(run_id, binding)
         first.release_receipt_attempt()
         self.assertTrue(await self.runtime.wait_idle(timeout=2))
@@ -168,7 +168,7 @@ class ScheduledRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.runtime._accepting)
         for store, lookup in ((self.store, "find_by_native_thread_id"), (self.store.schedules, "new_topic_run_for_binding")):
             with self.subTest(lookup=lookup), patch.object(store, lookup, side_effect=error), \
-                    self.assertLogs("netizen_cli.codex_runtime", "WARNING") as logs:
+                    self.assertLogs("netizen_cli.runtime.codex.runtime", "WARNING") as logs:
                 next_turn = await self.runtime.submit(binding=self.store.get(binding.id), cwd=self.cwd,
                     input="continue", owner_id="owner", origin=object())
             next_turn.release_receipt_attempt()

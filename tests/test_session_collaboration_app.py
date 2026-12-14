@@ -13,7 +13,7 @@ from mcp.types import CallToolRequestParams
 from netizen_cli.channel.reply_events import PresentationKey
 from netizen_cli.admin.port_config import ConfigFileSnapshot
 from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule, SessionPolicyService
-from netizen_cli.runtime.codex_session_reads import CodexSessionReads
+from netizen_cli.runtime.codex.session_reads import CodexSessionReads
 from netizen_cli.sessions.service import SessionService
 from netizen_cli.sessions.mcp import SessionMcpRunner
 from netizen_cli.bindings import BindingTaskFeedback, BindingTurnSettings, ProjectDisabled
@@ -26,7 +26,7 @@ from netizen_cli.runtime.contracts import (
     ModelProviderRejected, GoalStateUnknown, NativeThreadMetadata, ScheduledInitialStartConflict, Submission, SubmitDisposition,
     TurnObservationUnavailable, ThreadArchived,
 )
-from netizen_cli.sdk_gap_adapter import GoalMutationStateUnknown
+from netizen_cli.runtime.codex.sdk_gap_adapter import GoalMutationStateUnknown
 from netizen_cli.sessions.errors import SessionToolError
 from netizen_cli.delegation_envelope import SIDE_SOURCE_NOTICE, parse_delegated_prompt
 from netizen_cli.progress_card_settings import ProgressCardSettings

@@ -44,17 +44,17 @@ from lark_channel import SendResult
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.worktrees.settings import WorktreeSettingsService
 from netizen_cli.bindings import BindingNotFound, BindingStore
-from netizen_cli.runtime.codex_channel import attach_codex_channel, codex_channel_modules
+from netizen_cli.runtime.codex.channel import attach_codex_channel, codex_channel_modules
 from netizen_cli.channel_app import ChannelApplication
 from netizen_cli.chat_targets import ValidatedChatTarget
-from netizen_cli.codex_runtime import CodexRuntime, StopDisposition, _native_cwd
+from netizen_cli.runtime.codex.runtime import CodexRuntime, StopDisposition, _native_cwd
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.error_messages import describe_error
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management.coordination import ScopeCoordinator
 from netizen_cli.management.service import InstanceManagementService, ManagementRuntimePort
 from netizen_cli.projects import ProjectRegistry
@@ -65,8 +65,8 @@ from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.schedules.scheduler import Scheduler
 from netizen_cli.schedules.service import ScheduleService
 from netizen_cli.session_settings import SessionSettings
-from netizen_cli.sdk_gap_adapter import AppServerThreadSubscriptionControl
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup, SUPPORTED_SDK_VERSION
+from netizen_cli.runtime.codex.sdk_gap_adapter import AppServerThreadSubscriptionControl
+from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup, SUPPORTED_SDK_VERSION
 from scripts.source_evidence import source_evidence
 from scripts.probe_project_delete import _DeleteOnce
 from scripts.git_test_environment import clear_git_repository_environment

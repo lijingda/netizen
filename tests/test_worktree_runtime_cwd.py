@@ -10,14 +10,14 @@ from unittest.mock import AsyncMock, patch
 from openai_codex import ExternalMessage, ImageInput, SkillInput, TextInput
 from openai_codex.generated.v2_all import AbsolutePathBuf
 
-from netizen_cli.runtime.native_inputs import CodexSkillSelection
+from netizen_cli.runtime.codex.native_inputs import CodexSkillSelection
 from netizen_cli.bindings import BindingStore
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     CodexRuntime, ReleaseDisposition, SkillReferenceError, SteerRace,
     SubmitDisposition, ThreadCatalogError,
 )
 from netizen_cli.domain import FeishuScope, ScopeKind
-from netizen_cli.sdk_gap_adapter import GoalStatus
+from netizen_cli.runtime.codex.sdk_gap_adapter import GoalStatus
 from netizen_cli.runtime.contracts import GoalControlError
 from netizen_cli.worktrees.models import WorktreeConflict
 from tests import test_codex_runtime as fixtures

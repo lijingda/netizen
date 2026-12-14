@@ -41,12 +41,12 @@ SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
 from netizen_cli.domain import GoalStatus
-from netizen_cli.sdk_gap_adapter import (
+from netizen_cli.runtime.codex.sdk_gap_adapter import (
     AppServerGoalControl, AppServerSideBoundaryControl, AppServerSkillCatalog,
     AppServerSkillRoots, AppServerThreadSubscriptionControl, require_no_facade_migration,
 )
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
-from netizen_cli.turn_patch_children import _has_parent
+from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
+from netizen_cli.runtime.codex.turn_patch_children import _has_parent
 from scripts.probe_child_files import _events
 from scripts.probe_persistent_fork import _config_digest
 from scripts.git_test_environment import clear_git_repository_environment

@@ -9,7 +9,7 @@ from unittest.mock import patch
 from openai_codex import InternalRpcError, InvalidRequestError, TransportClosedError
 
 from netizen_cli.bindings import BindingStore
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     CodexRuntime,
     ContextAnchorRequired,
     ThreadArchived,

@@ -15,7 +15,7 @@ from netizen_cli.mcp_callers import CallerIdentity
 from netizen_cli.sessions.mcp import SessionMcpRunner
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule, SessionPolicyService
-from netizen_cli.runtime.codex_session_reads import CodexSessionReads
+from netizen_cli.runtime.codex.session_reads import CodexSessionReads
 from netizen_cli.sessions.service import SessionService
 from netizen_cli.worktrees.errors import WorktreeError
 from netizen_cli.worktrees.settings import WorktreeSettingsService

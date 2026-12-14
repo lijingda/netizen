@@ -61,7 +61,7 @@ from netizen_cli.partial_answers import PartialAnswer
 from netizen_cli.activity_accumulator import ActivityAccumulator
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.process_activity import ObservedProcessItem
-from netizen_cli.turn_plan_observer import TurnPlanStepSnapshot, TurnPlanStepState
+from netizen_cli.runtime.codex.turn_plan_observer import TurnPlanStepSnapshot, TurnPlanStepState
 
 from tests.support.channel_messages import FakeMessage, PNG
 from tests.support.channel_cards import (
@@ -1114,7 +1114,7 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         )
         suppression = self.app._reply_suppression
         suppression.suppress(outcome.thread_id, outcome.turn_id, outcome.turn_id)
-        with patch("netizen_cli.runtime.codex_replies.describe_error", side_effect=ValueError("projection")):
+        with patch("netizen_cli.runtime.codex.replies.describe_error", side_effect=ValueError("projection")):
             with self.assertRaisesRegex(ValueError, "projection"):
                 await self.app.handle_completion(outcome)
         self.assertFalse(suppression.is_suppressed(outcome.thread_id, outcome.turn_id, outcome.turn_id))

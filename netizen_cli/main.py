@@ -78,12 +78,12 @@ from .cli_data import (
     prepare_instance,
 )
 from .channel.modules import ChannelModules
-from .runtime.codex_channel import attach_codex_channel, codex_channel_modules
+from .runtime.codex.channel import attach_codex_channel, codex_channel_modules
 from .channel_app import ChannelApplication
 from .attachments import AttachmentStore
 from .chat_avatars import CHAT_AVATAR_HOSTS
-from .codex_runtime import CodexRuntime
-from .runtime.codex_status import codex_read_providers
+from .runtime.codex.runtime import CodexRuntime
+from .runtime.codex.status import codex_read_providers
 from .instance import resolve_instance_root
 from .management import (
     InstanceManagementService,
@@ -92,9 +92,9 @@ from .management import (
 )
 from .management.chat_directory import FeishuChatDirectory
 from .message_history import FeishuMessageHistoryReader
-from .runtime.codex_account_rate_limits import AppServerAccountRateLimits
+from .runtime.codex.account_rate_limits import AppServerAccountRateLimits
 from .projects import ProjectError, ProjectRegistry
-from .sdk_gap_adapter import (
+from .runtime.codex.sdk_gap_adapter import (
     AppServerGoalControl,
     AppServerSideBoundaryControl,
     AppServerSkillCatalog,
@@ -116,17 +116,17 @@ from .sessions.mcp import SessionMcpRunner
 from .sessions.policy import SessionPolicyService, session_tool_names
 from .sessions.service import SessionService
 from .ordinary_sessions import OrdinarySessionPort, SessionShutdownPort
-from .runtime.codex_mcp import codex_caller
-from .runtime.codex_ordinary import CodexOrdinarySessions
+from .runtime.codex.mcp import codex_caller
+from .runtime.codex.ordinary import CodexOrdinarySessions
 from .model_settings import StoredModelSettings
 from .session_deletion import SessionDeletion
 from .session_handoffs import SessionHandoffs
 from .management.service import codex_session_handoffs
 from .session_providers import ConversationRecords, SessionDirectory, StatusSource
-from .runtime.codex_session_reads import CodexSessionReads
-from .thread_history import AppServerThreadHistory
-from .terminal_cleanup import PinnedExperimentalTerminalCleanup
-from .turn_plan_observer import (
+from .runtime.codex.session_reads import CodexSessionReads
+from .runtime.codex.thread_history import AppServerThreadHistory
+from .runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
+from .runtime.codex.turn_plan_observer import (
     PinnedTurnActivityObserver,
     TurnActivityObservationUnavailable,
 )

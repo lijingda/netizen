@@ -1,12 +1,12 @@
 """Construct exact Codex presentation events for synthetic Channel tests."""
 
 from netizen_cli.bindings import BindingTaskFeedback
-from netizen_cli.runtime.codex_channel import codex_channel_modules
-from netizen_cli.channel.codex_reply_events import CodexReplyEvents
+from netizen_cli.runtime.codex.channel import codex_channel_modules
+from netizen_cli.runtime.codex.reply_events import CodexReplyEvents
 from netizen_cli.channel.reply_events import PresentationKey, RunEnded, TurnResult
 from netizen_cli.file_evidence import FileEvidence
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
-from netizen_cli.runtime.codex_replies import ordinary_conclusion
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.replies import ordinary_conclusion
 from netizen_cli.runtime.contracts import TurnOutcome
 
 

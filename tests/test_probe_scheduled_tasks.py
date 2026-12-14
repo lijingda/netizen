@@ -14,7 +14,7 @@ from openai_codex.errors import InvalidRequestError
 
 from netizen_cli.bindings import BindingStore
 from netizen_cli.channel_app import ChannelApplication
-from netizen_cli.codex_runtime import CodexRuntime
+from netizen_cli.runtime.codex.runtime import CodexRuntime
 from netizen_cli.domain import ActiveState, ScheduledConversation, ScheduledOrigin
 from netizen_cli.schedules.service import ScheduleService
 from scripts.probe_scheduled_tasks import (

@@ -1,1 +1,1 @@
-"""Public Runtime contracts; execution remains owned by CodexRuntime."""
+"""Shared runtime contracts and backend implementations."""

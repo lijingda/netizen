@@ -14,7 +14,7 @@ from openai_codex import ImageInput, TextInput
 
 from tests.support.prompt_wrappers import decode_context_prompt
 
-from netizen_cli.runtime.native_inputs import to_codex_input
+from netizen_cli.runtime.codex.native_inputs import to_codex_input
 from netizen_cli.attachments import AttachmentInput, AttachmentStore
 from netizen_cli.channel.input_preparation import MessageInputPreparer
 from netizen_cli.domain import FeishuScope, MentionContextMode, MessageContextAnchor, NativeCapability, ScopeKind

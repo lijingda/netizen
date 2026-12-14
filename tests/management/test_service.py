@@ -30,7 +30,7 @@ from netizen_cli.bindings import (
     SideTopicInventoryRecord,
 )
 from tests.support.codex_channel import CodexTestChannel
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     ActiveTurnSnapshot,
     NativeThreadCatalogState,
     NativeThreadCatalogPage,

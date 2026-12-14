@@ -7,10 +7,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingStore, ThreadBinding
-from netizen_cli.codex_runtime import CodexRuntime
+from netizen_cli.runtime.codex.runtime import CodexRuntime
 from netizen_cli.domain import ActiveState, FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind
 from netizen_cli.management import (
     ExactBindingTarget, InstanceManagementService, ManagementRuntimePort, RuntimePrecondition, ScopeCoordinator,
@@ -19,9 +19,9 @@ from netizen_cli.ordinary_sessions import (
     OrdinaryCompletionHandler, OrdinaryConclusion, PreparedPrompt, StopPreview,
 )
 from netizen_cli.projects import ProjectRegistry
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.runtime.admission import PendingInput
-from netizen_cli.runtime.codex_replies import codex_completion_handler
+from netizen_cli.runtime.codex.replies import codex_completion_handler
 from netizen_cli.runtime.turn_start import StartedTurn
 from netizen_cli.runtime.contracts import (
     ActiveTurnSnapshot, ContextBoundaryCommitFailed, ContextCursorCommit, RuntimeClosed, SteerRace, StopAcknowledger,

@@ -17,10 +17,10 @@ from netizen_cli.account_rate_limits import (
     AccountRateLimitWindow,
 )
 from netizen_cli.bindings import BindingStore, SideTopicState
-from netizen_cli.codex_runtime import CodexRuntime, RuntimeClosed
+from netizen_cli.runtime.codex.runtime import CodexRuntime, RuntimeClosed
 from netizen_cli.domain import ControlName, FeishuScope, NativeCapability, ScopeKind
 from netizen_cli.experience import InvalidInteraction, command_help, parse_message, side_command_help
-from netizen_cli.sdk_gap_adapter import facade_migration_requirements
+from netizen_cli.runtime.codex.sdk_gap_adapter import facade_migration_requirements
 from tests.support.channel_fixtures import channel_fixture, side_channel_fixture
 from tests.support.channel_messages import FakeMessage
 

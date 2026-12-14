@@ -11,8 +11,8 @@ from openai_codex.generated.v2_all import (
     ThreadItem, ThreadSectionChangedNotification,
 )
 
-from netizen_cli.runtime.native_values import _model_provider_rejection
-from netizen_cli.codex_runtime import ModelProviderRejected
+from netizen_cli.runtime.codex.native_values import _model_provider_rejection
+from netizen_cli.runtime.codex.runtime import ModelProviderRejected
 
 from netizen_cli.turn_activity import (
     TurnActivityNotificationProjection,

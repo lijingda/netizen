@@ -23,11 +23,11 @@ from lark_channel import (
 
 from tests.support.prompt_wrappers import decode_context_prompt
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.channel import input_preparation
 from netizen_cli.bindings import BindingStore, SideTopicState
 from tests.support.codex_channel import CodexTestChannel
-from netizen_cli.codex_runtime import Submission, SubmitDisposition
+from netizen_cli.runtime.codex.runtime import Submission, SubmitDisposition
 from netizen_cli.domain import (
     FeishuScope,
     MentionContextMode,
@@ -35,7 +35,7 @@ from netizen_cli.domain import (
     NativeCapability,
     ScopeKind,
 )
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management import (
     InstanceManagementService,
     ManagementRuntimePort,

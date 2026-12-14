@@ -9,7 +9,7 @@ from lark_channel import FeishuChannel, OutboundConfig, OutboundPost, OutboundSe
 
 from netizen_cli.bindings import SideTopicState
 from netizen_cli.cards import CardActionError
-from netizen_cli.codex_runtime import RuntimeClosed, SideCloseFailed
+from netizen_cli.runtime.codex.runtime import RuntimeClosed, SideCloseFailed
 from netizen_cli.domain import CardControlIntent, CardControlName, FeishuScope, ScopeKind, SettingsSection
 from tests.support.channel_fixtures import channel_fixture
 

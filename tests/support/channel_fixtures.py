@@ -11,14 +11,14 @@ from pathlib import Path
 
 from lark_channel import OutboundCard
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback
 from netizen_cli.cards import goal_card
 from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.domain import FeishuScope, NativeCapability, ScopeKind
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management import (
     InstanceManagementService,
     ManagementRuntimePort,

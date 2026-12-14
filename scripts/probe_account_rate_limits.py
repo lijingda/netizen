@@ -17,8 +17,8 @@ from pathlib import Path
 
 from openai_codex import AsyncCodex, CodexConfig, InvalidRequestError
 
-from netizen_cli.runtime.codex_account_rate_limits import AppServerAccountRateLimits
-from netizen_cli.sdk_gap_adapter import require_no_facade_migration
+from netizen_cli.runtime.codex.account_rate_limits import AppServerAccountRateLimits
+from netizen_cli.runtime.codex.sdk_gap_adapter import require_no_facade_migration
 
 
 async def probe(*, live: bool) -> dict[str, object]:

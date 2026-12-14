@@ -28,7 +28,7 @@ from netizen_cli.mcp_transport import native_subagent_kind, native_thread_id, na
 from netizen_cli.schedules.mcp import ScheduleMcpRunner
 from netizen_cli.schedules.outcome_mcp import OutcomeMcpRunner, TOOL
 from netizen_cli.sessions.mcp import SessionMcpRunner
-from netizen_cli.sdk_gap_adapter import AppServerThreadSubscriptionControl
+from netizen_cli.runtime.codex.sdk_gap_adapter import AppServerThreadSubscriptionControl
 
 MARK = re.compile(r"PROBE\[([a-z0-9_-]+):(call|final|spawn)\]")
 CHILD = re.compile(r"CHILD-TASK\[([a-z0-9_-]+)\]")

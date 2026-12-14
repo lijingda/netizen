@@ -308,19 +308,19 @@ def project_turn_activity_notification(
     notification: object, *, expected_thread_id: str, expected_turn_id: str | None,
     progress_card_settings: ProgressCardSettings = ProgressCardSettings(),
 ) -> TurnActivityNotificationProjection:
-    from .runtime.codex_activity import project_turn_activity_notification as decode
+    from .runtime.codex.activity import project_turn_activity_notification as decode
 
     return decode(notification, expected_thread_id=expected_thread_id, expected_turn_id=expected_turn_id,
                   progress_card_settings=progress_card_settings)
 
 
 def project_plan_steps(items: object) -> tuple[TurnPlanStepSnapshot, ...]:
-    from .runtime.codex_activity import project_plan_steps as decode
+    from .runtime.codex.activity import project_plan_steps as decode
 
     return decode(items)
 
 
 def project_question(item: object) -> QuestionRequest | None:
-    from .runtime.codex_activity import project_question as decode
+    from .runtime.codex.activity import project_question as decode
 
     return decode(item)

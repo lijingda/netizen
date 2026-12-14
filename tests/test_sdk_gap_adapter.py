@@ -24,7 +24,7 @@ from openai_codex import (
 from openai_codex.errors import CodexError, InternalRpcError, InvalidRequestError
 
 from netizen_cli.progress_card_settings import ProgressCardSettings
-from netizen_cli.sdk_gap_adapter import (
+from netizen_cli.runtime.codex.sdk_gap_adapter import (
     AppServerGoalControl,
     AppServerSideBoundaryControl,
     AppServerSkillCatalog,
@@ -671,7 +671,7 @@ class SdkGapAdapterContractTest(unittest.IsolatedAsyncioTestCase):
                 process = codex._client._sync._proc
                 try:
                     with (
-                        patch("netizen_cli.sdk_gap_adapter._SKILL_ROOTS_TIMEOUT_SECONDS", 0.05),
+                        patch("netizen_cli.runtime.codex.sdk_gap_adapter._SKILL_ROOTS_TIMEOUT_SECONDS", 0.05),
                         self.assertRaises(Exception),
                     ):
                         await AppServerSkillRoots(codex).set_roots((Path(raw),))
@@ -767,7 +767,7 @@ class SdkGapAdapterContractTest(unittest.IsolatedAsyncioTestCase):
             ItemCompletedNotification, ThreadItem, Turn, TurnStartedNotification,
         )
         from openai_codex.models import Notification
-        from netizen_cli.sdk_gap_adapter import _GoalActivityTap
+        from netizen_cli.runtime.codex.sdk_gap_adapter import _GoalActivityTap
 
         def started(turn_id):
             return Notification(method="turn/started", payload=TurnStartedNotification(
@@ -801,7 +801,7 @@ class SdkGapAdapterContractTest(unittest.IsolatedAsyncioTestCase):
     async def test_goal_tap_projects_frozen_lengths_without_another_consumer(self) -> None:
         from openai_codex.generated.v2_all import ItemCompletedNotification, ThreadItem
         from openai_codex.models import Notification
-        from netizen_cli.sdk_gap_adapter import _GoalActivityTap
+        from netizen_cli.runtime.codex.sdk_gap_adapter import _GoalActivityTap
 
         notification = Notification(
             method="item/completed", payload=ItemCompletedNotification(
@@ -1232,18 +1232,18 @@ class SdkGapAdapterContractTest(unittest.IsolatedAsyncioTestCase):
             async with AsyncCodex(_config(log_path)) as codex:
                 process = codex._client._sync._proc
                 for model_name in ("SkillsExtraRootsSetParams", "SkillsExtraRootsSetResponse"):
-                    with patch(f"netizen_cli.sdk_gap_adapter._generated.{model_name}", None):
+                    with patch(f"netizen_cli.runtime.codex.sdk_gap_adapter._generated.{model_name}", None):
                         with self.assertRaises(SdkGapCapabilityUnavailable):
                             AppServerSkillRoots(codex)
                         self.assertIsInstance(AppServerSkillCatalog(codex), AppServerSkillCatalog)
                 with patch(
-                    "netizen_cli.sdk_gap_adapter._generated.SkillsExtraRootsSetParams",
+                    "netizen_cli.runtime.codex.sdk_gap_adapter._generated.SkillsExtraRootsSetParams",
                     type("MalformedParams", (), {"model_fields": {}}),
                 ):
                     with self.assertRaises(SdkGapCapabilityUnavailable):
                         AppServerSkillRoots(codex)
                 with patch(
-                    "netizen_cli.sdk_gap_adapter._generated.SkillsListResponse",
+                    "netizen_cli.runtime.codex.sdk_gap_adapter._generated.SkillsListResponse",
                     None,
                 ):
                     with self.assertRaises(SdkGapCapabilityUnavailable):
@@ -1273,20 +1273,20 @@ class SdkGapAdapterContractTest(unittest.IsolatedAsyncioTestCase):
                 for name in ("_normalize_run_input", "_to_wire_input"):
                     for function in (None, lambda changed_input: None):
                         with self.subTest(function=name, shape=function), patch(
-                            f"netizen_cli.sdk_gap_adapter._sdk_inputs.{name}", function
+                            f"netizen_cli.runtime.codex.sdk_gap_adapter._sdk_inputs.{name}", function
                         ):
                             with self.assertRaises(SdkGapCapabilityUnavailable):
                                 AppServerGoalControl(codex)
                             self.assertIsInstance(AppServerSkillCatalog(codex), AppServerSkillCatalog)
                 with patch(
-                    "netizen_cli.sdk_gap_adapter._generated.TurnSteerResponse",
+                    "netizen_cli.runtime.codex.sdk_gap_adapter._generated.TurnSteerResponse",
                     type("MalformedResponse", (), {"model_fields": {}}),
                 ):
                     with self.assertRaises(SdkGapCapabilityUnavailable):
                         AppServerGoalControl(codex)
                     self.assertIsInstance(AppServerSkillCatalog(codex), AppServerSkillCatalog)
                 with patch(
-                    "netizen_cli.sdk_gap_adapter._generated.TurnDiffUpdatedNotification",
+                    "netizen_cli.runtime.codex.sdk_gap_adapter._generated.TurnDiffUpdatedNotification",
                     None,
                 ):
                     with self.assertRaises(SdkGapCapabilityUnavailable):
@@ -1296,7 +1296,7 @@ class SdkGapAdapterContractTest(unittest.IsolatedAsyncioTestCase):
                         AppServerSkillCatalog,
                     )
                 with patch(
-                    "netizen_cli.sdk_gap_adapter._generated.ThreadInjectItemsResponse",
+                    "netizen_cli.runtime.codex.sdk_gap_adapter._generated.ThreadInjectItemsResponse",
                     None,
                 ):
                     with self.assertRaises(SdkGapCapabilityUnavailable):
@@ -1306,7 +1306,7 @@ class SdkGapAdapterContractTest(unittest.IsolatedAsyncioTestCase):
                         AppServerSkillCatalog,
                     )
                 with patch(
-                    "netizen_cli.sdk_gap_adapter._generated.ThreadUnsubscribeStatus",
+                    "netizen_cli.runtime.codex.sdk_gap_adapter._generated.ThreadUnsubscribeStatus",
                     type("MalformedStatus", (), {}),
                 ):
                     with self.assertRaises(SdkGapCapabilityUnavailable):
@@ -1316,7 +1316,7 @@ class SdkGapAdapterContractTest(unittest.IsolatedAsyncioTestCase):
                         AppServerSkillCatalog,
                     )
                 with patch(
-                    "netizen_cli.sdk_gap_adapter._generated.ThreadDeleteResponse",
+                    "netizen_cli.runtime.codex.sdk_gap_adapter._generated.ThreadDeleteResponse",
                     None,
                 ):
                     with self.assertRaises(SdkGapCapabilityUnavailable):

@@ -195,9 +195,9 @@ async def runtime_case(root: Path, *, terminal_race: bool) -> dict[str, Any]:
     if source_root not in sys.path:
         sys.path.insert(0, source_root)
     from netizen_cli.bindings import BindingStore
-    from netizen_cli.codex_runtime import CodexRuntime
+    from netizen_cli.runtime.codex.runtime import CodexRuntime
     from netizen_cli.domain import FeishuScope, ScopeKind
-    from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+    from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
 
     markers = ("NATIVE-RUNTIME-INITIAL", "NATIVE-RUNTIME-FOLLOWUP")
     with mock_provider([final_reply("initial", "INITIAL-RESULT"), final_reply("followup", "FOLLOWUP-RESULT")]) as provider:
@@ -360,13 +360,13 @@ async def runtime_naming_case(root: Path, *, supplied_title: bool) -> dict[str, 
     if source_root not in sys.path:
         sys.path.insert(0, source_root)
     from netizen_cli.bindings import BindingStore
-    from netizen_cli.runtime.codex_channel import codex_external_message
-    from netizen_cli.codex_runtime import CodexRuntime
+    from netizen_cli.runtime.codex.channel import codex_external_message
+    from netizen_cli.runtime.codex.runtime import CodexRuntime
     from netizen_cli.domain import FeishuScope, ScopeKind
-    from netizen_cli.sdk_gap_adapter import AppServerThreadSubscriptionControl
+    from netizen_cli.runtime.codex.sdk_gap_adapter import AppServerThreadSubscriptionControl
     from netizen_cli.sessions.policy import SessionPolicyService
     from netizen_cli.sessions.service import SessionService
-    from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+    from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
 
     expected_title = "Provided collaboration title" if supplied_title else "Generated collaboration title"
     task_text = "NATIVE-EXTERNAL-NAMING: inspect <migration> & preserve &lt;literal&gt;."

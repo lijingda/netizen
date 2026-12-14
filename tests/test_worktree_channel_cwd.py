@@ -13,7 +13,7 @@ from netizen_cli.cards.fork import ForkCardAction, ForkSource
 from netizen_cli.domain import ActiveState, CardControlIntent, CardControlName, FeishuScope, GoalStatus, NativeCapability, ScopeKind
 from netizen_cli.runtime.contracts import ActiveTurnSnapshot, GoalSubmission, SteerRace, Submission, SubmissionAdmission, SubmitDisposition, TurnOutcome
 from netizen_cli.schedules.models import ScheduleRule
-from netizen_cli.runtime.codex_replies import ordinary_conclusion
+from netizen_cli.runtime.codex.replies import ordinary_conclusion
 from netizen_cli.turn_files import TurnFileError
 from netizen_cli.worktrees.models import WorktreeConflict
 from tests.support.channel_fixtures import channel_fixture

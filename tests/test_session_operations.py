@@ -22,7 +22,7 @@ from netizen_cli.backends import (
 )
 from netizen_cli.domain import ActiveState, CardControlName, ControlName, FeishuScope, NativeCapability, ScopeKind
 from netizen_cli.experience import COMMAND_SPECS, InvalidInteraction, parse_message
-from netizen_cli.codex_runtime import CodexRuntime
+from netizen_cli.runtime.codex.runtime import CodexRuntime
 from netizen_cli.delegation_envelope import delegated_prompt
 from netizen_cli.management.blocking_io import BlockingIOExecutorSaturated
 from tests.support.codex_contract import assert_reference
@@ -167,7 +167,7 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
                       "namespace": "codex_tui", "output": delegated_prompt("source-thread", "check")}
         history.first_item.side_effect = lambda _, turn_id: ThreadItemsListResponse.model_validate(
             {"data": [{"turnId": turn_id, "item": delegation}] if turn_id == "new" else []})
-        self.enterContext(patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history))
+        self.enterContext(patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history))
         self.enterContext(patch.object(self.fx.runtime, "thread_conversation_exact", runtime.thread_conversation_exact, create=True))
         path = f"/api/v1/sessions/conversation?bindingId={self.binding.id}&threadId=native"
 
@@ -220,7 +220,7 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         assert_reference(self, "probe_surfaces", result)
 
     async def test_compaction_and_quota_require_their_own_channel_ports(self):
-        from netizen_cli.runtime.codex_channel import codex_channel_modules
+        from netizen_cli.runtime.codex.channel import codex_channel_modules
         from tests.support.channel_fixtures import side_channel_fixture
 
         for port, operation, other in (
@@ -652,9 +652,9 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fx.runtime.generate_name_calls, [])
 
     async def test_no_generator_with_unassembled_thread_namer(self):
-        from netizen_cli.codex_runtime import CodexRuntime
+        from netizen_cli.runtime.codex.runtime import CodexRuntime
         from netizen_cli.management import ManagementRuntimePort
-        from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+        from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
         from tests.test_codex_runtime import FakeCodex, FakeTerminalCleanup
 
         codex = FakeCodex()

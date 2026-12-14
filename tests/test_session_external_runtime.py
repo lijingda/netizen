@@ -9,16 +9,16 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from openai_codex import ExternalMessage, InvalidRequestError
 
-from netizen_cli.runtime.native_inputs import CodexSkillSelection
+from netizen_cli.runtime.codex.native_inputs import CodexSkillSelection
 from netizen_cli.bindings import BindingStore, BindingTurnSettings
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     ActiveState, CodexRuntime, ExternalGoalActive, GoalStateUnknown, RuntimeClosed, SteerRace,
     SubmitDisposition, ThreadLifecycleError, ThreadStopping, TurnStartFailed,
 )
 from netizen_cli.domain import FeishuScope, GoalOperationState, MentionContextMode, MessageContextAnchor, ScopeKind
 from netizen_cli.model_settings import ModelCatalogError
 from netizen_cli.progress_card_settings import ProgressCardSettings
-from netizen_cli.sdk_gap_adapter import GoalStatus
+from netizen_cli.runtime.codex.sdk_gap_adapter import GoalStatus
 from netizen_cli.runtime.contracts import GoalControlError
 from tests import test_codex_runtime as fixtures
 from tests.test_model_settings import Effort, effort, model

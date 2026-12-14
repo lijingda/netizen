@@ -351,10 +351,10 @@ async def goal_rollover_case(root: Path) -> dict[str, Any]:
     if source_root not in sys.path:
         sys.path.insert(0, source_root)
     from netizen_cli.bindings import BindingStore
-    from netizen_cli.codex_runtime import CodexRuntime
+    from netizen_cli.runtime.codex.runtime import CodexRuntime
     from netizen_cli.domain import FeishuScope, ScopeKind
-    from netizen_cli.sdk_gap_adapter import AppServerGoalControl, GoalStatus
-    from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+    from netizen_cli.runtime.codex.sdk_gap_adapter import AppServerGoalControl, GoalStatus
+    from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
 
     complete_tool = {"type": "response.output_item.done", "item": {
         "type": "function_call", "call_id": "complete-goal", "namespace": "goals", "name": "update_goal",
@@ -482,10 +482,10 @@ async def goal_controls_case(root: Path) -> dict[str, Any]:
     if source_root not in sys.path:
         sys.path.insert(0, source_root)
     from netizen_cli.bindings import BindingStore
-    from netizen_cli.codex_runtime import CodexRuntime, GoalFinalizationStatus, StopDisposition
+    from netizen_cli.runtime.codex.runtime import CodexRuntime, GoalFinalizationStatus, StopDisposition
     from netizen_cli.domain import FeishuScope, ScopeKind
-    from netizen_cli.sdk_gap_adapter import AppServerGoalControl, GoalMutationRejected, GoalStatus
-    from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+    from netizen_cli.runtime.codex.sdk_gap_adapter import AppServerGoalControl, GoalMutationRejected, GoalStatus
+    from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
 
     replies = [
         (200, response_events("cleared-goal-final", *message_events(
@@ -632,11 +632,11 @@ async def background_terminal_case(root: Path) -> dict[str, Any]:
         sys.path.insert(0, source_root)
     from netizen_cli.backends import BackendPolicy
     from netizen_cli.bindings import BindingStore
-    from netizen_cli.codex_runtime import CodexRuntime
+    from netizen_cli.runtime.codex.runtime import CodexRuntime
     from netizen_cli.domain import FeishuScope, ScopeKind
-    from netizen_cli.runtime.codex_status import codex_status_source
+    from netizen_cli.runtime.codex.status import codex_status_source
     from netizen_cli.session_views import BackgroundWork
-    from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+    from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
 
     tool = {"type": "response.output_item.done", "item": {
         "type": "function_call", "call_id": "background", "name": "exec_command",

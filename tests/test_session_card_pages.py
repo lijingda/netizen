@@ -9,7 +9,7 @@ from netizen_cli.cards import CardActionError, decode_button_action
 from netizen_cli.channel.session_pages import SessionCardPage
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.management import ScopeSessionPage, SessionNativeCursor
-from netizen_cli.codex_runtime import NativeThreadMetadata
+from netizen_cli.runtime.codex.runtime import NativeThreadMetadata
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_cards import direct_button_event, _elements
 from tests.support.channel_messages import FakeMessage

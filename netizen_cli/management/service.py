@@ -62,7 +62,7 @@ from ..bindings import (
     SideTopicState,
     ThreadBinding,
 )
-from ..codex_runtime import CodexRuntime
+from ..runtime.codex.runtime import CodexRuntime
 from ..session_settings import SessionSettingsError
 from ..ordinary_sessions import OrdinarySessionPort, StopPreview
 from ..runtime.turn_start import StartedTurn, TurnStartAttempt

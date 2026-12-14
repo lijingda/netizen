@@ -14,7 +14,7 @@ from netizen_cli.bindings import (
     ProjectDeleting,
     SideTopicState,
 )
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     CodexRuntime,
     SideCloseFailed,
     SideLifecycleOutcome,
@@ -23,7 +23,7 @@ from netizen_cli.codex_runtime import (
     ThreadLifecycleStateUnknown,
 )
 from netizen_cli.domain import FeishuScope, ScopeKind
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management import InstanceManagementService, ManagementRuntimePort, ScopeCoordinator
 from netizen_cli.projects import ProjectError, ProjectRegistry, UnknownProject
 from tests.management.test_service import FakeManagementRuntime

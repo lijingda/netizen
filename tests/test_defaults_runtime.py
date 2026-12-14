@@ -6,12 +6,12 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from tests.support.binding_inventory import scope_bindings
 from netizen_cli.bindings import BindingStore
 from tests.support.codex_channel import CodexTestChannel
-from netizen_cli.codex_runtime import CodexRuntime
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.runtime import CodexRuntime
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management import (
     InstanceManagementService,
     ManagementRuntimePort,

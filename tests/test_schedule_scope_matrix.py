@@ -11,12 +11,12 @@ from types import SimpleNamespace
 
 from lark_channel import OutboundCard, SendResult
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.bindings import BindingStore
 from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.domain import FeishuScope, ScheduledOrigin, ScopeKind
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management import InstanceManagementService, ScopeCoordinator
 from netizen_cli.management.service import ManagementRuntimePort
 from netizen_cli.projects import ProjectRegistry

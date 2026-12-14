@@ -87,7 +87,7 @@ class DeploymentAssetsTest(unittest.TestCase):
 
         for dependency in project["project"]["dependencies"]:
             self.assertIn(dependency.lower(), constraints)
-        from netizen_cli import terminal_cleanup, turn_plan_observer
+        from netizen_cli.runtime.codex import terminal_cleanup, turn_plan_observer
 
         sdk = version("openai-codex")
         self.assertIn(f"openai-codex=={sdk}", project["project"]["dependencies"])

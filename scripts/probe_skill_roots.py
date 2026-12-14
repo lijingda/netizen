@@ -20,7 +20,7 @@ from openai_codex import AsyncCodex, CodexConfig
 import openai_codex
 
 from netizen_cli.builtin_skills import BUILTIN_SKILL_NAMES, validate_builtin_skills
-from netizen_cli.sdk_gap_adapter import (
+from netizen_cli.runtime.codex.sdk_gap_adapter import (
     AppServerSkillCatalog,
     AppServerSkillRoots,
     require_no_facade_migration,

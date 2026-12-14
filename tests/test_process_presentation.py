@@ -14,8 +14,8 @@ from lark_channel import OutboundPost
 from netizen_cli.activity_accumulator import ActivityAccumulator
 from netizen_cli.backends import Provider
 from netizen_cli.bindings import BindingTaskFeedback
-from netizen_cli.runtime.codex_channel import codex_channel_modules
-from netizen_cli.channel.codex_reply_events import CodexReplyEvents
+from netizen_cli.runtime.codex.channel import codex_channel_modules
+from netizen_cli.runtime.codex.reply_events import CodexReplyEvents
 from netizen_cli.channel.process_presentation import ProcessLocation, ProcessPresentation
 from netizen_cli.channel.question_inputs import CardAnswerOrigin
 from netizen_cli.channel.reply_events import PresentationKey

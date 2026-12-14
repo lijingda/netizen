@@ -70,7 +70,7 @@ class SessionService:
         if codex is not None:
             if reads is not None:
                 raise TypeError("Supply only one collaboration read source")
-            from ..runtime.codex_session_reads import CodexSessionReads
+            from ..runtime.codex.session_reads import CodexSessionReads
             reads = CodexSessionReads(codex, history)
         elif history is not None or (reads is None and backend_policy.supports(CapabilityItem.COLLABORATION_READ)):
             raise TypeError("A native read source is required for collaboration history")

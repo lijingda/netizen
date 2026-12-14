@@ -11,7 +11,7 @@ from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, Pa
 from ..backends import BackendPolicy
 from ..mcp_callers import CallerDecoder
 from ..mcp_tools import McpToolNames
-from ..runtime.codex_mcp import codex_caller
+from ..runtime.codex.mcp import codex_caller
 from ..mcp_transport import ProcessMcpRunner
 from .errors import WorkItemError
 from .pages import text_content

@@ -64,9 +64,9 @@ async def incomplete_case(root: Path, reason: str | None, *, retries: int = 0) -
     if source_root not in sys.path:
         sys.path.insert(0, source_root)
     from netizen_cli.bindings import BindingStore
-    from netizen_cli.codex_runtime import CodexRuntime
+    from netizen_cli.runtime.codex.runtime import CodexRuntime
     from netizen_cli.domain import FeishuScope, ScopeKind
-    from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+    from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
 
     automatic_continuation = reason == "interrupted"
     expected_status = "completed" if automatic_continuation else "failed"

@@ -16,8 +16,8 @@ from openai_codex.errors import InvalidRequestError
 from openai_codex.generated import v2_all as generated
 from pydantic import ValidationError
 
-from netizen_cli.sdk_gap_adapter import SdkFacadeMigrationRequired, SdkGapCapabilityUnavailable
-from netizen_cli.thread_history import (
+from netizen_cli.runtime.codex.sdk_gap_adapter import SdkFacadeMigrationRequired, SdkGapCapabilityUnavailable
+from netizen_cli.runtime.codex.thread_history import (
     AppServerThreadHistory,
     facade_migration_requirements,
 )

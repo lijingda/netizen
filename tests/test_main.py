@@ -93,7 +93,7 @@ class MainConfigurationTest(unittest.TestCase):
                 return "line one\nline two\r\t\u2028end"
 
         formatter = _NetizenLogFormatter("%(levelname)s %(name)s %(message)s")
-        for name in ("netizen_cli", "netizen_cli.runtime.sides"):
+        for name in ("netizen_cli", "netizen_cli.runtime.codex.sides"):
             with self.subTest(name=name):
                 record = logging.makeLogRecord({
                     "name": name, "levelname": "WARNING", "msg": "failure %s", "args": ("observed",),
@@ -133,7 +133,7 @@ class MainConfigurationTest(unittest.TestCase):
                     handler, = configure.call_args.kwargs["handlers"]
                     try:
                         record = logging.makeLogRecord({
-                            "name": "netizen_cli.runtime.sides", "levelname": "WARNING",
+                            "name": "netizen_cli.runtime.codex.sides", "levelname": "WARNING",
                             "msg": "presentation failed", "turn_id": "turn-1", "error_type": "ValueError",
                         })
                         handler.handle(record)

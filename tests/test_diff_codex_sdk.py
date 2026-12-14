@@ -255,7 +255,7 @@ class CodexSdkDiffTest(unittest.TestCase):
             diff.snapshot(self.new)
 
     def test_fingerprint_matches_existing_adapter_without_importing_target(self) -> None:
-        from netizen_cli.terminal_cleanup import _source_tree_fingerprint
+        from netizen_cli.runtime.codex.terminal_cleanup import _source_tree_fingerprint
         (self.old / "generated.py").write_text("sibling = True\n")
         self.assertEqual(diff.snapshot(self.old)["source_fingerprint"], _source_tree_fingerprint(self.old))
 

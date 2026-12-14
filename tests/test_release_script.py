@@ -137,7 +137,7 @@ class VerificationAreasTest(unittest.TestCase):
             ("netizen_cli/database_migrations.py", {"migrations"}),
             ("netizen_cli/migrations/v22.py", {"migrations"}),
             (".github/workflows/release.yml", {"release-publisher"}),
-            ("netizen_cli/runtime/goals.py", {"runtime"}),
+            ("netizen_cli/runtime/codex/goals.py", {"runtime"}),
             ("netizen_cli/admin/static/content-preview.css", {"admin"}),
             ("netizen_cli/cards/reply.py", {"cards"}),
             ("tests/fixtures/channel_v21.sql", {"migrations"}),
@@ -276,12 +276,12 @@ class VerificationAreasTest(unittest.TestCase):
             ("netizen_cli/main.py", "class ServiceCore:\n async def start(self): await start_scheduler()",
              "class ServiceCore:\n async def start(self): await start_outcome_mcp()", {"runtime"}),
             ("netizen_cli/main.py", "def show(): pass", "def show(): return 0", {"runtime"}),
-            ("netizen_cli/sdk_gap_adapter.py", "class AppServerSkillRoots: pass", "", {"skills-loading"}),
-            ("netizen_cli/sdk_gap_adapter.py", "class AppServerGoalControl: pass", "", {"runtime"}),
+            ("netizen_cli/runtime/codex/sdk_gap_adapter.py", "class AppServerSkillRoots: pass", "", {"skills-loading"}),
+            ("netizen_cli/runtime/codex/sdk_gap_adapter.py", "class AppServerGoalControl: pass", "", {"runtime"}),
             ("netizen_cli/main.py", "if _EARLY_LIFETIME_DESCRIPTOR:\n os.set_inheritable(fd, False)", "", {"platform-service"}),
             ("netizen_cli/main.py", "def build_channel(): pass", "def build_channel(): return channel", {"runtime"}),
             ("netizen_cli/admin/web.py", '_SELECTOR_CSP = "a"', '_SELECTOR_CSP = "b"', {"admin"}),
-            ("netizen_cli/sdk_gap_adapter.py", "def _initialized_client(): pass", "", {"runtime"}),
+            ("netizen_cli/runtime/codex/sdk_gap_adapter.py", "def _initialized_client(): pass", "", {"runtime"}),
         ):
             with self.subTest(path=path, old=old):
                 self.assertEqual(set(classify([path], {path: (old, new)})), areas)

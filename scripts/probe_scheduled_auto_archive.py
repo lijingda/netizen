@@ -28,13 +28,13 @@ from openai_codex import AsyncCodex, AsyncThread, CodexConfig
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.bindings import BindingStore
-from netizen_cli.runtime.codex_channel import attach_codex_channel, codex_channel_modules
+from netizen_cli.runtime.codex.channel import attach_codex_channel, codex_channel_modules
 from netizen_cli.channel_app import ChannelApplication
-from netizen_cli.codex_runtime import CodexRuntime
+from netizen_cli.runtime.codex.runtime import CodexRuntime
 from netizen_cli.domain import FeishuScope, ScopeKind
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management.coordination import ScopeCoordinator
 from netizen_cli.management.service import (
     ExactBindingTarget, InstanceManagementService, ManagementRuntimePort,
@@ -44,8 +44,8 @@ from netizen_cli.runtime.contracts import TurnOutcome
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.schedules.scheduler import Scheduler
 from netizen_cli.schedules.service import ScheduleService
-from netizen_cli.sdk_gap_adapter import AppServerThreadSubscriptionControl
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+from netizen_cli.runtime.codex.sdk_gap_adapter import AppServerThreadSubscriptionControl
+from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from scripts.probe_scheduled_tasks import FakeFeishu
 from scripts.probe_sdk_partial_answers import (

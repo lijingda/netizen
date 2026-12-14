@@ -36,7 +36,7 @@ from openai_codex.types import ThreadItem, TurnError
 
 from tests.support.prompt_wrappers import decode_context_prompt
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from tests.support.binding_inventory import scope_bindings
 from netizen_cli import channel_app
 from netizen_cli.channel.reply_events import PresentationKey
@@ -63,13 +63,13 @@ from netizen_cli.cards import (
 from netizen_cli.process_activity import ObservedProcessItem
 from netizen_cli.channel_app import SideTopicCreateFailed
 from tests.support.codex_channel import CodexTestChannel
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management import (
     InstanceManagementService,
     ManagementRuntimePort,
     ScopeCoordinator,
 )
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     ActiveState,
     ActiveTurnSnapshot,
     CompactSubmission,
@@ -122,9 +122,9 @@ from netizen_cli.message_history import (
     MessageHistoryUnavailable,
     MessageHistoryWindow,
 )
-from netizen_cli.sdk_gap_adapter import GoalStatus
+from netizen_cli.runtime.codex.sdk_gap_adapter import GoalStatus
 from netizen_cli.projects import ProjectRegistry
-from netizen_cli.turn_plan_observer import TurnPlanStepSnapshot, TurnPlanStepState
+from netizen_cli.runtime.codex.turn_plan_observer import TurnPlanStepSnapshot, TurnPlanStepState
 from tests.support.presenter_traces import expect_presenter_trace
 from tests.support.channel_messages import (
     PNG,

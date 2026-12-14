@@ -9,14 +9,14 @@ from unittest.mock import patch
 
 from openai_codex import ExternalMessage, InvalidRequestError
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback
 from tests.support.codex_channel import CodexTestChannel
-from netizen_cli.codex_runtime import CodexRuntime, RuntimeClosed, StopDisposition, SubmitDisposition, TurnStartFailed
+from netizen_cli.runtime.codex.runtime import CodexRuntime, RuntimeClosed, StopDisposition, SubmitDisposition, TurnStartFailed
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.management import CurrentBindingTarget, InstanceManagementService, ManagementRuntimePort, ScopeCoordinator
 from netizen_cli.projects import ProjectRegistry
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.runtime.contracts import ModelProviderRejected
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.worktrees.policy import WorkspacePolicy

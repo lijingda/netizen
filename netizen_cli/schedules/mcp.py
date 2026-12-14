@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from ..backends import BackendPolicy, CapabilityItem
 from ..mcp_callers import CallerDecoder
 from ..mcp_tools import McpToolNames
-from ..runtime.codex_mcp import codex_caller
+from ..runtime.codex.mcp import codex_caller
 from ..mcp_transport import ProcessMcpRunner
 from ..mcp_transport import MAX_BODY_BYTES  # noqa: F401 - re-exported with the schedule MCP limits
 from ..worktrees.policy import WorkspacePolicy, WorkspacePolicyError

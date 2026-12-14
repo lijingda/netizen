@@ -34,11 +34,11 @@ SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
 from netizen_cli.turn_files import turn_patch_summary
-from netizen_cli.turn_patch_children import (
+from netizen_cli.runtime.codex.turn_patch_children import (
     _has_parent,
     collect_turn_patch_children,
 )
-from netizen_cli.sdk_gap_adapter import facade_migration_requirements
+from netizen_cli.runtime.codex.sdk_gap_adapter import facade_migration_requirements
 from scripts.git_test_environment import clear_git_repository_environment
 from scripts.probe_python_sdk import (
     _public_terminal_turn,

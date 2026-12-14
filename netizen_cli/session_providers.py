@@ -18,7 +18,7 @@ from .session_inventory import NATIVE_SESSION_PAGE_SIZE, NativeSessionCursor, Na
 from .runtime.contracts import NativeConversationPage, NativeThreadCatalogPage, NativeThreadCatalogState, NativeThreadMetadata, ThreadSubscriptionSnapshot
 
 if TYPE_CHECKING:
-    from .codex_runtime import CodexRuntime
+    from .runtime.codex.runtime import CodexRuntime
 
 
 class ForkPublications:

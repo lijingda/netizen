@@ -25,18 +25,18 @@ SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
 from netizen_cli.bindings import BindingStore
-from netizen_cli.codex_runtime import CodexRuntime, ThreadLifecycleError
+from netizen_cli.runtime.codex.runtime import CodexRuntime, ThreadLifecycleError
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.runtime.contracts import (
     GoalOutcome,
     StopDisposition, ThreadActivityDiscardedOutcome,
     ThreadSubscriptionState, TurnOutcome,
 )
-from netizen_cli.sdk_gap_adapter import (
+from netizen_cli.runtime.codex.sdk_gap_adapter import (
     AppServerGoalControl, AppServerThreadDeleteControl,
     AppServerThreadSubscriptionControl,
 )
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
 from scripts.probe_sdk_partial_answers import (
     isolated_config, message_events, mock_provider, response_events,
 )

@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     NativeThreadMetadata,
     ThreadLifecycleStateUnknown,
     ThreadRestoreRejected,

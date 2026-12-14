@@ -5,9 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.bindings import BindingStore, ProjectConflict, SideTopicState
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     CodexRuntime,
     SideCloseFailed,
     SideSessionConflict,
@@ -17,7 +17,7 @@ from netizen_cli.codex_runtime import (
     ThreadDeleteUnavailable,
 )
 from netizen_cli.domain import FeishuScope, ScopeKind
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management import InstanceManagementService, ManagementRuntimePort, ScopeCoordinator
 from netizen_cli.projects import ProjectRegistry, UnknownProject
 from tests import test_codex_runtime as fixtures

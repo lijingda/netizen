@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from netizen_cli.management import InstanceManagementService
 from netizen_cli.backends import BackendDeclaration, BackendPolicy, BackendUnsupported, CapabilityItem as Item, Provider
-from netizen_cli.codex_runtime import CodexRuntime
+from netizen_cli.runtime.codex.runtime import CodexRuntime
 from netizen_cli.domain import FeishuScope, ScopeKind
-from netizen_cli.runtime.codex_status import codex_status_source
+from netizen_cli.runtime.codex.status import codex_status_source
 from netizen_cli.runtime.contracts import NativeConversationPage, NativeThreadCatalogPage, NativeThreadMetadata
 from netizen_cli.session_inventory import NativeSessionCursor
 from netizen_cli.session_providers import DirectoryPage, SessionDirectory, StatusSource
@@ -188,7 +188,7 @@ class SessionReadPortsTest(unittest.IsolatedAsyncioTestCase):
                     runtime = self.terminal_runtime(read, count)
                     observe = codex_status_source(runtime, BackendPolicy("codex")).background_work
                     with (patch("netizen_cli.channel.constants.SESSION_QUERY_TIMEOUT_SECONDS", 0),
-                          self.assertLogs("netizen_cli.codex_runtime", level="WARNING") as logs):
+                          self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING") as logs):
                         self.assertEqual(await asyncio.wait_for(observe(binding), 2), BackgroundWork(None))
                     record, = logs.records
                     self.assertEqual((record.binding_id, record.thread_id, record.error_type),

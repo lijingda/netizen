@@ -11,14 +11,14 @@ from openai_codex.errors import InvalidRequestError
 from openai_codex.generated.v2_all import CodexErrorInfo, TurnError
 
 from netizen_cli.bindings import BindingStore
-from netizen_cli.codex_runtime import CodexRuntime, ModelProviderRejected, _final_agent_response
+from netizen_cli.runtime.codex.runtime import CodexRuntime, ModelProviderRejected, _final_agent_response
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.error_messages import native_turn_failure
 from netizen_cli.partial_answers import PartialAnswer, partial_answers_from_items
-from netizen_cli.runtime.native_values import _model_provider_rejection
-from netizen_cli.thread_history import AppServerThreadHistory
+from netizen_cli.runtime.codex.native_values import _model_provider_rejection
+from netizen_cli.runtime.codex.thread_history import AppServerThreadHistory
 from netizen_cli.turn_activity import project_turn_activity_notification
-from netizen_cli.turn_plan_observer import PinnedTurnActivityObserver
+from netizen_cli.runtime.codex.turn_plan_observer import PinnedTurnActivityObserver
 
 
 class CodexAnswerContractTest(unittest.TestCase):

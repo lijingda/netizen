@@ -21,9 +21,9 @@ from netizen_cli.account_rate_limits import (
     AccountMonthlyCreditLimit,
     AccountRateLimitsUnavailable,
 )
-from netizen_cli.runtime.codex_account_rate_limits import AppServerAccountRateLimits, facade_migration_requirements
+from netizen_cli.runtime.codex.account_rate_limits import AppServerAccountRateLimits, facade_migration_requirements
 from netizen_cli.cards.usage import account_usage_card
-from netizen_cli.sdk_gap_adapter import (
+from netizen_cli.runtime.codex.sdk_gap_adapter import (
     SdkFacadeMigrationRequired,
     SdkGapCapabilityUnavailable,
 )
@@ -452,7 +452,7 @@ class AccountRateLimitsTest(unittest.IsolatedAsyncioTestCase):
                         with self.assertRaises(asyncio.CancelledError):
                             await task
                     else:
-                        with patch("netizen_cli.runtime.codex_account_rate_limits._READ_TIMEOUT_SECONDS", 0.05):
+                        with patch("netizen_cli.runtime.codex.account_rate_limits._READ_TIMEOUT_SECONDS", 0.05):
                             with self.assertRaises(TimeoutError):
                                 await adapter.read()
                     # The second request releases the first late response too.

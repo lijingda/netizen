@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock
 from openai_codex import AsyncCodex
 
 from netizen_cli.partial_answers import PartialAnswer, partial_answers_from_items
-from netizen_cli.runtime.native_values import _final_agent_response
-from netizen_cli.thread_history import AppServerThreadHistory
+from netizen_cli.runtime.codex.native_values import _final_agent_response
+from netizen_cli.runtime.codex.thread_history import AppServerThreadHistory
 from netizen_cli.turn_activity import project_turn_activity_notification
-from netizen_cli.turn_plan_observer import PinnedTurnActivityObserver
+from netizen_cli.runtime.codex.turn_plan_observer import PinnedTurnActivityObserver
 
 
 SHOW = {

@@ -24,7 +24,7 @@ class PartialAnswer:
 def project_partial_answer(
     item: object, *, thread_id: str, turn_id: str,
 ) -> PartialAnswer | None:
-    from .runtime.codex_partials import project_partial_answer as decode_item
+    from .runtime.codex.partials import project_partial_answer as decode_item
 
     return decode_item(item, thread_id=thread_id, turn_id=turn_id)
 
@@ -32,6 +32,6 @@ def project_partial_answer(
 def partial_answers_from_items(
     items: Iterable[object], *, thread_id: str, turn_id: str,
 ) -> tuple[PartialAnswer, ...]:
-    from .runtime.codex_partials import partial_answers_from_items as decode_items
+    from .runtime.codex.partials import partial_answers_from_items as decode_items
 
     return decode_items(items, thread_id=thread_id, turn_id=turn_id)

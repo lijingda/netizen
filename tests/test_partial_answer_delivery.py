@@ -15,13 +15,13 @@ from tests.support.reply_events import codex_result, open_card, terminal_answers
 from netizen_cli.backends import Provider
 from netizen_cli.bindings import BindingTaskFeedback
 from netizen_cli.channel.reply_presenter import _ReplyCardPresenter
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     GoalFinalizationStatus, GoalSubmission, SideTurnOutcome, Submission, SubmitDisposition, TurnOutcome,
 )
 from netizen_cli.runtime.contracts import GoalOutcome
 from netizen_cli.domain import FeishuScope, NativeCapability, ScopeKind
 from netizen_cli.partial_answers import PartialAnswer
-from netizen_cli.sdk_gap_adapter import GoalStatus
+from netizen_cli.runtime.codex.sdk_gap_adapter import GoalStatus
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_messages import FakeChannel, FakeMessage
 from tests.support.channel_results import (

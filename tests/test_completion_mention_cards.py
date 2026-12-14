@@ -32,7 +32,7 @@ from netizen_cli.domain import (
     TurnProgressManifest,
 )
 from netizen_cli.turn_files import TurnFile
-from netizen_cli.sdk_gap_adapter import GoalStatus
+from netizen_cli.runtime.codex.sdk_gap_adapter import GoalStatus
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_messages import FakeMessage
 from tests.support.channel_results import native_goal
