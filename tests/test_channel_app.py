@@ -7104,7 +7104,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(values["new_progress_card"].startswith("progress-card:v1:[false,"))
         control = next(item for item in form_controls(card.card) if item["name"] == "new_progress_card")
         values["new_progress_card"] = next(
-            option["value"] for option in control["options"] if option["text"]["content"] == "卡片（默认）"
+            option["value"] for option in control["options"] if option["text"]["content"] == "卡片"
         )
 
         await self.app.handle_card_action(direct_card_event(self.channel, values))

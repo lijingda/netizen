@@ -3449,7 +3449,7 @@ function resetScheduleEndOffset() {
 }
 
 function defaultScheduleSessionSettings() {
-  return { turn_settings: null, reaction_pulse_enabled: false, progress_card_enabled: !replyCardUnavailable, process_enabled: true, completion_mention_enabled: true,
+  return { turn_settings: null, reaction_pulse_enabled: false, progress_card_enabled: false, process_enabled: true, completion_mention_enabled: true,
     message_context_mode: "current-only", progress_card_settings: null };
 }
 
