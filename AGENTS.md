@@ -110,7 +110,8 @@ The usage guides are not implementation guides.
   must never execute repository-configured programs.
 - Preserve exact Scope/Binding-to-native-session identity. Never queue an input
   or convert it into a later Turn. On Codex, steer and stop the exact physical Turn.
-  On agy, running input joins the current session-stream segment. Stop targets the session’s current activity.
+  On agy, input that arrives while an input-opened segment runs joins that segment; a background segment
+  only ends its display. Stop targets the session’s current activity.
   Only the verified session-tool entry uses native ExternalMessage start/join
   (ADR 0081); it does not change ordinary input admission. On Codex, human
   messages, question-card answers and scheduled inputs retain exact-Turn admission.
@@ -172,7 +173,7 @@ The usage guides are not implementation guides.
   MCP entries, or override developer/base instructions. Fresh Codex Threads use the public SDK's `auto_review` default;
   persistent forks retain native inherited permissions without client overrides. Start agy with `--dangerously-skip-permissions`
   (turbo), which auto-approves `ask` and honors `deny`. agy keeps Model/Effort only per process, so its
-  Bindings store the intent and write it before each new segment. Never write user configuration.
+  Bindings store the intent and write any difference before an input opens a segment. Never write user configuration.
 - Work items describe work and link to Bindings (ADR 0114). They never start, stop or
   authorize work. Only item creation auto-links the calling session. Derive caller identity
   for every MCP tool only from native call metadata (`_meta` on agy). Subagents can't use the tools, and Sides have limited

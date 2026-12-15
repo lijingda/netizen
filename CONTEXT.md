@@ -68,7 +68,8 @@ _Avoid_：Provider（指模块入口的装配来源）、Model（模型是后端
 
 **Segment / 段**：会话流中一次连续的执行，由一条输入开启，或在没有打开的段时由 agent
 自发开启（后台段）；所有未应答的 prompt 返回或空闲收尾后结束。段在宿主中的位置相当于
-Codex 的物理 Turn：执行身份、终态和展示都以段为单位，运行中的输入并入当前段。
+Codex 的物理 Turn：执行身份、终态和展示都以段为单位。输入开启的段运行时，新输入并入该段；
+后台段不接受并入，新输入结束它的展示并开启新段。
 _Avoid_：说 agy 时用 Turn
 
 **Thread Binding / Agent 会话（会话）**：Scope 内的 Channel 记录，保存本地 ID、Project alias、
