@@ -39,6 +39,7 @@ from .native_values import (
     _is_paginated_turn_read_unavailable,
     _thread_status_type,
     _final_agent_response,
+    _keeps_native_item_ids,
 )
 from .state import (
     RUNTIME_LOGGER_NAME,
@@ -333,7 +334,8 @@ class TurnObservationRuntime(ThreadNamingRuntime):
         finally:
             try:
                 self._refresh_turn_activity(active)
-                if result is not None:
+                # Legacy replay IDs cannot match observed fragments; keep those only.
+                if result is not None and active.terminal_item_ids_native:
                     self._supplement_partial_answers(
                         active, thread_id=active.handle.thread_id, turn_id=active.handle.id,
                         items=tuple(getattr(result, "items", ())),
@@ -684,6 +686,7 @@ class TurnObservationRuntime(ThreadNamingRuntime):
             raise RuntimeError(
                 f"unexpected native Turn status: {turn_status!r}"
             )
+        active.terminal_item_ids_native = _keeps_native_item_ids(native_thread)
         return turn
 
     async def _materialize_terminal_turn(

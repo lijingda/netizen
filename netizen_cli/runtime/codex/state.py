@@ -140,6 +140,8 @@ class _ActiveTurn:
     plan_stale_after_cursor: int | None = None
     plan_last_update_cursor: int | None = None
     partial_answers: dict[tuple[str, str, str], PartialAnswer] = field(default_factory=dict)
+    # Whether the terminal view keeps native item IDs (paginated history).
+    terminal_item_ids_native: bool = False
     question_ids: set[tuple[str, str]] = field(default_factory=set)
     task: asyncio.Task[None] | None = None
 

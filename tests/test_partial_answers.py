@@ -47,6 +47,27 @@ class PartialAnswerProjectionTest(unittest.TestCase):
         })
         self.assertEqual(_final_agent_response([items[0], legacy]), "legacy final")
 
+    def test_async_user_messages_are_partial_answers_and_never_the_final_answer(self) -> None:
+        def message(item_id: str, text: str, **fields: object) -> ThreadItem:
+            return ThreadItem.model_validate({
+                "id": item_id, "type": "agentMessage", "text": text, **fields,
+            })
+
+        sent = message("sent", "blocked on access", phase="final_answer", delivery="async")
+        asked = message(
+            "asked", "Which branch?", phase="final_answer", delivery="async",
+            questions=[{"title": "Which branch?", "options": ["main"]}],
+        )
+        legacy = message("legacy", "legacy final")
+        final = message("final", "done", phase="final_answer")
+        self.assertEqual(
+            partial_answers_from_items([sent, asked, final], thread_id="t", turn_id="u"),
+            (PartialAnswer("t", "u", "sent", "blocked on access"),),
+        )
+        self.assertEqual(_final_agent_response([final, sent, asked]), "done")
+        self.assertEqual(_final_agent_response([legacy, sent]), "legacy final")
+        self.assertIsNone(_final_agent_response([sent, asked]))
+
     def test_non_typed_items_are_not_promoted_into_answers(self) -> None:
         item = SimpleNamespace(root=SimpleNamespace(
             type="agentMessage", phase="partial_answer", id="p", text="untyped",

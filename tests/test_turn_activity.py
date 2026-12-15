@@ -149,6 +149,26 @@ class TurnActivityProjectionTest(unittest.TestCase):
             )
             self.assertIsNone(projection.question)
 
+    def test_async_user_message_is_a_partial_answer_and_async_question_keeps_its_card(self) -> None:
+        for item_id, questions in (("sent", None), ("asked", [{"title": "Continue?"}])):
+            projection = project_turn_activity_notification(
+                Notification(method="item/completed", payload=ItemCompletedNotification(
+                    item=ThreadItem.model_validate({
+                        "type": "agentMessage", "id": item_id, "text": "Continue?",
+                        "phase": "final_answer", "delivery": "async", "questions": questions,
+                    }),
+                    threadId="thread-one", turnId="turn-one", completedAtMs=1,
+                )),
+                expected_thread_id="thread-one", expected_turn_id="turn-one",
+            )
+            self.assertIsNone(projection.event)
+            if questions is None:
+                self.assertEqual(projection.partial_answer.item_id, "sent")
+                self.assertIsNone(projection.question)
+            else:
+                self.assertIsNone(projection.partial_answer)
+                self.assertEqual(projection.question.item_id, "asked")
+
     def test_malformed_question_identity_fails_only_the_display_projection(self) -> None:
         with self.assertRaises(TurnActivityProjectionUnavailable):
             project_turn_activity_notification(

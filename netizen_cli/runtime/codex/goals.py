@@ -56,6 +56,7 @@ from .native_values import (
     _native_cwd,
     _thread_status_type,
     _final_agent_response,
+    _keeps_native_item_ids,
 )
 from .state import (
     _acknowledge_stop,
@@ -1155,10 +1156,12 @@ class GoalRuntime(TurnObservationRuntime):
             active.final_turn_status = turn_status
             active.final_items = items
             active.final_response = final_response
-            self._supplement_partial_answers(
-                active, thread_id=active.thread_id,
-                turn_id=terminal.final_physical_turn_id, items=items,
-            )
+            # Legacy replay IDs cannot match tapped fragments; keep those only.
+            if _keeps_native_item_ids(native):
+                self._supplement_partial_answers(
+                    active, thread_id=active.thread_id,
+                    turn_id=terminal.final_physical_turn_id, items=items,
+                )
             return persisted
 
     def _track_goal(self, active: _ActiveGoal) -> None:

@@ -340,7 +340,7 @@ class NativeQueryRuntime(ForkRuntime):
             terminal = status in {"completed", "failed", "interrupted"}
             error_message = getattr(getattr(turn, "error", None), "message", None)
             turns.append(NativeConversationTurn(
-                turn.id, status, inputs[turn.id], _final_agent_response(list(turn.items)) if terminal else None,
+                turn.id, status, inputs[turn.id], _final_agent_response(list(turn.items), include_async=True) if terminal else None,
                 error_message if status == "failed" and isinstance(error_message, str) else None,
                 getattr(turn, "started_at", None), getattr(turn, "completed_at", None),
             ))
@@ -388,7 +388,7 @@ class NativeQueryRuntime(ForkRuntime):
         turn = page.data[0]
         status = _enum_value(turn.status)
         items = list(turn.items) if status in {"completed", "failed", "interrupted"} else []
-        answer = _final_agent_response(items)
+        answer = _final_agent_response(items, include_async=True)
         images = []
         if status == "completed" and answer:
             for item in items:
