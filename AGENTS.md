@@ -110,8 +110,8 @@ The usage guides are not implementation guides.
   must never execute repository-configured programs.
 - Preserve exact Scope/Binding-to-native-session identity. Never queue an input
   or convert it into a later Turn. On Codex, steer and stop the exact physical Turn.
-  On agy, input that arrives while an input-opened segment runs joins that segment; a background segment
-  only ends its display. Stop targets the session’s current activity.
+  On agy, input that arrives while an input-opened segment runs joins that segment; input during a
+  background segment ends that segment's display and opens a new one. Stop targets the session’s current activity.
   Only the verified session-tool entry uses native ExternalMessage start/join
   (ADR 0081); it does not change ordinary input admission. On Codex, human
   messages, question-card answers and scheduled inputs retain exact-Turn admission.

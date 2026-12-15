@@ -2565,7 +2565,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "netizen_cli.runtime.codex.observation.collect_turn_patch_children",
             new_callable=AsyncMock,
             side_effect=RuntimeError("child read unavailable"),
-        ) as collect, self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        ) as collect, self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             await self.finish_side_turn(started, response="side final")
 
         outcome = self.outcomes[-1]
@@ -2612,7 +2612,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 with (
                     patch.object(self.runtime, target, side_effect=AttributeError("private detail")),
                     patch("netizen_cli.runtime.codex.sides.project_question", return_value=object()),
-                    self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING") as logs,
+                    self.assertLogs("netizen_cli.codex_runtime", level="WARNING") as logs,
                 ):
                     await self.finish_side_turn(started, response="native answer", items=(item,))
 
@@ -2651,7 +2651,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         observer.retained_count_override = SIDE_ACTIVITY_QUEUE_HIGH_WATER
         observer.next_cursor_override = SIDE_ACTIVITY_QUEUE_HIGH_WATER
         handle = self.codex.handles[-1]
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             async with asyncio.timeout(EXPECTED_PROGRESS_TIMEOUT):
                 while handle.run_calls != 1:
                     await asyncio.sleep(0)
@@ -2722,7 +2722,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(handle, "run", side_effect=failed_sdk_run):
             observer.retained_count_override = SIDE_ACTIVITY_QUEUE_HIGH_WATER
             observer.next_cursor_override = SIDE_ACTIVITY_QUEUE_HIGH_WATER
-            with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+            with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
                 await asyncio.wait_for(run_started.wait(), timeout=EXPECTED_PROGRESS_TIMEOUT)
             calls = len(observer.calls)
             observer.append_partial(PartialAnswer(
@@ -2903,7 +2903,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 if mode == "unavailable":
                     await asyncio.sleep(0)
                 else:
-                    with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING") as logs:
+                    with self.assertLogs("netizen_cli.codex_runtime", level="WARNING") as logs:
                         await asyncio.sleep(0)
                     expected_log = "fixed high water" if mode == "high-water" else "observation unavailable"
                     self.assertTrue(any(expected_log in line for line in logs.output))
@@ -2942,7 +2942,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         malformed.root.questions[0].title = " "
         request = QuestionRequest("valid-question", (UserQuestion("Continue?"),))
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             await self.finish_side_turn(started, items=(malformed, completed_question(request)))
 
         handler.assert_awaited_once_with(SideQuestionTarget(record.id), origin, request, "ou_owner")
@@ -2970,7 +2970,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         observer.append_question(
             thread_id=started.thread_id, turn_id=started.turn_id, request=request,
         )
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             self.assertEqual(
                 await self.runtime.stop_side(record.id), StopDisposition.REQUESTED,
             )
@@ -3167,7 +3167,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 )
 
                 if mode == "failure":
-                    with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+                    with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
                         started = await self.runtime.submit_side(
                             side_id=record.id,
                             input="work",
@@ -3176,7 +3176,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
                         )
                         await asyncio.sleep(0)
                 else:
-                    with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING") as logs:
+                    with self.assertLogs("netizen_cli.codex_runtime", level="WARNING") as logs:
                         started = await self.runtime.submit_side(
                             side_id=record.id,
                             input="work",
@@ -3211,7 +3211,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(handle.run_calls, 0)
         # Let the normal observer-failure fallback finish this test's stream.
         observer.error = RuntimeError("observation ended")
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             await self.finish_side_turn(started)
 
     async def test_multiple_sides_on_one_parent_run_without_cross_side_lock(self) -> None:
@@ -6706,7 +6706,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "netizen_cli.runtime.codex.observation.collect_turn_patch_children",
             new_callable=AsyncMock,
             side_effect=RuntimeError("child read unavailable"),
-        ) as collect, self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        ) as collect, self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             await self.finish(self.codex.handles[-1], submission)
 
         outcome = self.outcomes[-1]
@@ -6769,7 +6769,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
         with (patch.object(handle, "stream", stalled_stream),
               patch("netizen_cli.runtime.limits.TERMINAL_STREAM_DRAIN_TIMEOUT_SECONDS", 0.02),
-              self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING")):
+              self.assertLogs("netizen_cli.codex_runtime", level="WARNING")):
             await self.finish(handle, submission)
         self.assertEqual(len(captured), 1)
         self.assertEqual(captured[0].used_tokens, 57)
@@ -6792,7 +6792,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         handle.notifications.put_nowait(RuntimeError("transport closed"))
         handle.complete()
         submission.release_receipt_attempt()
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             await self.runtime.wait_idle()
 
         self.assertEqual(handle.stream_calls, 1)
@@ -6830,7 +6830,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 ),
             )
         )
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             await self.finish(handle, submission)
 
         self.assertIsNone(self.outcomes[0].turn_diff)
@@ -7694,7 +7694,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         with patch(
             "netizen_cli.runtime.limits.GOAL_COMPLETION_DELIVERY_TIMEOUT_SECONDS",
             0.01,
-        ), self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        ), self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             control.handles[0].finish(
                 goal_status=GoalStatus.PAUSED,
                 turn_status="interrupted",
@@ -7761,7 +7761,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         submission.release_receipt_attempt()
         self.codex.omit_agent_items_full_reads = 1
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING") as logs:
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING") as logs:
             control.handles[0].finish(response="materialized Goal response")
             await self.runtime.wait_idle()
 
@@ -7837,7 +7837,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         submission.release_receipt_attempt()
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             control.handles[0].finish()
             control.persisted = goal_snapshot(
                 GoalStatus.COMPLETE,
@@ -7871,7 +7871,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         submission.release_receipt_attempt()
         control.handles[0].terminal_logical_turn_id = "other-logical-turn"
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             control.handles[0].finish()
             await self.runtime.wait_idle()
 
@@ -7894,7 +7894,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             error=None, items=[], started_at=3, completed_at=None, duration_ms=None,
         )
         with (
-            self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"),
+            self.assertLogs("netizen_cli.codex_runtime", level="ERROR"),
             patch("netizen_cli.runtime.codex.observation.collect_turn_patch_children", new_callable=AsyncMock) as collect,
         ):
             handle.finish(goal_status=goal_status, response="Unverified old result.")
@@ -8006,7 +8006,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         later = SimpleNamespace(
             id="unobserved-turn", status=FakeStatus("interrupted"), items=[],
         )
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             handle.finish(goal_status=GoalStatus.BLOCKED)
             self.codex.goal_turns.append((handle.thread_id, later))
             await asyncio.wait_for(delivering.wait(), timeout=1)
@@ -8104,7 +8104,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         handle.steer_error = GoalMutationStateUnknown("wrong physical Turn receipt")
         with self.assertRaises(GoalStateUnknown):
             await self.submit(binding, "uncertain mutation")
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             handle.terminal_logical_turn_id = "wrong-logical-turn"
             handle.finish(goal_status=GoalStatus.BLOCKED)
             self.assertTrue(await self.runtime.wait_idle(timeout=1))
@@ -8126,7 +8126,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             await self.runtime.goal_snapshot(binding)
         self.assertTrue(self.runtime._accepting)
         self.assertIsNotNone(self.runtime.active_goal(binding.id))
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             handle.finish(goal_status=GoalStatus.BLOCKED)
             self.assertTrue(await self.runtime.wait_idle(timeout=1))
         snapshot = await self.runtime.goal_snapshot(binding)
@@ -8140,7 +8140,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_paused_goal_observation_failure_recovers_after_confirmed_cleanup(self) -> None:
         binding, handle, _ = await self.start_fake_goal()
         self.codex.full_read_errors.append(TransportClosedError("paused history disconnected"))
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             self.assertEqual(await self.runtime.stop(binding.id), StopDisposition.GOAL_REQUESTED)
             self.assertTrue(await self.runtime.wait_idle(timeout=1))
         self.assertIsInstance(self.outcomes[-1].error, GoalStateUnknown)
@@ -8205,7 +8205,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(FakeThread, "read", missing_history),
             patch("netizen_cli.runtime.limits.COMPACTION_TERMINAL_TIMEOUT_SECONDS", 0.05),
-            self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"),
+            self.assertLogs("netizen_cli.codex_runtime", level="ERROR"),
         ):
             handle.finish()
             await asyncio.wait_for(first_missing.wait(), timeout=1)
@@ -8379,7 +8379,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         submission.release_receipt_attempt()
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             control.handles[0].finish(response="answer survives")
             await self.runtime.wait_idle()
 
@@ -8438,7 +8438,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             owner_id="ou_user", origin=object(),
         )
         submission.release_receipt_attempt()
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             control.handles[0].finish(response="confirmed answer")
             self.assertTrue(await self.runtime.wait_idle(timeout=1))
         snapshot_results = await asyncio.gather(*queued_snapshots, return_exceptions=True)
@@ -8478,7 +8478,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         submission.release_receipt_attempt()
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             control.handles[0].finish()
             await self.runtime.wait_idle()
 
@@ -8512,7 +8512,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         submission.release_receipt_attempt()
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             control.handles[0].finish(response="result survives cancellation")
             await self.runtime.wait_idle()
 
@@ -8547,7 +8547,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         submission.release_receipt_attempt()
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             control.handles[0].finish()
             await self.runtime.wait_idle()
 
@@ -8588,7 +8588,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         submission.release_receipt_attempt()
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             control.handles[0].finish(response="original result survives")
             await self.runtime.wait_idle()
 
@@ -8626,7 +8626,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             owner_id="ou_user", origin=object(),
         )
         goal.release_receipt_attempt()
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             control.handles[0].finish(response="confirmed answer survives read outage")
             self.assertTrue(await self.runtime.wait_idle(timeout=1))
         outcome = self.outcomes[-1]
@@ -8676,7 +8676,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         submission.release_receipt_attempt()
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             control.handles[0].finish(response="stale generation result")
             await self.runtime.wait_idle()
 
@@ -9016,7 +9016,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "netizen_cli.runtime.codex.observation.collect_turn_patch_children",
             new_callable=AsyncMock,
             side_effect=RuntimeError("child read unavailable"),
-        ) as collect, self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        ) as collect, self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             control.handles[-1].finish(response="goal final")
             submission.release_receipt_attempt()
             await self.runtime.wait_idle()
@@ -9341,7 +9341,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             await self.runtime.stop(binding.id)
         self.assertEqual(control.handles[0].pause_calls, 0)
         self.assertEqual(self.cleanup.calls, [])
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             await self.runtime.interrupt_all()
         self.assertEqual(control.handles[0].pause_calls, 0)
         self.assertEqual(self.cleanup.calls, [])
@@ -10051,7 +10051,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         compact.release_receipt_attempt()
         self.codex.read_errors.append(ValueError("unclassified read failure"))
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             await self.runtime.wait_idle()
 
         outcome = self.outcomes[-1]
@@ -10087,7 +10087,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         self.codex.compact_records.append(("native-1", external))
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             await self.runtime.wait_idle()
 
         outcome = self.outcomes[-1]
@@ -10115,7 +10115,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         compact.release_receipt_attempt()
         with (
             patch.object(self.runtime, "_compaction_timeout_seconds", 0.001),
-            self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"),
+            self.assertLogs("netizen_cli.codex_runtime", level="ERROR"),
         ):
             await self.runtime.wait_idle()
 
@@ -10758,7 +10758,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         binding = self.binding()
         first = await self.submit(binding, "first")
         self.input_received.side_effect = RuntimeError("presentation unavailable")
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
             second = await self.submit(binding, "accepted adjustment")
         self.assertEqual(second.disposition, SubmitDisposition.STEERED)
         self.assertEqual(second.turn_id, first.turn_id)
@@ -10882,7 +10882,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         binding = self.binding()
         first = await self.submit(binding, "first")
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             progress = self.runtime.turn_progress(binding.id)
 
         assert progress is not None
@@ -11166,7 +11166,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             request=QuestionRequest("question-one", (UserQuestion("Choose"),)),
         )
         with patch("netizen_cli.runtime.limits.QUESTION_DELIVERY_TIMEOUT_SECONDS", 0.01):
-            with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+            with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
                 self.runtime.turn_activity(binding.id, refresh_plan=True)
                 await asyncio.wait_for(sending.wait(), timeout=EXPECTED_PROGRESS_TIMEOUT)
                 await self.finish(self.codex.handles[0], submission)
@@ -11183,7 +11183,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             thread_id=submission.thread_id, turn_id=submission.turn_id,
             request=QuestionRequest("question-one", (UserQuestion("Choose"),)),
         )
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             await self.finish(self.codex.handles[0], submission)
         self.assertEqual(len(self.outcomes), 1)
         self.assertIsNone(self.outcomes[0].error)
@@ -11233,7 +11233,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         observer.append_partial(first)
         self.runtime.turn_activity(binding.id, refresh_plan=True)
         observer.error = RuntimeError("cursor gap")
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             snapshot = self.runtime.turn_activity(binding.id, refresh_plan=True)
         self.assertEqual(snapshot.partial_answers, (first,))
         self.assertFalse(snapshot.plan_available)
@@ -11898,7 +11898,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0)
 
         await asyncio.wait_for(wait_for_terminal(), timeout=5)
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING") as logs:
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING") as logs:
             self.assertEqual(
                 await self.runtime.stop(binding.id),
                 StopDisposition.REQUESTED,
@@ -11920,7 +11920,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         async def fail_acknowledgement() -> None:
             raise RuntimeError("Feishu unavailable")
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING") as logs:
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING") as logs:
             result = await self.runtime.stop(
                 binding.id,
                 acknowledge=fail_acknowledgement,
@@ -11948,7 +11948,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "netizen_cli.runtime.limits.STOP_ACK_ATTEMPT_TIMEOUT_SECONDS",
             0.001,
         ):
-            with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING") as logs:
+            with self.assertLogs("netizen_cli.codex_runtime", level="WARNING") as logs:
                 result = await self.runtime.stop(
                     binding.id,
                     acknowledge=blocked_acknowledgement,
@@ -11991,7 +11991,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         await self.submit(binding)
         self.cleanup.failures.append(RuntimeError("cleanup unavailable"))
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="ERROR") as logs:
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR") as logs:
             with self.assertRaisesRegex(
                 ExceptionGroup,
                 "native Turn cleanups failed",
@@ -12204,7 +12204,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.codex.read_errors.append(InternalRpcError(-32603, "rollout is empty"))
         binding = self.binding()
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING") as logs:
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING") as logs:
             submission = await self.submit(binding)
             submission.release_receipt_attempt()
             await self.runtime.wait_idle()
@@ -12226,7 +12226,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             for index in range(4)
         )
         binding = self.binding()
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             submission = await self.submit(binding)
             submission.release_receipt_attempt()
             await self.runtime.wait_idle()
@@ -12270,7 +12270,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(FakeThread, "read", read),
             patch.object(self.codex, "thread_resume", resume),
-            self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"),
+            self.assertLogs("netizen_cli.codex_runtime", level="WARNING"),
         ):
             submission = await self.submit(binding)
             submission.release_receipt_attempt()
@@ -12299,7 +12299,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             -32600, "thread native-1 already has an active writer",
         ))
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             submission = await self.submit(binding)
             submission.release_receipt_attempt()
             await self.runtime.wait_idle()
@@ -12335,7 +12335,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
                     MethodNotFoundError(-32601, f"{operation} is not supported yet")
                 )
                 binding = self.binding()
-                with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+                with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
                     submission = await self.submit(binding)
                     submission.release_receipt_attempt()
                     await self.runtime.wait_idle()
@@ -12362,7 +12362,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
                     for _ in range(4)
                 )
                 binding = self.binding()
-                with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+                with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
                     submission = await self.submit(binding)
                     submission.release_receipt_attempt()
                     await self.runtime.wait_idle()
@@ -12396,7 +12396,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 errors = self.codex.full_read_errors if include_turns else self.codex.read_errors
                 errors.append(MethodNotFoundError(code, message))
                 binding = self.binding()
-                with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+                with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
                     submission = await self.submit(binding)
                     submission.release_receipt_attempt()
                     await self.runtime.wait_idle()
@@ -12463,7 +12463,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         binding = self.binding()
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             submission = await self.submit(binding)
             submission.release_receipt_attempt()
             await self.runtime.wait_idle()
@@ -12577,7 +12577,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.codex.read_gate = asyncio.Event()
         binding = self.binding()
 
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             submission = await self.submit(binding)
             try:
                 while len(self.codex.read_calls) < 2:
@@ -12867,7 +12867,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         binding = self.binding()
         submission = await self.submit(binding)
         submission.release_receipt_attempt()
-        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING") as logs:
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING") as logs:
             await self.runtime.wait_idle()
         self.assertEqual(self.runtime.active_turn(binding.id).state, ActiveState.OBSERVATION_UNAVAILABLE)
         self.assertIsInstance(self.outcomes[-1], TurnObservationUnavailableOutcome)
