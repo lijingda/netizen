@@ -17,11 +17,13 @@ from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.schedules.outcome_mcp import OutcomeMcpRunner, TOOL
 from tests.support.channel_fixtures import scheduled_channel_fixture
 from tests.support.channel_results import goal_activity_snapshot, sent_result, turn_activity_snapshot
+from netizen_cli.runtime.codex.mcp import codex_caller
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class OutcomeToolTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.runner = OutcomeMcpRunner()
+        self.runner = OutcomeMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
         await self.runner.bind()
         self.addAsyncCleanup(self.runner.close)
         self.callback = AsyncMock(return_value={"recorded": True})
@@ -104,7 +106,7 @@ class OutcomeChannelTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(use, "report_run_outcome")
             return CallerIdentity(self.thread_id, is_child=meta.get("child", False), execution_id=current)
 
-        runner = OutcomeMcpRunner(decode_caller=decode)
+        runner = OutcomeMcpRunner(CODEX_POLICY, decode_caller=decode)
         async def dispatch(**kwargs):
             self.f.runtime.turn_activity_values[self.binding.id] = turn_activity_snapshot(
                 binding_id=self.binding.id, thread_id=self.thread_id, turn_id="replacement")

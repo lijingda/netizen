@@ -21,7 +21,7 @@ from ..domain import (
     TurnFileActionName,
 )
 from ..projects import Project
-from ..sdk_gap_adapter import GoalSnapshot
+from ..runtime.contracts import GoalSnapshot
 
 
 ACTION_VERSION = 4

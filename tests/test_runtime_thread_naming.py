@@ -10,16 +10,16 @@ from unittest.mock import AsyncMock, patch
 
 from openai_codex import ExternalMessage
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from tests.support.binding_inventory import scope_bindings
 from netizen_cli.bindings import BindingStore, BindingTurnSettings
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     CodexRuntime, SubmitDisposition, ThreadLifecycleError, ThreadNotMaterialized,
 )
 from netizen_cli.model_settings import TurnModelSettings
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.runtime.contracts import SideSessionNotFound
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management.coordination import ScopeCoordinator
 from netizen_cli.management.service import (
     CurrentBindingTarget,
@@ -36,6 +36,7 @@ from tests.test_codex_runtime import (
     FakeTerminalCleanup,
     token_usage_notification,
 )
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class NamingThread(FakeThread):
@@ -626,10 +627,11 @@ class RuntimeThreadNamingTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.codex.write_entered.wait(), 2)
         coordinator = ScopeCoordinator()
         service = InstanceManagementService(
-            **codex_read_providers(self.runtime),
+            **codex_read_providers(self.runtime, CODEX_POLICY),
             bindings=self.store,
             projects=ProjectRegistry(store=self.store, project_root=self.cwd, projects={}),
             runtime=ManagementRuntimePort(self.runtime, ordinary=CodexOrdinarySessions(self.runtime)), scope_coordinator=coordinator,
+            policy=CODEX_POLICY,
         )
         try:
             calls = (

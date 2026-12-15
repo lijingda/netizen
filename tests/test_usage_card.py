@@ -13,10 +13,11 @@ from netizen_cli.account_rate_limits import (
     AccountRateLimitWindow,
 )
 from netizen_cli.cards.usage import account_usage_card
+from tests.support.codex_policy import CODEX_POLICY
 
 
 def _text(*buckets: AccountRateLimitBucket) -> str:
-    card = account_usage_card(AccountRateLimitsSnapshot(buckets))
+    card = account_usage_card(AccountRateLimitsSnapshot(buckets), CODEX_POLICY.display_name)
     return card.card["body"]["elements"][0]["content"]
 
 
@@ -29,7 +30,7 @@ class AccountUsageCardTest(unittest.TestCase):
         resets = 1791600000
         card = account_usage_card(AccountRateLimitsSnapshot((
             AccountRateLimitBucket("codex", "Codex", _window(resets=resets), None),
-        )))
+        )), CODEX_POLICY.display_name)
         self.assertIsInstance(card, OutboundCard)
         self.assertEqual(card.card["schema"], "2.0")
         elements = card.card["body"]["elements"]

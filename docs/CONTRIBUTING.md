@@ -78,7 +78,8 @@ wheel／sdist 隔离安装。
 | `netizen_cli/management/` | 各管理入口共用的应用边界，包括 `updates.py` 中的安装信息与本实例重启编排。 |
 | `netizen_cli/schedules/` | 当前计划、时间规则、最小交接记录、唯一调度器和单工具 MCP 入口；复用同一个 BindingStore writer 与普通 Runtime。 |
 | `netizen_cli/deployment/` | 有界 Admin 重启记录、维护锁与独立重启 job。 |
-| `netizen_cli/codex_runtime.py`、`netizen_cli/runtime/` | `contracts.py` 定义共享运行态契约，`codex_contracts.py` 定义 Codex 专用结果和回调。CodexRuntime 独占任务、Goal、Side、订阅和锁，保留原公共类型导入路径。生命周期分层顺序见 `codex_runtime.py`，类型检查保证下层不得调用上层。共享可变状态集中在 `runtime/state.py`，超时与预算集中在 `runtime/limits.py`。 |
+| `netizen_cli/runtime/` | `contracts.py` 定义共享运行态契约，`admission.py` 和 `turn_start.py` 负责普通会话准入与启动，`limits.py` 集中定义超时与预算。后端实现分别位于 `codex/` 和 `agy/`。 |
+| `netizen_cli/runtime/codex/` | `runtime.py` 装配 CodexRuntime，独占任务、Goal、Side、订阅和锁。`contracts.py` 定义 Codex 专用结果和回调，`state.py` 集中管理各层共享的可变状态。 |
 | `netizen_cli/ordinary_sessions.py`、`netizen_cli/file_evidence.py`、`netizen_cli/prompt_inputs.py` | `ordinary_sessions.py` 定义普通会话端口及其中立类型，后两者分别定义文件证据和提示输入的中立类型。 |
 
 程序分发与实例数据由 [ADR 0076](adr/0076-separate-cli-installations-from-instance-data.md)
@@ -93,8 +94,8 @@ ruff 只检查正确性，不约束格式与风格。mypy 检查整个 `netizen_
 `pyproject.toml` 末尾的类型债务清单按模块列出仍被豁免的具体错误码；修复后从清单删除该
 错误码或模块，不为新代码向清单添加模块或错误码。`make typecheck` 还会移除清单抑制后复查每个模块和错误码，发现失效条目就报错。行内 `type: ignore` 必须写明错误码和原因。
 
-`CodexRuntime`（`netizen_cli/runtime/`）与 `ChannelApplication`（`netizen_cli/channel/`）由单向
-分层的类链组成，各层顺序记录在 `codex_runtime.py` 与 `channel_app.py` 的模块说明中。层内
+`CodexRuntime`（`netizen_cli/runtime/codex/`）与 `ChannelApplication`（`netizen_cli/channel/`）由单向
+分层的类链组成，各层顺序记录在 `runtime/codex/runtime.py` 与 `channel_app.py` 的模块说明中。层内
 方法只能调用本层和下层；调用上层方法会成为 mypy 的 `attr-defined` 错误。新增方法时放入
 它实际依赖的最低一层；跨生命周期共享的守卫与状态放在最底层，声明一次并由门面类的
 `__init__` 初始化。仅本生命周期及上层使用的状态，在实际使用它的最低所属层声明和

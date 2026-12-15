@@ -12,14 +12,15 @@ from tests.support.binding_inventory import scope_bindings
 from tests.support.prompt_wrappers import decode_context_prompt
 
 from netizen_cli.cards.defaults import decode_defaults_action
-from netizen_cli.codex_runtime import SteerRace, Submission, SubmitDisposition
+from netizen_cli.runtime.codex.runtime import SteerRace, Submission, SubmitDisposition
 from netizen_cli.domain import MentionContextMode, MessageContextAnchor, ScopeKind
 from netizen_cli.message_history import MessageHistoryStats, MessageHistoryWindow
-from netizen_cli.runtime.native_inputs import to_codex_input
+from netizen_cli.runtime.codex.native_inputs import to_codex_input
 from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettings
 from tests.support.channel_cards import callback, elements, form_values, new_form_values
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_messages import PNG, FakeMessage, plain_prompt_projection
+from tests.support.codex_policy import CODEX_FORM
 
 
 class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
@@ -383,7 +384,7 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
             await self.app.handle_message(message)
             card = self.channel.replies[-1][1]
             self.assertIsInstance(card, OutboundCard)
-            request = decode_defaults_action(self.app._scope(message), {}, form_values(card))
+            request = decode_defaults_action(self.app._scope(message), {}, form_values(card), form_view=CODEX_FORM)
             self.assertEqual(request["project"], saved.project)
             self.assertEqual(request["session_settings"], settings.to_dict())
             await self.app.handle_card_action(self.card_event(value=callback(card, "删除默认配置")))
@@ -480,7 +481,7 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
             await self.app.handle_card_action(self.card_event(value=callback(card, "加载 worktree 选项"), form=form))
         self.assertEqual(self.store.defaults.exact("cli_test", "oc_group"), saved)
         refreshed = OutboundCard(card=self.channel.updates[-1][1])
-        request = decode_defaults_action(scope, {}, form_values(refreshed))
+        request = decode_defaults_action(scope, {}, form_values(refreshed), form_view=CODEX_FORM)
         self.assertEqual(request["workspace"], {"mode": "existing", "worktree_id": "wt-existing"})
         self.assertEqual(request["session_settings"]["turn_settings"], {
             "model_id": "future-model", "effort_id": "ultra", "service_tier_id": "future-speed",
@@ -516,7 +517,7 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("重新加载", str(self.channel.updates[-1][1]))
         await self.app.handle_card_action(self.card_event(value=callback(card, "加载 worktree 选项"), form=form))
         refreshed = OutboundCard(card=self.channel.updates[-1][1])
-        request = decode_defaults_action(scope, {}, form_values(refreshed))
+        request = decode_defaults_action(scope, {}, form_values(refreshed), form_view=CODEX_FORM)
         self.assertEqual(request["project"], "other")
         self.assertEqual(request["workspace"], {"mode": "project"})
         await self.app.handle_card_action(self.card_event(form=form_values(refreshed)))

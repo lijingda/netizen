@@ -29,8 +29,8 @@ class TranscriptTests(AgyChannelFixture, ScriptedAcpTest):
         self.path = (self.home / ".gemini" / "antigravity-cli" / "brain" / self.session_id /
                      ".system_generated" / "logs" / "transcript.jsonl")
         self.path.parent.mkdir(parents=True)
-        self.reader = AgyConversationRecords(self.runtime.process, self.management.file_reads, self.runtime.active_turn)
-        self.management.conversation_records = self.reader
+        self.reader = self.management.conversation_records
+        self.assertIsInstance(self.reader, AgyConversationRecords)
 
     async def read(self, **kwargs):
         return await self.management.binding_conversation(self.binding.id, thread_id=self.session_id,

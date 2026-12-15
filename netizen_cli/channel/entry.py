@@ -34,6 +34,7 @@ from ..cards.fork import (
     is_fork_card_action,
 )
 from ..runtime.contracts import (
+    GoalControlError,
     TerminalStateUnknown,
     ContextAnchorRequired,
     GoalNotFound,
@@ -66,7 +67,6 @@ from ..projects import ProjectError
 from ..message_history import (
     MessageHistoryError,
 )
-from ..sdk_gap_adapter import GoalControlError
 
 from .app_values import (
     _CardCallbackContext,

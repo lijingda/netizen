@@ -27,7 +27,7 @@ from .schema import TOOL_ITEMS, validate_arguments
 from .sources import SIDE_SESSION_TOOLS, SideLookup, resolve_session_source
 
 if TYPE_CHECKING:
-    from ..thread_history import ThreadHistory
+    from ..runtime.contracts import ThreadHistory
 
 logger = logging.getLogger(__name__)
 _READ_SECONDS = 10.0
@@ -65,12 +65,12 @@ class SessionService:
                  send_message: Callable[..., Awaitable[dict[str, Any]]] | None = None,
                  reads: SessionReads | None = None, history: ThreadHistory | None = None, worktrees: Any = None,
                  directory: SessionDirectory | None = None, sides: SideLookup | None = None, workspace: SessionWorkspace | None = None,
-                 backend_policy: BackendPolicy = BackendPolicy("codex"),
+                 backend_policy: BackendPolicy,
                  suppress_reply: Callable[..., Awaitable[dict[str, Any]]] | None = None) -> None:
         if codex is not None:
             if reads is not None:
                 raise TypeError("Supply only one collaboration read source")
-            from ..runtime.codex_session_reads import CodexSessionReads
+            from ..runtime.codex.session_reads import CodexSessionReads
             reads = CodexSessionReads(codex, history)
         elif history is not None or (reads is None and backend_policy.supports(CapabilityItem.COLLABORATION_READ)):
             raise TypeError("A native read source is required for collaboration history")

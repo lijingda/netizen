@@ -21,7 +21,7 @@ import tempfile
 from typing import Any
 import zipfile
 
-from netizen_cli.terminal_cleanup import _source_tree_fingerprint
+from netizen_cli.runtime.codex.terminal_cleanup import _source_tree_fingerprint
 
 NOTICE = "这是原始差异材料，不判断重要性；无差异不代表原生执行行为无变化。"
 STRUCTURE_ERROR = "脚本不适用于此版本结构：本次升级需人工对比，并在本次升级中修正脚本"

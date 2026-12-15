@@ -321,7 +321,7 @@ def parse_message(
     sender_id: str,
     text: str,
     available_capabilities: Collection[NativeCapability] = (),
-    policy: BackendPolicy = BackendPolicy("codex"),
+    policy: BackendPolicy,
 ) -> ChannelInteraction:
     capabilities = frozenset(available_capabilities)
     body = text.strip()
@@ -511,7 +511,7 @@ def _validate_arguments(name: ControlName, arguments: tuple[str, ...]) -> None:
 
 
 def command_help(
-    available_capabilities: Collection[NativeCapability] = (), *, policy: BackendPolicy = BackendPolicy("codex"),
+    available_capabilities: Collection[NativeCapability] = (), *, policy: BackendPolicy,
 ) -> str:
     capabilities = frozenset(available_capabilities)
     available = tuple(
@@ -573,7 +573,7 @@ def command_help(
 
 
 def side_command_help(
-    *, requires_mention: bool, policy: BackendPolicy = BackendPolicy("codex"),
+    *, requires_mention: bool, policy: BackendPolicy,
     available_capabilities: Collection[NativeCapability] = (),
 ) -> str:
     lines = [

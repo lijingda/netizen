@@ -8,7 +8,7 @@ from enum import Enum
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from ..backends import CODEX_DECLARATION, BackendDeclaration, BackendPolicy, CapabilityItem
+from ..backends import BackendDeclaration, BackendPolicy, CapabilityItem
 from ..feishu_links import chat_open_url
 from ..prompt_projection import project_preview
 from ..feishu_links import topic_open_url as _topic_open_url  # noqa: F401 - re-exported for admin.web
@@ -140,7 +140,7 @@ def _runtime_binding_json(status: BindingStatusProjection, policy: BackendPolicy
     }
 
 
-def _stop_disposition_message(disposition: StopDisposition, backend: BackendDeclaration = CODEX_DECLARATION) -> str:
+def _stop_disposition_message(disposition: StopDisposition, backend: BackendDeclaration) -> str:
     return backend.stop_scope.notice(disposition, admin=True) or {
         StopDisposition.NOT_RUNNING: "该会话当前没有运行任务。",
         StopDisposition.COMPACTING: (

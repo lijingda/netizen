@@ -15,10 +15,10 @@ from lark_channel import Identity, Mention, OutboundPost, TextContent
 
 from tests.support.prompt_wrappers import decode_context_prompt, decode_trailer
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback, BindingTurnSettings
 from tests.support.codex_channel import CodexTestChannel
-from netizen_cli.codex_runtime import CodexRuntime
+from netizen_cli.runtime.codex.runtime import CodexRuntime
 from netizen_cli.domain import (
     FeishuScope,
     MentionContextMode,
@@ -26,7 +26,7 @@ from netizen_cli.domain import (
     ScheduledBindingOrigin,
     ScopeKind,
 )
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.runtime.admission import PendingInput
 from netizen_cli.runtime.turn_start import StartedTurn
 from netizen_cli.runtime.contracts import InputRejected, InputResultUnknown, Submission, SubmitDisposition
@@ -51,6 +51,7 @@ from tests.support.channel_cards import elements
 from tests.support.channel_messages import FakeChannel, FakeMessage, FakeMessageHistory
 from tests.support.channel_results import sent_result
 from tests.test_codex_runtime import FakeCodex, FakeGoalControl, FakeTerminalCleanup, FakeThread
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
@@ -68,7 +69,7 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         )
         self.codex = FakeCodex()
         self.enterContext(patch(
-            "netizen_cli.runtime.state.AsyncThread",
+            "netizen_cli.runtime.codex.state.AsyncThread",
             side_effect=lambda codex, thread_id: FakeThread(thread_id, codex),
         ))
         self.runtime = CodexRuntime(
@@ -81,9 +82,10 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         )
         ordinary = CodexOrdinarySessions(self.runtime)
         self.management = InstanceManagementService(
-            **codex_read_providers(self.runtime),
+            **codex_read_providers(self.runtime, CODEX_POLICY),
             bindings=self.store, projects=self.projects,
             runtime=ManagementRuntimePort(self.runtime, ordinary=ordinary), scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         self.app = CodexTestChannel(
             app_id="app", channel=self.channel, runtime=self.runtime, ordinary=ordinary,

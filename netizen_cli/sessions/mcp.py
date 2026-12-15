@@ -11,7 +11,6 @@ from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, Pa
 
 from ..backends import BackendPolicy, CapabilityItem
 from ..mcp_callers import CallerDecoder
-from ..runtime.codex_mcp import codex_caller
 from ..mcp_transport import ProcessMcpRunner
 from .errors import SessionToolError
 from .policy import session_tool_names
@@ -45,8 +44,8 @@ def _instructions(tools: tuple[str, ...]) -> str:
 
 
 class SessionMcpRunner(ProcessMcpRunner):
-    def __init__(self, policy: BackendPolicy = BackendPolicy("codex"), *,
-                 decode_caller: CallerDecoder = codex_caller, enabled: bool = True) -> None:
+    def __init__(self, policy: BackendPolicy, *,
+                 decode_caller: CallerDecoder, enabled: bool = True) -> None:
         self._decode_caller = decode_caller
         self._policy = policy
         tools = session_tool_names(policy, enabled=enabled)

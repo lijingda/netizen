@@ -13,7 +13,7 @@ from mcp.types import CallToolRequestParams
 from netizen_cli.channel.reply_events import PresentationKey
 from netizen_cli.admin.port_config import ConfigFileSnapshot
 from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule, SessionPolicyService
-from netizen_cli.runtime.codex_session_reads import CodexSessionReads
+from netizen_cli.runtime.codex.session_reads import CodexSessionReads
 from netizen_cli.sessions.service import SessionService
 from netizen_cli.sessions.mcp import SessionMcpRunner
 from netizen_cli.bindings import BindingTaskFeedback, BindingTurnSettings, ProjectDisabled
@@ -22,16 +22,19 @@ from netizen_cli.domain import (
     FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind, SessionAgentOrigin,
 )
 from netizen_cli.runtime.contracts import (
+    GoalControlError,
     ModelProviderRejected, GoalStateUnknown, NativeThreadMetadata, ScheduledInitialStartConflict, Submission, SubmitDisposition,
     TurnObservationUnavailable, ThreadArchived,
 )
-from netizen_cli.sdk_gap_adapter import GoalControlError, GoalMutationStateUnknown
+from netizen_cli.runtime.codex.sdk_gap_adapter import GoalMutationStateUnknown
 from netizen_cli.sessions.errors import SessionToolError
 from netizen_cli.delegation_envelope import SIDE_SOURCE_NOTICE, parse_delegated_prompt
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.group_access import GroupAccessRule, GroupAccessService
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_results import sent_result
+from netizen_cli.runtime.codex.mcp import codex_caller
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
@@ -103,6 +106,7 @@ class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
             bindings=self.store, runtime=self.runtime, reads=AsyncMock(spec=CodexSessionReads), app_id="cli_test",
             policy=self.policy, create_thread=self.app.create_session_thread,
             send_message=self.app.send_session_message,
+            backend_policy=CODEX_POLICY,
         )
 
     def queue_topic(self, *, promote=False):
@@ -453,7 +457,7 @@ class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
                     submission.release_receipt_attempt()
 
             self.app._present_receipt.side_effect = blocked_display
-            runner = SessionMcpRunner()
+            runner = SessionMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
             runner._admission = True
             runner._callback = self.service.call
             result = await runner._call_tool(
@@ -722,7 +726,7 @@ class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
                     await asyncio.Event().wait()
 
                 self.channel.update_card = AsyncMock(side_effect=blocked_update)
-                runner = SessionMcpRunner()
+                runner = SessionMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
                 runner._admission = True
                 runner._callback = self.service.call
                 with patch("netizen_cli.sessions.mcp.asyncio.timeout", side_effect=timeout):

@@ -10,7 +10,7 @@ from __future__ import annotations
 from pydantic import ValidationError
 
 from .error_text import CONNECTION_INTERRUPTED, exception_text
-from .runtime.codex_errors import native_turn_failure as native_turn_failure, sdk_exception_detail
+from .runtime.codex.errors import native_turn_failure as native_turn_failure, sdk_exception_detail
 
 
 def _describe_one(error: BaseException, *, limit: int) -> str:

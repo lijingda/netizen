@@ -1,8 +1,8 @@
 """Construct the Codex-backed application used by Channel integration fixtures."""
 
 from netizen_cli.channel_app import ChannelApplication
-from netizen_cli.runtime.codex_channel import attach_codex_channel, codex_channel_modules
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.channel import attach_codex_channel, codex_channel_modules
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 
 
 class CodexTestChannel(ChannelApplication):

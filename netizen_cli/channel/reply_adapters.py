@@ -52,7 +52,7 @@ from .app_values import (
 from .base import (
     CHANNEL_LOGGER_NAME,
 )
-from .codex_reply_events import CodexReplyEvents
+from ..runtime.codex.reply_events import CodexReplyEvents
 from .process_presentation import ProcessLocation
 from .question_inputs import CardAnswerOrigin
 from .background_turns import BindingDestination, HostedTurnChannel

@@ -36,18 +36,18 @@ sys.path.insert(0, str(SOURCE_ROOT))
 from netizen_cli.bindings import (
     BindingNotFound, BindingStore, BindingTaskFeedback, BindingTurnSettings,
 )
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     CodexRuntime, ThreadLifecycleError, ThreadSubscriptionState,
 )
 from netizen_cli.domain import (
     FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind,
 )
 from netizen_cli.model_settings import ModelCatalog, STANDARD_SERVICE_TIER_ID
-from netizen_cli.sdk_gap_adapter import (
+from netizen_cli.runtime.codex.sdk_gap_adapter import (
     AppServerGoalControl, AppServerThreadDeleteControl,
     AppServerThreadSubscriptionControl, ThreadDeleteRejected,
 )
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
 from scripts.git_test_environment import clear_git_repository_environment
 from scripts.probe_python_sdk import (
     _final_response_from_turn, _public_terminal_turn, _status_value,

@@ -11,10 +11,12 @@ from netizen_cli.cards.status import decode_status_command, session_status_card,
 from netizen_cli.domain import ControlName, FeishuScope, ScopeKind
 from netizen_cli.channel_app import _normalized_thread_preview
 from tests.support.channel_cards import _elements
+from tests.support.codex_policy import CODEX_POLICY
 
 
 def _session_card(**overrides):
     values = {
+        "backend": CODEX_POLICY.declaration,
         "scope": FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
         "binding_id": "12345678-full-binding-id",
         "short_id": "12345678",
@@ -116,6 +118,7 @@ class StatusCardTest(unittest.TestCase):
                     side_id="side-one-full",
                     short_id="side-one", parent_short_id="parent-one", state=state,
                     turn_state=turn_state, git_branch_lines=(),
+                    backend=CODEX_POLICY.declaration,
                 ).card
                 self.assertEqual(card["header"]["template"], color)
                 plain = "\n".join(item["content"] for item in _elements(card, "plain_text"))
@@ -152,7 +155,7 @@ class StatusCardTest(unittest.TestCase):
                     scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
                     message_id="om_status", sender_id="ou_clicker", value=value,
                 )
-                renewed = decoded.card().card
+                renewed = decoded.card(CODEX_POLICY.declaration).card
                 for old, new in zip(_elements(card, "button"), _elements(renewed, "button")):
                     self.assertNotEqual(old["behaviors"][0]["value"].pop("nonce"), new["behaviors"][0]["value"].pop("nonce"))
                 self.assertEqual(card, renewed)
@@ -169,7 +172,7 @@ class StatusCardTest(unittest.TestCase):
         )
         self.assertIsNone(decoded.snapshot["native_thread_id"])
         self.assertEqual(decoded.target_id, "12345678-full-binding-id")
-        renewed = decoded.card().card
+        renewed = decoded.card(CODEX_POLICY.declaration).card
         self.assertIn("尚未生成，首条消息后创建", str(renewed))
 
     def test_decoder_rejects_unknown_commands_scope_and_untyped_snapshots(self):

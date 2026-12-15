@@ -33,11 +33,11 @@ from openai_codex import (
 import openai_codex
 from openai_codex.types import ThreadTokenUsageUpdatedNotification
 
-from netizen_cli.codex_runtime import _is_paginated_turn_read_unavailable
+from netizen_cli.runtime.codex.runtime import _is_paginated_turn_read_unavailable
 from netizen_cli.runtime.limits import INTERRUPTION_CONFIRMATION_SECONDS
 from netizen_cli.model_settings import ModelCatalog, STANDARD_SERVICE_TIER_ID
 from netizen_cli.prompt_projection import CurrentMessageProjection, render_plain_prompt
-from netizen_cli.sdk_gap_adapter import (
+from netizen_cli.runtime.codex.sdk_gap_adapter import (
     AppServerGoalControl,
     AppServerSideBoundaryControl,
     AppServerSkillCatalog,
@@ -46,8 +46,8 @@ from netizen_cli.sdk_gap_adapter import (
     GoalStatus,
     facade_migration_requirements,
 )
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup, TerminalCleanup
-from netizen_cli.turn_plan_observer import (
+from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup, TerminalCleanup
+from netizen_cli.runtime.codex.turn_plan_observer import (
     PinnedTurnActivityObserver,
     TurnActivityObservation,
 )

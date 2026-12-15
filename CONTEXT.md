@@ -49,16 +49,40 @@ tag/commit，且构建后的 manifest、摘要和不可变 Release 资产保持�
 更换 App ID 会进入新的 Binding Scope 命名空间；旧 Channel 记录和原生 Codex 历史继续
 保留，但不迁移到新应用的 Scope。
 
+**Native Backend / 原生后端**：实例在 setup 时选定、此后固定不变的原生 Agent 实现，
+当前为 Codex 或 Antigravity（agy）。原生执行、历史、工具、配置和权限归它所有；Netizen
+只经后端契约使用它，一个实例只有一个后端。
+_Avoid_：Provider（指模块入口的装配来源）、Model（模型是后端内的一项设置）
+
+**Backend Contract / 后端契约**：每个原生后端都要提供的核心事实，加上它声明的能力模块
+（ADR 0111）。共用的执行、准入和展示逻辑只依赖契约，不按后端身份分支。
+
+**Capability Item / 能力项**：后端在装配时声明、可以单独开放的一项能力，例如归档、
+阶段性答案或保存模型意图。未声明的能力项在每个入口关闭，不用 prompt 或本地状态模拟。
+
+**Exclusive Unit / 专属单元**：只有一个后端使用的模块、展示事件、端口事实或能力项，
+写得再通用也一样。撤回该后端时整体删除；另一个后端采用后成为共用内容。
+
+**Session Stream / 会话流**：agy 的执行模型。已连接的原生会话持续产生活动，宿主按原生
+协议的活动边界把它分成段。Codex 则由客户端为每次执行创建可单独引用的物理 Turn。
+
+**Segment / 段**：会话流中一次连续的执行，由一条输入开启，或在没有打开的段时由 agent
+自发开启（后台段）；所有未应答的 prompt 返回或空闲收尾后结束。段在宿主中的位置相当于
+Codex 的物理 Turn：执行身份、终态和展示都以段为单位。输入开启的段运行时，新输入并入该段；
+后台段不接受并入，新输入结束它的展示并开启新段。
+_Avoid_：说 agy 时用 Turn
+
 **Thread Binding / Agent 会话（会话）**：Scope 内的 Channel 记录，保存本地 ID、Project alias、
-可空 native Codex Thread ID、可选的 Binding Turn Settings、Binding Task Feedback、
-Mention Context Mode、对应 revision、creator 和时间。它不复制 Codex 历史或已生效的
-原生 Thread 配置。
+可空的原生会话 ID（Codex Thread ID 或 agy session ID）、可选的 Binding Turn Settings、
+Binding Task Feedback、Mention Context Mode、对应 revision、creator 和时间。它不复制
+原生历史或已生效的原生配置。
 
 **Active Binding**：Scope 中普通消息默认进入的 Binding。`/new`、`/resume` 只切换
 这条指针，不停止其他 Binding 的 Turn。
 
-**Codex Session ID / Codex 会话 ID**：原生 Thread 的完整标识，也是跨会话协作工具的
-目标引用。它不同于 Netizen 的 Binding ID，也不同于所在飞书聊天或话题的标识。
+**Native Session ID / 原生会话 ID**：原生会话的完整标识，界面以后端名称显示，例如
+“Codex 会话 ID”。在 Codex 上它也是跨会话协作工具的目标引用。它不同于 Netizen 的
+Binding ID，也不同于所在飞书聊天或话题的标识。
 
 **Netizen Session Reference / Netizen 会话编号**：普通 Binding 的本地标识；界面可显示
 其短前缀，供当前 Scope 的人工选择与管理。尚未创建原生 Thread 的 Binding 也有此编号。
@@ -138,7 +162,7 @@ start/resume 持有的、面向一个普通持久 Thread 的事件订阅。取�
 订阅的生命周期动作。它不是 Stop、Archive 或 Delete；下一条消息仍恢复同一个原生 Thread。
 
 **Turn**：`AsyncThread.turn()` 创建、由 `AsyncTurnHandle` 控制的一轮原生执行。
-它的历史和终态由原生 Codex 拥有。
+它的历史和终态由原生 Codex 拥有。会话流后端对应的单位是段（Segment）。
 
 **Scheduled Plan / 定时计划**：按保存的时间规则和指令触发工作的可维护计划。
 执行目标可以是每次新建独立话题，或向一条固定的普通会话提交输入。

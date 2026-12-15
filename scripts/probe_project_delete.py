@@ -26,13 +26,13 @@ from openai_codex import AsyncCodex, CodexConfig
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.bindings import (
     BindingNotFound, BindingStore, BindingTurnSettings, SideTopicState,
 )
-from netizen_cli.codex_runtime import CodexRuntime, SideSessionNotFound
+from netizen_cli.runtime.codex.runtime import CodexRuntime, SideSessionNotFound
 from netizen_cli.domain import FeishuScope, ScopeKind
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management.coordination import ScopeCoordinator
 from netizen_cli.management.service import (
     ExactBindingTarget,
@@ -42,18 +42,21 @@ from netizen_cli.management.service import (
 from netizen_cli.model_settings import ModelCatalog, STANDARD_SERVICE_TIER_ID
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.runtime.contracts import SideTurnOutcome
-from netizen_cli.sdk_gap_adapter import (
+from netizen_cli.runtime.codex.sdk_gap_adapter import (
     AppServerSideBoundaryControl,
     AppServerThreadDeleteControl,
     AppServerThreadSubscriptionControl,
 )
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup, SUPPORTED_SDK_VERSION
+from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup, SUPPORTED_SDK_VERSION
 from scripts.git_test_environment import clear_git_repository_environment
 from scripts.probe_python_sdk import (
     _prove_thread_absent_from_all_catalogs,
     _public_final_response,
     _wait_for_thread_visibility,
 )
+from netizen_cli.backends import BackendPolicy
+
+CODEX_POLICY = BackendPolicy("codex")
 
 
 class _DeleteOnce:
@@ -103,11 +106,12 @@ async def _scenario(
         on_completion=on_completion,
     )
     service = InstanceManagementService(
-        **codex_read_providers(runtime),
+        **codex_read_providers(runtime, CODEX_POLICY),
         bindings=store,
         projects=projects,
         runtime=ManagementRuntimePort(runtime, ordinary=CodexOrdinarySessions(runtime)),
         scope_coordinator=ScopeCoordinator(),
+        policy=CODEX_POLICY,
     )
     bindings = []
     persisted_ids: list[str] = []

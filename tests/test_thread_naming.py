@@ -11,7 +11,7 @@ from openai_codex import ExternalMessage, InternalRpcError, InvalidRequestError,
 from openai_codex.types import ThreadItem
 
 from netizen_cli.model_settings import TurnModelSettings
-from netizen_cli.runtime.thread_naming import (
+from netizen_cli.runtime.codex.thread_naming import (
     NAMING_PROMPT,
     NamingJob,
     ThreadNameGenerationError,

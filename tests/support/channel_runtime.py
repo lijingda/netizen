@@ -12,12 +12,11 @@ from netizen_cli.bindings import (
     ThreadBinding,
 )
 from netizen_cli.ordinary_sessions import PreparedPrompt
-from netizen_cli.runtime.codex_activity import goal_reply_activity
-from netizen_cli.runtime.native_inputs import to_codex_input
+from netizen_cli.runtime.codex.activity import goal_reply_activity
+from netizen_cli.runtime.codex.native_inputs import to_codex_input
 from netizen_cli.runtime.turn_start import StartedTurn
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     ActiveTurnSnapshot,
-    BindingRuntimeSnapshot,
     CompactSubmission,
     ContextWindowUsage,
     GoalActivitySnapshot,
@@ -44,6 +43,7 @@ from netizen_cli.codex_runtime import (
     TurnProgressSnapshot,
     TurnActivitySnapshot,
 )
+from netizen_cli.runtime.contracts import BindingRuntimeSnapshot, GoalSnapshot
 from netizen_cli.domain import MentionContextMode, MessageContextAnchor
 from netizen_cli.model_settings import (
     EffortOption,
@@ -52,7 +52,6 @@ from netizen_cli.model_settings import (
     ServiceTierOption,
     TurnModelSettings,
 )
-from netizen_cli.sdk_gap_adapter import GoalSnapshot
 from netizen_cli.session_views import BackgroundWork
 
 

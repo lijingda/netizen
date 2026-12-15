@@ -24,8 +24,8 @@ from openai_codex.generated.v2_all import (
     Turn,
 )
 
-from netizen_cli.sdk_gap_adapter import facade_migration_requirements
-from netizen_cli.terminal_cleanup import SUPPORTED_SDK_VERSION
+from netizen_cli.runtime.codex.sdk_gap_adapter import facade_migration_requirements
+from netizen_cli.runtime.codex.terminal_cleanup import SUPPORTED_SDK_VERSION
 
 
 class CodexSdkCapabilityContractTest(unittest.TestCase):

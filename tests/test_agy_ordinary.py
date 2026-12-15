@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, patch
 
 from lark_channel import OutboundPost, OutboundSender
 
-from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingTurnSettings
 from netizen_cli.domain import FeishuScope, ScheduledConversation, ScheduledOrigin, ScopeKind
 from netizen_cli.process_messages import Created, Ok
@@ -29,7 +28,7 @@ from tests.test_agy_session_resources import configs
 class ScheduledOpeningTests(AgyChannelFixture, ScriptedAcpTest):
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        await self.channel(policy=BackendPolicy("agy"))
+        await self.channel()
         plan = self.store.schedules.create(workspace=WorkspacePolicy(), name="plan", instructions="work", project_alias="test",
             app_id="cli_test", chat_id="chat", schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
             request_id="scheduled", now=100)
@@ -461,7 +460,7 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         await self.supersede_background(during_post=True)
 
     async def test_shutdown_timeout_preserves_feedback_before_display_registration(self):
-        await self.channel(policy=BackendPolicy("agy"))
+        await self.channel()
         self.transport.send_results.append(sent_result("background", chat_id="oc_direct"))
         self.script(*self.new_session(), expect_prompt("first"), response("first"),
                     *update_batch(text_update("wake"), USAGE),

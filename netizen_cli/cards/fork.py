@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from lark_channel import OutboundCard
 
-from ..backends import CODEX_DECLARATION
 from ..domain import FeishuScope
 from .callbacks import (
     CardActionError,
@@ -311,7 +310,7 @@ def fork_confirmation_card(scope: FeishuScope, intent: ForkCardAction, *,
 
 def fork_form_card(scope: FeishuScope, source: ForkSource, *, source_title: str,
                    project_alias: str, chats: Sequence[AvailableChat] = (),
-                   backend_name: str = CODEX_DECLARATION.display_name,
+                   backend_name: str,
                    allow_name: bool = True, allow_archive: bool = True,
                    avatar_keys: Mapping[str, str] | None = None,
                    name: str | None = None, target_chat_id: str | None = None,
@@ -405,7 +404,7 @@ def fork_form_card(scope: FeishuScope, source: ForkSource, *, source_title: str,
 
 
 def fork_status_card(*, name: str | None, source_title: str, project_alias: str,
-                     backend_name: str = CODEX_DECLARATION.display_name,
+                     backend_name: str,
                      status: Literal["creating", "success", "failed"],
                      topic_url: str | None = None, detail: str | None = None,
                      native_thread_id: str | None = None,

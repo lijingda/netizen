@@ -23,11 +23,11 @@ from lark_channel import (
 
 from tests.support.prompt_wrappers import decode_context_prompt
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.channel import input_preparation
 from netizen_cli.bindings import BindingStore, SideTopicState
 from tests.support.codex_channel import CodexTestChannel
-from netizen_cli.codex_runtime import Submission, SubmitDisposition
+from netizen_cli.runtime.codex.runtime import Submission, SubmitDisposition
 from netizen_cli.domain import (
     FeishuScope,
     MentionContextMode,
@@ -35,7 +35,7 @@ from netizen_cli.domain import (
     NativeCapability,
     ScopeKind,
 )
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management import (
     InstanceManagementService,
     ManagementRuntimePort,
@@ -54,6 +54,7 @@ from tests.support.channel_messages import (
     plain_prompt_projection,
 )
 from tests.support.channel_runtime import StubRuntime
+from tests.support.codex_policy import CODEX_POLICY
 
 
 def card_content(text: str) -> InteractiveContent:
@@ -129,11 +130,12 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
         )
         ordinary = CodexOrdinarySessions(self.runtime)
         self.management = InstanceManagementService(
-            **codex_read_providers(self.runtime),
+            **codex_read_providers(self.runtime, CODEX_POLICY),
             bindings=self.store,
             projects=self.projects,
             runtime=ManagementRuntimePort(self.runtime, ordinary=ordinary),
             scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         self.app = CodexTestChannel(
             app_id="cli_test",

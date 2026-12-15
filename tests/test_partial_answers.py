@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from openai_codex.generated.v2_all import ThreadItem
 
-from netizen_cli.codex_runtime import _final_agent_response
+from netizen_cli.runtime.codex.runtime import _final_agent_response
 from netizen_cli.partial_answers import PartialAnswer, partial_answers_from_items
 
 

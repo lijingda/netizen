@@ -42,7 +42,7 @@ async def patch_case(name: str, root: Path) -> dict[str, Any]:
     from openai_codex import ApprovalMode, AsyncCodex, CodexConfig, Sandbox
 
     from netizen_cli.turn_files import completed_file_evidence, resolve_evidenced_files, summarize_file_evidence
-    from netizen_cli.turn_patch_children import TaskPatchChildren
+    from netizen_cli.runtime.contracts import TaskPatchChildren
     from probe_sdk_cancellation import call_output, exec_reply
     from probe_sdk_native_boundaries import final_reply
     from probe_sdk_partial_answers import isolated_config, mock_provider

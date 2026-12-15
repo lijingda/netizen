@@ -14,7 +14,7 @@ from openai_codex.errors import InvalidRequestError
 
 from netizen_cli.bindings import BindingStore
 from netizen_cli.channel_app import ChannelApplication
-from netizen_cli.codex_runtime import CodexRuntime
+from netizen_cli.runtime.codex.runtime import CodexRuntime
 from netizen_cli.domain import ActiveState, ScheduledConversation, ScheduledOrigin
 from netizen_cli.schedules.service import ScheduleService
 from scripts.probe_scheduled_tasks import (
@@ -25,6 +25,7 @@ from scripts.probe_scheduled_tasks import (
 )
 from tests.support.prompt_wrappers import decode_trailer
 from test_codex_runtime import FakeCodex, FakeTerminalCleanup, FakeThread, FakeThreadSubscriptionControl
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class FixtureTrustCleanupTest(unittest.TestCase):
@@ -416,7 +417,9 @@ class FakeMcpProbeTest(unittest.IsolatedAsyncioTestCase):
         case = self
 
         class Runner:
-            def __init__(self):
+            def __init__(self, policy, *, decode_caller):
+                case.assertEqual(policy, CODEX_POLICY)
+                case.assertTrue(callable(decode_caller))
                 index = str(len(runners))
                 self.namespace = "runner-" + index
                 self.url = "http://127.0.0.1:" + str(3000 + len(runners))
@@ -605,6 +608,7 @@ class FakeMcpProbeTest(unittest.IsolatedAsyncioTestCase):
             recorder = McpRecorder(ScheduleService(
                 bindings=store, runtime=None, app_id="probe", chat_info=FakeFeishu(), default_timezone="UTC",
                 chat_target_validator=FakeFeishu().validate_target,
+                policy=CODEX_POLICY,
             ))
             case = self
 

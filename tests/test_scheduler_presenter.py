@@ -13,7 +13,7 @@ from tests.support.reply_events import open_card, terminal_answers
 from netizen_cli.cards import turn_progress_card
 from netizen_cli.channel.reply_presenter import _ReplyCardPresenter
 from netizen_cli.partial_answers import PartialAnswer
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.runtime.contracts import ActiveState, TurnActivitySnapshot
 
 

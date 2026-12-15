@@ -26,16 +26,16 @@ from openai_codex import AsyncCodex
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
-from netizen_cli.sdk_gap_adapter import (
+from netizen_cli.runtime.codex.sdk_gap_adapter import (
     AppServerThreadSubscriptionControl,
     facade_migration_requirements,
 )
 from netizen_cli.bindings import BindingStore, BindingTurnSettings
-from netizen_cli.codex_runtime import CodexRuntime, SubmitDisposition
+from netizen_cli.runtime.codex.runtime import CodexRuntime, SubmitDisposition
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.model_settings import ModelCatalog, STANDARD_SERVICE_TIER_ID
-from netizen_cli.runtime.thread_naming import NAMING_OUTPUT_SCHEMA, NAMING_PROMPT
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+from netizen_cli.runtime.codex.thread_naming import NAMING_OUTPUT_SCHEMA, NAMING_PROMPT
+from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
 from scripts.git_test_environment import clear_git_repository_environment
 from scripts.probe_python_sdk import (
     _prove_thread_absent_from_all_catalogs,

@@ -21,10 +21,10 @@ import openai_codex
 from openai_codex import ApprovalMode, AsyncCodex, AsyncThread, CodexConfig, Sandbox
 
 from netizen_cli.bindings import BindingStore
-from netizen_cli.codex_runtime import CodexRuntime, _native_cwd
+from netizen_cli.runtime.codex.runtime import CodexRuntime, _native_cwd
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.runtime.contracts import TurnOutcome
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
 from probe_sdk_partial_answers import (
     isolated_config, message_events, mock_provider, response_events,
 )

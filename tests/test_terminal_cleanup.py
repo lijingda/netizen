@@ -12,8 +12,8 @@ from unittest.mock import patch
 import openai_codex
 from openai_codex import AsyncCodex, CodexConfig
 
-from netizen_cli import terminal_cleanup
-from netizen_cli.terminal_cleanup import (
+from netizen_cli.runtime.codex import terminal_cleanup
+from netizen_cli.runtime.codex.terminal_cleanup import (
     PinnedExperimentalTerminalCleanup,
     UnsupportedCleanupSdk,
 )

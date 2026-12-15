@@ -12,14 +12,13 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from .bindings import BindingCursor, BindingInventoryRecord, BindingStore, ProjectDisabled, ThreadBinding
 from .runtime.admission import revisions
-from .runtime.contracts import RuntimeClosed, SteerRace, ThreadNotMaterialized
-from .runtime.codex_contracts import BindingRuntimeSnapshot
+from .runtime.contracts import BindingRuntimeSnapshot, RuntimeClosed, SteerRace, ThreadNotMaterialized
 from .session_views import BackgroundWork, ContextUsageField, ModelStatusFields, SessionInventoryPage, SessionQuery
 from .session_inventory import NATIVE_SESSION_PAGE_SIZE, NativeSessionCursor, NativeSessionPage, query_native_sessions
 from .runtime.contracts import NativeConversationPage, NativeThreadCatalogPage, NativeThreadCatalogState, NativeThreadMetadata, ThreadSubscriptionSnapshot
 
 if TYPE_CHECKING:
-    from .codex_runtime import CodexRuntime
+    from .runtime.codex.runtime import CodexRuntime
 
 
 class ForkPublications:

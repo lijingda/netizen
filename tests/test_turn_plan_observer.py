@@ -25,8 +25,8 @@ from openai_codex.generated.v2_all import (
 from openai_codex.models import Notification, UnknownNotification
 
 from netizen_cli.progress_card_settings import ProgressCardSettings
-from netizen_cli import turn_plan_observer
-from netizen_cli.turn_plan_observer import (
+from netizen_cli.runtime.codex import turn_plan_observer
+from netizen_cli.runtime.codex.turn_plan_observer import (
     PinnedTurnActivityObserver,
     TurnActivityObservationUnavailable,
     TurnPlanStepState,

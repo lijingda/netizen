@@ -25,14 +25,17 @@ from openai_codex import ApprovalMode, AsyncCodex, AsyncThread, CodexConfig, Ext
 from openai_codex.errors import InvalidRequestError, JsonRpcError, MethodNotFoundError
 from openai_codex.generated.v2_all import ThreadStartResponse
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.bindings import BindingStore
-from netizen_cli.codex_runtime import CodexRuntime
+from netizen_cli.runtime.codex.runtime import CodexRuntime
 from netizen_cli.delegation_envelope import delegated_prompt
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
-from netizen_cli.thread_history import AppServerThreadHistory
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
+from netizen_cli.runtime.codex.thread_history import AppServerThreadHistory
 from probe_sdk_partial_answers import isolated_config, message_events, mock_provider, response_events
+from netizen_cli.backends import BackendPolicy
+
+CODEX_POLICY = BackendPolicy("codex")
 
 
 def runtime_for(codex, store):
@@ -393,9 +396,10 @@ async def sparse_search_case(root: Path) -> dict:
             async with AsyncCodex(CodexConfig(cwd=str(cwd), env=env)) as codex:
                 runtime = runtime_for(codex, store)
                 management = InstanceManagementService(
-                    **codex_read_providers(runtime),
+                    **codex_read_providers(runtime, CODEX_POLICY),
                     bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=CodexOrdinarySessions(runtime)),
                     scope_coordinator=ScopeCoordinator(), root=root,
+                    policy=CODEX_POLICY,
                 )
                 try:
                     for index in range(count):

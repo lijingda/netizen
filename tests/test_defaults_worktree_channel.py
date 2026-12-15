@@ -12,10 +12,10 @@ from unittest.mock import AsyncMock, patch
 from tests.support.binding_inventory import scope_bindings
 from tests.support.prompt_wrappers import decode_context_prompt
 
-from netizen_cli.codex_runtime import Submission, SubmitDisposition
+from netizen_cli.runtime.codex.runtime import Submission, SubmitDisposition
 from netizen_cli.domain import MentionContextMode, MessageContextAnchor
 from netizen_cli.message_history import MessageHistoryStats, MessageHistoryWindow
-from netizen_cli.runtime.native_inputs import to_codex_input
+from netizen_cli.runtime.codex.native_inputs import to_codex_input
 from netizen_cli.session_settings import SessionSettings
 from netizen_cli.worktrees.errors import WorktreeError
 from netizen_cli.worktrees.git import GitError

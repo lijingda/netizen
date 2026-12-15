@@ -13,7 +13,6 @@ import sys
 import time
 from typing import Any, Callable
 
-from ..backends import CODEX_DECLARATION
 from .blocking_io import BoundedBlockingIOExecutor
 from ..instance import resolve_instance_root
 from ..deployment.update_executor import UpdateExecutor, UpdateDispatchUnknown, UpdateExecutorError
@@ -66,7 +65,7 @@ class UpdateService:
                  current: InstalledPackage | None = None,
                  executor: UpdateExecutor | None = None,
                  binding_matches: Callable[[Path, InstalledPackage], bool] | None = None,
-                 binding_diagnostic_fields: frozenset[str] = CODEX_DECLARATION.binding_diagnostic_fields,
+                 binding_diagnostic_fields: frozenset[str],
                  clock: Callable[[], float] = time.time) -> None:
         self._binding_diagnostic_fields = binding_diagnostic_fields
         self.home = (home or Path(pwd.getpwuid(os.geteuid()).pw_dir)).resolve()

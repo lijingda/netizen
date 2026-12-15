@@ -22,7 +22,7 @@ from netizen_cli.backends import (
 )
 from netizen_cli.domain import ActiveState, CardControlName, ControlName, FeishuScope, NativeCapability, ScopeKind
 from netizen_cli.experience import COMMAND_SPECS, InvalidInteraction, parse_message
-from netizen_cli.codex_runtime import CodexRuntime
+from netizen_cli.runtime.codex.runtime import CodexRuntime
 from netizen_cli.delegation_envelope import delegated_prompt
 from netizen_cli.management.blocking_io import BlockingIOExecutorSaturated
 from tests.support.codex_contract import assert_reference
@@ -34,7 +34,6 @@ from netizen_cli.session_handoffs import SessionHandoffs, SessionRelease, requir
 from netizen_cli.runtime.contracts import (ReleaseDisposition, StopDisposition, ThreadDeleteUnavailable, ThreadLifecycleError,
     ThreadRunningConfiguration, ThreadStopping, TurnObservationUnavailable)
 from netizen_cli.session_providers import SessionNames
-from netizen_cli.session_settings import SessionFormView
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from tests.support.channel_cards import (
     _card_button_value,
@@ -44,6 +43,8 @@ from tests.support.channel_cards import (
 )
 from tests.support.channel_fixtures import channel_fixture
 from tests.support.channel_messages import FakeMessage
+from netizen_cli.runtime.codex.mcp import codex_caller
+from tests.support.codex_policy import CODEX_FORM
 
 
 class EntryClassificationTest(unittest.TestCase):
@@ -167,7 +168,7 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
                       "namespace": "codex_tui", "output": delegated_prompt("source-thread", "check")}
         history.first_item.side_effect = lambda _, turn_id: ThreadItemsListResponse.model_validate(
             {"data": [{"turnId": turn_id, "item": delegation}] if turn_id == "new" else []})
-        self.enterContext(patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history))
+        self.enterContext(patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history))
         self.enterContext(patch.object(self.fx.runtime, "thread_conversation_exact", runtime.thread_conversation_exact, create=True))
         path = f"/api/v1/sessions/conversation?bindingId={self.binding.id}&threadId=native"
 
@@ -218,6 +219,45 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
                 "grants": {key: action["target"] for key, action in actions.items()}}
         result["missingOne"] = {name: sorted(c.value for c in resolved(probes | {name: None})) for name in probes}
         assert_reference(self, "probe_surfaces", result)
+
+    async def test_compaction_and_quota_require_their_own_channel_ports(self):
+        from netizen_cli.runtime.codex.channel import codex_channel_modules
+        from tests.support.channel_fixtures import side_channel_fixture
+
+        for port, operation, other in (
+            ("compaction", OperationId.COMPACT, OperationId.USAGE),
+            ("quota", OperationId.USAGE, OperationId.COMPACT),
+        ):
+            def modules(runtime):
+                return replace(codex_channel_modules(runtime), **{port: None})
+
+            with self.subTest(port=port), patch("tests.support.codex_channel.codex_channel_modules", modules):
+                async with side_channel_fixture() as fx:
+                    fx.runtime.available_capabilities = frozenset(NativeCapability)
+                    policy = fx.management.policy
+                    self.assertTrue(policy.declares(operation))
+                    self.assertTrue(policy.allows(other))
+                    for surface in ("command", "card", "api"):
+                        with self.assertRaises(BackendUnsupported):
+                            policy.require(operation, surface)
+                    command = "/" + operation.value
+
+                    async def send(text, topic=None):
+                        message = FakeMessage(text, message_id=f"om-{topic}-{text[1:]}", chat_id="oc-direct",
+                                              thread_id=topic, mentioned_bot=False)
+                        await fx.app.handle_message(message)
+                        return fx.channel.replies[-1][1]
+
+                    self.assertNotIn(command, str(await send("/help")))
+                    self.assertIn("不支持", str(await send(command)))
+                    if operation is OperationId.USAGE:
+                        source = FakeMessage("/side", message_id="om-side", chat_id="oc-direct", mentioned_bot=False)
+                        fx.binding_for(source)
+                        fx.queue_promoted_topic(chat_id="oc-direct", root_id="om-root", seed_id="om-seed", topic_id="omt-side")
+                        await fx.app.handle_message(source)
+                        self.assertIsNotNone(fx.store.side_topic_for_source(app_id="cli_test", source_message_id=source.id))
+                        self.assertNotIn(command, str(await send("/help", "omt-side")))
+                        self.assertIn("不支持", str(await send(command, "omt-side")))
 
     async def test_records_port_supplies_safe_diagnostic_to_admin(self):
         from netizen_cli.management_errors import ConversationReadError
@@ -282,11 +322,14 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fx.runtime.submit_calls, [])
         with self.assertRaises(BackendUnsupported):
             await self.fx.app.dispatch_scheduled_run(Mock())
-        runner = SessionMcpRunner(policy)
+        runner = SessionMcpRunner(policy, decode_caller=codex_caller)
         self.assertEqual([t.name for t in (await runner._list_tools(None, None)).tools], ["suppress_reply"])
-        for mcp, name in ((runner, "create_thread"), (ScheduleMcpRunner(policy), "cron_manage"),
-                          (OutcomeMcpRunner(policy), "report_run_outcome"),
-                          (WorkItemMcpRunner(policy), "create_item")):
+        for mcp, name in (
+            (runner, "create_thread"),
+            (ScheduleMcpRunner(policy, decode_caller=codex_caller), "cron_manage"),
+            (OutcomeMcpRunner(policy, decode_caller=codex_caller), "report_run_outcome"),
+            (WorkItemMcpRunner(policy, decode_caller=codex_caller), "create_item"),
+        ):
             if mcp is not runner:
                 self.assertEqual((await mcp._list_tools(None, None)).tools, [])
             mcp._callback, mcp._admission = AsyncMock(), True
@@ -508,7 +551,7 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
 
     def test_model_and_progress_authority_are_independent(self):
         for model_editable, progress_editable in ((True, False), (False, True)):
-            view = SessionFormView(model_editable, progress_editable)
+            view = replace(CODEX_FORM, model_editable=model_editable, progress_editable=progress_editable)
             feedback = view.defaults(None).task_feedback
             self.assertFalse(feedback.progress_card_enabled)
             view.validate(model_editable, feedback)
@@ -613,9 +656,9 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fx.runtime.generate_name_calls, [])
 
     async def test_no_generator_with_unassembled_thread_namer(self):
-        from netizen_cli.codex_runtime import CodexRuntime
+        from netizen_cli.runtime.codex.runtime import CodexRuntime
         from netizen_cli.management import ManagementRuntimePort
-        from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+        from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
         from tests.test_codex_runtime import FakeCodex, FakeTerminalCleanup
 
         codex = FakeCodex()

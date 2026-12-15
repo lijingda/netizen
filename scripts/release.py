@@ -363,7 +363,7 @@ AREAS = (
     Area("skills-loading", "manual", "Verify actual Skill execution in the affected new/cold/"
          "Side/fork/Goal/child/isolation phases, including real resource reads and failed "
          "registration preventing ready.", ("netizen_cli/builtin_skills.py",), (
-             ("netizen_cli/sdk_gap_adapter.py", python_symbols(
+             ("netizen_cli/runtime/codex/sdk_gap_adapter.py", python_symbols(
                  "AppServerSkillRoots", "AppServerSkillCatalog", "_SKILLS_EXTRA_ROOTS_SET_METHOD",
                  "_SKILLS_LIST_METHOD", "_SKILL_ROOTS_TIMEOUT_SECONDS")),
              ("_build.py", skill_package_rules), ("MANIFEST.in", skill_package_rules),

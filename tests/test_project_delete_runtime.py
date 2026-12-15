@@ -5,9 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.bindings import BindingStore, ProjectConflict, SideTopicState
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     CodexRuntime,
     SideCloseFailed,
     SideSessionConflict,
@@ -17,10 +17,11 @@ from netizen_cli.codex_runtime import (
     ThreadDeleteUnavailable,
 )
 from netizen_cli.domain import FeishuScope, ScopeKind
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management import InstanceManagementService, ManagementRuntimePort, ScopeCoordinator
 from netizen_cli.projects import ProjectRegistry, UnknownProject
 from tests import test_codex_runtime as fixtures
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class ProjectDeleteSideRuntimeTest(unittest.IsolatedAsyncioTestCase):
@@ -275,11 +276,12 @@ class ProjectDeleteSideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.runtime.project_side_snapshots("test")[0].side_id, created.side_id)
         projects = ProjectRegistry(store=self.store, project_root=self.cwd, projects={})
         service = InstanceManagementService(
-            **codex_read_providers(self.runtime),
+            **codex_read_providers(self.runtime, CODEX_POLICY),
             bindings=self.store,
             projects=projects,
             runtime=ManagementRuntimePort(self.runtime, ordinary=CodexOrdinarySessions(self.runtime)),
             scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         try:
             snapshot = await service.preview_project_delete(

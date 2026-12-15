@@ -12,7 +12,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from jsonschema import Draft202012Validator
 from mcp.types import CallToolRequestParams
@@ -33,6 +33,8 @@ from netizen_cli.sessions.presentation import fit_result, result_bytes, turn_sum
 from netizen_cli.sessions.schema import TOOL_ARGUMENTS, validate_arguments
 from netizen_cli.sessions.service import SessionService
 from netizen_cli.worktrees.errors import WorktreeError
+from netizen_cli.runtime.codex.mcp import codex_caller
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class Policy:
@@ -129,11 +131,14 @@ class SessionToolTests(unittest.IsolatedAsyncioTestCase):
         async def send(**kwargs):
             self.calls.append(("send", kwargs))
             return {"threadId": kwargs["target_thread_id"], "netizen": {"accepted": True}}
-        self.service = SessionService(bindings=self.store, runtime=self.catalog, codex=object(), app_id="app",
-                                      policy=self.policy, create_thread=create, send_message=send, history=self.catalog)
+        self.service = SessionService(
+            bindings=self.store, runtime=self.catalog, codex=object(), app_id="app",
+            policy=self.policy, create_thread=create, send_message=send, history=self.catalog,
+            backend_policy=CODEX_POLICY,
+        )
         self.source = self.binding("chat-a", "source")
         self.target = self.binding("chat-b", "target")
-        self.patch = patch("netizen_cli.runtime.codex_session_reads.AsyncThread", self.catalog.handle)
+        self.patch = patch("netizen_cli.runtime.codex.session_reads.AsyncThread", self.catalog.handle)
         self.patch.start()
 
     def test_construction_requires_one_read_source(self):
@@ -142,7 +147,7 @@ class SessionToolTests(unittest.IsolatedAsyncioTestCase):
         for invalid in ({}, {"history": self.catalog}, {"reads": object(), "codex": object()},
                         {"reads": object(), "history": self.catalog}):
             with self.subTest(arguments=tuple(invalid)), self.assertRaises(TypeError):
-                SessionService(**common, **invalid)
+                SessionService(**common, **invalid, backend_policy=CODEX_POLICY)
 
     async def asyncTearDown(self):
         self.patch.stop()
@@ -590,7 +595,7 @@ class SessionToolTests(unittest.IsolatedAsyncioTestCase):
         path.write_text("{}\n")
         policy = SessionPolicyService(config_snapshot=ConfigFileSnapshot.read(path))
         service = SessionService(bindings=self.store, runtime=self.catalog, codex=object(), app_id="app",
-                                 policy=policy, history=self.catalog)
+                                 policy=policy, history=self.catalog, backend_policy=CODEX_POLICY)
         self.binding("chat-b", "third", updated=20)
         for name in ("list_threads", "list_archived_threads"):
             with self.subTest(name=name):
@@ -1391,7 +1396,7 @@ class SessionProjectionTests(unittest.TestCase):
 
 class SessionMcpTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.runner = SessionMcpRunner()
+        self.runner = SessionMcpRunner(CODEX_POLICY, decode_caller=codex_caller)
         self.calls = []
         async def callback(name, arguments, source):
             self.calls.append((name, arguments, source))
@@ -1415,7 +1420,8 @@ class SessionMcpTests(unittest.IsolatedAsyncioTestCase):
             ("agy", False, set()),
         ):
             with self.subTest(backend=backend, enabled=enabled):
-                runner = SessionMcpRunner(BackendPolicy(backend), enabled=enabled)
+                decode = Mock()
+                runner = SessionMcpRunner(BackendPolicy(backend), enabled=enabled, decode_caller=decode)
                 names = [tool.name for tool in (await runner._list_tools(None, None)).tools]
                 self.assertCountEqual(names, expected)
                 runner._url = "http://127.0.0.1:12345/mcp"
@@ -1436,6 +1442,7 @@ class SessionMcpTests(unittest.IsolatedAsyncioTestCase):
                     result = await runner._call_tool(SimpleNamespace(meta={"threadId": "source"}),
                         CallToolRequestParams(name="create_thread", arguments={"prompt": "test"}))
                     self.assertEqual(result.structured_content["error"]["code"], "backend_unsupported")
+                    decode.assert_not_called()
                     callback.assert_not_called()
 
     async def test_schemas_limits_names_and_utf8_validation(self):
@@ -1448,10 +1455,13 @@ class SessionMcpTests(unittest.IsolatedAsyncioTestCase):
             value = await self.call("create_thread", data, {"threadId": "source"})
             self.assertTrue(value.is_error)
         self.assertEqual(self.calls, [])
-        self.assertEqual(validate_arguments("create_thread", {"prompt": "ok", "title": "x" * 120})["title"], "x" * 120)
-        self.assertEqual(validate_arguments("create_thread", {"prompt": "ok", "title": "  title\n name "})["title"], "title name")
+        self.assertEqual(validate_arguments("create_thread", {"prompt": "ok", "title": "x" * 120},
+            CODEX_POLICY)["title"], "x" * 120)
+        self.assertEqual(validate_arguments("create_thread", {"prompt": "ok", "title": "  title\n name "},
+            CODEX_POLICY)["title"], "title name")
         with self.assertRaises(SessionToolError):
-            validate_arguments("send_message_to_thread", {"prompt": "ok", "threadId": "target", "title": "extra"})
+            validate_arguments("send_message_to_thread", {"prompt": "ok", "threadId": "target", "title": "extra"},
+                CODEX_POLICY)
 
     async def test_list_limits_match_published_schema_and_reject_before_dispatch(self):
         listed = {tool.name: tool for tool in (await self.runner._list_tools(None, None)).tools}
@@ -1521,7 +1531,7 @@ class SessionMcpTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("non-whitespace", data["error"]["message"])
                     self.assertNotIn("PRIVATE_PROMPT", json.dumps(data))
                     self.assertNotIn("中", json.dumps(data, ensure_ascii=False))
-            self.assertEqual(validate_arguments(name, {**target, "prompt": "中" * 333})["prompt"], "中" * 333)
+            self.assertEqual(validate_arguments(name, {**target, "prompt": "中" * 333}, CODEX_POLICY)["prompt"], "中" * 333)
         self.assertEqual(self.calls, [])
 
     async def test_argument_errors_hide_unknown_field_names_and_malformed_objects(self):
@@ -1538,7 +1548,7 @@ class SessionMcpTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("PRIVATE", json.dumps(data))
         for arguments in ("PRIVATE_VALUE", ["PRIVATE_VALUE"], 42):
             with self.assertRaises(SessionToolError) as caught:
-                validate_arguments("list_threads", arguments)
+                validate_arguments("list_threads", arguments, CODEX_POLICY)
             data = caught.exception.result()
             self.assertEqual(data["error"]["code"], "invalid_arguments")
             self.assertEqual(data["fields"], [])
@@ -1612,10 +1622,10 @@ class SessionMcpTests(unittest.IsolatedAsyncioTestCase):
         listed = {tool.name: tool for tool in (await self.runner._list_tools(None, None)).tools}
         self.assertEqual(listed["suppress_reply"].input_schema["properties"], {})
         self.assertFalse(listed["suppress_reply"].annotations.read_only_hint)
-        self.assertEqual(validate_arguments("suppress_reply", {}), {})
+        self.assertEqual(validate_arguments("suppress_reply", {}, CODEX_POLICY), {})
         for field in ("threadId", "turnId", "source_thread_id", "source_turn_id", "reason"):
             with self.subTest(field=field), self.assertRaises(SessionToolError):
-                validate_arguments("suppress_reply", {field: "other"})
+                validate_arguments("suppress_reply", {field: "other"}, CODEX_POLICY)
         self.runner._url = "http://127.0.0.1:12345/mcp"
         config = tomllib.loads(self.runner.config_overrides[0])["mcp_servers"][self.runner.namespace]
         self.assertEqual(config["default_tools_approval_mode"], "approve")
@@ -1666,8 +1676,8 @@ class SessionMcpTests(unittest.IsolatedAsyncioTestCase):
                            ("create_worktree", {"allowAsync": 1}),
                            ("list_worktrees", {"sourceThreadId": "other"})):
             with self.subTest(tool=tool, data=data), self.assertRaises(SessionToolError):
-                validate_arguments(tool, data)
-        self.assertEqual(validate_arguments("create_worktree", {}), {"allowAsync": True})
+                validate_arguments(tool, data, CODEX_POLICY)
+        self.assertEqual(validate_arguments("create_worktree", {}, CODEX_POLICY), {"allowAsync": True})
         listed = {tool.name: tool for tool in (await self.runner._list_tools(None, None)).tools}
         self.assertFalse(listed["create_worktree"].annotations.read_only_hint)
         self.assertTrue(listed["list_worktrees"].annotations.read_only_hint)

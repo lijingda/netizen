@@ -36,7 +36,7 @@ from openai_codex.types import ThreadItem, TurnError
 
 from tests.support.prompt_wrappers import decode_context_prompt
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from tests.support.binding_inventory import scope_bindings
 from netizen_cli import channel_app
 from netizen_cli.channel.reply_events import PresentationKey
@@ -47,7 +47,7 @@ from netizen_cli.channel.session_pages import SessionCardPage
 from netizen_cli.channel import input_preparation
 from netizen_cli.channel.input_preparation import MessageInputPreparer
 from netizen_cli.channel import reactions, reply_presenter
-from netizen_cli.turn_patch_children import TaskPatchChildren, TurnPatchBatch
+from netizen_cli.runtime.contracts import TaskPatchChildren, TurnPatchBatch
 from netizen_cli.bindings import (
     BindingStore,
     BindingNotFound,
@@ -63,13 +63,13 @@ from netizen_cli.cards import (
 from netizen_cli.process_activity import ObservedProcessItem
 from netizen_cli.channel_app import SideTopicCreateFailed
 from tests.support.codex_channel import CodexTestChannel
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management import (
     InstanceManagementService,
     ManagementRuntimePort,
     ScopeCoordinator,
 )
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     ActiveState,
     ActiveTurnSnapshot,
     CompactSubmission,
@@ -122,9 +122,9 @@ from netizen_cli.message_history import (
     MessageHistoryUnavailable,
     MessageHistoryWindow,
 )
-from netizen_cli.sdk_gap_adapter import GoalStatus
+from netizen_cli.runtime.codex.sdk_gap_adapter import GoalStatus
 from netizen_cli.projects import ProjectRegistry
-from netizen_cli.turn_plan_observer import TurnPlanStepSnapshot, TurnPlanStepState
+from netizen_cli.runtime.codex.turn_plan_observer import TurnPlanStepSnapshot, TurnPlanStepState
 from tests.support.presenter_traces import expect_presenter_trace
 from tests.support.channel_messages import (
     PNG,
@@ -157,6 +157,7 @@ from tests.support.channel_cards import (
 )
 from tests.support.legacy_bindings import legacy_admin_lazy_binding
 from tests.support.channel_fixtures import channel_fixture, side_channel_fixture
+from tests.support.codex_policy import CODEX_POLICY
 
 PULSE_ON = BindingTaskFeedback(reaction_pulse_enabled=True)
 
@@ -554,9 +555,10 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         projects = ProjectRegistry(store=store, project_root=self.project_root, projects={})
         ordinary = CodexOrdinarySessions(runtime)
         management = InstanceManagementService(
-            **codex_read_providers(runtime),
+            **codex_read_providers(runtime, CODEX_POLICY),
             bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
             scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         self.addAsyncCleanup(management.close)
         root = self.project_root / "team 中文"
@@ -2358,11 +2360,12 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         restarted_runtime.binding_store = self.store
         ordinary = CodexOrdinarySessions(restarted_runtime)
         restarted_management = InstanceManagementService(
-            **codex_read_providers(restarted_runtime),
+            **codex_read_providers(restarted_runtime, CODEX_POLICY),
             bindings=self.store,
             projects=self.projects,
             runtime=ManagementRuntimePort(restarted_runtime, ordinary=ordinary),  # type: ignore[arg-type]
             scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         self.addAsyncCleanup(restarted_management.close)
         restarted_app = CodexTestChannel(
@@ -2424,11 +2427,12 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         restarted_runtime.binding_store = self.store
         ordinary = CodexOrdinarySessions(restarted_runtime)
         restarted_management = InstanceManagementService(
-            **codex_read_providers(restarted_runtime),
+            **codex_read_providers(restarted_runtime, CODEX_POLICY),
             bindings=self.store,
             projects=self.projects,
             runtime=ManagementRuntimePort(restarted_runtime, ordinary=ordinary),  # type: ignore[arg-type]
             scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         self.addAsyncCleanup(restarted_management.close)
         restarted_app = CodexTestChannel(

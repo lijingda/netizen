@@ -28,13 +28,13 @@ from openai_codex import AsyncCodex, AsyncThread, CodexConfig
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.bindings import BindingStore
-from netizen_cli.runtime.codex_channel import attach_codex_channel, codex_channel_modules
+from netizen_cli.runtime.codex.channel import attach_codex_channel, codex_channel_modules
 from netizen_cli.channel_app import ChannelApplication
-from netizen_cli.codex_runtime import CodexRuntime
+from netizen_cli.runtime.codex.runtime import CodexRuntime
 from netizen_cli.domain import FeishuScope, ScopeKind
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management.coordination import ScopeCoordinator
 from netizen_cli.management.service import (
     ExactBindingTarget, InstanceManagementService, ManagementRuntimePort,
@@ -44,13 +44,16 @@ from netizen_cli.runtime.contracts import TurnOutcome
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.schedules.scheduler import Scheduler
 from netizen_cli.schedules.service import ScheduleService
-from netizen_cli.sdk_gap_adapter import AppServerThreadSubscriptionControl
-from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+from netizen_cli.runtime.codex.sdk_gap_adapter import AppServerThreadSubscriptionControl
+from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from scripts.probe_scheduled_tasks import FakeFeishu
 from scripts.probe_sdk_partial_answers import (
     isolated_config, message_events, mock_provider, response_events,
 )
+from netizen_cli.backends import BackendPolicy
+
+CODEX_POLICY = BackendPolicy("codex")
 
 
 ANSWER = "SCHEDULE-AUTO-ARCHIVE-RESULT"
@@ -134,9 +137,10 @@ async def _case(root: Path, name: str, *, manual: bool, auto_archive: bool,
                 )
                 ordinary = CodexOrdinarySessions(runtime)
                 management = InstanceManagementService(
-                    **codex_read_providers(runtime),
+                    **codex_read_providers(runtime, CODEX_POLICY),
                     bindings=store, projects=projects, runtime=ManagementRuntimePort(runtime, ordinary=ordinary),
                     scope_coordinator=ScopeCoordinator(), chat_directory=channel,
+                    policy=CODEX_POLICY,
                 )
                 application = ChannelApplication(
                     app_id="probe", channel=channel, modules=codex_channel_modules(runtime), ordinary=ordinary, bindings=store,
@@ -160,6 +164,7 @@ async def _case(root: Path, name: str, *, manual: bool, auto_archive: bool,
                     bindings=store, runtime=runtime, app_id="probe", chat_info=channel,
                     wall_clock=lambda: clock[0], default_timezone="UTC",
                     chat_target_validator=channel.validate_target,
+                    policy=CODEX_POLICY,
                 )
                 service.set_run_now_handler(scheduler.run_now)
                 service.set_refresh_handler(scheduler.refresh)

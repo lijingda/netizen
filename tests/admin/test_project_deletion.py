@@ -17,6 +17,7 @@ from netizen_cli.runtime.contracts import (
 )
 from tests.admin import test_web as web_fixture
 from tests.management import test_service as management_fixture
+from tests.support.codex_policy import CODEX_POLICY
 
 
 def _relaxed_query_seconds(deadline: float, *, maximum: float = 30.0) -> float:
@@ -58,6 +59,7 @@ class AdminProjectDeletionTest(unittest.IsolatedAsyncioTestCase):
             projects=self.registry,
             runtime=self.runtime, **self.runtime.read_providers(),  # type: ignore[arg-type]
             scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         self.runner.application._management = self.management
         query_cap_patch = patch.object(

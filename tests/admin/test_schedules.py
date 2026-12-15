@@ -19,6 +19,7 @@ from netizen_cli.schedules.service import ScheduleService
 from netizen_cli.model_settings import EffortOption, ModelCatalog, ModelOption, ServiceTierOption
 from tests.management.test_chat_labels import FakeChatInfo, FakeChatLabelProvider, FakeChatMember
 from tests.management.test_service import FakeManagementRuntime
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class FakeSchedules:
@@ -497,6 +498,7 @@ class AdminSchedulesTest(unittest.IsolatedAsyncioTestCase):
             **runtime.read_providers(),
             bindings=store, projects=ProjectRegistry(store=store, project_root=self.root, projects={"test": self.root}),
             runtime=runtime, scope_coordinator=ScopeCoordinator(), chat_labels=provider,
+            policy=CODEX_POLICY,
         )
         self.addAsyncCleanup(management.close)
         management.schedules = self.schedules
@@ -627,6 +629,7 @@ class AdminSchedulesTest(unittest.IsolatedAsyncioTestCase):
             chat_info=SimpleNamespace(get_chat_info=AsyncMock(return_value=SimpleNamespace(chat_type="group"))),
             chat_target_validator=AsyncMock(side_effect=lambda chat_id: ValidatedChatTarget(chat_id, "group")),
             wall_clock=lambda: 1893456000, default_timezone="UTC",
+            policy=CODEX_POLICY,
         )
         session = await self.login()
         definition = {
@@ -673,6 +676,7 @@ class AdminSchedulesTest(unittest.IsolatedAsyncioTestCase):
             chat_info=SimpleNamespace(get_chat_info=AsyncMock(return_value=SimpleNamespace(chat_type="group"))),
             chat_target_validator=AsyncMock(side_effect=lambda chat_id: ValidatedChatTarget(chat_id, "group")),
             wall_clock=lambda: 1893456000, default_timezone="Asia/Shanghai",
+            policy=CODEX_POLICY,
         )
         session = await self.login()
         page = await self.page(session)

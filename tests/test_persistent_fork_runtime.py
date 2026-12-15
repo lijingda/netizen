@@ -11,13 +11,13 @@ from unittest.mock import AsyncMock
 from openai_codex import InvalidRequestError
 
 from netizen_cli.bindings import BindingStore, ProjectDeleting, ProjectDisabled
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     ActiveState, CodexRuntime, ExternalGoalActive, RuntimeClosed, SteerRace,
     ThreadLifecycleError, ThreadNotMaterialized, ThreadRunningConfiguration,
     ThreadSubscriptionState,
 )
 from netizen_cli.domain import FeishuScope, ScopeKind
-from netizen_cli.sdk_gap_adapter import GoalStatus
+from netizen_cli.runtime.codex.sdk_gap_adapter import GoalStatus
 from tests import test_codex_runtime as fixtures
 
 
@@ -288,7 +288,7 @@ class PersistentForkRuntimeTest(unittest.IsolatedAsyncioTestCase):
                         with self.assertRaises(asyncio.CancelledError):
                             await self.runtime.adopt_fork(target, thread, name="fork")
                     else:
-                        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
+                        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
                             self.assertFalse(await self.runtime.adopt_fork(target, thread, name="fork"))
                     self.assertEqual(self.store.get(target.id).native_thread_id, thread.id)
                     snapshot = self.runtime.thread_subscription_snapshot(target.id)
@@ -354,7 +354,7 @@ class PersistentForkRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_unbound_release_failure_is_local_and_not_retried(self):
         thread = await self.fork()
         self.subscriptions.errors.append(OSError("unsubscribe lost"))
-        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
+        with self.assertLogs("netizen_cli.runtime.codex.runtime", level="WARNING"):
             self.assertFalse(await self.runtime.release_unbound_fork(thread))
         self.assertEqual(self.subscriptions.calls, [thread.id])
         self.assertTrue(self.runtime._accepting)

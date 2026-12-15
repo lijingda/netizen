@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, call
 
 from netizen_cli.backends import CapabilityItem
 from netizen_cli.worktrees.policy import WorkspacePolicy
-from netizen_cli.cards.scheduled import _element_count, decode_schedule_action, read_schedule_form
+from netizen_cli.cards.scheduled import _element_count, read_schedule_form
 from netizen_cli.cards.workspace import workspace_reference
 from netizen_cli.chat_targets import ChatTargetError
 from netizen_cli.domain import FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind
@@ -18,6 +18,7 @@ from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.session_settings import BindingTurnSettings, SessionSettings
 from tests.support.channel_cards import callback, elements, form_values, option_value
 from tests.support.channel_fixtures import scheduled_channel_fixture
+from tests.support.codex_policy import CODEX_FORM, decode_schedule_action
 
 
 class CronChatTargetsTest(unittest.IsolatedAsyncioTestCase):
@@ -120,7 +121,7 @@ class CronChatTargetsTest(unittest.IsolatedAsyncioTestCase):
         values["cron_worktree_ref"] = "refs/heads/retained"
         values.update(cron_every_minutes="pending", cron_target_mode="id",
             cron_chat_id="oc_unsaved", cron_chat_query="工作区加载时保留")
-        before = read_schedule_form(self.scope, values)
+        before = read_schedule_form(self.scope, values, form_view=CODEX_FORM)
         service = self.management.schedules
         service.workspace_catalog_options = AsyncMock(return_value=(None, {
             "code": "workspace_unavailable", "message": "工作区读取超时，状态未确认",
@@ -131,7 +132,7 @@ class CronChatTargetsTest(unittest.IsolatedAsyncioTestCase):
         service.manage = AsyncMock(wraps=service.manage)
         changes = self.store._connection.total_changes
         restored = await self.action(value=callback(card, "加载 worktree 选项"), form=values)
-        after = read_schedule_form(self.scope, form_values(restored))
+        after = read_schedule_form(self.scope, form_values(restored), form_view=CODEX_FORM)
         self.assertEqual(after, before)
         self.assertIn("工作区读取超时", str(restored.card))
         self.assertIn("模型读取失败", str(restored.card))
@@ -162,13 +163,13 @@ class CronChatTargetsTest(unittest.IsolatedAsyncioTestCase):
         for rendered in (searched, paged):
             self.assertLessEqual(_element_count(rendered.card), 200)
             self.assertEqual(form_values(rendered)["cron_auto_archive"], "true")
-        drafted = read_schedule_form(self.scope, form_values(paged))
+        drafted = read_schedule_form(self.scope, form_values(paged), form_view=CODEX_FORM)
         self.assertEqual(drafted.workspace_fields, {key: values[key] for key in ("cron_workspace", "cron_worktree_ref")})
         self.assertEqual(drafted.meta["request_id"], project["request_id"])
         self.management.query_available_chats.reset_mock()
         refreshed = await self.action(value=callback(paged, "加载 worktree 选项"), form=form_values(paged))
         self.assertLessEqual(_element_count(refreshed.card), 200)
-        self.assertEqual(read_schedule_form(self.scope, form_values(refreshed)),
+        self.assertEqual(read_schedule_form(self.scope, form_values(refreshed), form_view=CODEX_FORM),
             replace(drafted, fields={key: value for key, value in drafted.fields.items() if key != "cron_chat_page"}))
         self.management.query_available_chats.assert_not_awaited()
         self.assertEqual(self.store._connection.total_changes, before)

@@ -93,7 +93,7 @@ from ..session_inventory import NATIVE_SESSION_PAGE_SIZE
 from ..prompt_projection import project_preview
 from ..bindings import ThreadBinding
 from ..session_providers import SessionDirectory
-from ..backends import BackendDeclaration, CapabilityItem, CODEX_DECLARATION, OperationId, OPERATIONS
+from ..backends import BackendDeclaration, CapabilityItem, OperationId, OPERATIONS
 from ..backends import BackendUnsupported
 from ..instance import instance_digest
 from ..error_messages import describe_error
@@ -2605,7 +2605,7 @@ class AdminWebApplication:
             "requestId": context.request.request_id,
             "sideId": grant.target.target_id,
             "disposition": disposition.value,
-            "message": _stop_disposition_message(disposition),
+            "message": _stop_disposition_message(disposition, self._backend_policy.declaration),
         })
 
     async def _side_close(self, context: _RequestContext) -> Response:
@@ -3780,7 +3780,7 @@ _UPDATE_HTTP_ERRORS = {
 }
 
 
-def _map_error(error: BaseException, backend_name: str = CODEX_DECLARATION.display_name) -> AdminWebError | None:
+def _map_error(error: BaseException, backend_name: str) -> AdminWebError | None:
     if isinstance(error, FileBrowseError):
         status = {"invalid_path": 400, "unsafe_path": 403, "permission_denied": 403,
             "not_found": 404, "root_changed": 409, "file_changed": 409,

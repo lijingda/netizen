@@ -16,6 +16,7 @@ from netizen_cli.channel.session_pages import SessionCardPage
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.session_inventory import NativeSessionCursor
 from support.channel_cards import _elements
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class SessionIdentityCardTest(unittest.TestCase):
@@ -70,6 +71,7 @@ class SessionIdentityCardTest(unittest.TestCase):
                 project_alias="test",
             ),),
             native_delete_available=True,
+            backend=CODEX_POLICY.declaration,
         ).card
 
         visible = "\n".join(item["content"] for item in _elements(card, "plain_text"))
@@ -155,6 +157,7 @@ class SessionIdentityCardTest(unittest.TestCase):
             ),
             archived_sessions_card(
                 scope=self.scope, sessions=(), native_delete_available=True,
+                backend=CODEX_POLICY.declaration,
             ),
         )
         for card in cards:

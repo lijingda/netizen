@@ -20,17 +20,18 @@ from netizen_cli.cards.fork import ForkSource, decode_fork_action, fork_form_car
 from netizen_cli.session_handoffs import SessionHandoffs
 from netizen_cli.session_providers import PersistentFork
 from netizen_cli.chat_targets import ChatTargetError, ValidatedChatTarget
-from netizen_cli.codex_runtime import ActiveState, ActiveTurnSnapshot, NativeThreadMetadata, RuntimeClosed, Submission, SubmitDisposition, ThreadLifecycleError, ThreadLifecycleStateUnknown
+from netizen_cli.runtime.codex.runtime import ActiveState, ActiveTurnSnapshot, NativeThreadMetadata, RuntimeClosed, Submission, SubmitDisposition, ThreadLifecycleError, ThreadLifecycleStateUnknown
 from netizen_cli.domain import FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind
 from netizen_cli.feishu_links import chat_open_url, topic_open_url
 from netizen_cli.management.chat_directory import AvailableChat, AvailableChatPage, ChatDirectoryError, FeishuChatDirectory
 from netizen_cli.progress_card_settings import ProgressCardSettings
-from netizen_cli.runtime.native_inputs import to_codex_input
+from netizen_cli.runtime.codex.native_inputs import to_codex_input
 from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettings
 from tests.support.channel_cards import callback, elements, form_values
 from tests.support.channel_fixtures import channel_fixture, side_channel_fixture
 from tests.support.channel_messages import FakeMessage, plain_prompt_projection, quoted_inbound
 from tests.support.channel_results import sent_result
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
@@ -144,7 +145,7 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
                              project_alias="test", chats=(target,) if target else (),
                              target_mode="group" if target else "current",
                              target_choice=target.chat_id if target else "",
-                             landing=landing, source_action=source_action)
+                             landing=landing, source_action=source_action, backend_name=CODEX_POLICY.display_name)
         return self.event(form={**form_values(card), "fork_name_v6": "新方案"},
                           value=callback(card, "创建分支"))
 

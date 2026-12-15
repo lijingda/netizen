@@ -10,14 +10,14 @@ from netizen_cli.bindings import BindingTaskFeedback
 from netizen_cli.channel.reply_events import PresentationKey, ReplyTarget, TurnResult
 from netizen_cli.file_evidence import DiffPath, OutputPath
 from netizen_cli.partial_answers import PartialAnswer
-from netizen_cli.runtime.codex_contracts import GoalOutcome
-from netizen_cli.runtime.codex_files import completed_file_evidence
-from netizen_cli.runtime.codex_replies import codex_completion_handler, ordinary_conclusion
+from netizen_cli.runtime.codex.files import completed_file_evidence
+from netizen_cli.runtime.codex.replies import codex_completion_handler, ordinary_conclusion
 from netizen_cli.runtime.contracts import (
+    TaskPatchChildren,
+    GoalOutcome,
     CompactionOutcome, GoalFinalizationStatus, SideTurnOutcome, TerminalStateUnknown, TurnObservationUnavailableOutcome, TurnOutcome,
 )
 
-from netizen_cli.turn_patch_children import TaskPatchChildren
 from tests.support.channel_results import (
     completed_turn_result, file_change_item, goal_activity_snapshot, side_turn_activity_snapshot, turn_activity_snapshot,
 )
@@ -191,7 +191,7 @@ class TerminalPresentationContract(unittest.TestCase):
             GoalOutcome("binding", "thread", "goal", "owner", origin, final_turn_status="completed",
                         final_physical_turn_id="physical", final_items=items),
         )
-        with patch("netizen_cli.runtime.codex_replies.completed_file_evidence", wraps=completed_file_evidence) as decode:
+        with patch("netizen_cli.runtime.codex.replies.completed_file_evidence", wraps=completed_file_evidence) as decode:
             results = [codex_result(outcome) for outcome in outcomes]
             decode.assert_not_called()
             for count, result in enumerate(results, 1):

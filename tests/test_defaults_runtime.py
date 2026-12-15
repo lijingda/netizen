@@ -6,12 +6,12 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from tests.support.binding_inventory import scope_bindings
 from netizen_cli.bindings import BindingStore
 from tests.support.codex_channel import CodexTestChannel
-from netizen_cli.codex_runtime import CodexRuntime
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.runtime import CodexRuntime
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management import (
     InstanceManagementService,
     ManagementRuntimePort,
@@ -21,6 +21,7 @@ from netizen_cli.projects import ProjectRegistry
 from netizen_cli.session_settings import BindingTaskFeedback, SessionSettings
 from tests.support.channel_messages import FakeChannel, FakeMessage, plain_prompt_projection
 from tests.test_codex_runtime import FakeCodex, FakeTerminalCleanup
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class DefaultsRuntimeTest(unittest.IsolatedAsyncioTestCase):
@@ -47,10 +48,11 @@ class DefaultsRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         ordinary = CodexOrdinarySessions(self.runtime)
         self.management = InstanceManagementService(
-            **codex_read_providers(self.runtime),
+            **codex_read_providers(self.runtime, CODEX_POLICY),
             bindings=self.store, projects=self.projects,
             runtime=ManagementRuntimePort(self.runtime, ordinary=ordinary),
             scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         self.app = CodexTestChannel(
             app_id="cli_test", channel=self.channel, runtime=self.runtime, ordinary=ordinary,

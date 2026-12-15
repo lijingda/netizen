@@ -61,12 +61,14 @@ from ..bindings import (
     SideTopicState,
     ThreadBinding,
 )
-from ..codex_runtime import CodexRuntime
+from ..runtime.codex.runtime import CodexRuntime
 from ..session_settings import SessionSettingsError
 from ..ordinary_sessions import OrdinarySessionPort, StopPreview
 from ..runtime.turn_start import StartedTurn, TurnStartAttempt
-from ..runtime.codex_contracts import BindingRuntimeSnapshot
 from ..runtime.contracts import (
+    GoalControlError,
+    GoalSnapshot,
+    BindingRuntimeSnapshot,
     ActiveTurnSnapshot,
     NativeConversationPage,
     RuntimeClosed,
@@ -103,7 +105,6 @@ from ..projects import (
     StaleProject,
     UnknownProject,
 )
-from ..sdk_gap_adapter import GoalControlError, GoalSnapshot
 from ..schedules.port import SchedulingPort
 from ..schedules.service import ScheduleService
 from ..defaults.service import SessionDefaultsService
@@ -717,7 +718,7 @@ class InstanceManagementService:
         progress_card_config: ProgressCardConfigService | None = None,
         attachment_store: AttachmentStore | None = None,
         question_notification_config: QuestionNotificationConfigService | None = None,
-        policy: BackendPolicy = BackendPolicy("codex"),
+        policy: BackendPolicy,
         conversation_records: ConversationRecords | None = None,
         stored_models: StoredModelSettings | None = None,
         deletions: BindingDeletion | None = None,
@@ -732,6 +733,7 @@ class InstanceManagementService:
         self.forks = self.handoffs.forks
         self.removal_sides = self.handoffs.live_sides if policy.supports(CapabilityItem.SIDE) else None
         self.names = runtime.names if isinstance(runtime, ManagementRuntimePort) else SessionNames.from_runtime(runtime)
+        self.module_providers: frozenset[Provider] = frozenset()
         self.policy = policy.bind(self.has_provider)
         self.stored_models = stored_models
         if self.stored_models is None and isinstance(runtime, ManagementRuntimePort) and policy.supports(CapabilityItem.MODEL_INTENT):
@@ -922,6 +924,8 @@ class InstanceManagementService:
                 return True
             case Provider.SESSION_RELEASE:
                 return self.handoffs.release is not None
+            case Provider.COMPACTION | Provider.QUOTA:
+                return provider in self.module_providers
             case Provider.SESSION_DELETE | Provider.CODEX_RUNTIME:
                 return True
             case Provider.SCHEDULER:

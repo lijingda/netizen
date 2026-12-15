@@ -39,11 +39,11 @@ async def goal_observation_gap_case(root: Path) -> dict[str, Any]:
     if source_root not in sys.path:
         sys.path.insert(0, source_root)
     from netizen_cli.bindings import BindingStore
-    from netizen_cli.codex_runtime import CodexRuntime, GoalStateUnknown
+    from netizen_cli.runtime.codex.runtime import CodexRuntime, GoalStateUnknown
     from netizen_cli.domain import FeishuScope, ScopeKind
     from netizen_cli.runtime.contracts import GoalOperationState
-    from netizen_cli.sdk_gap_adapter import AppServerGoalControl, GoalStatus
-    from netizen_cli.terminal_cleanup import PinnedExperimentalTerminalCleanup
+    from netizen_cli.runtime.codex.sdk_gap_adapter import AppServerGoalControl, GoalStatus
+    from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
 
     events = [
         {"type": "response.created", "response": {"id": "goal-progress"}},

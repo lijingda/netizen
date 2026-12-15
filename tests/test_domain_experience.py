@@ -23,6 +23,7 @@ from netizen_cli.experience import (
     parse_message,
     side_command_help,
 )
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class ScopeTest(unittest.TestCase):
@@ -79,6 +80,7 @@ class ExperienceTest(unittest.TestCase):
             sender_id="ou_user",
             text=text,
             available_capabilities=capabilities,
+            policy=CODEX_POLICY,
         )
 
     def test_plain_text_and_double_slash_are_prompts(self) -> None:
@@ -189,7 +191,7 @@ class ExperienceTest(unittest.TestCase):
         escaped = self.parse("//project demo")
         self.assertIsInstance(escaped, PromptInput)
         self.assertEqual(escaped.text, "/project demo")
-        self.assertNotIn("`/project`", command_help())
+        self.assertNotIn("`/project`", command_help(policy=CODEX_POLICY))
 
     def test_empty_message_points_to_help(self) -> None:
         with self.assertRaises(InvalidInteraction) as raised:
@@ -230,7 +232,7 @@ class ExperienceTest(unittest.TestCase):
             unmatched_quote_goal.arguments,
             ('explain the "unterminated quote literally',),
         )
-        help_text = command_help({NativeCapability.GOAL})
+        help_text = command_help({NativeCapability.GOAL}, policy=CODEX_POLICY)
         self.assertIn("/goal", help_text)
 
     def test_side_is_capability_gated_and_preserves_free_form_first_prompt(self) -> None:
@@ -259,8 +261,8 @@ class ExperienceTest(unittest.TestCase):
             ('explain the "unterminated quote literally',),
         )
         self.assertEqual(close.arguments, ("close",))
-        self.assertIn("/side", command_help({NativeCapability.SIDE}))
-        self.assertNotIn("/side", command_help())
+        self.assertIn("/side", command_help({NativeCapability.SIDE}, policy=CODEX_POLICY))
+        self.assertNotIn("/side", command_help(policy=CODEX_POLICY))
 
     def test_release_is_capability_gated_and_argument_free(self) -> None:
         with self.assertRaisesRegex(InvalidInteraction, "订阅释放契约未通过"):
@@ -269,8 +271,8 @@ class ExperienceTest(unittest.TestCase):
         release = self.parse("/release", NativeCapability.RELEASE)
         self.assertEqual(release.name, ControlName.RELEASE)
         self.assertEqual(release.arguments, ())
-        self.assertIn("/release", command_help({NativeCapability.RELEASE}))
-        self.assertNotIn("/release", command_help())
+        self.assertIn("/release", command_help({NativeCapability.RELEASE}, policy=CODEX_POLICY))
+        self.assertNotIn("/release", command_help(policy=CODEX_POLICY))
 
         with self.assertRaisesRegex(InvalidInteraction, "不接受参数"):
             self.parse("/release now", NativeCapability.RELEASE)
@@ -280,13 +282,13 @@ class ExperienceTest(unittest.TestCase):
         self.assertIsInstance(intent, ControlIntent)
         self.assertEqual(intent.name, ControlName.ADMIN)
         self.assertEqual(intent.arguments, ())
-        self.assertIn("`/admin`", command_help())
+        self.assertIn("`/admin`", command_help(policy=CODEX_POLICY))
         with self.assertRaisesRegex(InvalidInteraction, "/admin 不接受参数"):
             self.parse("/admin other")
 
     def test_side_help_only_lists_the_side_surface(self) -> None:
-        group_help = side_command_help(requires_mention=True)
-        direct_help = side_command_help(requires_mention=False)
+        group_help = side_command_help(requires_mention=True, policy=CODEX_POLICY)
+        direct_help = side_command_help(requires_mention=False, policy=CODEX_POLICY)
 
         for command in ("/status", "/stop", "/side close", "/admin", "/help"):
             self.assertIn(command, group_help)
@@ -300,7 +302,7 @@ class ExperienceTest(unittest.TestCase):
         self.assertIsInstance(intent, ControlIntent)
         self.assertEqual(intent.name, ControlName.ENABLE)
         self.assertEqual(intent.arguments, ())
-        self.assertIn("`/enable`", command_help())
+        self.assertIn("`/enable`", command_help(policy=CODEX_POLICY))
         with self.assertRaisesRegex(InvalidInteraction, "不接受参数"):
             self.parse("/enable other")
 
@@ -309,7 +311,7 @@ class ExperienceTest(unittest.TestCase):
             self.parse("/skills", NativeCapability.SKILLS)
         self.assertNotIn(
             "/skills",
-            command_help({NativeCapability.SKILLS}),
+            command_help({NativeCapability.SKILLS}, policy=CODEX_POLICY),
         )
 
     def test_goal_skill_references_remain_explicitly_unavailable(self) -> None:
@@ -321,7 +323,7 @@ class ExperienceTest(unittest.TestCase):
             )
 
     def test_help_is_generated_from_the_registered_command_surface(self) -> None:
-        help_text = command_help()
+        help_text = command_help(policy=CODEX_POLICY)
         self.assertIn("/config", help_text)
         self.assertIn("/compact", help_text)
         self.assertIn("`/new`", help_text)
@@ -337,16 +339,16 @@ class ExperienceTest(unittest.TestCase):
         self.assertNotIn("/plan", help_text)
 
     def test_help_starts_with_session_and_task_steps(self) -> None:
-        first_section = command_help().split("\n---\n", maxsplit=1)[0]
+        first_section = command_help(policy=CODEX_POLICY).split("\n---\n", maxsplit=1)[0]
         self.assertLess(first_section.index("/new"), first_section.index("直接发送任务"))
         self.assertIn("/projects", first_section)
         self.assertIn("/sessions", first_section)
-        self.assertNotIn("/settings", command_help())
+        self.assertNotIn("/settings", command_help(policy=CODEX_POLICY))
 
     def test_grouped_help_lists_each_available_command_once(self) -> None:
         for capabilities in (frozenset(), frozenset(NativeCapability)):
             with self.subTest(capabilities=capabilities):
-                help_text = command_help(capabilities)
+                help_text = command_help(capabilities, policy=CODEX_POLICY)
                 command_lines = [
                     line for line in help_text.splitlines() if line.startswith("- `/")
                 ]
@@ -372,7 +374,7 @@ class ExperienceTest(unittest.TestCase):
             with self.subTest(command=command), self.assertRaises(InvalidInteraction) as rejected:
                 self.parse(command)
             self.assertIn("/exit" if command == "/quit" else command, str(rejected.exception))
-        help_text = command_help()
+        help_text = command_help(policy=CODEX_POLICY)
         self.assertNotIn("/copy", help_text)
         self.assertNotIn("/exit", help_text)
 

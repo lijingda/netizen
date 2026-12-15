@@ -17,10 +17,10 @@ from netizen_cli.bindings import BindingTaskFeedback, SideTopicState
 from netizen_cli.cards.callbacks import CardActionError
 from netizen_cli.cards.status import decode_status_command
 from netizen_cli.channel.constants import STATUS_PLAN_MAX_STEPS
-from netizen_cli.codex_runtime import ActiveTurnSnapshot, StopDisposition, TurnProgressSnapshot
+from netizen_cli.runtime.codex.runtime import ActiveTurnSnapshot, StopDisposition, TurnProgressSnapshot
 from netizen_cli.domain import ActiveState
 from netizen_cli.runtime.contracts import Submission, SubmitDisposition
-from netizen_cli.turn_plan_observer import TurnPlanStepSnapshot, TurnPlanStepState
+from netizen_cli.runtime.codex.turn_plan_observer import TurnPlanStepSnapshot, TurnPlanStepState
 from tests.support.channel_cards import _card_button_value, _elements, direct_button_event
 from tests.support.channel_fixtures import side_channel_fixture
 from tests.support.channel_messages import FakeMessage

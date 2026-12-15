@@ -22,6 +22,7 @@ from ..cards.defaults import defaults_card
 from ..defaults import DefaultConfigurationError
 from ..runtime.admission import record_run_proof, revisions
 from ..runtime.contracts import (
+    SkillCatalogError,
     InputProof, InputRejected, Submission,
     ContextCursorCommit,
     RuntimeClosed,
@@ -64,7 +65,6 @@ from ..message_history import (
 from ..message_projection import (
     SupplementalContextStats,
 )
-from ..sdk_gap_adapter import SkillCatalogError
 
 from . import constants
 from .app_values import (

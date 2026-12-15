@@ -27,6 +27,8 @@ from .modules import GoalPort, required
 from .topics import TopicMessage, TopicPublishError, complete_fresh_topic, send_topic_message
 from ..feishu_links import topic_open_url
 from ..runtime.contracts import (
+    GoalControlError,
+    SkillCatalogError,
     GoalStateUnknown,
     RuntimeClosed,
     SkillReferenceError,
@@ -57,8 +59,6 @@ from ..model_settings import ModelCatalogError
 from ..message_history import (
     MessageHistoryUnavailable,
 )
-from ..sdk_gap_adapter import SkillCatalogError
-from ..sdk_gap_adapter import GoalControlError
 from ..schedules.service import iso_minutes
 from ..sessions.errors import SessionToolError
 from ..sessions.sources import SessionSource, resolve_session_source

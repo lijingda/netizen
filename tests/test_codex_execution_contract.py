@@ -13,13 +13,13 @@ from openai_codex.generated.v2_all import ItemCompletedNotification, ThreadItem
 from openai_codex.models import Notification
 
 from netizen_cli.bindings import BindingStore, BindingTurnSettings
-from netizen_cli.codex_runtime import CodexRuntime
+from netizen_cli.runtime.codex.runtime import CodexRuntime
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.ordinary_sessions import PreparedPrompt, PromptImage
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
-from netizen_cli.runtime.codex_replies import codex_completion_handler
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.replies import codex_completion_handler
 from netizen_cli.runtime.contracts import SteerRace, ThreadActivityChanged, ThreadBackgroundTerminalsActive, ThreadLifecycleError
-from netizen_cli.sdk_gap_adapter import ThreadDeleteRejected
+from netizen_cli.runtime.codex.sdk_gap_adapter import ThreadDeleteRejected
 from netizen_cli.turn_activity import project_turn_activity_notification
 from tests.support.codex_contract import assert_reference
 from tests.test_codex_runtime import (

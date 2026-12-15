@@ -11,14 +11,14 @@ from pathlib import Path
 
 from lark_channel import OutboundCard
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback
 from netizen_cli.cards import goal_card
 from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.domain import FeishuScope, NativeCapability, ScopeKind
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.management import (
     InstanceManagementService,
     ManagementRuntimePort,
@@ -29,10 +29,9 @@ from netizen_cli.session_deletion import SessionDeletion
 from netizen_cli.session_handoffs import SessionHandoffs
 from netizen_cli.ordinary_sessions import OrdinarySessionPort
 from netizen_cli.projects import ProjectRegistry
-from netizen_cli.runtime.contracts import Submission, SubmitDisposition
+from netizen_cli.runtime.contracts import GoalSnapshot, Submission, SubmitDisposition
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.schedules.scheduler import Scheduler
-from netizen_cli.sdk_gap_adapter import GoalSnapshot
 from tests.support.channel_messages import FakeChannel, FakeMessage, FakeMessageHistory
 from tests.support.channel_results import sent_result
 from tests.support.channel_runtime import StubRuntime

@@ -10,7 +10,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from netizen_cli.runtime.contracts import NativeConversationPage
+from netizen_cli.runtime.contracts import (
+    ActiveGoalSnapshot,
+    BindingRuntimeSnapshot,
+    GoalControlError,
+    GoalSnapshot,
+    NativeConversationPage,
+)
 from netizen_cli.session_providers import ExactThreadRecords, SessionDirectory, StatusSource
 from netizen_cli.bindings import (
     BindingContextRevisionConflict,
@@ -24,10 +30,8 @@ from netizen_cli.bindings import (
     SideTopicInventoryRecord,
 )
 from tests.support.codex_channel import CodexTestChannel
-from netizen_cli.codex_runtime import (
-    ActiveGoalSnapshot,
+from netizen_cli.runtime.codex.runtime import (
     ActiveTurnSnapshot,
-    BindingRuntimeSnapshot,
     NativeThreadCatalogState,
     NativeThreadCatalogPage,
     NativeThreadMetadata,
@@ -82,8 +86,8 @@ from netizen_cli.chat_targets import ValidatedChatTarget
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.model_settings import ModelCatalogError, TurnModelSettings
 from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettingsError
-from netizen_cli.sdk_gap_adapter import GoalControlError, GoalSnapshot
 from netizen_cli.management.service import _project_binding_status
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class FakeManagementRuntime:
@@ -409,6 +413,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             projects=self.projects,
             runtime=self.runtime, stored_models=self.runtime,  # type: ignore[arg-type]
             scope_coordinator=self.coordinator,
+            policy=CODEX_POLICY,
         )
         self.scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
         self.other_scope = FeishuScope("cli_test", "oc_other", ScopeKind.DIRECT)
@@ -428,6 +433,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             **self.runtime.read_providers(),
             bindings=self.store, projects=self.projects, runtime=self.runtime,
             scope_coordinator=self.coordinator, chat_directory=directory,
+            policy=CODEX_POLICY,
         )
         try:
             self.assertIs(await service.query_available_chats(query="群", page_token="first"), page)
@@ -1452,6 +1458,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             runtime=self.runtime,  # type: ignore[arg-type]
             scope_coordinator=self.coordinator,
             chat_labels=labels,
+            policy=CODEX_POLICY,
         )
         try:
             first = await service.query_sessions(
@@ -1506,6 +1513,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             **self.runtime.read_providers(),
             bindings=self.store, projects=self.projects, runtime=self.runtime,
             scope_coordinator=self.coordinator, chat_labels=provider,
+            policy=CODEX_POLICY,
         )
         self.addAsyncCleanup(service.close)
 

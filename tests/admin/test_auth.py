@@ -21,6 +21,7 @@ from netizen_cli.admin.auth import (
 from netizen_cli.admin.users import (
     AdminIdentity, AdminUsers, AdminUsersError, AdminUsersUnavailable, write_private_json,
 )
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class FakeClock:
@@ -412,7 +413,7 @@ class AdminAuthTest(unittest.TestCase):
                    side_effect=lambda path, value: write_private_json(path, value, maximum=len(original))):
             with self.assertRaises(AdminUsersError) as caught:
                 self.users.add(AdminIdentity("cli_test", "ou_bob"), actor=self.identity, expected_revision=1)
-        error = _map_error(caught.exception)
+        error = _map_error(caught.exception, CODEX_POLICY.display_name)
         self.assertEqual((error.status, error.code), (409, "admin_roster_too_large"))
         self.assertEqual(self.users.path.read_bytes(), original)
         self.assertEqual((self.users.list(), self.users.revision), ((self.member,), 1))

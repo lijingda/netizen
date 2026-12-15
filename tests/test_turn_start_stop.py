@@ -9,14 +9,14 @@ from unittest.mock import patch
 
 from openai_codex import ExternalMessage, InvalidRequestError
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback
 from tests.support.codex_channel import CodexTestChannel
-from netizen_cli.codex_runtime import CodexRuntime, RuntimeClosed, StopDisposition, SubmitDisposition, TurnStartFailed
+from netizen_cli.runtime.codex.runtime import CodexRuntime, RuntimeClosed, StopDisposition, SubmitDisposition, TurnStartFailed
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.management import CurrentBindingTarget, InstanceManagementService, ManagementRuntimePort, ScopeCoordinator
 from netizen_cli.projects import ProjectRegistry
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.runtime.contracts import ModelProviderRejected
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.worktrees.policy import WorkspacePolicy
@@ -26,6 +26,7 @@ from tests.test_codex_runtime import (
     FakeBackgroundTerminalInspector, FakeTerminalCleanup, FakeThreadSubscriptionControl, provider_error,
 )
 from tests.test_session_external_runtime import ExternalCodex, ExternalThread
+from tests.support.codex_policy import CODEX_POLICY
 
 
 START_ACK = "本轮正在启动，Codex 确认启动后将立即中断。"
@@ -88,9 +89,10 @@ class StopCase:
         self.cwd = cwd
         ordinary = CodexOrdinarySessions(self.runtime)
         self.management = InstanceManagementService(
-            **codex_read_providers(self.runtime),
+            **codex_read_providers(self.runtime, CODEX_POLICY),
             bindings=store, projects=projects, runtime=ManagementRuntimePort(self.runtime, ordinary=ordinary),
             scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         self.channel = FakeChannel()
         self.app = CodexTestChannel(

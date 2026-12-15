@@ -14,9 +14,7 @@ from lark_channel import OutboundSender
 from netizen_cli.cards.callbacks import CardActionError
 from netizen_cli.cards.chat_target import ChatSearchSnapshot
 from netizen_cli.cards.scheduled import (
-    decode_schedule_action,
     is_schedule_card_action,
-    schedule_form_card,
     schedule_draft_card,
     read_schedule_form,
     refresh_schedule_workspace,
@@ -36,7 +34,7 @@ from netizen_cli.model_settings import (
     ServiceTierOption,
 )
 from netizen_cli.projects import Project
-from netizen_cli.session_settings import SessionFormView, SessionSettings
+from netizen_cli.session_settings import SessionSettings
 from tests.support.channel_cards import (
     callback,
     elements,
@@ -44,6 +42,7 @@ from tests.support.channel_cards import (
     manager_form,
     option_value,
 )
+from tests.support.codex_policy import CODEX_FORM, CODEX_POLICY, decode_schedule_action, schedule_form_card
 
 
 
@@ -68,7 +67,7 @@ class ScheduleCardsTest(unittest.TestCase):
 
     def test_archive_capability_controls_topic_and_existing_target_editors_and_details(self):
         for archive in (True, False):
-            view = SessionFormView(archive=archive, archived_directory=archive)
+            view = replace(CODEX_FORM, archive=archive, archived_directory=archive)
             for existing in (True, False):
                 with self.subTest(archive=archive, existing=existing):
                     plan = dict(self.plan, blocked_reason="target_inactive")
@@ -77,7 +76,8 @@ class ScheduleCardsTest(unittest.TestCase):
                     editor = schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC", plan=plan, form_view=view)
                     self.assertEqual("cron_auto_archive" in form_values(editor), archive and not existing)
                     self.assertEqual("归档" in str(editor.card), archive)
-                    detail = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan}, archive=archive)
+                    detail = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan}, archive=archive,
+                        backend_name=CODEX_POLICY.display_name)
                     self.assertEqual("归档" in str(detail.card), archive)
 
     def test_fallback_details_respect_archive_capability(self):
@@ -85,7 +85,7 @@ class ScheduleCardsTest(unittest.TestCase):
             for archive in (False, True):
                 with self.subTest(projects=bool(projects), archive=archive):
                     card = schedule_form_card(self.scope, projects=projects, default_timezone="UTC",
-                        plan=dict(self.plan, instructions=instructions), form_view=SessionFormView(archive=archive))
+                        plan=dict(self.plan, instructions=instructions), form_view=replace(CODEX_FORM, archive=archive))
                     self.assertNotIn("cron_instructions", str(card.card))
                     self.assertEqual("成功后自动归档" in str(card.card), archive)
 
@@ -124,7 +124,7 @@ class ScheduleCardsTest(unittest.TestCase):
             self.assertNotIn("Codex", str(card.card))
 
     def test_topic_plan_and_redraw_keep_a_model_and_effort_without_speed(self):
-        view = SessionFormView(speed=False)
+        view = replace(CODEX_FORM, speed=False)
         catalog = ModelCatalog((ModelOption("a", "a", "Alpha", "", True, "low", "default",
             (EffortOption("low", "", "low"),), ()),))
         settings = SessionSettings.new_defaults(catalog)
@@ -151,18 +151,20 @@ class ScheduleCardsTest(unittest.TestCase):
                 self.assertNotIn("auto_archive", action.payload["session_settings"])
                 values["cron_auto_archive"] = str(not enabled).lower()
                 self.assertIs(decode_schedule_action(scope=self.scope, value=None, form=values).payload["auto_archive"], not enabled)
-                detail = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan})
+                detail = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan},
+                    backend_name=CODEX_POLICY.display_name)
                 self.assertIn("成功后自动归档：" + ("开启" if enabled else "关闭"), str(detail.card))
         plan = {**self.plan, "target_kind": "binding", "target_binding_id": "binding-exact", "session_settings": None}
         card = schedule_form_card(self.scope, projects=[], default_timezone="UTC", plan=plan)
         values = form_values(card)
         self.assertNotIn("cron_auto_archive", values)
         self.assertNotIn("auto_archive", decode_schedule_action(scope=self.scope, value=None, form=values).payload)
-        self.assertNotIn("成功后自动归档", str(schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan}).card))
+        self.assertNotIn("成功后自动归档", str(schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan},
+            backend_name=CODEX_POLICY.display_name).card))
         with self.assertRaises(CardActionError):
             decode_schedule_action(scope=self.scope, value=None, form={**values, "cron_auto_archive": "true"})
         with self.assertRaises(CardActionError):
-            read_schedule_form(self.scope, {**values, "cron_auto_archive": "true"})
+            read_schedule_form(self.scope, {**values, "cron_auto_archive": "true"}, form_view=CODEX_FORM)
 
     def test_auto_archive_rejects_malformed_native_values_and_omission_keeps_old_form_patch(self):
         values = form_values(schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC", plan=self.plan))
@@ -172,12 +174,12 @@ class ScheduleCardsTest(unittest.TestCase):
                 with self.assertRaises(CardActionError):
                     decode_schedule_action(scope=self.scope, value=None, form=malformed)
                 with self.assertRaises(CardActionError):
-                    read_schedule_form(self.scope, malformed)
+                    read_schedule_form(self.scope, malformed, form_view=CODEX_FORM)
         values.pop("cron_auto_archive")
         original = decode_schedule_action(scope=self.scope, value=None, form=values)
         self.assertNotIn("auto_archive", original.payload)
         _, retry = schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None,
-            form=values, notice="稍后重试", projects=[self.project])
+            form=values, notice="稍后重试", projects=[self.project], form_view=CODEX_FORM)
         self.assertEqual(decode_schedule_action(scope=self.scope, value=None, form=form_values(retry)), original)
 
     def test_chat_inputs_only_use_selected_mode(self):
@@ -204,7 +206,7 @@ class ScheduleCardsTest(unittest.TestCase):
             decode_schedule_action(scope=self.scope, value=None, form=values)
         with self.assertRaises(CardActionError):
             schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None,
-                form=values, notice="检查后重试", projects=[self.project])
+                form=values, notice="检查后重试", projects=[self.project], form_view=CODEX_FORM)
 
     def test_empty_id_does_not_fall_back_and_retry_retains_selected_mode(self):
         values = form_values(schedule_form_card(self.scope, projects=[self.project],
@@ -216,7 +218,7 @@ class ScheduleCardsTest(unittest.TestCase):
                 with self.assertRaises(CardActionError):
                     decode_schedule_action(scope=self.scope, value=None, form=submitted)
                 _, retry = schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None,
-                    form=submitted, notice="请填写聊天 ID", projects=[self.project])
+                    form=submitted, notice="请填写聊天 ID", projects=[self.project], form_view=CODEX_FORM)
                 self.assertEqual(form_values(retry)["cron_target_mode"], "id")
                 self.assertFalse(form_values(retry)["cron_chat_id"].strip())
 
@@ -226,7 +228,7 @@ class ScheduleCardsTest(unittest.TestCase):
         with self.assertRaisesRegex(CardActionError, "请选择飞书群聊"):
             decode_schedule_action(scope=self.scope, value=None, form=values)
         _, retry = schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None, form=values,
-            notice="请选择飞书群聊", projects=[self.project])
+            notice="请选择飞书群聊", projects=[self.project], form_view=CODEX_FORM)
         restored = form_values(retry)
         self.assertNotIn("cron_group_id", restored)
         self.assertEqual(restored["cron_chat_id"], "oc_old")
@@ -383,7 +385,7 @@ class ScheduleCardsTest(unittest.TestCase):
         searched = schedule_draft_card(action.payload["draft"], projects=[self.project], catalog=self.catalog,
             chat_snapshot=ChatSearchSnapshot("研发", (AvailableChat("oc_result", "研发", "group", False),), {}))
         _, retried = schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None,
-            form=form, projects=[self.project], catalog=self.catalog, notice="请补充任务内容")
+            form=form, projects=[self.project], catalog=self.catalog, notice="请补充任务内容", form_view=CODEX_FORM)
         for rendered in (searched, retried):
             with self.subTest(card=rendered.card["header"]):
                 self.assertEqual({node["name"]: node["options"] for node in elements(rendered.card, "select_static")
@@ -448,13 +450,14 @@ class ScheduleCardsTest(unittest.TestCase):
         self.assertIn("oc_exact", str(card.card))
         self.assertIn("omt_exact", str(card.card))
         _, retry = schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None, form=values,
-            notice="保留任务", projects=[])
+            notice="保留任务", projects=[], form_view=CODEX_FORM)
         self.assertIn("准确群名", str(retry.card))
         self.assertIn("omt_exact", str(retry.card))
         self.assertEqual(option_value(form_values(retry)["cron_project"])["target_binding_id"], "binding-fixed")
 
     def test_binding_create_freezes_exact_target_and_omits_copied_configuration(self):
-        manager = schedule_manager_card(self.scope, {"plans": []}, current_binding_id="binding-original")
+        manager = schedule_manager_card(self.scope, {"plans": []}, current_binding_id="binding-original",
+            backend_name=CODEX_POLICY.display_name)
         create = decode_schedule_action(scope=self.scope, value=callback(manager, "在当前 Agent 会话中定时执行"))
         self.assertEqual(create.payload, {"target_kind": "binding", "target_binding_id": "binding-original"})
         card = schedule_form_card(self.scope, projects=[], default_timezone="UTC",
@@ -472,7 +475,7 @@ class ScheduleCardsTest(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(CardActionError):
                 decode_schedule_action(scope=self.scope, value=None, form={**values, **extra})
         _, retried = schedule_retry_card(app_id="app", chat_id=self.scope.chat_id,
-            value=None, form=values, notice="请核查后重试", projects=[])
+            value=None, form=values, notice="请核查后重试", projects=[], form_view=CODEX_FORM)
         retry = decode_schedule_action(scope=self.scope, value=None, form=form_values(retried))
         self.assertEqual(retry.payload, action.payload)
         self.assertEqual(retry.request_id, action.request_id)
@@ -488,7 +491,7 @@ class ScheduleCardsTest(unittest.TestCase):
         self.assertEqual(decoded.payload["expected_revision"], self.plan["revision"])
         card = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan},
             runs={"runs": [{"target_kind": "binding", "status": state} for state in
-                ("input_started", "input_steered", "input_unknown")]})
+                ("input_started", "input_steered", "input_unknown")]}, backend_name=CODEX_POLICY.display_name)
         text = str(card.card)
         self.assertIn("启停：已启用", text)
         self.assertIn("自动暂停", text)
@@ -499,7 +502,7 @@ class ScheduleCardsTest(unittest.TestCase):
         self.assertEqual(callback(card, "暂停")["payload"]["enabled"], False)
 
     def test_forms_use_supported_feishu_controls(self):
-        for card in (schedule_manager_card(self.scope, {"plans": [self.plan]}),
+        for card in (schedule_manager_card(self.scope, {"plans": [self.plan]}, backend_name=CODEX_POLICY.display_name),
                 schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC")):
             for tag in ("select_static", "multi_select_static", "date_picker", "picker_time"):
                 for control in elements(card.card, tag):
@@ -560,7 +563,7 @@ class ScheduleCardsTest(unittest.TestCase):
                     decode_schedule_action(scope=self.scope, value=None, form=malformed)
                 with self.assertRaises(CardActionError):
                     schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None, form=malformed,
-                        notice="retry", projects=[self.project])
+                        notice="retry", projects=[self.project], form_view=CODEX_FORM)
 
     def test_current_form_requires_only_selected_frequency_fields(self):
         once = form_values(schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC"))
@@ -687,7 +690,8 @@ class ScheduleCardsTest(unittest.TestCase):
     def test_selected_recurring_plan_shows_deadline_and_generic_ended_status(self):
         self.plan.update(status="ended")
         self.plan["schedule"].update(end_at="2030-09-10T01:00+00:00")
-        detail = schedule_manager_card(self.scope, {"plans": [self.plan]}, selected={"plan": self.plan})
+        detail = schedule_manager_card(self.scope, {"plans": [self.plan]}, selected={"plan": self.plan},
+            backend_name=CODEX_POLICY.display_name)
         text = str(detail.card)
         self.assertIn("2030-09-10T09:00+08:00", text)
         self.assertNotIn("一次性计划已结束", text)
@@ -698,7 +702,8 @@ class ScheduleCardsTest(unittest.TestCase):
         for status, enabled in (("enabled", True), ("paused", False), ("ended", True)):
             with self.subTest(status=status):
                 plan = {**self.plan, "status": status, "enabled": enabled}
-                card = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation)
+                card = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation,
+                    backend_name=CODEX_POLICY.display_name)
                 value = callback(card, "立即运行")
                 decoded = decode_schedule_action(scope=self.scope, value=value)
                 self.assertEqual(decoded.action, "run_now")
@@ -707,7 +712,8 @@ class ScheduleCardsTest(unittest.TestCase):
                 self.assertIn("原定时安排保持不变", str(card.card))
                 with self.assertRaises(CardActionError):
                     decode_schedule_action(scope=self.scope, value={**value, "payload": {**value["payload"], "instructions": "override"}})
-                redrawn = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation)
+                redrawn = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation,
+                    backend_name=CODEX_POLICY.display_name)
                 self.assertNotEqual(callback(redrawn, "立即运行")["request_id"], decoded.request_id)
 
     def test_run_now_blocked_plan_explains_reason_and_keeps_refresh_control(self):
@@ -721,7 +727,8 @@ class ScheduleCardsTest(unittest.TestCase):
         ):
             with self.subTest(reason=reason):
                 plan = {**self.plan, **plan_fields, "can_run_now": False}
-                card = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan, **detail_fields})
+                card = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan, **detail_fields},
+                    backend_name=CODEX_POLICY.display_name)
                 self.assertNotIn("立即运行", [button.get("text", {}).get("content") for button in elements(card.card, "button")])
                 self.assertIn(reason, str(card.card))
                 self.assertEqual(callback(card, "刷新任务")["payload"], {"plan_id": self.plan["id"]})
@@ -731,24 +738,25 @@ class ScheduleCardsTest(unittest.TestCase):
         card = schedule_manager_card(self.scope, {"plans": [self.plan]}, selected={"plan": self.plan}, runs={"runs": [
             {"trigger_source": "manual", "status": "starting"},
             {"trigger_source": "scheduled", "status": "completed"},
-        ]})
+        ]}, backend_name=CODEX_POLICY.display_name)
         text = str(card.card)
         self.assertIn("2030-09-10T09:00+08:00 · 手动触发", text)
         self.assertIn("来源：手动触发", text)
         self.assertIn("来源：定时触发", text)
 
     def test_run_now_retry_preserves_exact_operation_and_renews_transport_identity(self):
-        detail = schedule_manager_card(self.scope, {"plans": [self.plan]}, selected={"plan": self.plan})
+        detail = schedule_manager_card(self.scope, {"plans": [self.plan]}, selected={"plan": self.plan},
+            backend_name=CODEX_POLICY.display_name)
         value = callback(detail, "立即运行")
         recovered_scope, card = schedule_retry_card(app_id="app", chat_id=self.scope.chat_id,
-            value=value, form=None, notice="本次触发响应未知", projects=[self.project])
+            value=value, form=None, notice="本次触发响应未知", projects=[self.project], form_view=CODEX_FORM)
         retry = callback(card, "重试刚才的操作")
         self.assertEqual(recovered_scope, self.scope)
         self.assertEqual(decode_schedule_action(scope=self.scope, value=retry), decode_schedule_action(scope=self.scope, value=value))
         self.assertNotEqual(retry["nonce"], value["nonce"])
 
     def test_empty_form_value_on_navigation_still_decodes_button(self):
-        value = callback(schedule_manager_card(self.scope, {"plans": []}), "新建独立话题任务")
+        value = callback(schedule_manager_card(self.scope, {"plans": []}, backend_name=CODEX_POLICY.display_name), "新建独立话题任务")
         self.assertEqual(decode_schedule_action(scope=self.scope, value=value, form={}).action, "new")
 
     def test_once_picker_rejects_dst_gap_and_preserves_exact_overlap_on_edit(self):
@@ -855,7 +863,7 @@ class ScheduleCardsTest(unittest.TestCase):
         self.assertIs(first.payload["auto_archive"], True)
         for _ in range(2):
             restored_scope, retry = schedule_retry_card(app_id=self.scope.app_id, chat_id=self.scope.chat_id,
-                value=None, form=original, notice="稍后重试", projects=[])
+                value=None, form=original, notice="稍后重试", projects=[], form_view=CODEX_FORM)
             values = form_values(retry)
             self.assertEqual(restored_scope, self.scope)
             self.assertNotEqual(set(values), set(original))
@@ -870,7 +878,8 @@ class ScheduleCardsTest(unittest.TestCase):
         values = form_values(schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC"))
         name = next(key for key in values if key.startswith("cron_name"))
         values.update(cron_instructions="保留完整文本", cron_kind="once", cron_date="2030-09-10", cron_at="09:00", cron_timezone="wrong-zone")
-        _, retry = schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None, form=values, notice="检查时间", projects=[self.project])
+        _, retry = schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None, form=values, notice="检查时间", projects=[self.project],
+            form_view=CODEX_FORM)
         restored = form_values(retry)
         self.assertEqual(restored[next(key for key in restored if key.startswith("cron_name"))], values[name])
         for field in ("cron_instructions", "cron_date", "cron_at", "cron_timezone"):
@@ -893,7 +902,7 @@ class ScheduleCardsTest(unittest.TestCase):
         for name, value in malformed:
             with self.subTest(name=name), self.assertRaises(CardActionError):
                 schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None,
-                    form={**values, name: value}, notice="retry", projects=[self.project])
+                    form={**values, name: value}, notice="retry", projects=[self.project], form_view=CODEX_FORM)
 
     def test_retry_keeps_dst_business_error_in_native_pickers(self):
         values = form_values(schedule_form_card(self.scope, projects=[self.project], default_timezone="America/New_York"))
@@ -901,7 +910,8 @@ class ScheduleCardsTest(unittest.TestCase):
         values.update(cron_instructions="保留指令", cron_date="2030-03-10", cron_at="02:30")
         with self.assertRaises(CardActionError):
             decode_schedule_action(scope=self.scope, value=None, form=values)
-        _, retry = schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None, form=values, notice="夏令时跳时", projects=[self.project])
+        _, retry = schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None, form=values, notice="夏令时跳时", projects=[self.project],
+            form_view=CODEX_FORM)
         restored = form_values(retry)
         self.assertEqual(restored["cron_date"], "2030-03-10")
         self.assertEqual(restored["cron_at"], "02:30")
@@ -917,7 +927,7 @@ class ScheduleCardsTest(unittest.TestCase):
         self.assertTrue({"cron_session_effort", "cron_session_speed"} <= set(values))
         original = decode_schedule_action(scope=self.scope, value=None, form=values)
         _, retry = schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None, form=values,
-            notice="retry", projects=[self.project])
+            notice="retry", projects=[self.project], form_view=CODEX_FORM)
         restored = form_values(retry)
         self.assertEqual(restored["cron_session_effort"], values["cron_session_effort"])
         self.assertEqual(restored["cron_session_speed"], values["cron_session_speed"])
@@ -928,29 +938,33 @@ class ScheduleCardsTest(unittest.TestCase):
         malformed = [{**values, "unknown": "value"}, {key: value for key, value in values.items() if key != "cron_instructions"}]
         for form in malformed:
             with self.subTest(form=form), self.assertRaises(CardActionError):
-                schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None, form=form, notice="retry", projects=[self.project])
+                schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None, form=form, notice="retry", projects=[self.project],
+                    form_view=CODEX_FORM)
         with self.assertRaises(CardActionError):
-            schedule_retry_card(app_id="app", chat_id="oc_other", value=None, form=values, notice="retry", projects=[self.project])
+            schedule_retry_card(app_id="app", chat_id="oc_other", value=None, form=values, notice="retry", projects=[self.project],
+                form_view=CODEX_FORM)
         with self.assertRaises(CardActionError):
             schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None, form=values, notice="retry", projects=[self.project],
-                scope=FeishuScope("app", self.scope.chat_id, ScopeKind.GROUP))
+                scope=FeishuScope("app", self.scope.chat_id, ScopeKind.GROUP), form_view=CODEX_FORM)
 
     def test_retry_button_renews_nonce_and_preserves_exact_write_request(self):
-        value = callback(schedule_manager_card(self.scope, {"plans": [self.plan]}, selected={"plan": self.plan}), "暂停")
+        value = callback(schedule_manager_card(self.scope, {"plans": [self.plan]}, selected={"plan": self.plan},
+            backend_name=CODEX_POLICY.display_name), "暂停")
         before = decode_schedule_action(scope=self.scope, value=value)
-        _, retry = schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=value, form=None, notice="重试", projects=[])
+        _, retry = schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=value, form=None, notice="重试", projects=[],
+            form_view=CODEX_FORM)
         renewed = callback(retry, "重试刚才的操作")
         self.assertNotEqual(value["nonce"], renewed["nonce"])
         self.assertEqual(decode_schedule_action(scope=self.scope, value=renewed), before)
 
     def test_retry_navigation_uses_decoded_action_directly(self):
-        manager = schedule_manager_card(self.scope, {"plans": [self.plan]})
+        manager = schedule_manager_card(self.scope, {"plans": [self.plan]}, backend_name=CODEX_POLICY.display_name)
         for form in (manager_form(manager, "cron_manage", plan_id=self.plan["id"]),
                 manager_form(manager, "cron_filter", option="all_paused")):
             with self.subTest(form=form):
                 original = decode_schedule_action(scope=self.scope, value=None, form=form)
                 _, retry = schedule_retry_card(app_id="app", chat_id=self.scope.chat_id, value=None,
-                    form=form, notice="retry", projects=[], scope=self.scope)
+                    form=form, notice="retry", projects=[], scope=self.scope, form_view=CODEX_FORM)
                 action = decode_schedule_action(scope=self.scope, value=callback(retry, "重试刚才的操作"))
                 self.assertEqual(action, original)
 
@@ -1031,7 +1045,8 @@ class ScheduleCardsTest(unittest.TestCase):
         mixed = {**form, "project_mode": "create"}
         with self.assertRaises(CardActionError):
             decode_schedule_action(scope=self.scope, value=None, form=mixed)
-        detail = schedule_manager_card(self.scope, {"plans": [self.plan]}, selected={"plan": self.plan})
+        detail = schedule_manager_card(self.scope, {"plans": [self.plan]}, selected={"plan": self.plan},
+            backend_name=CODEX_POLICY.display_name)
         value = callback(detail, "暂停")
         with self.assertRaises(CardActionError):
             decode_schedule_action(scope=other, value=value)
@@ -1041,7 +1056,7 @@ class ScheduleCardsTest(unittest.TestCase):
             decode_schedule_action(scope=self.scope, value=malformed)
 
     def test_manager_default_and_filter_choices_reset_selection_and_cursor(self):
-        card = schedule_manager_card(self.scope, {"plans": [self.plan]})
+        card = schedule_manager_card(self.scope, {"plans": [self.plan]}, backend_name=CODEX_POLICY.display_name)
         default = decode_schedule_action(scope=self.scope, value=None, form=manager_form(card, "cron_filter"))
         self.assertEqual(default.navigation, {"filter": "current_enabled"})
         self.assertEqual(schedule_query(default.navigation), {"enabled": True, "ended": False})
@@ -1051,7 +1066,8 @@ class ScheduleCardsTest(unittest.TestCase):
                 ("all_enabled", {"all": True, "enabled": True, "ended": False}), ("all_paused", {"all": True, "enabled": False})):
             with self.subTest(filter=selected):
                 drawn = schedule_manager_card(self.scope, {"plans": [self.plan]},
-                    navigation={"filter": "all", "cursor": "old-page", "plan_id": self.plan["id"]}, selected={"plan": self.plan})
+                    navigation={"filter": "all", "cursor": "old-page", "plan_id": self.plan["id"]}, selected={"plan": self.plan},
+                    backend_name=CODEX_POLICY.display_name)
                 action = decode_schedule_action(scope=self.scope, value=None, form=manager_form(drawn, "cron_filter", option=selected))
                 self.assertEqual(action.action, "list")
                 self.assertEqual(action.payload, {})
@@ -1060,7 +1076,8 @@ class ScheduleCardsTest(unittest.TestCase):
 
     def test_selection_and_pagination_keep_navigation_out_of_mutation_payload(self):
         state = {"filter": "all_enabled", "cursor": "this-page"}
-        card = schedule_manager_card(self.scope, {"plans": [self.plan], "next_cursor": "page-two"}, navigation=state)
+        card = schedule_manager_card(self.scope, {"plans": [self.plan], "next_cursor": "page-two"}, navigation=state,
+            backend_name=CODEX_POLICY.display_name)
         selected = decode_schedule_action(scope=self.scope, value=None, form=manager_form(card, "cron_manage", plan_id=self.plan["id"]))
         self.assertEqual(selected.navigation, {**state, "plan_id": self.plan["id"]})
         self.assertEqual(selected.payload, {})
@@ -1068,7 +1085,8 @@ class ScheduleCardsTest(unittest.TestCase):
         self.assertEqual(following.navigation, {"filter": "all_enabled", "cursor": "page-two"})
         first = decode_schedule_action(scope=self.scope, value=callback(card, "回到首页"))
         self.assertEqual(first.navigation, {"filter": "all_enabled"})
-        detail = schedule_manager_card(self.scope, {"plans": [self.plan]}, navigation=selected.navigation, selected={"plan": self.plan})
+        detail = schedule_manager_card(self.scope, {"plans": [self.plan]}, navigation=selected.navigation, selected={"plan": self.plan},
+            backend_name=CODEX_POLICY.display_name)
         pause = decode_schedule_action(scope=self.scope, value=callback(detail, "暂停"))
         self.assertEqual(pause.payload, {"plan_id": self.plan["id"], "expected_revision": 2, "enabled": False})
         self.assertEqual(pause.navigation, selected.navigation)
@@ -1076,18 +1094,19 @@ class ScheduleCardsTest(unittest.TestCase):
     def test_manager_shows_only_selected_details_and_repeated_selection_has_new_identity(self):
         other = {**self.plan, "id": "plan-two", "name": "其他计划", "instructions": "另一项完整指令"}
         plans = {"plans": [self.plan, other]}
-        initial = schedule_manager_card(self.scope, plans)
+        initial = schedule_manager_card(self.scope, plans, backend_name=CODEX_POLICY.display_name)
         self.assertNotIn("刷新任务", [item["text"]["content"] for item in elements(initial.card, "button")])
         self.assertNotIn(self.plan["instructions"], str(initial.card))
         self.assertNotIn(other["instructions"], str(initial.card))
         callbacks = []
         state = None
         for chosen in (self.plan, other, self.plan):
-            card = schedule_manager_card(self.scope, plans, navigation=state)
+            card = schedule_manager_card(self.scope, plans, navigation=state, backend_name=CODEX_POLICY.display_name)
             values = manager_form(card, "cron_manage", plan_id=chosen["id"])
             callbacks.append(values)
             state = decode_schedule_action(scope=self.scope, value=None, form=values).navigation
-            detail = schedule_manager_card(self.scope, plans, navigation=state, selected={"plan": chosen})
+            detail = schedule_manager_card(self.scope, plans, navigation=state, selected={"plan": chosen},
+                backend_name=CODEX_POLICY.display_name)
             self.assertIn(chosen["instructions"], str(detail.card))
             self.assertNotIn((other if chosen is self.plan else self.plan)["instructions"], str(detail.card))
             self.assertEqual(len(elements(detail.card, "select_static")), 2)
@@ -1107,7 +1126,7 @@ class ScheduleCardsTest(unittest.TestCase):
                 {"cursor": ""}, {"cursor": "a" * 513}, {"plan_id": ""}, {"plan_id": "a" * 65}, {"plan_id": 1}):
             with self.subTest(value=value), self.assertRaises(CardActionError):
                 schedule_navigation(value)
-        card = schedule_manager_card(self.scope, {"plans": [self.plan]})
+        card = schedule_manager_card(self.scope, {"plans": [self.plan]}, backend_name=CODEX_POLICY.display_name)
         chosen = manager_form(card, "cron_manage", plan_id=self.plan["id"])
         other_scope = FeishuScope("app", "oc_other", ScopeKind.GROUP)
         with self.assertRaises(CardActionError):
@@ -1148,19 +1167,21 @@ class ScheduleCardsTest(unittest.TestCase):
         card = schedule_manager_card(self.scope, {"plans": [plan]}, selected={"plan": plan},
             runs={"runs": [{"status": "failed", "agent_self_assessment": "succeeded"},
                            {"status": "completed", "agent_self_assessment": "unreported"},
-                           {"status": "starting", "agent_self_assessment": None}]})
+                           {"status": "starting", "agent_self_assessment": None}]}, backend_name=CODEX_POLICY.display_name)
         for label in ("目标达成", "目标未达成", "未自评"):
             self.assertEqual(str(card.card).count("Agent 自评：" + label), 1)
 
     def test_delete_uses_exact_native_confirmation_and_runs_stay_in_manager(self):
-        detail = schedule_manager_card(self.scope, {"plans": [self.plan]}, selected={"plan": self.plan, "inflight": True})
+        detail = schedule_manager_card(self.scope, {"plans": [self.plan]}, selected={"plan": self.plan, "inflight": True},
+            backend_name=CODEX_POLICY.display_name)
         delete = decode_schedule_action(scope=self.scope, value=callback(detail, "删除计划"))
         self.assertEqual(delete.action, "delete")
         self.assertEqual(delete.payload, {"plan_id": "plan-one", "expected_revision": 2})
         button = next(item for item in elements(detail.card, "button") if item.get("text", {}).get("content") == "删除计划")
         self.assertIn("保留已有 Agent 会话", str(button["confirm"]))
         runs = schedule_manager_card(self.scope, {"plans": [self.plan]}, selected={"plan": self.plan},
-            runs={"runs": [{"status": "starting"}, {"status": "completed", "feishu_url": "https://applink.feishu.cn/client/chat/open?chatId=oc_group", "delivery_state": "sent"}], "next_cursor": "more"})
+            runs={"runs": [{"status": "starting"}, {"status": "completed", "feishu_url": "https://applink.feishu.cn/client/chat/open?chatId=oc_group", "delivery_state": "sent"}], "next_cursor": "more"},
+            backend_name=CODEX_POLICY.display_name)
         panel = next(item for item in elements(runs.card, "collapsible_panel") if item["header"]["title"]["content"] == "最近执行")
         self.assertTrue(panel["expanded"])
         self.assertIn("正在启动", str(panel))
@@ -1189,7 +1210,7 @@ class ScheduleCardCapacityTest(unittest.IsolatedAsyncioTestCase):
         snapshot = ChatSearchSnapshot("研发", groups, {chat.chat_id: f"img_{index}" for index, chat in enumerate(groups)})
         projects = [Project("work", Path("/tmp"), True, 1)]
         initial = schedule_form_card(scope, projects=projects, default_timezone="UTC")
-        draft = read_schedule_form(scope, form_values(initial))
+        draft = read_schedule_form(scope, form_values(initial), form_view=CODEX_FORM)
         retained = replace(draft, target=replace(draft.target, mode="group", choice=groups[0].chat_id))
         for state in (draft, retained):
             for page in range(3):
@@ -1213,7 +1234,7 @@ class ScheduleCardCapacityTest(unittest.IsolatedAsyncioTestCase):
             "high", "priority", (EffortOption("low", "", "low"), EffortOption("high", "", "high")),
             (ServiceTierOption("priority", "Fast", ""),)) for index in range(16)))
         initial = schedule_form_card(scope, projects=projects, default_timezone="UTC", catalog=catalog, allow_context_mode=True)
-        draft = read_schedule_form(scope, form_values(initial))
+        draft = read_schedule_form(scope, form_values(initial), form_view=CODEX_FORM)
         snapshot = ChatSearchSnapshot("研发", tuple(AvailableChat(f"oc_{index}", f"研发群 {index}", "group", False)
             for index in range(21)), {})
         with self.assertRaisesRegex(CardActionError, "细化关键词或填写聊天 ID"):
@@ -1226,7 +1247,8 @@ class ScheduleCardCapacityTest(unittest.IsolatedAsyncioTestCase):
         projects = [Project("work", Path("/tmp"), True, 1)]
         snapshot = ChatSearchSnapshot("", tuple(AvailableChat(f"oc_{index}", "短" if index < 10 else "长" * 100,
             "group", False) for index in range(20)), {})
-        draft = read_schedule_form(scope, form_values(schedule_form_card(scope, projects=projects, default_timezone="UTC")))
+        draft = read_schedule_form(scope, form_values(schedule_form_card(scope, projects=projects, default_timezone="UTC")),
+            form_view=CODEX_FORM)
         pages = [schedule_draft_card(draft, projects=projects, chat_snapshot=snapshot, chat_page=page) for page in range(2)]
         sizes = [len(json.dumps(page.card, ensure_ascii=False).encode("utf-8")) for page in pages]
         self.assertLess(sizes[0], sizes[1])
@@ -1238,7 +1260,8 @@ class ScheduleCardCapacityTest(unittest.IsolatedAsyncioTestCase):
         scope = FeishuScope("app", "oc_group", ScopeKind.TOPIC, "omt_topic")
         projects = [Project("work", Path("/tmp"), True, 1)]
         snapshot = ChatSearchSnapshot("", (AvailableChat("oc_long", "长群名" * 100, "group", False),), {})
-        draft = read_schedule_form(scope, form_values(schedule_form_card(scope, projects=projects, default_timezone="UTC")))
+        draft = read_schedule_form(scope, form_values(schedule_form_card(scope, projects=projects, default_timezone="UTC")),
+            form_view=CODEX_FORM)
         selected = replace(draft, target=replace(draft.target, choice="oc_long"))
         before = schedule_draft_card(draft, projects=projects, chat_snapshot=snapshot)
         after = schedule_draft_card(selected, projects=projects, chat_snapshot=snapshot)
@@ -1281,10 +1304,11 @@ class ScheduleCardCapacityTest(unittest.IsolatedAsyncioTestCase):
         cursor = base64.urlsafe_b64encode(json.dumps([plans[0]["id"], "f" * 24]).encode()).decode().rstrip("=")
         navigation = {"filter": "all", "cursor": cursor}
         result = {"plans": plans, "next_cursor": cursor}
-        initial = schedule_manager_card(scope, result, navigation=navigation)
+        initial = schedule_manager_card(scope, result, navigation=navigation, backend_name=CODEX_POLICY.display_name)
         detailed = schedule_manager_card(scope, result, navigation=navigation, selected={"plan": plans[-1]},
             runs={"runs": [{"status": "completed", "delivery_state": "sent", "due_at": 1900000000,
-                "feishu_url": "https://applink.feishu.cn/client/chat/open?chatId=" + "a" * 64} for _ in range(5)]})
+                "feishu_url": "https://applink.feishu.cn/client/chat/open?chatId=" + "a" * 64} for _ in range(5)]},
+            backend_name=CODEX_POLICY.display_name)
         for card in (initial, detailed):
             with self.subTest(selected=card is detailed):
                 forms = elements(card.card, "form")
@@ -1315,7 +1339,8 @@ class ScheduleCardCapacityTest(unittest.IsolatedAsyncioTestCase):
                 form_card = schedule_form_card(scope, projects=[project], default_timezone="UTC", plan=plan, allow_context_mode=True)
                 action = decode_schedule_action(scope=scope, value=None, form=form_values(form_card))
                 self.assertTrue(all(len(name) <= 100 for name in form_values(form_card)))
-                for card in (form_card, schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan})):
+                for card in (form_card, schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan},
+                    backend_name=CODEX_POLICY.display_name)):
                     result = await sender.send(card, receive_id="oc_group", receive_id_type="chat_id", uuid_="wire-fixture")
                     self.assertTrue(result.success)
                     encoded = captured[-1]["content"]

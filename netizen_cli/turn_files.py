@@ -14,7 +14,7 @@ from typing import Literal
 
 from .file_evidence import DiffPath, FileEvidence, OutputPath
 from .pagination import ItemPage, PageError, paginate_items
-from .turn_patch_children import TaskPatchChildren
+from .runtime.contracts import TaskPatchChildren
 
 
 TURN_FILE_PAGE_SIZE = 8
@@ -89,7 +89,7 @@ def turn_patch_summary(
     diffs supplement paths only, so their overlapping counts are never added.
     Unreadable children or patches omit the total, retaining known file counts.
     """
-    from .runtime.codex_files import _patch_evidence
+    from .runtime.codex.files import _patch_evidence
 
     return summarize_file_evidence(_patch_evidence(items, children, turn_diff), project_cwd)
 
@@ -98,7 +98,7 @@ def turn_patch_summary(
 def project_file_evidence(
     items: Sequence[object], *, children: TaskPatchChildren = TaskPatchChildren(), turn_diff: str | None = None,
 ) -> FileEvidence:
-    from .runtime.codex_files import project_file_evidence as decode_items
+    from .runtime.codex.files import project_file_evidence as decode_items
 
     return decode_items(items, children=children, turn_diff=turn_diff)
 
@@ -107,7 +107,7 @@ def completed_file_evidence(
     result: object | None = None, *, children: TaskPatchChildren, turn_diff: str | None = None,
     final_items: tuple[object, ...] | None = None,
 ) -> FileEvidence:
-    from .runtime.codex_files import completed_file_evidence as decode_result
+    from .runtime.codex.files import completed_file_evidence as decode_result
 
     return decode_result(result, children=children, turn_diff=turn_diff, final_items=final_items)
 

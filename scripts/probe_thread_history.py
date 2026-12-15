@@ -9,7 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from netizen_cli.thread_history import AppServerThreadHistory
+from netizen_cli.runtime.codex.thread_history import AppServerThreadHistory
 from probe_sdk_partial_answers import isolated_config, mock_provider, message_events, response_events
 from openai_codex import AsyncCodex, AsyncThread, CodexConfig, ApprovalMode, Sandbox
 from openai_codex.generated.v2_all import ThreadStartResponse

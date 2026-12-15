@@ -13,7 +13,7 @@ from netizen_cli.turn_files import (
     TurnDiffFileStats, TurnDiffSummary, completed_file_evidence, project_file_evidence,
     resolve_evidenced_files, summarize_file_evidence, turn_patch_summary,
 )
-from netizen_cli.turn_patch_children import TaskPatchChildren, TurnPatchBatch
+from netizen_cli.runtime.contracts import TaskPatchChildren, TurnPatchBatch
 from scripts.probe_turn_diff_root import temporary_directory_without_git
 
 
@@ -48,7 +48,7 @@ class TurnPatchStatisticsTest(unittest.TestCase):
 
     def test_patch_summary_propagates_parser_failures(self) -> None:
         item = patch_item("write", "out", "@@ -1 +1 @@\n-old\n+new\n")
-        with patch("netizen_cli.runtime.codex_files._parse_diff_block", side_effect=ValueError("broken diff")):
+        with patch("netizen_cli.runtime.codex.files._parse_diff_block", side_effect=ValueError("broken diff")):
             with self.assertRaisesRegex(ValueError, "broken diff"):
                 turn_patch_summary((item,), self.root)
 

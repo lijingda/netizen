@@ -330,6 +330,7 @@ class SideChannel(PromptChannel):
             await self._reply(
                 message,
                 side_status_card(
+                    backend=self._policy.declaration,
                     scope=self._side_scope(record),
                     side_id=record.id,
                     short_id=record.short_id,

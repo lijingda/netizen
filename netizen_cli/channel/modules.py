@@ -11,9 +11,10 @@ from ..bindings import SideTopicState, ThreadBinding
 from ..domain import NativeCapability
 from ..model_settings import ModelCatalog
 from ..prompt_inputs import PreparedPrompt
-from ..runtime.codex_contracts import ActiveGoalSnapshot
 from ..schedules.port import SchedulingPort
 from ..runtime.contracts import (
+    GoalSnapshot,
+    ActiveGoalSnapshot,
     CompactSubmission,
     GoalActivitySnapshot,
     GoalSubmission,
@@ -26,7 +27,6 @@ from ..runtime.contracts import (
     TurnActivitySnapshot,
     TurnProgressSnapshot,
 )
-from ..sdk_gap_adapter import GoalSnapshot
 from ..sessions.sources import SessionSource, SideLookup
 
 

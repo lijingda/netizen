@@ -11,7 +11,7 @@ from tests.support.prompt_wrappers import decode_context_prompt
 from netizen_cli.prompt_projection import CurrentMessageProjection, render_plain_prompt
 from openai_codex import ImageInput, TextInput
 
-from netizen_cli.runtime.native_inputs import to_codex_input
+from netizen_cli.runtime.codex.native_inputs import to_codex_input
 from netizen_cli.image_inputs import (
     ImageInputContractError,
     ImageInputUnavailable,

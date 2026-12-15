@@ -14,8 +14,8 @@ from lark_channel import OutboundPost
 from netizen_cli.activity_accumulator import ActivityAccumulator
 from netizen_cli.backends import Provider
 from netizen_cli.bindings import BindingTaskFeedback
-from netizen_cli.runtime.codex_channel import codex_channel_modules
-from netizen_cli.channel.codex_reply_events import CodexReplyEvents
+from netizen_cli.runtime.codex.channel import codex_channel_modules
+from netizen_cli.runtime.codex.reply_events import CodexReplyEvents
 from netizen_cli.channel.process_presentation import ProcessLocation, ProcessPresentation
 from netizen_cli.channel.question_inputs import CardAnswerOrigin
 from netizen_cli.channel.reply_events import PresentationKey
@@ -27,8 +27,14 @@ from netizen_cli.process_messages import Created, Ok, Unknown
 from netizen_cli.partial_answers import PartialAnswer
 from netizen_cli.process_activity import ObservedProcessItem, ProcessActivityWindow
 from netizen_cli.progress_card_settings import ProgressCardSettings
-from netizen_cli.runtime.codex_contracts import GoalOutcome
-from netizen_cli.runtime.contracts import GoalSubmission, SideTurnOutcome, Submission, SubmitDisposition, TurnOutcome
+from netizen_cli.runtime.contracts import (
+    GoalOutcome,
+    GoalSubmission,
+    SideTurnOutcome,
+    Submission,
+    SubmitDisposition,
+    TurnOutcome,
+)
 from netizen_cli.turn_activity import TurnActivityEvent, TurnActivityKind, TurnActivityStatus, TurnPlanStepSnapshot, TurnPlanStepState
 from netizen_cli.user_questions import BindingQuestionTarget
 from tests.support.channel_cards import _card_button_value, direct_button_event

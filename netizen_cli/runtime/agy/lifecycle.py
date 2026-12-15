@@ -20,8 +20,8 @@ from ...session_providers import ForkPublications, PersistentFork
 from ...worktrees.models import WorktreeConflict
 from ...worktrees.removal import IdleWorktreeRemoval
 from .. import limits
-from ..codex_contracts import BindingRuntimeSnapshot
 from ..contracts import (
+    BindingRuntimeSnapshot,
     ThreadCompacting,
     InputRejected, ReleaseDisposition, RuntimeClosed, SteerRace, ThreadDeleteRejected, ThreadLifecycleError,
     ThreadLifecycleSnapshot, ThreadLifecycleState, ThreadLifecycleStateUnknown, ThreadReleaseError,

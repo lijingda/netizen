@@ -14,7 +14,7 @@ import uvicorn
 from mcp.server import Server
 from mcp.server.transport_security import TransportSecuritySettings
 
-from .runtime.codex_mcp import (
+from .runtime.codex.mcp import (
     native_subagent_kind as native_subagent_kind, native_thread_id as native_thread_id,
     native_turn_id as native_turn_id,
 )

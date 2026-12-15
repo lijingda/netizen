@@ -275,7 +275,7 @@ Codex 以精确物理 Turn 为执行单位，会话流后端按原生协议的�
 | 生成名称 | 读取指定会话的名称候选，不直接提交 | `GENERATE_NAME` | 端口 | 关闭 |
 | 持久分支 | 复制准确来源，核对子会话身份和 cwd，交给新 Binding | `FORK` | 分支端口，可命名、归档来源 | 仅复制，名称由原生给出 |
 | 订阅管理 | 报告并释放本连接的会话订阅 | `RELEASE` | 释放端口，支持空闲自动释放 | 仅显式关闭，同时停止后台工作 |
-| 模型与推理设置 | 保存模型设置与速度分别声明，按实时目录校验 | `MODEL`，以及表单与默认规则中的模型字段 | 持久设置提供方，Model / Effort / Speed | 持久保存 Model / Effort，开段前应用 |
+| 模型与推理设置 | 改已有会话的设置（`model-apply`）、保存设置意图（`model-intent`）与速度分别声明，按实时目录校验 | `/config` 与 Admin 会话设置（`CONTEXT`）、默认规则和计划中的模型字段；`STORED_MODEL` 开放模型字段，`SPEED` 开放速度字段 | 持久设置提供方，Model / Effort / Speed | 只保存意图：持久保存 Model / Effort，开段前应用 |
 | 原生压缩 | 对准确会话请求压缩并报告结果 | `COMPACT` | 压缩端口 | 会话公布的原生 `compact` 命令 |
 | 持续目标 | 管理同一会话内跨多个物理轮的目标及其完成证据 | `GOAL` | Goal 端口及专用通知 | 关闭 |
 | 临时话题 | 从已物化会话创建隔离上下文，按话题收发、停止和关闭 | `SIDE` | Side 端口及专用路由 | 关闭 |
@@ -331,7 +331,7 @@ Codex 以精确物理 Turn 为执行单位，会话流后端按原生协议的�
 
 **删除。** 删除已物化会话先关闭准确会话，再运行 `agy conversations clean --yes <id>`。退出 0 确认删除；普通非零退出后沿原生游标作一次有界查找，任一页找到 ID 即确认拒绝，完整查尽且未找到才确认已删除。未查完、读取失败或清理进程超时、被信号终止均为效果未知，不重发删除。
 
-**Admin 对话记录。** 只读取该进程 HOME 下的 `.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`。校验会话 ID 后在管理执行器中流式读取；每条用户输入单独开一轮，取下一条输入前最后的非空回答。后台唤醒不另开轮。最新一轮若还有活动则显示运行中，其他轮次不推断状态。游标与起始步骤对不上时回到最新页。文件缺失或格式不识别仅影响这次读取。删除与记录读取各自的移除条件见 [ADR 0116](adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md)。
+**Admin 对话记录。** 只读取该进程 HOME 下的 `.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`。校验会话 ID 后在管理执行器中流式读取；每条用户输入单独开一轮，取下一条输入前最后的非空回答；之后出现工具调用时清空候选回答，带 `CANCELED` 的步骤把该轮标为已中断。某一行无法解析时，前一轮到此为止：其后的回答和中断不再归入它，它也不再显示运行中，直到下一条有效用户输入开启新一轮。后台唤醒不另开轮。最新一轮若还有活动则显示运行中，其他轮次不推断状态。游标与起始步骤对不上时回到最新页。文件缺失或格式不识别仅影响这次读取。删除与记录读取各自的移除条件见 [ADR 0116](adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md)。
 
 ## 核心模型
 

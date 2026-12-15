@@ -68,10 +68,9 @@ from netizen_cli.bindings import (
     SideTopicState,
     ThreadBinding,
 )
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     ActiveState,
     ActiveTurnSnapshot,
-    BindingRuntimeSnapshot,
     NativeThreadCatalogState,
     NativeThreadMetadata,
     ReleaseDisposition,
@@ -88,7 +87,7 @@ from netizen_cli.codex_runtime import (
     ThreadOccupied,
 )
 from netizen_cli.domain import GoalStatus, MentionContextMode, ScopeKind
-from netizen_cli.runtime.contracts import ThreadCatalogError
+from netizen_cli.runtime.contracts import BindingRuntimeSnapshot, GoalSnapshot, ThreadCatalogError
 from netizen_cli.session_settings import BindingTaskFeedback, SessionSettings
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.management import (
@@ -116,7 +115,8 @@ from netizen_cli.management.service import _project_binding_status
 from netizen_cli.management.chat_directory import AvailableChat, AvailableChatPage, ChatDirectoryError
 from netizen_cli.management.updates import UpdateError
 from netizen_cli.projects import Project
-from netizen_cli.sdk_gap_adapter import GoalSnapshot, ThreadDeleteRejected
+from netizen_cli.runtime.codex.sdk_gap_adapter import ThreadDeleteRejected
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class FakeFeishuClient:
@@ -504,13 +504,9 @@ class FakeManagement:
 
 class AdminSessionPresentationTest(unittest.TestCase):
     def test_stop_and_release_render_every_shared_disposition(self) -> None:
-        self.assertEqual(
-            len(set(map(_stop_disposition_message, StopDisposition))),
-            len(StopDisposition),
-        )
-        self.assertTrue(
-            all(_stop_disposition_message(item) for item in StopDisposition)
-        )
+        messages = [_stop_disposition_message(item, CODEX_POLICY.declaration) for item in StopDisposition]
+        self.assertEqual(len(set(messages)), len(StopDisposition))
+        self.assertTrue(all(messages))
         self.assertTrue(
             all(_release_disposition_message(item) for item in ReleaseDisposition)
         )
@@ -2343,10 +2339,10 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status, 200, result)
             self.assertEqual(read.call_args.kwargs["cursor"], "opaque")
             self.assertEqual(read.call_args.kwargs["limit"], 10)
-            from netizen_cli.thread_history import ThreadHistoryUnavailable
+            from netizen_cli.runtime.contracts import ThreadHistoryUnavailable
             from openai_codex import CodexError
 
-            from netizen_cli.codex_runtime import CodexRuntime
+            from netizen_cli.runtime.codex.runtime import CodexRuntime
 
             native = object.__new__(CodexRuntime)
             native.thread_conversation = AsyncMock()
@@ -2435,7 +2431,7 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["turns"][2]["answer"])
 
     async def test_conversation_first_page_size_retry_reads_full_only_once(self):
-        from netizen_cli.codex_runtime import CodexRuntime
+        from netizen_cli.runtime.codex.runtime import CodexRuntime
         from netizen_cli.runtime.contracts import NativeAnswerImage, NativeLatestAnswer
         from netizen_cli.management.blocking_io import BoundedBlockingIOExecutor
 
@@ -2463,7 +2459,7 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
         async def read(_binding_id, *, thread_id, **kwargs):
             return await runtime.thread_conversation(thread_id, **kwargs)
         with patch.object(self.management, "binding_conversation", side_effect=read, create=True), \
-                patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history), \
+                patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history), \
                 patch.object(runtime, "latest_thread_answer", full), \
                 patch("netizen_cli.admin.web.MAX_CONVERSATION_RESPONSE_BYTES", 2000):
             status, _, result = await self.json_get("/api/v1/sessions/conversation?bindingId=binding&threadId=native", session)

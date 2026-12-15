@@ -11,11 +11,10 @@ from openai_codex.errors import MethodNotFoundError
 from openai_codex.generated.v2_all import ThreadItem, ThreadItemsListResponse
 from pydantic import ValidationError
 
-from netizen_cli.codex_runtime import CodexRuntime
-from netizen_cli.runtime.contracts import NativeAnswerImage, NativeLatestAnswer
-from netizen_cli.runtime.state import RUNTIME_LOGGER_NAME
+from netizen_cli.runtime.codex.runtime import CodexRuntime
+from netizen_cli.runtime.contracts import NativeAnswerImage, NativeLatestAnswer, ThreadHistoryUnavailable
+from netizen_cli.runtime.codex.state import RUNTIME_LOGGER_NAME
 from netizen_cli.delegation_envelope import SIDE_SOURCE_NOTICE, delegated_prompt
-from netizen_cli.thread_history import ThreadHistoryUnavailable
 
 
 def message(text, phase=None, kind="agentMessage"):
@@ -40,14 +39,14 @@ class LatestAnswerTest(unittest.IsolatedAsyncioTestCase):
                 turn = SimpleNamespace(id="latest", status=status,
                                        items=[image, *ignored, message("![image](/original-thread/image.png)", "final_answer")])
                 history = SimpleNamespace(list_turns=AsyncMock(return_value=SimpleNamespace(data=[turn])))
-                with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+                with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
                     result = await runtime.latest_thread_answer("fork")
                 expected = (NativeAnswerImage("/original-thread/image.png", "native-png-base64"),) if status == "completed" else ()
                 self.assertEqual(result.images, expected)
                 history.list_turns.assert_awaited_once_with("fork", limit=1, items_view="full")
         turn.status = "completed"
         turn.items = [image]
-        with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+        with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
             self.assertEqual((await runtime.latest_thread_answer("fork")).images, ())
 
     async def test_reads_latest_full_turn_once_and_never_uses_a_tail(self):
@@ -58,7 +57,7 @@ class LatestAnswerTest(unittest.IsolatedAsyncioTestCase):
                                items=[message("final", "final_answer")]
                                + [message("tool", kind="commandExecution") for _ in range(30)])
         history = SimpleNamespace(list_turns=AsyncMock(return_value=SimpleNamespace(data=[turn])))
-        with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+        with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
             result = await runtime.latest_thread_answer("archived-thread")
         self.assertEqual(result, NativeLatestAnswer("archived-thread", "latest", "completed", "final", 100, 120))
         history.list_turns.assert_awaited_once_with("archived-thread", limit=1, items_view="full")
@@ -80,7 +79,7 @@ class LatestAnswerTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(status=status, expected=expected):
                 turn = SimpleNamespace(id="latest", status=status, items=items)
                 history = SimpleNamespace(list_turns=AsyncMock(return_value=SimpleNamespace(data=[turn])))
-                with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+                with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
                     result = await runtime.latest_thread_answer("thread")
                 self.assertEqual(result.answer, expected)
                 self.assertEqual(result.status, status)
@@ -93,7 +92,7 @@ class LatestAnswerTest(unittest.IsolatedAsyncioTestCase):
         runtime._codex = object()
         message = "thread thread is not materialized yet; thread/turns/list is unavailable before first user message"
         history = SimpleNamespace(list_turns=AsyncMock(side_effect=InvalidRequestError(-32600, message)))
-        with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+        with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
             self.assertEqual(await runtime.latest_thread_answer("thread"), NativeLatestAnswer("thread", None, None, None))
             for rejection in ("thread not found: thread", message.replace("thread thread", "thread other"), "history unavailable"):
                 history.list_turns.side_effect = InvalidRequestError(-32600, rejection)
@@ -104,7 +103,7 @@ class LatestAnswerTest(unittest.IsolatedAsyncioTestCase):
         runtime = object.__new__(CodexRuntime)
         runtime._codex = object()
         history = SimpleNamespace(list_turns=AsyncMock(return_value=SimpleNamespace(data=[])))
-        with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+        with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
             result = await runtime.latest_thread_answer("thread")
             self.assertEqual(result, NativeLatestAnswer("thread", None, None, None))
             history.list_turns.side_effect = TimeoutError("unavailable")
@@ -149,7 +148,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
                             first_item=AsyncMock(return_value=self.first_item_page(
                                 self.delegation((SIDE_SOURCE_NOTICE if side else "") + prompt, namespace))),
                         )
-                        with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+                        with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
                             page = await self.runtime.thread_conversation("thread")
                         projected = page.turns[0]
                         self.assertEqual(projected.status, status)
@@ -174,7 +173,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
                 self.runtime._bindings.find_by_native_thread_id = lookup
                 history = self.summary_history(return_value=SimpleNamespace(data=[self.turn("turn")], next_cursor=None))
                 history.first_item.return_value = self.first_item_page(self.delegation(prompt))
-                with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+                with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
                     page = await self.runtime.thread_conversation("thread")
                 part, = page.turns[0].inputs
                 self.assertEqual((part.kind, part.source_thread_id, part.text), ("session_agent", "source-full-thread-id", prompt))
@@ -196,7 +195,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
                     list_turns=AsyncMock(return_value=SimpleNamespace(data=[self.turn("turn")], next_cursor=None)),
                     first_item=AsyncMock(return_value=self.first_item_page({**self.delegation(), **changes})),
                 )
-                with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+                with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
                     page = await self.runtime.thread_conversation("thread")
                 self.assertEqual([part.kind for part in page.turns[0].inputs], ["external_unrecognized"])
                 self.assertEqual(page.turns[0].inputs[0].text, "〔外部输入；格式未识别，此处不显示内容〕")
@@ -213,7 +212,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
                 turns = [self.inputless_turn("empty"), self.turn("user")]
                 history = self.summary_history(return_value=SimpleNamespace(data=turns, next_cursor=None))
                 history.first_item.side_effect = [self.first_item_page(item, turn.id) for turn in turns]
-                with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+                with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
                     page = await self.runtime.thread_conversation("thread")
                 self.assertEqual(page.turns[0].inputs, ())
                 self.assertEqual(page.turns[1].inputs[0].text, "first")
@@ -237,7 +236,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
                 )
                 legacy = isinstance(error, MethodNotFoundError)
                 log_check = self.assertNoLogs if legacy else self.assertLogs
-                with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history), \
+                with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history), \
                         log_check(RUNTIME_LOGGER_NAME, level="WARNING") as logs:
                     page = await self.runtime.thread_conversation("thread")
                 self.assertEqual([turn.inputs[0].kind for turn in page.turns[:-1]],
@@ -265,7 +264,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
                         clock.return_value = 100
                         return self.first_item_page(self.delegation(), turn_id)
                     history.first_item.side_effect = first
-                    with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history), \
+                    with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history), \
                             self.assertLogs(RUNTIME_LOGGER_NAME, level="WARNING"):
                         page = await self.runtime.thread_conversation("thread", deadline=100)
                 self.assertEqual(history.first_item.await_count, 1 if start < 100 else 0)
@@ -278,7 +277,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
                 list_turns=AsyncMock(return_value=SimpleNamespace(data=[self.inputless_turn("turn")], next_cursor=None)),
                 first_item=AsyncMock(side_effect=error),
             )
-            with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+            with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
                 with self.assertRaises(type(error)):
                     await self.runtime.thread_conversation("thread")
 
@@ -294,7 +293,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
                 data=[self.turn("first"), self.inputless_turn("second")], next_cursor=None)),
             first_item=AsyncMock(side_effect=read),
         )
-        with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+        with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
             task = asyncio.create_task(self.runtime.thread_conversation("thread"))
             try:
                 await asyncio.wait_for(entered.wait(), 1)
@@ -317,7 +316,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
                         item if isinstance(item, Exception) else self.first_item_page(item),
                         self.first_item_page(self.delegation("changed"), identity),
                     ]
-                    with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+                    with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
                         first = await self.runtime.thread_conversation("thread", cursor="older")
                         retry = await self.runtime.thread_conversation("thread", cursor="older", limit=1, previous_page=first)
                     self.assertEqual(history.first_item.await_count, 1 if identity == "turn" else 2)
@@ -344,7 +343,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
         turns = [self.turn("running", "inProgress"), self.turn("failed", "failed", error="provider failed"),
                  self.turn("interrupted", "interrupted", answer=None), self.turn("complete")]
         history = self.summary_history(return_value=SimpleNamespace(data=turns, next_cursor="older"))
-        with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+        with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
             result = await self.runtime.thread_conversation("thread", cursor="opaque")
         self.assertIsInstance(result, NativeConversationPage)
         history.list_turns.assert_awaited_once_with("thread", cursor="opaque", limit=10, items_view="summary")
@@ -368,7 +367,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
         history = self.summary_history(return_value=summary)
         for identity in ("latest", "new-turn-started"):
             full = AsyncMock(return_value=NativeLatestAnswer("thread", identity, "completed", "answer", images=(image,)))
-            with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history), \
+            with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history), \
                     patch.object(self.runtime, "latest_thread_answer", full):
                 page = await self.runtime.thread_conversation("thread")
             self.assertEqual(page.turns[0].images, (image,) if identity == "latest" else ())
@@ -386,7 +385,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
                     SimpleNamespace(data=[self.turn(identity, answer="![image](/image.png)")], next_cursor="single-next"),
                 ])
                 full = AsyncMock(return_value=NativeLatestAnswer("thread", "latest", "completed", "answer", images=(image,)))
-                with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history), \
+                with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history), \
                         patch.object(self.runtime, "latest_thread_answer", full):
                     first = await self.runtime.thread_conversation("thread")
                     retry = await self.runtime.thread_conversation("thread", limit=1, previous_page=first)
@@ -397,14 +396,14 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
     async def test_feishu_image_labels_merge_with_their_following_image(self):
         import json
         from openai_codex import TextInput
-        from netizen_cli.runtime.native_inputs import to_codex_input
+        from netizen_cli.runtime.codex.native_inputs import to_codex_input
         from netizen_cli.image_inputs import ImageReference, PreparedImage, compose_multimodal_input
 
         async def project(content):
             turn = self.turn("image-turn")
             turn.items[0].root.content = content
             history = self.summary_history(return_value=SimpleNamespace(data=[turn], next_cursor=None))
-            with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+            with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
                 return (await self.runtime.thread_conversation("thread")).turns[0].inputs
 
         for sources in (("current_message",), ("current_message", "current_message"),
@@ -444,7 +443,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
                 page = SimpleNamespace(data=[self.turn("latest", status, answer=answer),
                                              self.turn("older", answer="![older](/image.png)")], next_cursor="next")
                 history = self.summary_history(return_value=page)
-                with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history), \
+                with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history), \
                         patch.object(self.runtime, "latest_thread_answer", AsyncMock()) as full:
                     result = await self.runtime.thread_conversation("thread")
                     full.assert_not_awaited()
@@ -455,7 +454,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
         missing_input.items = [message("commentary", "commentary")]
         history.list_turns.return_value = SimpleNamespace(data=[missing_input], next_cursor=None)
         history.first_item = AsyncMock(return_value=self.first_item_page())
-        with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history):
+        with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
             result = await self.runtime.thread_conversation("thread")
         self.assertEqual(result.turns[0].inputs, ())
         self.assertEqual(result.turns[0].status, "inProgress")
@@ -463,14 +462,14 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_optional_image_read_errors_preserve_summary_and_warn_without_content(self):
         from openai_codex import CodexError
-        from netizen_cli.thread_history import ThreadHistoryUnavailable
-        from netizen_cli.runtime.state import RUNTIME_LOGGER_NAME
+        from netizen_cli.runtime.contracts import ThreadHistoryUnavailable
+        from netizen_cli.runtime.codex.state import RUNTIME_LOGGER_NAME
 
         summary = SimpleNamespace(data=[self.turn("latest", answer="private answer ![image](/image.png)")], next_cursor="next")
         history = self.summary_history(return_value=summary)
         for error in (CodexError("private error content"), ThreadHistoryUnavailable("private error content")):
             full = AsyncMock(side_effect=error)
-            with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history), \
+            with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history), \
                     patch.object(self.runtime, "latest_thread_answer", full), \
                     self.assertLogs(RUNTIME_LOGGER_NAME, level="WARNING") as logs:
                 result = await self.runtime.thread_conversation("thread")
@@ -480,7 +479,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("private", str(logs.output))
             self.assertEqual(logs.records[0].error_type, type(error).__name__)
             full.assert_awaited_once_with("thread")
-        with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history), \
+        with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history), \
                 patch.object(self.runtime, "latest_thread_answer", AsyncMock(side_effect=TimeoutError())):
             with self.assertRaises(TimeoutError):
                 await self.runtime.thread_conversation("thread")
@@ -488,7 +487,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
     async def test_empty_unmaterialized_invalid_cursor_and_other_errors(self):
         from openai_codex.errors import JsonRpcError
         history = SimpleNamespace(list_turns=AsyncMock(return_value=SimpleNamespace(data=[], next_cursor=None)))
-        with patch("netizen_cli.runtime.queries.AppServerThreadHistory", return_value=history), \
+        with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history), \
                 patch.object(self.runtime, "latest_thread_answer", AsyncMock()) as full:
             self.assertEqual((await self.runtime.thread_conversation("thread")).turns, ())
             full.assert_not_awaited()

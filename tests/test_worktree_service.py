@@ -24,6 +24,7 @@ from netizen_cli.worktrees.git import GitError, WorktreeState
 from netizen_cli.worktrees.models import WorktreeConflict
 from netizen_cli.worktrees.removal import IdleWorktreeRemoval
 from netizen_cli.worktrees.settings import WorktreeSettings, WorktreeSettingsService
+from tests.support.codex_policy import CODEX_POLICY
 
 
 class WorktreeRuntime:
@@ -82,7 +83,8 @@ class WorktreeServiceTest(unittest.IsolatedAsyncioTestCase):
         self.projects = ProjectRegistry(store=self.store, project_root=self.root, projects={"repo": self.repo})
         self.runtime = WorktreeRuntime(self.store)
         self.management = InstanceManagementService(bindings=self.store, projects=self.projects,
-            runtime=self.runtime, directory=SessionDirectory(), status_source=StatusSource(self.fail), scope_coordinator=ScopeCoordinator())
+            runtime=self.runtime, directory=SessionDirectory(), status_source=StatusSource(self.fail), scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY)
         self.service = self.management.enable_worktrees(settings=WorktreeSettingsService(default_root=self.root / "managed"))
         self.scope = FeishuScope("app", "chat", ScopeKind.DIRECT)
 

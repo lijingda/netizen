@@ -24,6 +24,7 @@ from netizen_cli.cards.fork import (
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.management.chat_directory import AvailableChat
 from tests.support.channel_cards import callback, elements, form_values
+from tests.support.codex_policy import CODEX_POLICY
 
 
 def tagged_elements(value):
@@ -38,7 +39,7 @@ class ForkCardsTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.scope = FeishuScope("app", "oc_source", ScopeKind.TOPIC, "omt_source")
         self.source = ForkSource("binding-1", "native-thread-1", 2, 3, 4, 5)
-        self.display = {"source_title": "设计方案", "project_alias": "work"}
+        self.display = {"backend_name": CODEX_POLICY.display_name, "source_title": "设计方案", "project_alias": "work"}
         self.chat = AvailableChat("oc_target_12345678", "研发群", "group", False)
         self.current_chat = AvailableChat(self.scope.chat_id, "当前研发群", "group", False)
 
@@ -312,7 +313,8 @@ class ForkCardsTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(name_input.get("required", False))
 
     def test_name_limits_and_search_draft_validation(self):
-        card = fork_form_card(self.scope, self.source, source_title="长" * 120, project_alias="work")
+        card = fork_form_card(self.scope, self.source, source_title="长" * 120, project_alias="work",
+            backend_name=CODEX_POLICY.display_name)
         name = self.decode(card).name
         self.assertEqual(len(name), 120)
         self.assertTrue(name.endswith(" · 分支"))

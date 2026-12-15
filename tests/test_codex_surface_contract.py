@@ -12,17 +12,17 @@ from unittest.mock import patch
 from uuid import UUID
 
 
-from netizen_cli.runtime.codex_status import codex_read_providers
+from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.admin.auth import AdminAuth
 from netizen_cli.admin.transport import Request
 from netizen_cli.admin.users import AdminUsers
 from netizen_cli.admin.web import AdminWebApplication
 from netizen_cli.bindings import BindingTaskFeedback, BindingTurnSettings, ThreadBinding
-from netizen_cli.codex_runtime import CodexRuntime
+from netizen_cli.runtime.codex.runtime import CodexRuntime
 from netizen_cli.domain import FeishuScope, NativeCapability, ScopeKind
 from netizen_cli.management import SessionQuery, SessionInventoryState, CurrentBindingTarget, InstanceManagementService, ManagementRuntimePort
 from netizen_cli.ordinary_sessions import OrdinaryConclusion
-from netizen_cli.runtime.codex_ordinary import CodexOrdinarySessions
+from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.runtime.contracts import NativeThreadMetadata
 from netizen_cli.session_views import BackgroundWork
 from tests.support.channel_cards import _card_button_value, _elements, direct_button_event, direct_card_event
@@ -31,6 +31,7 @@ from tests.support.presenter_traces import delivery_recorder
 from tests.support.channel_messages import FakeMessage
 from tests.test_codex_runtime import FakeTerminalCleanup, FakeThreadSubscriptionControl
 from tests.test_runtime_thread_naming import NamingCodex, NamingThread, eventually
+from tests.support.codex_policy import CODEX_POLICY
 
 FIXTURE = Path(__file__).parent / "fixtures" / "codex_surfaces_30a9e8c.json"
 DIRECT = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
@@ -174,9 +175,9 @@ async def sdk_requests(fx):
     runtime = CodexRuntime(codex=codex, bindings=fx.store, terminal_cleanup=FakeTerminalCleanup(codex.events),
                            thread_subscription_control=FakeThreadSubscriptionControl())
     management = InstanceManagementService(bindings=fx.store, projects=fx.projects,
-        **codex_read_providers(runtime),
+        **codex_read_providers(runtime, CODEX_POLICY),
         runtime=ManagementRuntimePort(runtime, ordinary=CodexOrdinarySessions(runtime)),
-        scope_coordinator=fx.management.scope_coordinator)
+        scope_coordinator=fx.management.scope_coordinator, policy=CODEX_POLICY)
     binding = fx.store.create_channel_binding(scope=DIRECT, project_alias="test", creator_id="ou_user")
     fx.store.assign_native_thread_id(binding.id, "thread-sdk")
     target = CurrentBindingTarget(DIRECT.key, binding.id)
@@ -205,7 +206,7 @@ async def sdk_requests(fx):
                 codex.thread_list_pages = [SimpleNamespace(data=[], next_cursor=None)]
                 await management.query_sessions(query=SessionQuery(inventory_state=state), limit=10, deadline=deadline)
                 recorded("list_" + state.value)
-            with patch("netizen_cli.runtime.state.AsyncThread", side_effect=lambda client, tid: NamingThread(tid, client)):
+            with patch("netizen_cli.runtime.codex.state.AsyncThread", side_effect=lambda client, tid: NamingThread(tid, client)):
                 summary = await management.binding_metadata_exact(binding.id, deadline=deadline)
                 assert summary.thread_id == "thread-sdk"
             recorded("status_metadata")

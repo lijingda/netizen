@@ -24,6 +24,7 @@ from netizen_cli.session_settings import BindingTurnSettings, SessionSettings
 from netizen_cli.worktrees.errors import WorktreeError
 from netizen_cli.worktrees.settings import WorktreeSettingsService
 from tests.support.chat_targets import FakeChatTargetDirectory
+from tests.support.codex_policy import CODEX_FORM, CODEX_POLICY
 
 
 class SessionDefaultsTest(unittest.IsolatedAsyncioTestCase):
@@ -47,6 +48,7 @@ class SessionDefaultsTest(unittest.IsolatedAsyncioTestCase):
             bindings=self.bindings, projects=self.projects, runtime=self.runtime,
             app_id=app_id, chat_info=self.chats,
             chat_target_validator=self.chat_targets.validate_target,
+            form_view=CODEX_FORM,
         )
 
     async def asyncTearDown(self):
@@ -65,6 +67,7 @@ class SessionDefaultsTest(unittest.IsolatedAsyncioTestCase):
             self.git("commit", "-m", "initial")
         self.worktree_management = InstanceManagementService(
             bindings=self.bindings, projects=self.projects, runtime=self.runtime, directory=SessionDirectory(), status_source=StatusSource(self.fail), scope_coordinator=ScopeCoordinator(),
+            policy=CODEX_POLICY,
         )
         worktrees = self.worktree_management.enable_worktrees(
             settings=WorktreeSettingsService(default_root=self.root / "managed"),

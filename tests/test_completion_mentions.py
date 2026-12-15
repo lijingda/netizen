@@ -24,12 +24,11 @@ from tests.support.reply_events import codex_result, open_card
 from netizen_cli.channel import reply_presenter
 from netizen_cli.channel.completion_mentions import send_completion_mention
 from netizen_cli.channel_app import _outcome_completion_mention_user_id
-from netizen_cli.runtime.contracts import NativeThreadMetadata
+from netizen_cli.runtime.contracts import GoalOutcome, NativeThreadMetadata
 from netizen_cli.bindings import BindingTaskFeedback
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     CompactSubmission,
     GoalFinalizationStatus,
-    GoalOutcome,
     GoalSubmission,
     SideTurnOutcome,
     Submission,

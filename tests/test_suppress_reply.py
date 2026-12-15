@@ -9,15 +9,15 @@ from unittest.mock import AsyncMock, patch
 
 from lark_channel import Identity, OutboundCard, OutboundText
 
-from netizen_cli.runtime import codex_files
+from netizen_cli.runtime.codex import files as codex_files
 from tests.support.reply_events import open_card
 from netizen_cli.channel.reply_events import PresentationKey
 from netizen_cli.bindings import BindingTaskFeedback
 from netizen_cli.channel import reply_presenter
 from netizen_cli.domain import ActiveState, FeishuScope, GoalOperationState, GoalStatus, ScopeKind
 from netizen_cli.partial_answers import PartialAnswer
-from netizen_cli.runtime.codex_contracts import GoalOutcome
 from netizen_cli.runtime.contracts import (
+    GoalOutcome,
     GoalFinalizationStatus,
     GoalSubmission,
     SideSessionSnapshot,
@@ -261,7 +261,7 @@ class SuppressReplyTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(response["suppressed"])
 
     async def test_file_projection_waits_for_delivery_and_failure_keeps_final_text(self):
-        with patch("netizen_cli.runtime.codex_files.project_file_evidence", side_effect=ValueError("bad file evidence")) as project:
+        with patch("netizen_cli.runtime.codex.files.project_file_evidence", side_effect=ValueError("bad file evidence")) as project:
             outcomes = (
                 self.outcome(result=completed_turn_result(final_response="ordinary answer")),
                 self.side_outcome(final_response="side answer"),

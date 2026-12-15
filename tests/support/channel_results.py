@@ -6,16 +6,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from lark_channel import FeishuChannelErrorCode, SendError, SendResult
 from openai_codex.types import ThreadItem
-from netizen_cli.codex_runtime import (
+from netizen_cli.runtime.codex.runtime import (
     ActiveState,
     GoalActivitySnapshot,
     GoalOperationState,
     SideTurnActivitySnapshot,
     TurnActivitySnapshot,
 )
-from netizen_cli.sdk_gap_adapter import GoalSnapshot, GoalStatus
+from netizen_cli.runtime.codex.sdk_gap_adapter import GoalStatus
+from netizen_cli.runtime.contracts import GoalSnapshot
 from netizen_cli.turn_activity import TurnActivityEntrySnapshot
-from netizen_cli.turn_plan_observer import TurnPlanStepSnapshot
+from netizen_cli.runtime.codex.turn_plan_observer import TurnPlanStepSnapshot
 
 
 def native_goal(
