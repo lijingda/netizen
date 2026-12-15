@@ -1,7 +1,6 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingTurnSettings
 from netizen_cli.runtime.agy.models import AgyStoredModels, NATIVE_DEFAULT_EFFORT
 from tests.support.agy_channel import AgyChannelFixture
@@ -71,7 +70,7 @@ class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertEqual((await provider.model_catalog()).default_model.id, "a")
 
     async def test_new_card_saves_a_validated_choice_without_speed(self):
-        await self.channel(policy=BackendPolicy("agy"))
+        await self.channel()
         self.script(*catalogue(self.directory / "model-catalog"), *catalogue())
         await self.message("new", "/new")
         card = self.transport.replies[-1][1]

@@ -29,7 +29,7 @@ import stat
 import sys
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -231,6 +231,38 @@ class BackendAssembly:
 BackendFactory = Callable[[SessionPolicyService, ProgressCardConfigService], Awaitable[BackendAssembly]]
 
 
+_AGY_POLICY = BackendPolicy("agy")
+
+
+def agy_backend(runtime: AgyOrdinarySessions, instance_root: Path) -> BackendAssembly:
+    """Wire the agy session and Channel ports independently of MCP startup."""
+    lifecycle = runtime.lifecycle
+
+    def attach(application: ChannelApplication, management: InstanceManagementService) -> None:
+        runtime.attach_channel(application)
+        management.conversation_records = AgyConversationRecords(
+            runtime.process, management.file_reads, runtime.active_turn,
+        )
+
+    return BackendAssembly(
+        ordinary=runtime, shutdown=runtime,
+        management=ManagementRuntimePort(None, ordinary=runtime, controls=runtime),
+        policy=_AGY_POLICY,
+        modules=ChannelModules(
+            scheduling=SchedulingPort(initial=runtime, handoff=runtime.run_handoff),
+            activity=runtime, compaction=runtime,
+            quota=runtime.process.quota_reader(instance_root),
+            probes=lambda: frozenset({
+                NativeCapability.DELETE, NativeCapability.RELEASE, NativeCapability.ACCOUNT_RATE_LIMITS,
+            }),
+        ),
+        stored_models=AgyStoredModels(runtime.process, instance_root / "model-catalog"),
+        status_source=StatusSource(lifecycle.snapshot, model=runtime.model_status, context=runtime.context_usage,
+                                   background_work=runtime.background_work),
+        handoffs=lifecycle.handoffs, deletions=lifecycle.deletions, directory=runtime.directory, attach=attach,
+    )
+
+
 class ServiceCore:
     """Objects that must live on FeishuChannel's background event loop."""
 
@@ -319,9 +351,8 @@ class ServiceCore:
     async def _assemble_agy(
         self, session_policy: SessionPolicyService, progress_card_config: ProgressCardConfigService,
     ) -> BackendAssembly:
-        policy = BackendPolicy("agy")
         # Listeners remain closed until attach and open_admission complete.
-        schedule, session, outcome, items = await self._bind_backend_mcp(policy, lambda meta, use: runtime.caller(meta, use))
+        schedule, session, outcome, items = await self._bind_backend_mcp(_AGY_POLICY, lambda meta, use: runtime.caller(meta, use))
         # A listener left without tools (the session switch off on agy) is not offered to sessions.
         resources = AgySessionResources(tuple(r.endpoint for r in (schedule, session, items)
                                               if r is not None and r.endpoint.tool_names),
@@ -330,25 +361,17 @@ class ServiceCore:
         self._runtime = runtime
         await prepare_builtin_skills(resources)
         await runtime.acquire_generation()
-        lifecycle = runtime.lifecycle
+        backend = agy_backend(runtime, self._instance_root)
 
         def attach(application: ChannelApplication, management: InstanceManagementService) -> None:
-            runtime.attach_channel(application)
-            management.conversation_records = AgyConversationRecords(runtime.process, management.file_reads, runtime.active_turn)
+            assert backend.attach is not None
+            backend.attach(application, management)
             self._session_service = SessionService(bindings=self._store, app_id=self._settings.app_id,
-                policy=session_policy, backend_policy=policy, directory=runtime.directory,
-                worktrees=management.worktrees, workspace=lifecycle)
+                policy=session_policy, backend_policy=backend.policy, directory=backend.directory,
+                worktrees=management.worktrees, workspace=runtime.lifecycle)
             self._attach_mcp(application, management, self._session_service, schedule, session, outcome, items)
 
-        return BackendAssembly(ordinary=runtime, shutdown=runtime,
-            management=ManagementRuntimePort(None, ordinary=runtime, controls=runtime),
-            policy=policy, modules=ChannelModules(scheduling=SchedulingPort(initial=runtime, handoff=runtime.run_handoff), activity=runtime, compaction=runtime,
-                quota=runtime.process.quota_reader(self._instance_root),
-                probes=lambda: frozenset({NativeCapability.DELETE, NativeCapability.RELEASE, NativeCapability.ACCOUNT_RATE_LIMITS})),
-            stored_models=AgyStoredModels(runtime.process, self._instance_root / "model-catalog"),
-            status_source=StatusSource(lifecycle.snapshot, model=runtime.model_status, context=runtime.context_usage,
-                                       background_work=runtime.background_work),
-            handoffs=lifecycle.handoffs, deletions=lifecycle.deletions, directory=runtime.directory, attach=attach)
+        return replace(backend, attach=attach)
 
     @staticmethod
     def _attach_mcp(application: ChannelApplication, management: InstanceManagementService,
