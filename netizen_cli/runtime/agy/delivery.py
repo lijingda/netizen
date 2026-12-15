@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Coroutine
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...channel.reply_events import PresentationKey, TurnSuperseded
@@ -24,6 +25,10 @@ class AgyDelivery:
         self._opening: dict[PresentationKey, tuple[Segment, asyncio.Task[None]]] = {}
         self._superseding: dict[str, asyncio.Task[None]] = {}
         self._tasks: set[asyncio.Task[None]] = set()
+
+    @property
+    def tasks(self) -> tuple[asyncio.Task[None], ...]:
+        return tuple(self._tasks)
 
     def _schedule(self, operation: Coroutine[object, object, None]) -> asyncio.Task[None]:
         def settled(task: asyncio.Task[None]) -> None:
@@ -56,10 +61,10 @@ class AgyDelivery:
     def superseded(self, event: TurnSuperseded) -> None:
         self._retire_background(event.key, partial(self.channel.handle_turn_superseded, event))
 
-    def background_idle(self, turn: StartedTurn, activity: TurnActivitySnapshot, answer: str | None) -> None:
+    def background_idle(self, turn: StartedTurn, activity: TurnActivitySnapshot, answer: str | None, *, cwd: Path) -> None:
         key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)
         segment, _ = self._opening[key]
-        self._retire_background(key, partial(self.channel.finish_background_turn, turn, activity, answer,
+        self._retire_background(key, partial(self.channel.finish_background_turn, turn, activity, answer, cwd=cwd,
                                              card_reply=segment.activity.feedback.progress_card_enabled))
 
     def _retire_background(self, key: PresentationKey, finish: Callable[[], Coroutine[object, object, None]]) -> None:

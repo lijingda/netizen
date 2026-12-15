@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass
 from functools import partial
 import logging
+from pathlib import Path
 
 from lark_channel import FeishuChannelErrorCode, OutboundCard, SendOpts, SendResult
 
@@ -141,9 +142,14 @@ class HostedTurnChannel(CompletionPresentationChannel):
             return False if had_card else None
         return attempt.updated
 
-    async def finish_background_turn(self, turn: StartedTurn, activity: Activity, answer: str | None, *, card_reply: bool) -> None:
+    async def finish_background_turn(self, turn: StartedTurn, activity: Activity, answer: str | None, *,
+                                     card_reply: bool, cwd: Path | None = None) -> None:
         key = PresentationKey(turn.binding_id, turn.thread_id, turn.turn_id)
-        content = FEISHU_AT_TAG_START.sub("‹", feishu_answer_text(answer)) if answer else None
+        content = feishu_answer_text(answer) if answer else None
+        if content:
+            if "![" in content:
+                content = await self._prepare_result_images(content, cwd=cwd)
+            content = FEISHU_AT_TAG_START.sub("‹", content)
         updated = await self._finish_background_activity(
             key, activity, "后台活动已完成", terminal_status="completed", final_response=content)
         if content and not updated and (dest := await self._binding_destination(turn)) is not None:

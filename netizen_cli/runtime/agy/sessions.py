@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -78,7 +78,7 @@ class AgySessions:
         self.number: int | None = None
         self._generation: object | None = None
         self.attached: dict[str, SessionStream] = {}
-        # A successful fork is attached before Feishu publishes its Binding.
+        # A new, resumed or forked session can report metadata before stream publication.
         self.pending_metadata: dict[str, SessionMetadata] = {}
         self.unadopted: dict[str, tuple[Path, AgyConnection]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
@@ -134,7 +134,7 @@ class AgySessions:
 
     async def attach_locked(
         self, binding_id: str, chosen_cwd: Path | None, *, before_attach: Callable[[], None] | None = None,
-        prepare_new: Callable[[SessionStream], Awaitable[None]] | None = None,
+        defer_new: bool = False,
     ) -> SessionStream:
         """Called under the Binding lock. A cold native ID must bring its own proven cwd."""
         binding = self._bindings.get(binding_id)
@@ -160,12 +160,20 @@ class AgySessions:
         if before_attach is not None:
             before_attach()
         params = self.resources.for_binding(self._bindings, binding_id)
+        pending = None
         try:
             if session_id is None:
                 created = await handle.client.new_session(cwd=str(cwd), **params)
                 session_id, options = created.session_id, created.config_options
             else:
-                resumed = await handle.client.resume_session(session_id=session_id, cwd=str(cwd), **params)
+                pending = SessionMetadata()
+                self.pending_metadata[session_id] = pending
+                try:
+                    resumed = await handle.client.resume_session(session_id=session_id, cwd=str(cwd), **params)
+                finally:
+                    # An exit can retire this generation while resume is outstanding.
+                    if self.pending_metadata.get(session_id) is pending:
+                        del self.pending_metadata[session_id]
                 options = resumed.config_options
         except RequestError:
             raise InputRejected("agy 未接受创建或恢复会话的请求。") from None
@@ -174,32 +182,43 @@ class AgySessions:
             if isinstance(error, asyncio.CancelledError):
                 raise
             raise InputResultUnknown("无法确认创建或恢复会话的结果，本条消息未发送。") from None
-        decoded = model_options(options)
-        stream = None
-        if binding.native_thread_id is None:
-            if prepare_new is not None:
-                try:
-                    stream = self.new_stream(binding, session_id, cwd, handle, decoded)
-                    self.pending_metadata[session_id] = stream.metadata
-                    try:
-                        await prepare_new(stream)
-                    finally:
-                        self.pending_metadata.pop(session_id, None)
-                except (Exception, asyncio.CancelledError):
-                    # No prompt was sent. This empty session cannot be found by the cold cwd lookup.
-                    try:
-                        async with asyncio.timeout(5):
-                            await handle.client.close_session(session_id=session_id)
-                    except Exception:
-                        logging.getLogger(__name__).exception("could not confirm provisional session close")
-                    raise
-            self._admission.register_target(binding_id, session_id)
+        try:
+            stream = self.new_stream(binding, session_id, cwd, handle, model_options(options))
+        except Exception:
+            if binding.native_thread_id is None:
+                await self.close_provisional(handle, session_id)
+            raise
         self._uncertain.pop(binding_id, None)
-        if stream is None:
-            stream = self.new_stream(binding, session_id, cwd, handle, decoded)
-        self.attached[session_id] = stream
-        self._bindings.sync_native_workspace(binding_id, expected_native_thread_id=session_id, working_cwd=str(cwd))
+        if pending is not None:
+            if options is not None:
+                # The response is newer than any preceding configuration notification.
+                pending.model_options = stream.model_options
+            stream.metadata = pending
+        if binding.native_thread_id is None and defer_new:
+            # Notifications can arrive while the first input is still being prepared.
+            self.pending_metadata[session_id] = stream.metadata
+            return stream
+        self.attach_stream(stream, new=binding.native_thread_id is None)
         return stream
+
+    def attach_stream(self, stream: SessionStream, *, new: bool) -> None:
+        if new:
+            self._bindings.worktrees.require_cwd_not_deleting(stream.cwd)
+            self._admission.register_target(stream.binding_id, stream.session_id)
+        self.attached[stream.session_id] = stream
+        self.pending_metadata.pop(stream.session_id, None)
+        self._bindings.sync_native_workspace(stream.binding_id, expected_native_thread_id=stream.session_id,
+                                              working_cwd=str(stream.cwd))
+
+    async def close_provisional(self, handle: AgyConnection, session_id: str) -> None:
+        # No prompt was sent. This empty session cannot be found by the cold cwd lookup.
+        if self.number == handle.generation:
+            self.pending_metadata.pop(session_id, None)
+        try:
+            async with asyncio.timeout(5):
+                await handle.client.close_session(session_id=session_id)
+        except Exception:
+            logging.getLogger(__name__).exception("could not confirm provisional session close")
 
     def new_stream(self, binding: ThreadBinding, session_id: str, cwd: Path, handle: AgyConnection,
                         options: NativeModelOptions) -> SessionStream:

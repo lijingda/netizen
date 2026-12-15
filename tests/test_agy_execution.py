@@ -122,7 +122,7 @@ class ExecutionTests(ScriptedAcpTest):
     def superseded(self, event):
         self.display_order.append(("supersede", event.key.turn_id))
 
-    def background_idle(self, turn, activity, answer):
+    def background_idle(self, turn, activity, answer, *, cwd):
         self.display_order.append(("idle", turn.turn_id, answer))
         self.idle.set()
 

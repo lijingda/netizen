@@ -10,6 +10,7 @@ from netizen_cli.runtime.contracts import (
     InputRejected, ReleaseDisposition, SteerRace, ThreadDeleteRejected, ThreadDeleteTargetChanged, ThreadLifecycleError,
     ThreadLifecycleStateUnknown, ThreadReleaseError, ThreadReleaseStateUnknown, ThreadSubscriptionState,
 )
+from netizen_cli.worktrees.models import WorktreeConflict
 from tests.support.agy_channel import AgyChannelFixture
 from tests.test_agy_catalog import page
 from tests.test_agy_execution import ERROR
@@ -126,6 +127,40 @@ class AgyLifecycleTests(AgyChannelFixture, ScriptedAcpTest):
 
     def new_source(self):
         return [{"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": SOURCE}}]
+
+    async def test_resume_during_worktree_reservation_keeps_the_live_attachment(self):
+        store = self.store.worktrees
+        cwd = str(self.directory / "worktree")
+        record = store.register(project_alias="test", expected_project_revision=self.revision,
+            root=cwd, cwd=cwd, common_dir=str(self.directory / ".git"))
+        store.mark_ready(record.id, git_dir=str(self.directory / ".worktree"), identity_token=record.id)
+        binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "other", ScopeKind.DIRECT),
+            project_alias="test", creator_id="owner", working_cwd=cwd, worktree_id=record.id)
+        self.store.assign_native_thread_id(binding.id, SOURCE)
+        self.script(*page({"sessionId": SOURCE, "cwd": cwd}), {"expect": "session/resume"},
+                    {"session": SOURCE, "update": {"sessionUpdate": "available_commands_update",
+                        "availableCommands": [{"name": "compact", "description": "Compact"}]}},
+                    {"barrier": "resume"}, {"reply": "session/resume", "result": {}},
+                    *close(), {"reply": "session/close", "result": {}})
+        removal = self.life.handoffs.removal(self.store, self.life)
+        activation = asyncio.create_task(self.runtime.activate_exact(binding.id))
+        await self.at_barrier()
+        snapshot = store.reserve_delete(record.id, expected_fingerprint=store.preview_delete(record.id).fingerprint)
+        try:
+            checking = asyncio.create_task(removal.reasons(snapshot, (), delete_sessions=False))
+            (self.directory / "resume").touch()
+            with self.assertRaises(WorktreeConflict):
+                await activation
+            self.assertTrue(await checking)
+            self.assertEqual(await self.life.worktree_usage(binding.id), {"cwd": cwd, "status": "unknown"})
+        finally:
+            store.release_delete(record.id)
+        stream = self.runtime.attached[SOURCE]
+        self.assertEqual(stream.metadata.commands, {"compact"})
+        self.assertFalse(self.runtime.pending_metadata)
+        await self.runtime.activate_exact(binding.id)
+        self.assertIs(self.runtime.attached[SOURCE], stream)
+        self.assertEqual(await self.life.release_exact(binding.id), ReleaseDisposition.RELEASED)
 
     async def test_only_explicit_release_reserves_then_cancels_then_closes(self):
         release = self.life.handoffs.release.release_exact
