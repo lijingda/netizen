@@ -97,8 +97,14 @@ async function confirmDeletion(project = state.projects.items[0]) {
   assert.equal(field("worktree-option").hidden, false);
   assert.equal(field("worktrees").disabled, false);
   assert.match(field("dialog").textContent, /example/);
-  assert.match(field("dialog").textContent, /归档/);
-  assert.match(field("dialog").textContent, /定时/);
+  assert.equal(field("sides").parentElement.hidden, missingItems.has("side"));
+  for (const name of ["plans", "runs"]) assert.equal(field(name).parentElement.hidden, false);
+  const hint = field("scope").querySelector(".hint");
+  assert.equal(hint.hidden, false);
+  const visible = hint.children.filter(node => !node.hidden).map(node => node.textContent).join("");
+  assert.equal(visible.includes("归档"), !missingItems.has("archive"));
+  assert.equal(visible.includes("临时会话"), !missingItems.has("side"));
+  assert.match(visible, /定时计划.*不会恢复/);
   assert.match(field("dialog").textContent, /永久.*无法恢复/);
   assert.equal(field("sessions").textContent, "3（未开始 1，已创建 2）");
   assert.equal(field("sides").textContent, "2");

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sqlite3
 from contextlib import ExitStack
 from itertools import permutations
 from types import SimpleNamespace
@@ -7,13 +8,91 @@ from unittest.mock import AsyncMock, patch
 
 from lark_channel import OutboundPost, OutboundSender
 
+from netizen_cli.backends import BackendPolicy
+from netizen_cli.bindings import BindingTurnSettings
+from netizen_cli.domain import FeishuScope, ScheduledConversation, ScheduledOrigin, ScopeKind
 from netizen_cli.process_messages import Created, Ok
-from netizen_cli.runtime.contracts import ThreadActivityChanged
+from netizen_cli.runtime.agy.models import apply_opening_settings
+from netizen_cli.runtime.contracts import InputResultUnknown, RuntimeClosed, ThreadActivityChanged
+from netizen_cli.schedules.models import ScheduleRule
+from netizen_cli.worktrees.policy import WorkspacePolicy
 from tests.support.agy_channel import AgyChannelFixture
 from tests.support.channel_cards import elements
+from tests.support.channel_messages import PNG
 from tests.support.channel_results import sent_result
+from tests.test_agy_catalog import page
 from tests.test_agy_execution import DAEMON, ERROR, UNFINISHED_NOTE, USAGE, expect_prompt, response, text_update, update_batch
-from tests.test_agy_process import ScriptedAcpTest
+from tests.test_agy_process import INITIALIZE, ScriptedAcpTest, handshake
+from tests.test_agy_session_resources import configs
+
+
+class ScheduledOpeningTests(AgyChannelFixture, ScriptedAcpTest):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        await self.channel(policy=BackendPolicy("agy"))
+        plan = self.store.schedules.create(workspace=WorkspacePolicy(), name="plan", instructions="work", project_alias="test",
+            app_id="cli_test", chat_id="chat", schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
+            request_id="scheduled", now=100)
+        self.run_id = self.store.schedules.claim_due(plan.plan_id, app_id="cli_test", now=160).run.id
+        self.store.schedules.set_run(self.run_id, phase="publishing_topic", root_message_id="root", topic_id="topic",
+                                     origin_message_id="seed")
+        self.scheduled = self.store.create_scheduled_binding(run_id=self.run_id,
+            scope=FeishuScope("cli_test", "chat", ScopeKind.TOPIC, "topic"))
+        self.origin = ScheduledOrigin("cli_test", "chat", "seed", ScheduledConversation("topic"), plan.plan_id, self.run_id)
+
+    async def submit_initial(self):
+        return await self.runtime.submit_initial(run_id=self.run_id, binding=self.scheduled, cwd=self.directory,
+            input="scheduled", owner_id="scheduler", origin=self.origin)
+
+    async def check_registered_failure(self, target, method):
+        self.script(*self.new_session())
+        client = (await self.runtime.process.acquire()).client
+        with (patch.object(client, "prompt") as prompt, patch.object(client, "close_session") as close,
+              patch.object(target, method, side_effect=sqlite3.OperationalError("write failed")),
+              self.assertRaisesRegex(sqlite3.OperationalError, "write failed")):
+            await self.submit_initial()
+        prompt.assert_not_called()
+        close.assert_not_called()
+        self.assertEqual(self.store.get(self.scheduled.id).native_thread_id, "s")
+        stream = self.runtime.attached["s"]
+        self.assertFalse(self.runtime.pending_metadata)
+        self.assertIsNone(stream.segment)
+        self.assertIsNone(self.runtime._host.current(self.scheduled.id))
+        run = self.store.schedules.get_run(self.run_id)
+        self.assertEqual((run.barrier, run.error_code), ("released", "input_rejected"))
+        await self.runtime.activate_exact(self.scheduled.id)
+        self.assertIs(self.runtime.attached["s"], stream)
+        self.assertEqual(self.store.get(self.scheduled.id).working_cwd, str(self.directory))
+
+    async def test_workspace_sync_failure_keeps_registered_session_for_retry(self):
+        await self.check_registered_failure(self.store, "sync_native_workspace")
+
+    async def test_run_handoff_failure_keeps_registered_session_for_retry(self):
+        await self.check_registered_failure(self.runtime.run_handoff, "register")
+
+    async def test_shutdown_during_initialize_releases_the_run_before_creation(self):
+        self.steps(INITIALIZE, {"barrier": "initialized"}, {"reply": "initialize", "result": handshake()}, *page())
+        owner = asyncio.create_task(self.submit_initial())
+        await self.at_barrier()
+        self.runtime.close_admission()
+        (self.directory / "initialized").touch()
+        with self.assertRaises(RuntimeClosed):
+            await owner
+        # The peer expects list as the first request after initialization.
+        await (await self.runtime.process.acquire()).client.list_sessions()
+        run = self.store.schedules.get_run(self.run_id)
+        self.assertEqual((run.barrier, run.error_code), ("released", "input_rejected"))
+        self.assertIsNone(self.store.get(self.scheduled.id).native_thread_id)
+        self.assertIsNone(self.store.scheduled_initial_reservation(self.scheduled.id))
+
+    async def test_lost_creation_response_keeps_the_run_unknown(self):
+        self.script({"expect": "session/new"}, "exit")
+        with self.assertRaises(InputResultUnknown):
+            await self.submit_initial()
+        run = self.store.schedules.get_run(self.run_id)
+        self.assertEqual((run.barrier, run.error_code), ("unknown", "initial_start_unknown"))
+        self.assertTrue(self.runtime.uncertain_attachment(self.scheduled.id))
+        self.assertEqual(self.store.scheduled_initial_reservation(self.scheduled.id), self.run_id)
 
 
 class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
@@ -207,15 +286,92 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
 
     async def test_gates_rechecked_after_native_attachment_before_first_prompt(self):
         await self.channel()
-        self.script(*self.new_session({"barrier": "release"}))
+        self.script(*self.new_session({"barrier": "release"}),
+                    {"expect": "session/close", "params": {"sessionId": "s"}}, {"reply": "session/close", "result": {}})
         owner = asyncio.create_task(self.message("opener"))
         await self.at_barrier()
         self.blocked.return_value = True
         (self.directory / "release").touch()
         await asyncio.wait_for(owner, 4)
-        self.assertEqual(self.store.get(self.binding.id).native_thread_id, "s")
+        self.assertIsNone(self.store.get(self.binding.id).native_thread_id)
+        self.assertFalse(self.runtime.attached)
         self.assertEqual(self.transport.reactions, [])
         self.assertIn("会话状态正在变更", self.transport.replies[0][1])
+
+    def new_binding(self, settings=None):
+        return self.store.create_channel_binding(scope=self.store.get_scope(self.binding.scope_key).scope,
+            project_alias="test", creator_id="ou_user", turn_settings=settings, task_feedback=self.binding.task_feedback)
+
+    async def switched_during_creation(self, settings):
+        await self.channel()
+        target = self.new_binding(settings)
+        self.script(*self.new_session({"barrier": "release"}),
+                    {"expect": "session/close", "params": {"sessionId": "s"}}, {"reply": "session/close", "result": {}}, "exit")
+        owner = asyncio.create_task(self.message("opener"))
+        await self.at_barrier()
+        connection = await self.runtime.process.acquire()
+        self.new_binding()
+        with patch.object(connection.client, "prompt") as prompt, patch.object(
+                connection.client, "close_session", wraps=connection.client.close_session) as close:
+            (self.directory / "release").touch()
+            await asyncio.wait_for(owner, 4)
+            prompt.assert_not_called()
+            close.assert_called_once_with(session_id="s")
+        await asyncio.wait_for(self.runtime.process.wait_for_exit(connection.generation), 4)
+        self.assertIn("当前会话已切换", self.transport.replies[0][1])
+        self.assertIsNone(self.store.get(target.id).native_thread_id)
+        self.script({"expect": "session/new"}, {"reply": "session/new", "result": {
+            "sessionId": "fresh", "configOptions": configs("b")}}, expect_prompt("retry", "fresh"), response("retry"))
+        self.assertIsNone((await self.runtime.activate_exact(target.id)).native_thread_id)
+        await self.message("retry")
+        self.assertEqual(self.store.get(target.id).native_thread_id, "fresh")
+        self.assertEqual(len(self.starts()), 2)
+
+    async def test_switch_during_creation_keeps_binding_lazy_across_restart(self):
+        await self.switched_during_creation(None)
+
+    async def test_switch_during_creation_with_settings_keeps_binding_lazy_across_restart(self):
+        await self.switched_during_creation(BindingTurnSettings("b", "small", "default"))
+
+    async def drift_before_dispatch(self, *, existing):
+        await self.channel()
+        target = self.new_binding(BindingTurnSettings("b", "small", "default"))
+        creation = self.new_session()
+        creation[-1]["result"]["configOptions"] = configs("b")
+        self.script(*creation, *([expect_prompt("first"), response("first")] if existing else []),
+                    {"expect": "session/list"},
+                    {"update": {"sessionUpdate": "config_option_update", "configOptions": configs("a")}},
+                    {"reply": "session/list", "result": {"sessions": []}},
+                    *([] if existing else [{"expect": "session/close"}, {"reply": "session/close", "result": {}}]))
+        if existing:
+            await self.message("first")
+            await self.runtime._delivery.drain()
+        configured, release = asyncio.Event(), asyncio.Event()
+
+        async def configure(*args):
+            await apply_opening_settings(*args)
+            configured.set()
+            await release.wait()
+
+        client = (await self.runtime.process.acquire()).client
+        with (patch("netizen_cli.runtime.agy.ordinary.apply_opening_settings", configure),
+              patch.object(client, "prompt") as prompt, patch.object(client, "close_session", wraps=client.close_session) as close):
+            async with asyncio.timeout(5):
+                owner = asyncio.create_task(self.message("drift"))
+                await configured.wait()
+                await client.list_sessions()
+                release.set()
+                await owner
+            prompt.assert_not_called()
+            self.assertEqual(close.call_count, int(not existing))
+        self.assertEqual(self.store.get(target.id).native_thread_id, "s" if existing else None)
+        self.assertEqual(self.transport.replies[-1], ("drift", "无法确认模型设置，本条消息未发送。请重发或通过 /config 修改。"))
+
+    async def test_model_drift_before_first_prompt_closes_provisional_session(self):
+        await self.drift_before_dispatch(existing=False)
+
+    async def test_model_drift_before_next_segment_refuses_only_that_input(self):
+        await self.drift_before_dispatch(existing=True)
 
     async def test_slow_accepted_reaction_precedes_terminal_without_holding_native_observation(self):
         await self.channel(cards=True)
@@ -304,6 +460,45 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
     async def test_supersession_uses_the_receipt_of_a_started_post_to_finish_only_that_card(self):
         await self.supersede_background(during_post=True)
 
+    async def test_shutdown_timeout_preserves_feedback_before_display_registration(self):
+        await self.channel(policy=BackendPolicy("agy"))
+        self.transport.send_results.append(sent_result("background", chat_id="oc_direct"))
+        self.script(*self.new_session(), expect_prompt("first"), response("first"),
+                    *update_batch(text_update("wake"), USAGE),
+                    expect_prompt("second"), {"expect": "session/cancel"}, response("second", "cancelled"))
+        await self.message("first")
+        await self.runtime._delivery.drain()
+        stream = self.runtime.attached["s"]
+        sending, release = asyncio.Event(), asyncio.Event()
+        send = self.transport.send
+
+        async def background_send(*args, **kwargs):
+            sending.set()
+            await release.wait()
+            return await send(*args, **kwargs)
+
+        with (patch.object(self.transport, "send", background_send),
+              patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 0)):
+            async with asyncio.timeout(8):
+                try:
+                    await stream.connection.client.list_sessions()
+                    await sending.wait()
+                    second = asyncio.create_task(self.message("second"))
+                    await self.until(lambda: stream.segment and stream.segment.execution.origin is not None)
+                    turn_id = stream.segment.execution.target.turn_id
+                    self.runtime.close_admission()
+                    await self.runtime.interrupt_all()
+                    await second
+                    self.assertIsNone(stream.segment)
+                    self.assertFalse(await self.runtime.wait_idle(0))
+                    self.assertFalse(any(key.turn_id == turn_id for key in self.app._progress_cards._sessions))
+                    await self.app.close()
+                finally:
+                    release.set()
+                await self.runtime._delivery.drain()
+        replies = [text for anchor, text in self.transport.replies if anchor == "second"]
+        self.assertTrue(any("任务已中断" in text or "结果未知" in text for text in replies), replies)
+
     async def test_background_stop_ends_its_card_and_later_execution_opens_another(self):
         await self.channel(cards=True)
         sync = {"reply": "session/list", "result": {"sessions": []}}
@@ -367,6 +562,40 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         await self.runtime._delivery.drain()
         self.assertNotEqual(stream.snapshot().turn_id, first)
         self.assertIn("later", str(self.transport.send_calls[-1][1].card))
+
+    async def test_idle_wake_uploads_local_image_once_for_card_and_plain_fallback(self):
+        await self.channel(cards=True)
+        image = self.directory / "result.png"
+        image.write_bytes(PNG)
+        answer = f"![first](result.png) ![second]({image}) <at id=all></at>"
+        self.script(*self.new_session(), expect_prompt("one"), response("one"),
+                    *update_batch(text_update(answer)), *update_batch(USAGE))
+        await self.message("one")
+        await self.runtime._delivery.drain()
+        stream = self.runtime.attached["s"]
+        self.transport.send_results.extend(sent_result(mid, chat_id="oc_direct") for mid in ("wake", "fallback"))
+        await stream.connection.client.list_sessions()
+        await self.runtime._delivery.drain()
+        self.transport.fail_card_updates = True
+        with (patch("netizen_cli.runtime.agy.execution.BACKGROUND_IDLE_GRACE_SECONDS", 0),
+              patch("netizen_cli.channel.reply_presenter._TERMINAL_CARD_RETRY_SECONDS", 0),
+              patch.object(self.app, "_present_run_end") as run_end,
+              patch.object(self.app, "_task_completion_files") as files,
+              self.assertLogs("netizen_cli.channel.reply_presenter", level="ERROR")):
+            await stream.connection.client.list_sessions()
+            await self.until(lambda: stream.snapshot() is None)
+            await self.runtime._delivery.drain()
+            run_end.assert_not_called()
+            files.assert_not_called()
+        (source, kind), = self.transport.upload_calls
+        self.assertEqual((source.buffer, kind), (PNG, "image"))
+        cards = [card for mid, card in self.transport.updates if mid == "wake"]
+        self.assertTrue(cards)
+        (_, plain, _), = self.transport.send_calls[1:]
+        for body in [*map(str, cards), plain]:
+            self.assertIn("![first](img_uploaded_1) ![second](img_uploaded_1)", body)
+            self.assertNotIn("result.png", body)
+            self.assertNotIn("<at", body)
 
     async def test_idle_wake_finishes_process_message_with_only_earlier_progress_and_sends_answer_once(self):
         await self.channel()

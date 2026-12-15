@@ -33,7 +33,7 @@ from .catalog import exact_workspace_row
 from .execution import SessionStream
 from .lifecycle import AgyLifecycle
 from .process import AgyUnavailable
-from .models import ModelField, NativeModelOptions, apply_opening_settings
+from .models import ModelField, NativeModelOptions, apply_opening_settings, require_opening_settings
 from .session_resources import AgySessionResources
 from .sessions import AgySessions
 
@@ -317,35 +317,41 @@ class AgyOrdinarySessions(AgySessions):
             if attempt is not None:
                 self._starting[bid] = attempt
             handed_off = False
-            settings_started = False
-            settings = self._bindings.get(bid).turn_settings
+            attachment_admitted = False
+            provisional: SessionStream | None = None
 
-            async def configure(stream: SessionStream) -> None:
-                nonlocal settings_started
-                settings_started = True
-                assert settings is not None
-
-                def check() -> None:
-                    revalidate(binding.native_thread_id)
-                    if (self.number != stream.connection.generation or
-                            (binding.native_thread_id is not None and self.attached.get(stream.session_id) is not stream)):
-                        raise InputRejected("执行进程已退出，本条消息未发送。")
-
-                await apply_opening_settings(stream, settings, check)
-                check()
+            def before_attach() -> None:
+                nonlocal attachment_admitted
+                revalidate(binding.native_thread_id)
+                attachment_admitted = True
 
             try:
+                settings = self._bindings.get(bid).turn_settings
                 stream = await self.attach_locked(bid, Path(binding.working_cwd) if binding.working_cwd else cwd,
-                                                  before_attach=lambda: revalidate(binding.native_thread_id),
-                                                  prepare_new=configure if settings is not None else None)
+                                                  before_attach=before_attach, defer_new=True)
+                if binding.native_thread_id is None:
+                    provisional = stream
+
                 def check_stream() -> None:
-                    revalidate(stream.session_id)
-                    if self.attached.get(stream.session_id) is not stream:
+                    revalidate(binding.native_thread_id)
+                    if (self.number != stream.connection.generation or
+                            (provisional is None and self.attached.get(stream.session_id) is not stream)):
                         raise InputRejected("执行进程已退出，本条消息未发送。")
 
-                if binding.native_thread_id is not None and settings is not None and (
-                        stream.segment is None or stream.segment.execution.origin is None):
-                    await configure(stream)
+                if settings is not None and (stream.segment is None or stream.segment.execution.origin is None):
+                    await apply_opening_settings(stream, settings, check_stream)
+
+                def before_open() -> None:
+                    # No yield up to the public SDK call. The SDK may wait on its send lock before writing the frame.
+                    if settings is not None:
+                        require_opening_settings(stream.model_options, settings)
+                    if initial_run_id is not None:
+                        run = self._bindings.schedules.get_run(initial_run_id)
+                        if run.phase != "starting_turn" or run.barrier != "held":
+                            raise ScheduledInitialStartConflict("定时任务的首次执行会话已变化。")
+                    if provisional is not None:
+                        self.attach_stream(provisional, new=True)
+
                 ready: asyncio.Future[PendingInput] = asyncio.get_running_loop().create_future()
 
                 def dispatched(write: PendingInput) -> None:
@@ -366,7 +372,8 @@ class AgyOrdinarySessions(AgySessions):
                         return
                     try:
                         check_stream()
-                        await stream.prompt(input, owner_id, origin, dispatched, initial_run_id=initial_run_id)
+                        await stream.prompt(input, owner_id, origin, dispatched, initial_run_id=initial_run_id,
+                                            before_open=before_open)
                     except Exception as error:
                         if not ready.done():
                             ready.set_exception(error)
@@ -384,8 +391,8 @@ class AgyOrdinarySessions(AgySessions):
                     raise
             except BaseException as error:
                 if initial_run_id is not None and not handed_off:
-                    self._admission.fail_initial(initial_run_id, bid, begun=True,
-                        rejected=settings_started or isinstance(error, (InputRejected, AgyUnavailable)))
+                    unknown = attachment_admitted and self.uncertain_attachment(bid)
+                    self._admission.fail_initial(initial_run_id, bid, begun=True, rejected=not unknown)
                 if isinstance(error, AgyUnavailable):
                     raise InputRejected(str(error)) from error
                 raise
@@ -394,6 +401,9 @@ class AgyOrdinarySessions(AgySessions):
                     self._starting.pop(bid)
                     if not attempt.resolved.is_set():
                         attempt.resolve(StartFailure.REJECTED)
+                if (provisional is not None and not handed_off
+                        and self.pending_metadata.get(provisional.session_id) is provisional.metadata):
+                    await self.close_provisional(provisional.connection, provisional.session_id)
 
     def capture_turn_start(self, binding_id: str) -> TurnStartAttempt | None:
         return self._starting.get(binding_id)
@@ -460,10 +470,14 @@ class AgyOrdinarySessions(AgySessions):
             await asyncio.gather(*(stream.cancel_native_work() for stream in tuple(self.attached.values())))
 
     async def wait_idle(self, timeout: float) -> bool:
-        if not self._feeds:
-            return True
-        _, pending = await asyncio.wait(tuple(self._feeds), timeout=timeout)
-        return not pending
+        try:
+            async with asyncio.timeout(timeout):
+                # A feed can schedule terminal delivery just before it exits.
+                while tasks := [t for t in (*self._feeds, *self._delivery.tasks) if not t.done()]:
+                    await asyncio.wait(tasks)
+                return True
+        except TimeoutError:
+            return False
 
     async def cancel_tasks(self) -> None:
         await self.close()

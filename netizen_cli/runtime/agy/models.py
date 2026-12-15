@@ -103,6 +103,13 @@ class AgyStoredModels:
         return (await self.model_catalog()).resolve(model_id=model_id, effort_id=effort_id, service_tier_id=service_tier_id)
 
 
+def require_opening_settings(options: NativeModelOptions, settings: BindingTurnSettings) -> None:
+    if (options.model is None or options.model.current != settings.model_id
+            or (settings.effort_id != NATIVE_DEFAULT_EFFORT
+                and (options.effort is None or options.effort.current != settings.effort_id))):
+        raise InputRejected("无法确认模型设置，本条消息未发送。请重发或通过 /config 修改。")
+
+
 async def apply_opening_settings(stream: SessionStream, settings: BindingTurnSettings, check: Callable[[], None]) -> None:
     async def write(key: str, value: str) -> NativeModelOptions:
         check()
@@ -124,12 +131,8 @@ async def apply_opening_settings(stream: SessionStream, settings: BindingTurnSet
     options = stream.model_options
     if options.model is None or options.model.current != settings.model_id:
         options = await write("model", settings.model_id)
-    if options.model is not None and options.model.current == settings.model_id:
-        if settings.effort_id == NATIVE_DEFAULT_EFFORT:
-            return
-        if options.effort is None or options.effort.current != settings.effort_id:
-            options = await write("thought_level", settings.effort_id)
-        if (options.model is not None and options.model.current == settings.model_id
-                and options.effort is not None and options.effort.current == settings.effort_id):
-            return
-    raise InputRejected("无法确认模型设置，本条消息未发送。请重发或通过 /config 修改。")
+    if (options.model is not None and options.model.current == settings.model_id
+            and settings.effort_id != NATIVE_DEFAULT_EFFORT
+            and (options.effort is None or options.effort.current != settings.effort_id)):
+        options = await write("thought_level", settings.effort_id)
+    require_opening_settings(options, settings)

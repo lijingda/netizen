@@ -87,6 +87,7 @@ _MAX_STEP_BYTES = 32 * 1024 * 1024
 
 def _read_page(home: Path, session_id: str, cursor: str | None, limit: int) -> NativeConversationPage:
     window: deque[NativeConversationTurn] = deque(maxlen=limit)
+    has_current_input = False
     turns_seen = 0
     malformed = 0
     complete_lines = 0
@@ -114,6 +115,8 @@ def _read_page(home: Path, session_id: str, cursor: str | None, limit: int) -> N
                 step = _decode(line)
                 if step is None:
                     malformed += 1
+                    # The undecodable step may have started another turn.
+                    has_current_input = False
                     continue
                 if step.kind == "USER_INPUT":
                     turn_id = str(step.index)
@@ -126,12 +129,15 @@ def _read_page(home: Path, session_id: str, cursor: str | None, limit: int) -> N
                     inputs = () if body is None else (project_conversation_input(body),)
                     window.append(NativeConversationTurn(turn_id, None, inputs, started_at=step.timestamp))
                     turns_seen += 1
-                elif step.kind == "PLANNER_RESPONSE" and window:
+                    has_current_input = True
+                elif not has_current_input:
+                    continue
+                elif step.kind == "PLANNER_RESPONSE":
                     if step.has_tool_calls:
                         window[-1] = replace(window[-1], answer=None)
                     elif step.content.strip():
                         window[-1] = replace(window[-1], answer=step.content)
-                if step.canceled and window:
+                if step.canceled:
                     window[-1] = replace(window[-1], status="interrupted")
     except FileNotFoundError:
         raise ConversationReadError("unavailable", message="没有找到记录文件") from None
@@ -142,7 +148,7 @@ def _read_page(home: Path, session_id: str, cursor: str | None, limit: int) -> N
     # If the cursor has disappeared, the rolling window naturally contains the latest page.
     if not window and complete_lines and not cursor_found:
         raise ConversationReadError("unavailable", message="记录格式无法识别")
-    if window and not cursor_found:
+    if has_current_input and not cursor_found:
         window[-1] = replace(window[-1], latest=True)
     next_cursor = window[0].turn_id if turns_seen > limit else None
     return NativeConversationPage(session_id, tuple(reversed(window)), next_cursor,

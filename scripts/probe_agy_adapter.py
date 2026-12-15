@@ -148,7 +148,7 @@ class Probe:
     async def handle_turn_superseded(self, event):
         self.superseded.append(event.key.turn_id)
 
-    async def finish_background_turn(self, turn, activity, answer, *, card_reply=False):
+    async def finish_background_turn(self, turn, activity, answer, *, card_reply=False, cwd=None):
         self.background_results.put_nowait((turn, answer))
 
     async def host_execution_unknown(self, target, origin, activity=None, *, reason="执行进程已退出"):

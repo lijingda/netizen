@@ -225,6 +225,33 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertEqual(await background_work(binding), BackgroundWork(0))
         self.assertEqual(context(binding, False).availability, Availability.UNOBSERVED)
 
+    async def test_cold_resume_keeps_early_commands_only_for_the_successful_attachment(self):
+        row = {"sessionId": "s", "cwd": str(self.directory / "project")}
+        commands = {"update": {"sessionUpdate": "available_commands_update",
+                               "availableCommands": [{"name": "compact", "description": "Compact"}]}}
+        app, runtime = await self.assembled(
+            *page(row), {"expect": "session/resume"},
+            {"batch": [{"update": {"sessionUpdate": "usage_update", "used": 42, "size": 100}},
+                       {"reply": "session/resume", "error": {"code": -32603, "message": "rejected"}}]},
+            *page(row), {"expect": "session/resume"},
+            {"batch": [commands, {"session": "other", "update": {"sessionUpdate": "available_commands_update",
+                                                                  "availableCommands": []}},
+                       {"reply": "session/resume", "result": {}}]},
+            {"expect": "session/prompt", "as": "compact", "params": {"sessionId": "s",
+                "prompt": [{"type": "text", "text": "/compact"}]}}, response("compact"), {"expect": "session/cancel"})
+        binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user")
+        self.store.assign_native_thread_id(binding.id, "s")
+        await app.handle_message(FakeMessage("/compact", message_id="rejected"))
+        self.assertIn("未接受", str(self.channel.replies[-1]))
+        self.assertFalse(runtime.pending_metadata)
+        self.assertFalse(runtime.attached)
+        await app.handle_message(FakeMessage("/compact", message_id="retry"))
+        self.assertTrue(await runtime.wait_idle(5))
+        self.assertFalse(runtime.pending_metadata)
+        self.assertIsNone(runtime.attached["s"].metadata.context_usage)
+        self.assertEqual(self.channel.replies[-1], ("retry", "会话上下文压缩已完成。"))
+
     async def test_native_compaction_reserves_the_session_and_suppresses_ordinary_display(self):
         row = {"sessionId": "s", "cwd": str(self.directory / "project")}
         commands = {"update": {"sessionUpdate": "available_commands_update",
@@ -477,6 +504,69 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertIn("任务已中断", str(card))
         self.assertNotIn("结果未知", str((self.channel.updates, self.channel.replies)))
 
+    async def shutdown_with_pending_typing(self, *, expire):
+        app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+            expect_prompt("opening"), {"expect": "session/cancel"}, response("opening", "cancelled"))
+        self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user",
+            task_feedback=BindingTaskFeedback(progress_card_enabled=True, completion_mention_enabled=False))
+        self.channel.reply_results.append(sent_result("running-card", chat_id="oc_direct"))
+        typing, release, published, draining, unknown = (asyncio.Event() for _ in range(5))
+        add, reply, wait = self.channel.add_reaction, self.channel.reply, runtime.wait_idle
+        results = []
+
+        async def gated_add(anchor, emoji):
+            if emoji == "Typing":
+                typing.set()
+                await release.wait()
+            return await add(anchor, emoji)
+
+        async def record_reply(message, content, opts=None):
+            result = await reply(message, content, opts)
+            if "结果未知" in str(content):
+                unknown.set()
+            published.set()
+            return result
+
+        async def wait_idle(timeout):
+            await owner  # The cancelled prompt handed off its terminal while Typing is still blocked.
+            draining.set()
+            results.append(await wait(0 if expire else timeout))
+            return results[-1]
+
+        with (patch.object(self.channel, "add_reaction", gated_add), patch.object(self.channel, "reply", record_reply),
+              patch.object(runtime, "wait_idle", wait_idle)):
+            async with asyncio.timeout(8):
+                owner = asyncio.create_task(app.handle_message(FakeMessage("work", message_id="opening")))
+                await typing.wait()
+                await published.wait()
+                closing = asyncio.create_task(self.core.close())
+                try:
+                    await draining.wait()
+                    if expire:
+                        await unknown.wait()
+                    else:
+                        self.assertEqual(results, [])
+                finally:
+                    release.set()
+                    await closing
+        self.assertEqual(results, [not expire])
+        notices = [(anchor, text) for anchor, text in self.channel.replies if isinstance(text, str)]
+        if expire:
+            self.assertIn("结果未知", str(self.channel.updates))
+            self.assertIn(("opening", "服务正在停止，本次执行的结果未知。"), notices)
+        else:
+            (mid, card), = self.channel.updates
+            self.assertEqual(mid, "running-card")
+            self.assertIn("任务已中断", str(card))
+            self.assertEqual(notices, [])
+
+    async def test_shutdown_drains_terminal_waiting_on_typing(self):
+        await self.shutdown_with_pending_typing(expire=False)
+
+    async def test_shutdown_reports_unknown_when_typing_exceeds_budget(self):
+        await self.shutdown_with_pending_typing(expire=True)
+
     async def test_service_message_opens_and_delivers_and_closed_tools_cannot_write(self):
         app, runtime = await self.assembled({"expect": "session/new", "params": {"additionalDirectories": [str(self.skill_root)]}},
             {"reply": "session/new", "result": {"sessionId": "synthetic", "configOptions": configs()}},
@@ -569,6 +659,30 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertIsNone(self.store.get(binding.id).native_thread_id)
         await app.handle_message(FakeMessage("human input", message_id="human", chat_id="chat", chat_type="group", thread_id="topic"))
         self.assertEqual(self.store.get(binding.id).native_thread_id, "fresh")
+
+    async def test_scheduled_opening_requires_held_reservation_before_registering_new_session(self):
+        _, runtime = await self.assembled(
+            {"expect": "session/new"}, {"barrier": "release"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+            {"expect": "session/close", "params": {"sessionId": "s"}}, {"reply": "session/close", "result": {}})
+        plan = self.store.schedules.create(workspace=WorkspacePolicy(), name="plan", instructions="work", project_alias="test",
+            app_id="cli_test", chat_id="chat", schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100),
+            request_id="scheduled", now=100)
+        run_id = self.store.schedules.claim_due(plan.plan_id, app_id="cli_test", now=160).run.id
+        self.store.schedules.set_run(run_id, phase="publishing_topic", root_message_id="root", topic_id="topic", origin_message_id="seed")
+        binding = self.store.create_scheduled_binding(run_id=run_id, scope=FeishuScope("cli_test", "chat", ScopeKind.TOPIC, "topic"))
+        task = asyncio.create_task(runtime.submit_initial(run_id=run_id, binding=binding, cwd=self.directory, input="scheduled",
+            owner_id="scheduler", origin=ScheduledOrigin("cli_test", "chat", "seed", ScheduledConversation("topic"), plan.plan_id, run_id)))
+        await self.at_barrier()
+        self.store.schedules.set_run(run_id, barrier="unknown", error_code="initial_start_unknown")
+        client = (await runtime.process.acquire()).client
+        with patch.object(client, "prompt") as prompt, patch.object(client, "close_session", wraps=client.close_session) as close:
+            (self.directory / "release").touch()
+            with self.assertRaises(ScheduledInitialStartConflict):
+                await asyncio.wait_for(task, 4)
+            prompt.assert_not_called()
+            close.assert_called_once_with(session_id="s")
+        self.assertIsNone(self.store.get(binding.id).native_thread_id)
+        self.assertFalse(runtime.attached)
 
     async def test_unanswered_scheduled_opening_keeps_unknown_receipt_through_exit(self):
         app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
