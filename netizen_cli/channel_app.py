@@ -82,7 +82,7 @@ from .channel.app_values import (
     _goal_reply_activity,
     _outcome_completion_mention_user_id,
 )
-from .backends import CapabilityItem, OperationId
+from .backends import CapabilityItem, OperationId, Provider
 from .channel.entry import ChannelEntry
 
 
@@ -134,7 +134,12 @@ class ChannelApplication(ChannelEntry):
         self._app_id = app_id
         self._channel = channel
         self._chat_avatars = ChatAvatarImages(channel)
-        management.channel_modules = modules
+        management.module_providers = frozenset(
+            provider for provider, port in (
+                (Provider.COMPACTION, modules.compaction),
+                (Provider.QUOTA, modules.quota),
+            ) if port is not None
+        )
         self._policy = management.policy
         self._session_form = management.session_form
         self._modules = modules
