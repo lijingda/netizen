@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from weakref import WeakValueDictionary
 import logging
 from pathlib import Path
 from typing import Any
 
+from openai_codex import TurnResult
 
 from ...activity_accumulator import ActivityAccumulator
 from ...bindings import (
@@ -56,6 +58,7 @@ from ...prompt_inputs import PreparedPrompt
 from .native_inputs import to_codex_input
 from .. import limits
 from .native_values import (
+    _final_agent_response,
     _model_provider_rejection,
     _enum_value,
     _native_cwd,
@@ -998,6 +1001,9 @@ class SideRuntime(SubmissionRuntime):
             active.activity_observation_enabled = False
             result = await active.handle.run()
             active.terminal_observed = True
+            if isinstance(result, TurnResult):
+                # The SDK collector may select an async user message as the answer.
+                result = replace(result, final_response=_final_agent_response(list(result.items)))
         except asyncio.CancelledError:
             raise
         except BaseException as caught:

@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-10-10
-updated: 2026-10-17
+updated: 2026-12-15
 amends: 0047, 0048, 0052
 related: 0056, 0058, 0069, 0071, 0072, 0078
 amended_by: 0084, 0107
@@ -20,6 +20,37 @@ Codex SDK/App Server `0.162.1` 的 `partial_answer` 是稳定答案正文，之�
 2026-10-17 修订：保留运行中的整卡更新，终态原卡不可用时统一按原生 item 交给现有
 富文本发送路径，不再为阶段性答案另造替代答案卡。此修订接受原卡更新结果未知时可能
 与后续富文本重复，但不重发已经尝试、结果未知的独立阶段性消息。
+
+2026-12-15 修订：Codex 的 `send_message_to_user_async` 在 Turn 进行中交付需要用户关注的
+消息（阻塞、可能改变方向的发现，或对运行中提问的答复），产生带 `delivery: "async"`、
+`phase: "final_answer"`、没有 `questions` 的 completed `agentMessage`；工具立即返回，Turn
+继续执行，用户回复作为新的普通输入到达。是否提供该工具由原生特性开关、模型目录和
+会话来源共同决定。此前这类消息不是 commentary 或 `partial_answer`，也没有问题卡片，
+执行中不展示；只有恰为最后一条 `final_answer` 时才被当作最终正文。修订后：
+
+- 不带非空 `questions` 的 `delivery: "async"` 正文与 `partial_answer` 一样成为阶段性答案，
+  沿用本文身份、观察、去重、终态补读与交付规则及“阶段性答案”标识；带 `questions`
+  的异步条目仍只走 ADR 0071/0072 的问题卡片。
+- 任务 Result 不再选择 `delivery: "async"` 条目。原生 `last_agent_message` 只取模型自身
+  输出，而固定 SDK 的 `TurnResult.final_response` 与 Netizen 终态读取都取最后一条
+  `final_answer`，会把已分开交付的消息误作答案，并让“最终正文尚未物化”的有界重读
+  提前结束。普通、Goal 与 Side 终态共用这一选择，Side 用它覆盖 SDK 结果的
+  `final_response`。Admin 对话记录等历史视图仍取原生视图的最后一条助手消息：Codex
+  Summary 视图每轮只保留最后一条，过滤后会丢失更早的最终正文。
+- 终态补读只用 paginated 历史视图。legacy 历史从兼容事件重建 `agentMessage`，使用合成
+  `item-N` ID，无法与实时通知的原生 ID 对应，补读会重复追加已观察的片段。legacy Thread
+  只交付已观察片段；这也修正了 `partial_answer` 原有的同一重复。
+
+不另发带 @ 的独立提醒：官方 TUI 只把这类消息显示在对话流中，仅对异步问题发通知；
+Netizen 的问题卡片可按实例提问通知设置 @ 真人发起人，独立提醒还需扩展共享展示词汇
+（ADR 0111）。也不放入 Activity，以免完整正文受摘要限长和折叠影响。回复沿用普通输入
+准入，不建立消息、回复或等待状态。依据：
+[工具实现](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/core/src/tools/handlers/send_message_to_user_async.rs)、
+[启用条件](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/core/src/tools/spec_plan.rs#L1576-L1601)、
+[原生最后消息](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/core/src/stream_events_utils.rs#L287-L319)、
+[TUI 通知种类](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/tui/src/chatwidget/notifications.rs#L30-L37)、
+[Summary 视图](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/app-server-protocol/src/protocol/turn_items_view.rs#L13-L30)、
+[legacy 合成 ID](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/app-server-protocol/src/protocol/thread_history.rs#L639-L664)。
 
 ## 展示决定
 

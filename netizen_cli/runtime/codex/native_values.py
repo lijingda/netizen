@@ -232,11 +232,33 @@ def _turn_contains_item(turn: object, item_type: str) -> bool:
     )
 
 
-def _final_agent_response(items: list[object]) -> str | None:
+def _is_async_delivery(item: object) -> bool:
+    """Whether a native async user message delivered this item during its Turn."""
+
+    delivery = getattr(item, "delivery", None)
+    return getattr(delivery, "root", delivery) == "async"
+
+
+def _keeps_native_item_ids(native_thread: object) -> bool:
+    """Legacy history rebuilds agent messages with synthetic IDs; paginated keeps them."""
+
+    return _enum_value(getattr(native_thread, "history_mode", None)) == "paginated"
+
+
+def _final_agent_response(items: list[object], *, include_async: bool = False) -> str | None:
+    """Select a Turn's answer text.
+
+    Async user messages and questions are tool deliveries shown separately, so a
+    Turn Result excludes them. History views pass ``include_async`` to keep the
+    native view's last assistant message.
+    """
+
     fallback: str | None = None
     for item in reversed(items):
         root = getattr(item, "root", item)
-        if getattr(root, "type", None) != "agentMessage":
+        if getattr(root, "type", None) != "agentMessage" or (
+            not include_async and _is_async_delivery(root)
+        ):
             continue
         text = getattr(root, "text", None)
         if not isinstance(text, str):

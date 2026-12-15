@@ -493,6 +493,7 @@ class FakeThread:
                 id=self.id,
                 status=SimpleNamespace(root=SimpleNamespace(type=status_type)),
                 turns=turns if include_turns else [],
+                history_mode=self.codex.history_mode,
                 ephemeral=self.ephemeral,
                 forked_from_id=self.forked_from_id,
                 path=f"/tmp/{self.id}.jsonl",
@@ -517,6 +518,7 @@ class FakeCodex:
         self.read_errors_by_call: dict[int, BaseException] = {}
         self.full_read_errors: list[BaseException] = []
         self.omit_agent_items_full_reads = 0
+        self.history_mode = "paginated"
         self.read_statuses: list[str] = []
         self.read_gate: asyncio.Event | None = None
         self.events: list[tuple[str, str]] = []
@@ -2747,6 +2749,56 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(observer.calls), calls)
         self.assertEqual(self.runtime._sides[record.id].state, SideSessionState.CLOSING)
         self.assertTrue(self.runtime._sides[record.id].turn_terminal_state_unknown)
+
+    async def test_side_sdk_result_keeps_async_user_messages_out_of_the_answer(self) -> None:
+        from openai_codex._run import _collect_async_turn_result
+        from openai_codex.generated.v2_all import (
+            ItemCompletedNotification, Turn, TurnCompletedNotification,
+        )
+
+        _, record, _ = await self.open_side()
+        started = await self.runtime.submit_side(
+            side_id=record.id, input="work", owner_id="ou_owner", origin=object(),
+        )
+        handle = self.codex.handles[-1]
+        final = ThreadItem.model_validate({
+            "type": "agentMessage", "id": "msg-final", "phase": "final_answer", "text": "done",
+        })
+        sent = ThreadItem.model_validate({
+            "type": "agentMessage", "id": "call-sent", "phase": "final_answer",
+            "delivery": "async", "text": "blocked on access",
+        })
+
+        async def completed_stream():
+            for item in (final, sent):
+                yield Notification(method="item/completed", payload=ItemCompletedNotification(
+                    item=item, threadId=started.thread_id, turnId=started.turn_id, completedAtMs=2,
+                ))
+            yield Notification(method="turn/completed", payload=TurnCompletedNotification(
+                threadId=started.thread_id,
+                turn=Turn.model_validate({"id": started.turn_id, "status": "completed", "items": [final, sent]}),
+            ))
+
+        async def sdk_run():
+            handle.run_calls += 1
+            # The pinned SDK collector selects the async message as its answer.
+            result = await _collect_async_turn_result(completed_stream(), turn_id=started.turn_id)
+            self.assertEqual(result.final_response, "blocked on access")
+            return result
+
+        with patch.object(handle, "run", side_effect=sdk_run):
+            started.release_receipt_attempt()
+            self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
+
+        outcome = self.outcomes[-1]
+        self.assertIsInstance(outcome, SideTurnOutcome)
+        self.assertIsNone(outcome.error)
+        self.assertEqual(outcome.status, "completed")
+        self.assertEqual(outcome.final_response, "done")
+        self.assertEqual(outcome.partial_answers, (
+            PartialAnswer(started.thread_id, started.turn_id, "call-sent", "blocked on access"),
+        ))
+        self.assertEqual(handle.run_calls, 1)
 
     async def test_disabled_side_progress_still_observes_answer_notifications(self) -> None:
         observer = FakeTurnPlanObserver()
@@ -8886,6 +8938,33 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(outcome, GoalOutcome)
         self.assertEqual(outcome.partial_answers, (answer,))
 
+    async def test_goal_legacy_history_keeps_tapped_answers_without_backfill(self) -> None:
+        control = FakeGoalControl(self.codex)
+        self.runtime._goal_control = control
+        self.codex.history_mode = "legacy"
+        binding = self.binding()
+        submission = await self.runtime.start_goal(
+            binding=binding, cwd=self.cwd, objective="report", owner_id="ou_user", origin=object(),
+        )
+        submission.release_receipt_attempt()
+        handle = control.handles[-1]
+        async with asyncio.timeout(EXPECTED_PROGRESS_TIMEOUT):
+            while handle.activity_sink is None:
+                await asyncio.sleep(0)
+        sent = PartialAnswer(handle.thread_id, handle.id, "call-sent", "blocked on access")
+        handle.emit_activity(TurnActivityNotificationProjection(turn_id=handle.id, partial_answer=sent))
+        handle.finish(response="goal final")
+        # Legacy replay rebuilds the tapped message under a synthetic ID.
+        handle.record.items.insert(0, ThreadItem.model_validate({
+            "type": "agentMessage", "id": "item-2", "phase": "final_answer",
+            "delivery": "async", "text": sent.text,
+        }))
+        self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
+        outcome = self.outcomes[-1]
+        self.assertIsInstance(outcome, GoalOutcome)
+        self.assertEqual(outcome.partial_answers, (sent,))
+        self.assertEqual(outcome.final_response, "goal final")
+
     async def test_goal_questions_use_unique_tap_with_progress_off_and_exact_turn_dedup(
         self,
     ) -> None:
@@ -11223,6 +11302,35 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome.final_response, "final only")
         self.assertEqual(handle.run_calls, 0)
         self.assertEqual(handle.stream_calls, 1)
+
+    async def test_terminal_backfill_uses_only_native_item_ids(self) -> None:
+        observer = FakeTurnPlanObserver()
+        self.runtime._turn_plan_observer = observer
+        for mode, replay_id in (("paginated", "call-sent"), ("legacy", "item-2")):
+            self.codex.history_mode = mode
+            binding = self.binding(FeishuScope("cli_test", f"oc_{mode}", ScopeKind.DIRECT))
+            started = await self.submit(binding)
+            sent = PartialAnswer(started.thread_id, started.turn_id, "call-sent", "blocked on access")
+            observer.append_partial(sent)
+            started.release_receipt_attempt()
+            async with asyncio.timeout(EXPECTED_PROGRESS_TIMEOUT):
+                while self.runtime.turn_activity(binding.id).partial_answers != (sent,):
+                    await asyncio.sleep(0)
+            handle = self.codex.handles[-1]
+            handle.complete(response="final")
+            # Legacy replay rebuilds the observed message under a synthetic ID.
+            handle.record.items[:0] = [ThreadItem.model_validate({
+                "type": "agentMessage", "id": item_id, "phase": "final_answer",
+                "delivery": "async", "text": text,
+            }) for item_id, text in ((replay_id, sent.text), (f"{mode}-missed", "not observed"))]
+            self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
+            with self.subTest(mode=mode):
+                outcome = self.outcomes[-1]
+                self.assertEqual(outcome.final_response, "final")
+                self.assertEqual(
+                    [answer.item_id for answer in outcome.partial_answers],
+                    ["call-sent", "paginated-missed"] if mode == "paginated" else ["call-sent"],
+                )
 
     async def test_partial_observation_failure_stops_retries_and_terminal_backfills(self) -> None:
         observer = FakeTurnPlanObserver()

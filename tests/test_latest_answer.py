@@ -74,6 +74,10 @@ class LatestAnswerTest(unittest.IsolatedAsyncioTestCase):
             ("inProgress", [message("streaming final", "final_answer")], None),
             ("failed", [message("published final", "final_answer")], "published final"),
             ("completed", [message("old", "final_answer"), message("new", "final_answer")], "new"),
+            # History views keep the native last assistant message, including async ones.
+            ("completed", [message("done", "final_answer"), SimpleNamespace(root=SimpleNamespace(
+                type="agentMessage", text="sent", phase="final_answer", delivery="async",
+            ))], "sent"),
         ]
         for status, items, expected in cases:
             with self.subTest(status=status, expected=expected):
@@ -360,6 +364,16 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.turns[3].inputs), 3)
         self.assertEqual(result.turns[3].started_at, 100)
         self.assertIsNone(result.turns[3].completed_at)
+
+    async def test_summary_answer_keeps_the_native_last_assistant_message(self):
+        turn = self.turn("complete")
+        turn.items[-1] = SimpleNamespace(root=SimpleNamespace(
+            type="agentMessage", text="sent mid-turn", phase="final_answer", delivery="async",
+        ))
+        history = self.summary_history(return_value=SimpleNamespace(data=[turn], next_cursor=None))
+        with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
+            result = await self.runtime.thread_conversation("thread")
+        self.assertEqual(result.turns[0].answer, "sent mid-turn")
 
     async def test_first_page_images_use_exact_latest_identity_without_retry(self):
         image = NativeAnswerImage("/image.png", "bytes")

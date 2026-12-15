@@ -1961,9 +1961,16 @@ callback 共用上述窗口、时间与过滤规则；观察/展示失败不改�
 
 ### 阶段性答案
 
-按 [ADR 0079](adr/0079-deliver-partial-answers-with-existing-reply-presentation.md)，仅把
-completed `agentMessage` 中明确标记 `partial_answer` 的稳定正文作为阶段性答案。
-它独立于 Activity 的条数/摘要长度配置，不是 reasoning、工具输出或终态。
+按 [ADR 0079](adr/0079-deliver-partial-answers-with-existing-reply-presentation.md)，阶段性答案
+来自两类 completed `agentMessage` 的稳定正文：明确标记 `partial_answer` 的条目，以及 Codex
+原生异步用户消息（`send_message_to_user_async`，`delivery: "async"`、没有非空 `questions`）。
+带 `questions` 的异步条目只走[原生问题卡片](#原生问题卡片与回答)。用户对异步消息的回复是
+普通输入，按现有准入 steer 或开始后续 Turn。任务 Result 不选择任何 `delivery: "async"`
+条目：普通、Goal、Side 终态只取模型自身的 `final_answer`（或无 phase 的旧条目），Side 用
+同一规则覆盖 SDK 结果的 `final_response`；Admin 对话记录等历史视图仍取原生视图的最后
+一条助手消息。终态补读只用 paginated 历史视图；legacy 历史的 `agentMessage` 使用合成 ID，
+legacy Thread 只交付已观察片段。
+阶段性答案独立于 Activity 的条数/摘要长度配置，不是 reasoning、工具输出或终态。
 普通会话、持久 fork、Side 按实际回复形态共用交付规则：已有运行卡时加入按需出现、
 始终展开的 Partial Answer 模块，按原生已观察顺序追加。该模块使用与 Goal 一致的
 `grey-50` 背景与 `12px` 内边距，最终 Result 保持 `default`，使两种正文有清楚的视觉

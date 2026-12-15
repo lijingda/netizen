@@ -5,16 +5,23 @@ from collections.abc import Iterable
 from openai_codex.generated.v2_all import AgentMessageThreadItem, ThreadItem
 
 from ...partial_answers import PartialAnswer
+from .native_values import _is_async_delivery
 
 
 def project_partial_answer(
     item: object, *, thread_id: str, turn_id: str,
 ) -> PartialAnswer | None:
-    """Project only a completed typed assistant answer, without Activity truncation."""
+    """Project only a completed typed assistant answer, without Activity truncation.
+
+    Native async user messages without questions join partial answers; async
+    questions keep their own card.
+    """
 
     if type(item) is not AgentMessageThreadItem:
         return None
-    if getattr(item.phase, "value", item.phase) != "partial_answer":
+    if getattr(item.phase, "value", item.phase) != "partial_answer" and (
+        not _is_async_delivery(item) or item.questions
+    ):
         return None
     if not isinstance(item.text, str) or not item.text.strip():
         return None
