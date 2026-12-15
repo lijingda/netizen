@@ -7,8 +7,14 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from openai_codex import ExternalMessage, InternalRpcError, InvalidRequestError, MethodNotFoundError
-from openai_codex.types import ThreadItem
+from openai_codex import (
+    ExternalMessage,
+    InternalRpcError,
+    InvalidRequestError,
+    MethodNotFoundError,
+    TurnResult,
+)
+from openai_codex.types import ThreadItem, TurnStatus
 
 from netizen_cli.model_settings import TurnModelSettings
 from netizen_cli.runtime.codex.thread_naming import (
@@ -378,6 +384,36 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.codex.fork_calls), 1)
         self.assertTrue(self.namer._jobs["binding"].acquisition_unknown)
         self.assertEqual(self.commits, [])
+
+    async def test_title_ignores_async_user_messages_selected_by_the_sdk(self) -> None:
+        handle = self.codex.child.handle
+        title = ThreadItem.model_validate({
+            "type": "agentMessage", "id": "msg-title", "phase": "final_answer",
+            "text": '{"title":"真实标题"}',
+        })
+        sent = ThreadItem.model_validate({
+            "type": "agentMessage", "id": "call-sent", "phase": "final_answer",
+            "delivery": "async", "text": '{"title":"异步消息"}',
+        })
+        for items, expected in (
+            ([title, sent], "真实标题"),
+            ([sent], None),
+        ):
+            with self.subTest(expected=expected):
+                # Mirrors the pinned SDK collector, which picks the last final_answer.
+                handle.result = TurnResult(
+                    id=handle.id, status=TurnStatus.completed, error=None, started_at=None,
+                    completed_at=None, duration_ms=None, final_response=items[-1].root.text,
+                    items=items, usage=None,
+                )
+                handle.finished.set()
+                if expected is None:
+                    with self.assertRaisesRegex(ThreadNameGenerationError, "格式无效"):
+                        await self.namer.generate("binding", self.parent)
+                else:
+                    self.assertEqual(await self.namer.generate("binding", self.parent), expected)
+                await self.drain()
+                self.assertNotIn("binding", self.namer._jobs)
 
     async def test_manual_wrong_terminal_cannot_return_candidate_or_release_slot(self) -> None:
         self.codex.child.handle.result.id = "another-turn"

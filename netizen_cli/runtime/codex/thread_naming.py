@@ -14,13 +14,19 @@ from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any
 
-from openai_codex import ExternalMessage, InternalRpcError, InvalidRequestError, MethodNotFoundError
+from openai_codex import (
+    ExternalMessage,
+    InternalRpcError,
+    InvalidRequestError,
+    MethodNotFoundError,
+    TurnResult,
+)
 
 from ...model_settings import TurnModelSettings
 from .sdk_gap_adapter import ThreadSubscriptionControl
 from .terminal_cleanup import TerminalCleanup
 from ..contracts import NativeCodex, NativeThread, NativeTurnHandle
-from .native_values import _is_paginated_turn_read_unavailable
+from .native_values import _final_agent_response, _is_paginated_turn_read_unavailable
 
 
 logger = logging.getLogger(__name__)
@@ -269,7 +275,11 @@ class ThreadNamer:
             ):
                 self._fail_candidate(job, "名称生成未成功完成，请重试。")
                 return
-            title = _title_from_response(getattr(result, "final_response", None))
+            response = getattr(result, "final_response", None)
+            if isinstance(result, TurnResult):
+                # The SDK collector may select an async user message as the answer.
+                response = _final_agent_response(list(result.items))
+            title = _title_from_response(response)
             if title is None:
                 self._fail_candidate(job, "生成的名称格式无效，请重试。")
                 return

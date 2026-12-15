@@ -1966,10 +1966,10 @@ callback 共用上述窗口、时间与过滤规则；观察/展示失败不改�
 原生异步用户消息（`send_message_to_user_async`，`delivery: "async"`、没有非空 `questions`）。
 带 `questions` 的异步条目只走[原生问题卡片](#原生问题卡片与回答)。用户对异步消息的回复是
 普通输入，按现有准入 steer 或开始后续 Turn。任务 Result 不选择任何 `delivery: "async"`
-条目：普通、Goal、Side 终态只取模型自身的 `final_answer`（或无 phase 的旧条目），Side 用
-同一规则覆盖 SDK 结果的 `final_response`；Admin 对话记录等历史视图仍取原生视图的最后
-一条助手消息。终态补读只用 paginated 历史视图；legacy 历史的 `agentMessage` 使用合成 ID，
-legacy Thread 只交付已观察片段。
+条目：普通、Goal、Side 终态只取模型自身的 `final_answer`（或无 phase 的旧条目），Side 与
+会话自动命名用同一规则覆盖 SDK 结果的 `final_response`；Admin 对话记录等历史视图仍取
+原生视图的最后一条助手消息。终态补读只用 paginated 历史视图；legacy 历史的 `agentMessage`
+使用合成 ID，legacy Thread 只交付已观察片段。
 阶段性答案独立于 Activity 的条数/摘要长度配置，不是 reasoning、工具输出或终态。
 普通会话、持久 fork、Side 按实际回复形态共用交付规则：已有运行卡时加入按需出现、
 始终展开的 Partial Answer 模块，按原生已观察顺序追加。该模块使用与 Goal 一致的
