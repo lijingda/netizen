@@ -331,7 +331,7 @@ Codex 以精确物理 Turn 为执行单位，会话流后端按原生协议的�
 
 **删除。** 删除已物化会话先关闭准确会话，再运行 `agy conversations clean --yes <id>`。退出 0 确认删除；普通非零退出后沿原生游标作一次有界查找，任一页找到 ID 即确认拒绝，完整查尽且未找到才确认已删除。未查完、读取失败或清理进程超时、被信号终止均为效果未知，不重发删除。
 
-**Admin 对话记录。** 只读取该进程 HOME 下的 `.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`。校验会话 ID 后在管理执行器中流式读取；每条用户输入单独开一轮，取下一条输入前最后的非空回答；之后出现工具调用时清空候选回答，带 `CANCELED` 的步骤把该轮标为已中断。后台唤醒不另开轮。最新一轮若还有活动则显示运行中，其他轮次不推断状态。游标与起始步骤对不上时回到最新页。文件缺失或格式不识别仅影响这次读取。删除与记录读取各自的移除条件见 [ADR 0116](adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md)。
+**Admin 对话记录。** 只读取该进程 HOME 下的 `.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`。校验会话 ID 后在管理执行器中流式读取；每条用户输入单独开一轮，取下一条输入前最后的非空回答；之后出现工具调用时清空候选回答，带 `CANCELED` 的步骤把该轮标为已中断。某一行无法解析时，前一轮到此为止：其后的回答和中断不再归入它，它也不再显示运行中，直到下一条有效用户输入开启新一轮。后台唤醒不另开轮。最新一轮若还有活动则显示运行中，其他轮次不推断状态。游标与起始步骤对不上时回到最新页。文件缺失或格式不识别仅影响这次读取。删除与记录读取各自的移除条件见 [ADR 0116](adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md)。
 
 ## 核心模型
 
