@@ -84,7 +84,7 @@ from .native_values import (
 
 # Every runtime layer logs under the historical module name, which operators and
 # tests already filter on; the split into layers is not an operational change.
-RUNTIME_LOGGER_NAME = "netizen_cli.runtime.codex.runtime"
+RUNTIME_LOGGER_NAME = "netizen_cli.codex_runtime"
 logger = logging.getLogger(RUNTIME_LOGGER_NAME)
 
 QuestionHandler = Callable[[QuestionTarget, object, QuestionRequest, str], Awaitable[None]]
