@@ -251,6 +251,7 @@ class AgyProcess:
 
     async def _run(self, current: _Generation) -> None:
         failure = AgyUnavailable("agy 未能完成启动。")
+        handed_off = False
         # SDK validation and dispatch exceptions may contain the entire native payload.
         # All ACP traffic in this service belongs to this instance. Use our observer
         # for diagnostics and keep the SDK's own traces out of service logs.
@@ -277,6 +278,10 @@ class AgyProcess:
                     serving.cancel()
                     stopping.cancel()
                     await asyncio.gather(serving, stopping, return_exceptions=True)
+                if child.returncode is not None:
+                    # Observe pending requests before leaving the SDK context cancels their handlers.
+                    handed_off = True
+                    await self._on_exit(current.number)
         except AgyUnavailable as exc:
             failure = AgyUnavailable(str(exc))
         except FileNotFoundError:
@@ -291,7 +296,8 @@ class AgyProcess:
                     if current.child.returncode is None:
                         self._kill(current.child)
                     await current.child.wait()
-                    await self._on_exit(current.number)
+                    if not handed_off:
+                        await self._on_exit(current.number)
             finally:
                 sdk_log.setLevel(previous_level)
                 if not current.ready.done():
