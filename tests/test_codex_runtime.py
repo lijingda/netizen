@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import tempfile
 import unittest
 from dataclasses import dataclass, replace
@@ -13,6 +14,7 @@ from openai_codex import (
     ExternalMessage,
     ImageInput,
     InternalRpcError,
+    InvalidParamsError,
     InvalidRequestError,
     MethodNotFoundError,
     ServerBusyError,
@@ -84,6 +86,7 @@ from netizen_cli.runtime.codex.runtime import (
     ThreadLifecycleStateUnknown,
     ThreadNotMaterialized,
     ThreadOccupied,
+    InputTooLarge,
     ModelProviderRejected,
     ThreadReleaseError,
     ThreadRestoreRejected,
@@ -178,6 +181,24 @@ def provider_error() -> InvalidRequestError:
         "type": "modelProviderMismatch", "modelProvider": "provider-a",
         "currentModelProvider": "provider-b",
     })
+
+
+def oversized_error() -> InvalidParamsError:
+    return InvalidParamsError(-32602, "opaque", data={
+        "input_error_code": "input_too_large", "actual_chars": 12345, "max_chars": 6789,
+    })
+
+
+def input_rejections():
+    return ((provider_error(), ModelProviderRejected), (oversized_error(), InputTooLarge))
+
+
+def steer_failures():
+    return (
+        *input_rejections(),
+        (InvalidParamsError(-32602, "input_too_large", data={}), InvalidParamsError),
+        (TransportClosedError("steer response lost"), TransportClosedError),
+    )
 
 
 class FakeTurnHandle:
@@ -1271,21 +1292,28 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(follow_up.thread_id, snapshot.thread_id)
         await self.finish_side_turn(follow_up)
 
-    async def test_provider_rejection_keeps_side_open_and_idle(self) -> None:
+    async def test_native_rejection_keeps_side_open_and_idle(self) -> None:
         binding, record, snapshot = await self.open_side()
         session = self.runtime._sides[record.id]
-        with patch.object(session.thread, "turn", side_effect=provider_error()) as turn:
-            with self.assertRaises(ModelProviderRejected):
-                await self.runtime.submit_side(
-                    side_id=record.id, input="blocked", owner_id="ou_owner", origin=object(),
-                )
-        turn.assert_awaited_once()
-        self.assertEqual(self.runtime.side_snapshot(record.id).state, SideSessionState.OPEN)
-        self.assertIsNone(session.active)
-        self.assertFalse(session.turn_start_state_unknown)
-        self.assertEqual(self.store.get_side_topic(record.id).state, SideTopicState.OPEN)
-        self.assertTrue(self.runtime._accepting)
-        self.assertEqual(self.codex.handles, [])
+        for error, expected in input_rejections():
+            with self.subTest(rejection=expected):
+                with patch.object(session.thread, "turn", side_effect=error) as turn:
+                    with self.assertRaises(expected):
+                        await self.runtime.submit_side(
+                            side_id=record.id, input="blocked", owner_id="ou_owner", origin=object(),
+                        )
+                turn.assert_awaited_once()
+                self.assertEqual(self.runtime.side_snapshot(record.id).state, SideSessionState.OPEN)
+                self.assertIsNone(session.active)
+                self.assertFalse(session.turn_start_state_unknown)
+                self.assertEqual(self.store.get_side_topic(record.id).state, SideTopicState.OPEN)
+                self.assertTrue(self.runtime._accepting)
+                self.assertEqual(self.codex.handles, [])
+        parent = await self.runtime.submit(
+            binding=binding, cwd=self.cwd, input="independent", owner_id="ou_owner", origin=object(),
+        )
+        self.codex.handles[-1].complete()
+        parent.release_receipt_attempt()
         followup = await self.runtime.submit_side(
             side_id=record.id, input="retry", owner_id="ou_owner", origin=object(),
         )
@@ -1533,19 +1561,21 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
             side_id=record.id, input="first", owner_id="ou_owner", origin=object(),
         )
         handle = self.codex.handles[-1]
-        failure = TransportClosedError("steer response lost")
-        with patch.object(handle, "steer", side_effect=failure) as steer:
-            with self.assertRaises(TransportClosedError) as caught:
-                await self.runtime.submit_side(
-                    side_id=record.id, input="adjust", owner_id="ou_owner", origin=object(),
-                )
-            self.assertIs(caught.exception, failure)
-            steer.assert_awaited_once_with("adjust")
-        self.assertEqual(self.runtime.side_snapshot(record.id).state, SideSessionState.OPEN)
-        self.assertEqual(self.runtime._sides[record.id].active.steer_count, 0)
-        self.assertEqual(self.runtime.side_snapshot(record.id).turn_id, first.turn_id)
-        self.assertTrue(self.runtime._accepting)
-        self.input_received.assert_called_once_with(first.thread_id, first.turn_id, first.turn_id)
+        for failure, expected in steer_failures():
+            with self.subTest(error=expected):
+                self.input_received.reset_mock()
+                with patch.object(handle, "steer", side_effect=failure) as steer:
+                    with self.assertRaises(expected) as caught:
+                        await self.runtime.submit_side(
+                            side_id=record.id, input="adjust", owner_id="ou_owner", origin=object(),
+                        )
+                    self.assertIs(caught.exception.__cause__ or caught.exception, failure)
+                    steer.assert_awaited_once_with("adjust")
+                self.assertEqual(self.runtime.side_snapshot(record.id).state, SideSessionState.OPEN)
+                self.assertEqual(self.runtime._sides[record.id].active.steer_count, 0)
+                self.assertEqual(self.runtime.side_snapshot(record.id).turn_id, first.turn_id)
+                self.assertTrue(self.runtime._accepting)
+                self.input_received.assert_called_once_with(first.thread_id, first.turn_id, first.turn_id)
         parent = await self.runtime.submit(
             binding=binding, cwd=self.cwd, input="independent input",
             owner_id="ou_owner", origin=object(),
@@ -7355,20 +7385,23 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_goal_steer_rpc_error_preserves_goal_and_context_boundary(self) -> None:
         binding, handle, goal = await self.start_fake_goal(self.catch_up_binding())
-        admission = await self.runtime.capture_submission_admission(binding.id)
-        failure = TransportClosedError("steer response lost")
-        handle.steer_error = failure
-        with self.assertRaises(TransportClosedError) as caught:
-            await self.submit(
-                binding, "adjust", admission,
-                ContextCursorCommit(admission.context_revision, MessageContextAnchor("om-later", 2_000)),
-            )
-        self.assertIs(caught.exception, failure)
-        self.input_received.assert_called_once_with(handle.thread_id, handle.id, admission.turn_id)
-        self.assertEqual(handle.steers, [(goal.logical_turn_id, "adjust")])
-        self.assertEqual(self.runtime.active_goal(binding.id).state, GoalOperationState.RUNNING)
-        self.assertEqual(self.store.get(binding.id).context_anchor, binding.context_anchor)
-        self.assertTrue(self.runtime._accepting)
+        for failure, expected in steer_failures():
+            with self.subTest(error=expected):
+                self.input_received.reset_mock()
+                handle.steers.clear()
+                admission = await self.runtime.capture_submission_admission(binding.id)
+                handle.steer_error = failure
+                with self.assertRaises(expected) as caught:
+                    await self.submit(
+                        binding, "adjust", admission,
+                        ContextCursorCommit(admission.context_revision, MessageContextAnchor("om-later", 2_000)),
+                    )
+                self.assertIs(caught.exception.__cause__ or caught.exception, failure)
+                self.input_received.assert_called_once_with(handle.thread_id, handle.id, admission.turn_id)
+                self.assertEqual(handle.steers, [(goal.logical_turn_id, "adjust")])
+                self.assertEqual(self.runtime.active_goal(binding.id).state, GoalOperationState.RUNNING)
+                self.assertEqual(self.store.get(binding.id).context_anchor, binding.context_anchor)
+                self.assertTrue(self.runtime._accepting)
         other = self.binding(FeishuScope("cli_test", "oc_other", ScopeKind.DIRECT))
         independent = await self.submit(other, "independent input")
         self.codex.handles[-1].complete()
@@ -10369,7 +10402,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.codex.turn_inputs, [])
         self.assertEqual(len(self.codex.resume_calls), 2)
 
-    async def test_provider_start_rejection_releases_subscription_without_committing_context(self) -> None:
+    async def test_native_start_rejection_releases_subscription_without_committing_context(self) -> None:
         self.runtime._thread_subscription_control = FakeThreadSubscriptionControl()
         self.runtime._background_terminal_inspector = FakeBackgroundTerminalInspector()
         self.runtime._ordinary_thread_idle_seconds = 600
@@ -10385,11 +10418,11 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
                    side_effect=lambda codex, thread_id: FakeThread(thread_id, codex)):
             await self.runtime.native_thread_cwd(binding.id)
         before = self.store.get(binding.id)
-        for external in (False, True):
-            with self.subTest(external=external):
+        for (error, expected), external in itertools.product(input_rejections(), (False, True)):
+            with self.subTest(external=external, rejection=expected):
                 admission = await self.runtime.capture_submission_admission(binding.id)
-                with patch.object(FakeThread, "turn", side_effect=provider_error()) as turn:
-                    with self.assertRaises(ModelProviderRejected):
+                with patch.object(FakeThread, "turn", side_effect=error) as turn:
+                    with self.assertRaises(expected):
                         if external:
                             await self.runtime.submit_external(
                                 binding=before, message=ExternalMessage(tool_name="send_message_to_thread", content="blocked"),
@@ -10411,7 +10444,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         await self.finish(self.codex.handles[-1], independent)
         self.assertEqual(len(self.codex.handles), 2)
 
-    async def test_provider_steer_rejection_keeps_exact_turn_and_context(self) -> None:
+    async def test_native_steer_rejection_keeps_exact_turn_and_context(self) -> None:
         binding = self.catch_up_binding()
         admission = await self.runtime.capture_submission_admission(binding.id)
         first = await self.submit(binding, "seed", admission=admission,
@@ -10419,16 +10452,21 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 MessageContextAnchor("seed", 2000)))
         active = self.runtime._active[binding.id]
         before = self.store.get(binding.id)
-        active.handle.steer_error = provider_error()
-        admission = await self.runtime.capture_submission_admission(binding.id)
-        with self.assertRaisesRegex(ModelProviderRejected, "未发送给模型"):
-            await self.submit(before, "blocked", admission=admission,
-                context_commit=ContextCursorCommit(admission.context_revision,
-                    MessageContextAnchor("unaccepted", 3000)))
-        self.assertIs(self.runtime._active[binding.id], active)
-        self.assertEqual(active.steer_count, 0)
-        self.assertEqual(self.store.get(binding.id), before)
-        self.assertTrue(self.runtime._accepting)
+        for error, expected in input_rejections():
+            with self.subTest(rejection=expected):
+                active.handle.steer_error = error
+                admission = await self.runtime.capture_submission_admission(binding.id)
+                with self.assertRaises(expected):
+                    await self.submit(before, "blocked", admission=admission,
+                        context_commit=ContextCursorCommit(admission.context_revision,
+                            MessageContextAnchor("unaccepted", 3000)))
+                self.assertIs(self.runtime._active[binding.id], active)
+                self.assertEqual(active.steer_count, 0)
+                self.assertEqual(self.store.get(binding.id), before)
+                self.assertTrue(self.runtime._accepting)
+        independent = await self.submit(self.binding(), "independent")
+        self.codex.handles[-1].complete()
+        independent.release_receipt_attempt()
         await self.finish(active.handle, first)
 
     async def test_provider_compaction_rejection_releases_reservation(self) -> None:
@@ -10572,7 +10610,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         ])
         await self.finish(self.codex.handles[-1], resumed)
 
-    async def test_unverified_writer_errors_still_close_service_admission(self) -> None:
+    async def test_unverified_resume_errors_still_close_service_admission(self) -> None:
         binding = self.binding()
         self.store.assign_native_thread_id(binding.id, "native-existing")
         message = "thread native-existing already has an active writer"
@@ -10582,6 +10620,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             InternalRpcError(-32603, message),
             RuntimeError(message),
             InvalidRequestError(-32600, f"{message}; additional failure"),
+            oversized_error(),
         )
         for error in errors:
             with self.subTest(error_type=type(error).__name__, error=str(error)):

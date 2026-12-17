@@ -16,6 +16,7 @@ from pathlib import Path
 
 from openai_codex import (
     AsyncThread,
+    InvalidParamsError,
     InvalidRequestError,
 )
 
@@ -77,6 +78,7 @@ from ...user_questions import (
 from ..admission import OrdinaryAdmission
 from .. import limits
 from .native_values import (
+    _input_rejection,
     _model_provider_rejection,
     _resume_rejection,
 )
@@ -551,11 +553,13 @@ class RuntimeState:
             # its waiter does not prove that the native request stopped.
             self.close_admission()
             raise
-        except InvalidRequestError as error:
-            provider_rejection = _model_provider_rejection(error)
-            if provider_rejection is not None:
-                raise provider_rejection from error
-            raise SteerRace(race_message) from error
+        except (InvalidRequestError, InvalidParamsError) as error:
+            rejection = _input_rejection(error)
+            if rejection is not None:
+                raise rejection from error
+            if isinstance(error, InvalidRequestError):
+                raise SteerRace(race_message) from error
+            raise
 
     def _guard_no_lifecycle_locked(self, binding_id: str) -> None:
         active = self._lifecycles.get(binding_id)

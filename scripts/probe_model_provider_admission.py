@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify provider continuity, cold rejection and fork migration through CodexRuntime.
+"""Verify provider continuity, fork migration and input rejections through CodexRuntime.
 
 Uses two independent mock providers, temporary HOME/CODEX_HOME/cwd and the
 real bundled App Server; warm and cold forks must use the current default and
@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 from typing import Any
 
 from openai_codex import AsyncCodex, AsyncThread, CodexConfig
@@ -28,7 +29,7 @@ SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 
 from netizen_cli.bindings import BindingStore
-from netizen_cli.runtime.codex.runtime import CodexRuntime, ModelProviderRejected
+from netizen_cli.runtime.codex.runtime import CodexRuntime, InputTooLarge, ModelProviderRejected
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
 from scripts.probe_sdk_partial_answers import (
@@ -76,6 +77,7 @@ async def _scenario(root: Path) -> dict[str, Any]:
         store = BindingStore(root / "channel.sqlite3")
         store.bootstrap_project(alias="provider-probe", cwd=str(cwd))
         outcomes: list[Any] = []
+        scenarios: list[dict[str, Any]] = []
         fork_history_evidence: dict[str, Any] = {}
 
         async def capture(outcome: Any) -> None:
@@ -98,7 +100,32 @@ async def _scenario(root: Path) -> dict[str, Any]:
         def counts() -> tuple[int, int]:
             return len(provider_a.requests), len(provider_b.requests)
 
-        async def complete(runtime: CodexRuntime, target, expected: str):
+        async def reject_oversized(runtime: CodexRuntime, target, *, turn_id: str | None = None):
+            text = "超" * 1_048_577
+            before = counts()
+            try:
+                await runtime.submit(
+                    binding=store.get(target.id), cwd=cwd, input=text, owner_id="probe-owner", origin=None,
+                )
+            except InputTooLarge as error:
+                actual, limit = error.actual_chars, error.max_chars
+            else:
+                raise AssertionError("oversized input was accepted")
+            assert actual == len(text) and limit == 1_048_576, (actual, limit)
+            assert counts() == before, counts()
+            assert runtime._accepting
+            active = runtime.active_turn(target.id)
+            if turn_id is None:
+                assert active is None
+            else:
+                assert active is not None and active.turn_id == turn_id
+            scenarios.append({
+                "name": "oversized_start" if turn_id is None else "oversized_steer",
+                "passed": True, "rejection": "InputTooLarge", "actual_chars": actual, "max_chars": limit,
+                "model_request_count": sum(counts()) - sum(before), "admission_preserved": runtime._accepting,
+            })
+
+        async def complete(runtime: CodexRuntime, target, expected: str, *, steer_gate: threading.Event | None = None):
             previous_count = len(outcomes)
             submission = await runtime.submit(
                 binding=store.get(target.id), cwd=cwd, input="Return the scripted reply.",
@@ -106,6 +133,14 @@ async def _scenario(root: Path) -> dict[str, Any]:
             )
             assert submission.release_receipt_attempt is not None
             submission.release_receipt_attempt()
+            if steer_gate is not None:
+                try:
+                    async with asyncio.timeout(15):
+                        while counts()[0] < 2:
+                            await asyncio.sleep(0.01)
+                    await reject_oversized(runtime, target, turn_id=submission.turn_id)
+                finally:
+                    steer_gate.set()
             assert await runtime.wait_idle(timeout=15), "Turn did not finish"
             assert len(outcomes) == previous_count + 1
             outcome = outcomes[-1]
@@ -163,8 +198,12 @@ async def _scenario(root: Path) -> dict[str, Any]:
                     seed = await complete(runtime, first, "SEED-A")
                     assert counts() == (1, 0), counts()
                     config_path.write_text(switched, encoding="utf-8")
-                    continued = await complete(runtime, first, "AFTER-SWITCH-A")
+                    await reject_oversized(runtime, first)
+                    steer_gate = threading.Event()
+                    provider_a.response_gates[2] = steer_gate
+                    continued = await complete(runtime, first, "AFTER-SWITCH-A", steer_gate=steer_gate)
                     assert continued.thread_id == seed.thread_id
+                    assert continued.binding_id == first.id
                     assert counts() == (2, 0), counts()
                     assert runtime._accepting
                     fresh = await complete(runtime, binding("binding-b"), "FRESH-B")
@@ -211,6 +250,7 @@ async def _scenario(root: Path) -> dict[str, Any]:
                     assert counts() == (3, 3), counts()
                     assert not provider_a.errors and not provider_a.replies
                     assert not provider_b.errors and not provider_b.replies
+                    scenarios.append({"name": "provider_continuity_and_recovery", "passed": True})
                 finally:
                     runtime.close_admission()
                     await runtime.cancel_tasks()
@@ -221,6 +261,8 @@ async def _scenario(root: Path) -> dict[str, Any]:
         "cli_version": importlib.metadata.version("openai-codex-cli-bin"),
         "transport": "bundled App Server + two independent local mock Responses HTTP SSE providers",
         "real_model_used": False, "feishu_delivery_tested": False,
+        "scenarios": scenarios, "short_input_completed_on_same_thread": True,
+        "original_turn_completed_after_oversized_steer": True,
         "provider_request_counts": {"native_probe": 3, "second_probe": 3},
         "old_binding_kept_saved_provider": True, "new_binding_used_new_default": True,
         "thread_read_saved_provider": "native_probe",

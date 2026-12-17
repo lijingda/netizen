@@ -23,6 +23,7 @@ from netizen_cli.domain import (
 )
 from netizen_cli.runtime.contracts import (
     GoalControlError,
+    InputTooLarge,
     ModelProviderRejected, GoalStateUnknown, NativeThreadMetadata, ScheduledInitialStartConflict, Submission, SubmitDisposition,
     TurnObservationUnavailable, ThreadArchived,
 )
@@ -679,6 +680,7 @@ class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
         for error in (
             InvalidRequestError(-32600, "external input rejected"),
             ModelProviderRejected("模型提供方不匹配，未发送给模型。"),
+            InputTooLarge("输入过长", actual_chars=32, max_chars=16),
             ProjectDisabled("test"),
             ScheduledInitialStartConflict("initial pending"),
             TurnObservationUnavailable("observation unavailable"),

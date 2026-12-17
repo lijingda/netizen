@@ -7,9 +7,11 @@ from contextlib import AsyncExitStack, asynccontextmanager, closing
 from pathlib import Path
 from unittest.mock import patch
 
+from lark_channel import FileContent, ResourceDescriptor
 from openai_codex import ExternalMessage, InvalidRequestError
 
 from netizen_cli.runtime.codex.status import codex_read_providers
+from netizen_cli.attachments import AttachmentStore
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback
 from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.runtime.codex.runtime import CodexRuntime, RuntimeClosed, StopDisposition, SubmitDisposition, TurnStartFailed
@@ -17,13 +19,13 @@ from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.management import CurrentBindingTarget, InstanceManagementService, ManagementRuntimePort, ScopeCoordinator
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
-from netizen_cli.runtime.contracts import ModelProviderRejected
+from netizen_cli.runtime.contracts import InputTooLarge, NativeSubmissionRejected
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from tests.support.channel_cards import _card_button_value, direct_card_event
 from tests.support.channel_messages import FakeChannel, FakeMessage
 from tests.test_codex_runtime import (
-    FakeBackgroundTerminalInspector, FakeTerminalCleanup, FakeThreadSubscriptionControl, provider_error,
+    FakeBackgroundTerminalInspector, FakeTerminalCleanup, FakeThreadSubscriptionControl, oversized_error, provider_error,
 )
 from tests.test_session_external_runtime import ExternalCodex, ExternalThread
 from tests.support.codex_policy import CODEX_POLICY
@@ -55,12 +57,14 @@ class HeldReceipt:
             self.calls += 1
             if self.calls != self.call:
                 return await native_turn(thread, input, **kwargs)
-            if self.outcome not in {"rejected", "external_rejected"}:
+            if self.outcome not in {"rejected", "oversized", "external_rejected"}:
                 handle = await native_turn(thread, input, **kwargs)
             self.entered.set()
             await self.release.wait()
             if self.outcome == "rejected":
                 raise provider_error()
+            if self.outcome == "oversized":
+                raise oversized_error()
             if self.outcome == "external_rejected":
                 raise InvalidRequestError(-32600, "input rejected")
             if self.outcome == "unknown":
@@ -97,7 +101,7 @@ class StopCase:
         self.channel = FakeChannel()
         self.app = CodexTestChannel(
             app_id="app", channel=self.channel, bindings=store, projects=projects, runtime=self.runtime,
-            ordinary=ordinary, management=self.management,
+            ordinary=ordinary, management=self.management, attachment_store=AttachmentStore(cwd / "attachments"),
         )
         self.first_stop_reply = asyncio.Event()
         self.allow_ack = asyncio.Event()
@@ -168,7 +172,7 @@ async def stop_case(outcome="success", call=1):
 
 class TurnStartStopTest(unittest.IsolatedAsyncioTestCase):
     async def test_first_scheduled_receipt_with_terminal_or_lost_confirmation(self):
-        for outcome in ("success", "rejected", "unknown", "cancelled"):
+        for outcome in ("success", "rejected", "oversized", "unknown", "cancelled"):
             with self.subTest(outcome=outcome):
                 async with stop_case(outcome) as (case, tasks):
                     run_id, _, binding = case.scheduled_start()
@@ -179,7 +183,7 @@ class TurnStartStopTest(unittest.IsolatedAsyncioTestCase):
                                 run_id=run_id, binding=binding, cwd=case.cwd, input="first",
                                 owner_id="scheduled_plan", origin=FakeMessage("first", message_id="seed"),
                             )
-                        except (TurnStartFailed, ModelProviderRejected):
+                        except (TurnStartFailed, NativeSubmissionRejected):
                             return None
 
                     pending = tasks.create_task(submit())
@@ -207,7 +211,7 @@ class TurnStartStopTest(unittest.IsolatedAsyncioTestCase):
                         with self.assertRaises(TurnStartFailed):
                             await start.confirmed_target()
                         self.assertIsNone(current.initial_turn_id)
-                        self.assertEqual(current.error_code, "input_rejected" if outcome == "rejected"
+                        self.assertEqual(current.error_code, "input_rejected" if outcome in {"rejected", "oversized"}
                                          else "initial_start_unknown")
 
     async def test_shutdown_interrupts_each_accepted_turn_once(self):
@@ -292,7 +296,7 @@ class TurnStartStopTest(unittest.IsolatedAsyncioTestCase):
         # either side of the stop and the response. Holding Scope delays redemption
         # independently of native acceptance and of the Binding lock.
         orders = [p for p in itertools.permutations(("stop", "input", "receipt")) if p.index("stop") < p.index("receipt")]
-        for outcome, order in itertools.product(("success", "rejected", "unknown", "cancelled"), orders):
+        for outcome, order in itertools.product(("success", "rejected", "oversized", "unknown", "cancelled"), orders):
             finishes = ("running", "before_receipt", "before_input") if outcome == "success" else ("none",)
             for finish in finishes:
                 with self.subTest(outcome=outcome, order=order, finish=finish):
@@ -352,7 +356,7 @@ class TurnStartStopTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(case.codex.handles[0].interrupt_count, 1)
                 self.assertEqual(case.cleanup.calls, [receipt.thread_id])
                 return
-            elif outcome == "rejected":
+            elif outcome in {"rejected", "oversized"}:
                 self.assertEqual(receipt.disposition, SubmitDisposition.STARTED)
                 self.assertEqual(replies, [START_ACK, REJECTED])
             else:
@@ -384,8 +388,8 @@ class TurnStartStopTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("active 会话已切换", case.replies("stop")[-1])
             self.assertEqual(case.codex.handles[0].interrupt_count, 0)
 
-    async def rejected_external(self, case):
-        with self.assertRaises(InvalidRequestError):
+    async def rejected_external(self, case, expected=InvalidRequestError):
+        with self.assertRaises(expected):
             await case.external()
 
     async def test_bare_stop_keeps_its_preview_across_scope_wait(self):
@@ -474,21 +478,44 @@ class TurnStartStopTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(case.codex.handles[0].interrupt_count, 0)
 
     async def test_captured_external_rejection_leaves_running_turn_alone(self):
-        async with stop_case("external_rejected", call=2) as (case, tasks):
+        for outcome, expected in (("external_rejected", InvalidRequestError), ("oversized", InputTooLarge)):
+            with self.subTest(outcome=outcome):
+                async with stop_case(outcome, call=2) as (case, tasks):
+                    await case.message("first", "first")
+                    first, = case.codex.handles
+                    tasks.create_task(self.rejected_external(case, expected))
+                    await case.held.entered.wait()
+                    async with case.management.scope_coordinator.hold(case.scope.key):
+                        stop = tasks.create_task(case.message("/stop", "stop"))
+                        await case.first_stop_reply.wait()
+                        case.held.release.set()
+                        await stop
+                    self.assertEqual(case.replies("stop"), [START_ACK, REJECTED])
+                    self.assertEqual(first.record.status.value, "inProgress")
+                    self.assertEqual((first.interrupt_count, case.cleanup.calls), (0, []))
+                    self.assertTrue(case.runtime._accepting)
+                    self.assertEqual(case.runtime._active[case.binding.id].steer_count, 0)
+                    await case.message("/stop", "again")
+                    self.assertEqual((first.interrupt_count, case.cleanup.calls), (1, [first.thread_id]))
+
+    async def test_oversized_steer_discards_the_undelivered_attachment(self):
+        async with stop_case() as (case, _):
+            case.held.release.set()
             await case.message("first", "first")
             first, = case.codex.handles
-            tasks.create_task(self.rejected_external(case))
-            await case.held.entered.wait()
-            async with case.management.scope_coordinator.hold(case.scope.key):
-                stop = tasks.create_task(case.message("/stop", "stop"))
-                await case.first_stop_reply.wait()
-                case.held.release.set()
-                await stop
-            self.assertEqual(case.replies("stop"), [START_ACK, REJECTED])
-            self.assertEqual(first.record.status.value, "inProgress")
-            self.assertEqual((first.interrupt_count, case.cleanup.calls), (0, []))
-            await case.message("/stop", "again")
-            self.assertEqual((first.interrupt_count, case.cleanup.calls), (1, [first.thread_id]))
+            first.steer_error = oversized_error()
+            message = FakeMessage(
+                "report.txt", message_id="file", raw_content_type="file",
+                content=FileContent(file_key="report", file_name="report.txt"),
+                resources=[ResourceDescriptor(type="file", file_key="report", file_name="report.txt")],
+            )
+            case.channel.resource_bodies[(message.id, "report")] = b"file body"
+            await case.app.handle_message(message)
+            self.assertEqual(list((case.cwd / "attachments" / "retained").iterdir()), [])
+            feedback, = case.replies(message.id)
+            self.assertIn("12,345", feedback)
+            self.assertIn("6,789", feedback)
+            self.assertEqual(case.runtime.active_turn(case.binding.id).turn_id, first.id)
 
     async def test_normal_steer_then_stop_targets_same_running_turn(self):
         async with stop_case() as (case, _):
