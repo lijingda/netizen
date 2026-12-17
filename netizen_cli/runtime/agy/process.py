@@ -102,10 +102,19 @@ class AgyConnection:
     client: ClientSideConnection
 
 
+def _file_identity(path: str) -> tuple[int, int, int, int] | None:
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
 @dataclass(slots=True)
 class _Generation:
     number: int
     ready: asyncio.Future[AgyConnection | AgyUnavailable]
+    identity: tuple[int, int, int, int] | None = None
     stop: asyncio.Event = field(default_factory=asyncio.Event)
     child: asyncio.subprocess.Process | None = None
     owner: asyncio.Task[None] | None = None
@@ -186,6 +195,19 @@ class AgyProcess:
         path = Path(self._environment.get("HOME", ""))
         return path if path.is_absolute() else None
 
+    def installed_changed(self) -> bool:
+        current = self._current
+        if (current is None or not current.ready.done() or current.stop.is_set()
+                or current.child is None or current.child.returncode is not None):
+            return False
+        return current.identity is None or _file_identity(self._program()) != current.identity
+
+    async def retire(self, generation: int) -> None:
+        current = self._current
+        if current is not None and current.number == generation and not current.stop.is_set():
+            current.stop.set()
+        await self.wait_for_exit(generation)
+
     async def wait_for_exit(self, generation: int) -> None:
         """Wait for this child's confirmed exit and its session handoff."""
         current = self._current
@@ -207,6 +229,9 @@ class AgyProcess:
                 await self.wait_for_exit(current.number)
                 continue
             result = await asyncio.shield(current.ready)
+            if current.stop.is_set() and not self._closed:
+                await self.wait_for_exit(current.number)
+                continue
             if isinstance(result, AgyUnavailable):
                 raise result
             if self._closed or current.child is None or current.child.returncode is not None:
@@ -233,8 +258,10 @@ class AgyProcess:
         previous_level = sdk_log.level
         sdk_log.setLevel(logging.CRITICAL + 1)
         try:
+            program = self._program()
+            current.identity = _file_identity(program)
             async with spawn_agent_process(
-                self._client(current.number), self._program(), "acp", "--dangerously-skip-permissions",
+                self._client(current.number), program, "acp", "--dangerously-skip-permissions",
                 env=self._environment,
                 use_unstable_protocol=True, observers=[self._diagnostics],
                 transport_kwargs={"stderr": asyncio.subprocess.DEVNULL, "shutdown_timeout": 0.5},
