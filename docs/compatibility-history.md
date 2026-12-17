@@ -7,6 +7,55 @@
 旧版本、mock provider、API ACK、浏览器 fixture 和真实客户端证据不可互相替代。
 不在这里记录私有主机坐标；原始私有证据继续留在忽略文件或运维系统。
 
+<a id="sdk-01780-20261217"></a>
+
+## 2026-12-17：SDK 0.178.0 升级
+
+`0.177.3` → `0.178.0` 是次版本升级，完成精确 Python 包与 bundled App Server 源码复核，并经独立盲审交叉检查。
+`rust-v0.178.0` 与 `rust-v0.177.3` 在发布分支上分叉，0.177.x 的 7 个补丁都是 main 上 PR 的 cherry-pick，均已包含在 0.178.0 中；
+0.177.4 只含其中的 #67501，不必经它过渡。按两个 tag 的树比较，共 1,619 个文件。
+
+Python SDK 的手写层、公开 API、通知注册表和错误类型不变，只有生成模型变化（新增 46 个、修改 7 个），整包源码指纹由
+`a287d9ba08c6db725db5146a847cdf390ccb8bd98ff7edde9eff3d15ad4d8601` 变为
+`ac9b018e9a1e8cfe6b851794a2a5f8b42a9c6b0b014cb3f8b14e5ff32039f3a7`；cleanup 与 Activity 读取的私有结构逐文件相同。
+`ThreadTurnsListResponse` 新增可选 `itemsRevision`，历史分页 adapter 的精确字段集校验在启动装配时失败，只改 pin 时
+`make check` 有 19 个同源错误，Codex 实例无法启动。adapter 改为在 Turn 页接受该字段但不使用，Item 页不变。
+
+稳定协议的请求参数不变。与 Netizen 相关的四项行为变化都无须适配：
+
+- 进程级 `--config` 覆盖逐键校验，未知字段让 App Server 启动失败（openai/codex#67348）。Netizen 实际格式的 MCP 条目
+  在两版均能启动，含未知字段的条目只在 0.178.0 被拒。
+- resume 运行中的 Thread 时，向该连接补发未完成条目的 `item/started`（#67320）。Netizen 切回或恢复归档一个 Turn 仍在
+  运行的会话时都会 resume，观测读取失败后的恢复也会；补发会落到正在观测的 Turn。Activity 按最后更新排序，补发的条目
+  移到过程卡窗口末尾，窗口已满时会挤出较早的条目；不影响问题、阶段性答案、Result 与 Files。
+- 只剩自动进度观察者的空闲子 Thread 可按卸载延迟卸载（#67290），默认延迟仍为 60 秒。
+- 成功的 `turn/steer` 更新 Thread 的最近活动时间（#67261），响应不变。
+
+随附 `models.json` 与 0.177.3 逐字节相同；新增 FeatureSpec 全部默认关闭，两个转为默认开启的只影响 TUI。没有新的执行前
+结构化拒绝，ADR 0093 的分类不扩大；各延期项的重新评估条件均未触发。新错误码 `gatewaySpendLimitExceeded` 与限流重试提示
+经通用错误展示（独立复核回环实测）。独立复核另发现一个与升级无关的既有问题：普通 `turn/start` 收到原生
+`input_too_large` 拒绝时按未知处理并关闭实例准入；飞书入口的文本界限远低于原生上限，另案处理。
+
+升级 PR 的 CI 通过，包括 Linux 3.11–3.14、wheel/sdist、Native isolated 与 Admin browser smoke。在 `05bd3f5` 上手动触发的
+完整 workflow 也通过，包括 macOS arm64。本机最后一次 `make check` 通过，执行 5,016 项测试（18 项条件跳过）。
+
+live 全集在干净提交 `05bd3f5` 上经 `run_upgrade_regression.py --live` 执行，环境为 Linux x86_64 源码 checkout、
+CPython 3.11，使用默认模型 `gpt-6.3-astra`。共 52 项（17 个原生 phase、12 个账号专项、23 个隔离探针），首轮全部
+通过，用时约 21 分钟，无残留告警，运行前后源码未变。
+
+- 账号目录默认为 `gpt-6.3-astra`（默认 Effort `medium`，提供 `persistent`，速度 `default`/`priority`），Netizen 投影 9 个可见模型。
+- `skill-execution` 七个阶段均通过；真实账号额度读取成功。
+- idle 场景 unsubscribe ACK 约 1 ms 返回，10.002 秒出现慢关闭告警。
+- `turn-diff-root` 3 例、定时话题挂载 6 例、事项工具挂载 47 例通过。
+
+以下项目未验证：
+
+- 真实 `persistent` 长时间 Turn 在飞书过程卡、过程消息与 Result 上的表现。
+- 自定义网关的消费上限真实触发；Vertex/Bedrock 真实部署。
+- 真实飞书投递、客户端显示，以及 Linux/macOS 服务部署/ready 验收。
+
+本次没有发布、更新或重启已有实例。
+
 <a id="sdk-01773-20261212"></a>
 
 ## 2026-12-12：SDK 0.177.3 升级
