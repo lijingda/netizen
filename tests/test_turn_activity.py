@@ -338,6 +338,18 @@ class TurnActivityProjectionTest(unittest.TestCase):
                 1,
                 None,
             ),
+            (
+                # Persistent Turns wait through the native sleep tool.
+                {
+                    "type": "sleep",
+                    "id": "sleep-one",
+                    "durationMs": 987654321,
+                    "startedAtMs": 1,
+                },
+                TurnActivityKind.TOOL,
+                1,
+                "sleep",
+            ),
         )
 
         projected = []
@@ -359,6 +371,7 @@ class TurnActivityProjectionTest(unittest.TestCase):
             "do-not-show",
             "private-thread",
             "file-private-image",
+            "987654321",
         ):
             self.assertNotIn(forbidden, safe)
 

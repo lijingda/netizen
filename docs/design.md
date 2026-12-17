@@ -1944,8 +1944,8 @@ Codex 命令使用 typed `commandActions` 的读取/列举路径或搜索查询�
 均为受配置限制的单行预览，默认 120 字符、最多 240 字符，文件和多查询最多预览前三项。
 进展默认 160 字符、最多 320 字符；checklist 仍最多 160 字符。操作摘要长度只约束预览，
 保留必要的非零退出码后缀，极短配置值不截去后缀；状态、数量和工具名不受此截断影响。
-MCP 显示 exact `tool`，dynamic tool 显示非空 `namespace.tool` 或 `tool`；不解释
-任意工具参数。agy 工具调用以原生 ACP `title` 作为受限预览：`execute` 显示为“执行命令 · title”，
+MCP 显示 exact `tool`，dynamic tool 显示非空 `namespace.tool` 或 `tool`；Persistent Turn 等待时的原生 `sleep`
+条目显示为工具 `sleep`，不显示等待时长；不解释任意工具参数。agy 工具调用以原生 ACP `title` 作为受限预览：`execute` 显示为“执行命令 · title”，
 `edit` 为“修改文件 · title”，其他为“调用工具：title”。补丁未带 `title` 时沿用该调用上次的标题，
 无可用标题时只显示类别；不读取 `rawInput`、非标准 `name` 或工具输出。工具名不做字符白名单、合规
 判定或单独截断，只在卡片 Markdown 边界转义。commentary 和预览先过滤明确凭据再限长，
