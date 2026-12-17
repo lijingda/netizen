@@ -53,6 +53,11 @@ class AgyLifecycle(ForkPublications):
         self.handoffs = SessionHandoffs(self, SessionRelease(self.release_exact, subscription_releasable), self,
                                         removal=partial(IdleWorktreeRemoval, unbound_usage=self.unbound_usage))
 
+    def has_pending_operations(self) -> bool:
+        return (bool(self._fork_claims)
+                or any(op.state is ThreadLifecycleState.DELETING for op in self._deleting.values())
+                or any(op.state is ThreadSubscriptionState.RELEASING for _, op in self._releases.values()))
+
     def process_exited(self, generation: int) -> None:
         for claim in tuple(self._fork_claims):
             if claim[0] == generation:

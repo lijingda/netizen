@@ -59,6 +59,9 @@ class AgyOrdinarySessions(AgySessions):
         self._starting: dict[str, TurnStartAttempt] = {}
         self._feeds: set[asyncio.Task[None]] = set()
 
+    def _idle_for_switch(self, binding_id: str) -> bool:
+        return not self.lifecycle.has_pending_operations() and super()._idle_for_switch(binding_id)
+
     async def _exited(self, number: int) -> None:
         self.lifecycle.process_exited(number)
         await super()._exited(number)

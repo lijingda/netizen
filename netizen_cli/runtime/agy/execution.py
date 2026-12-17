@@ -155,6 +155,14 @@ class SessionStream:
     def background_work(self) -> int:
         return len(self._background_tools)
 
+    @property
+    def has_pending_request(self) -> bool:
+        return self._requests is not None and self._requests.has_pending(self._request_lifetime)
+
+    @property
+    def idle(self) -> bool:
+        return self.segment is None and not self.background_work and not self.has_pending_request
+
     def _open(self, origin: object | None, owner_id: str) -> Segment:
         turn = self._process.execution_id(self.binding_id, self.connection.generation)
         target = StartedTurn(self.binding_id, self.session_id, turn)
@@ -172,7 +180,7 @@ class SessionStream:
             segment = self.segment
             if (segment is not None and segment.execution.origin is None and segment is not self._cancelling
                     and segment.idle_check is None and not segment.activity.running_tools
-                    and (self._requests is None or not self._requests.has_pending(self._request_lifetime))):
+                    and not self.has_pending_request):
                 segment.idle_check = asyncio.get_running_loop().call_later(
                     BACKGROUND_IDLE_GRACE_SECONDS, self._end_background_display, segment, True)
         elif isinstance(event, ExecutionUpdate) and not compacting:

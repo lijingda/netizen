@@ -64,6 +64,14 @@ class ScriptedAcpTest(unittest.IsolatedAsyncioTestCase):
         return patch.dict(os.environ, {"PATH": str(self.directory), "SCRIPTED_ACP_DIR": str(self.directory),
                                        "SCRIPTED_LOGIN_VALUE": "from-launcher"})
 
+    def replace_executable(self):
+        replacement = self.directory / "agy.new"
+        replacement.write_bytes(self.executable.read_bytes())
+        replacement.chmod(0o700)
+        stamp = self.executable.stat().st_mtime_ns
+        os.utime(replacement, ns=(stamp, stamp))
+        os.rename(replacement, self.executable)
+
     def script(self, *steps, result=None):
         self.steps(INITIALIZE, {"reply": "initialize", "result": result or handshake()}, *steps)
 
@@ -89,6 +97,76 @@ class ScriptedAcpTest(unittest.IsolatedAsyncioTestCase):
 
 
 class AgyProcessTests(ScriptedAcpTest):
+    async def test_installed_identity_tracks_the_spawned_file_at_the_cached_path(self):
+        self.script()
+        owner = self.owner()
+        self.assertFalse(owner.installed_changed())
+        await owner.acquire()
+        with patch("shutil.which", side_effect=AssertionError("PATH must stay resolved")):
+            self.assertFalse(owner.installed_changed())
+            self.replace_executable()
+            self.assertTrue(owner.installed_changed())
+            await owner.retire(1)
+            self.assertFalse(owner.installed_changed())
+            self.assertEqual((await owner.acquire()).generation, 2)
+            self.assertFalse(owner.installed_changed())
+            self.executable.rename(self.directory / "hidden")
+            self.assertTrue(owner.installed_changed())
+
+    async def test_unknown_identity_at_spawn_counts_as_changed(self):
+        self.script()
+        owner = self.owner()
+        with patch("netizen_cli.runtime.agy.process.os", wraps=os) as system:
+            system.stat.side_effect = OSError()
+            await owner.acquire()
+            self.assertTrue(owner.installed_changed())
+        self.assertTrue(owner.installed_changed())
+
+    async def test_acquire_during_retirement_shares_one_replacement_after_exit(self):
+        self.script()
+        owner = self.owner()
+        old = await owner.acquire()
+        pid, = self.starts()
+        self.replace_executable()
+        stopping = owner._current.stop
+
+        async def switch():
+            await owner.retire(old.generation)
+            return await owner.acquire()
+
+        async with asyncio.timeout(5):
+            first = asyncio.create_task(switch())
+            await stopping.wait()
+            self.assertIsNone(owner._current.child.returncode)
+            self.assertFalse(owner.installed_changed())
+            second = await owner.acquire()
+            self.assertIs(second, await first)
+        self.assertEqual(second.generation, 2)
+        self.assertEqual(await self.next_exit(), 1)
+        self.assert_exited(pid)
+        self.assertEqual(len(self.starts()), 2)
+        await owner.retire(old.generation)
+        self.assertIs(await owner.acquire(), second)
+        await owner.close()
+        self.assert_exited(self.starts()[1])
+        with self.assertRaises(AgyUnavailable):
+            await owner.acquire()
+
+    async def test_close_during_retirement_prevents_restart(self):
+        self.script()
+        owner = self.owner()
+        old = await owner.acquire()
+        stopping = owner._current.stop
+        async with asyncio.timeout(5):
+            retiring = asyncio.create_task(owner.retire(old.generation))
+            await stopping.wait()
+            await owner.close()
+            await retiring
+        pid, = self.starts()
+        self.assert_exited(pid)
+        with self.assertRaises(AgyUnavailable):
+            await owner.acquire()
+
     async def test_concurrent_start_and_cancel_share_one_initialized_process(self):
         self.steps(INITIALIZE, {"barrier": "release"}, {"reply": "initialize", "result": handshake()})
         owner = self.owner()
