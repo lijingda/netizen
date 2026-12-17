@@ -20,11 +20,11 @@ from openai_codex.client import CodexClient
 from pydantic import BaseModel, ConfigDict, Field
 
 
-SUPPORTED_SDK_VERSION = "0.177.3"
+SUPPORTED_SDK_VERSION = "0.178.0"
 _CLEAN_METHOD = "thread/backgroundTerminals/clean"
 _LIST_METHOD = "thread/backgroundTerminals/list"
 _PACKAGE_SOURCE_FINGERPRINT = (
-    "a287d9ba08c6db725db5146a847cdf390ccb8bd98ff7edde9eff3d15ad4d8601"
+    "ac9b018e9a1e8cfe6b851794a2a5f8b42a9c6b0b014cb3f8b14e5ff32039f3a7"
 )
 
 
