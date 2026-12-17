@@ -2720,7 +2720,7 @@ MCP 连接；来源只能是可信 `_meta.threadId` 映射的普通 Binding，Pr
 
 工具说明不使用 developer 或 base instructions。instructions 第一行说明何时使用事项及何时使用其他系统，多个工具共同遵守的流程
 写在 instructions 中，只影响单个参数的规则和 agent 必须遵守的限制写在参数说明中。Codex 0.178.0 在 code mode 下可能先只显示
-第一行的前 250 个字符，并在查看每个工具时重复完整 instructions；这不是后端契约。修改说明后按 ADR 0114 用真实模型评测。
+第一行（最多 250 字符），并在查看每个工具时重复完整 instructions；这不是后端契约。修改说明后按 ADR 0114 用真实模型评测。
 若 Codex 将 `omit_tool_namespace_descriptions` 改为默认开启，事项、定时与会话协作 MCP 的 instructions 首行将从延迟工具提示中消失，
 届时须按 ADR 0114 用真实模型重新评测这三组工具说明。
 

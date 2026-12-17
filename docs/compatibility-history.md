@@ -25,8 +25,9 @@ Python SDK 的手写层、公开 API、通知注册表和错误类型不变，�
 
 - 进程级 `--config` 覆盖逐键校验，未知字段让 App Server 启动失败（openai/codex#67348）。Netizen 实际格式的 MCP 条目
   在两版均能启动，含未知字段的条目只在 0.178.0 被拒。
-- resume 运行中的 Thread 时，向该连接补发未完成条目的 `item/started`（#67320）。只有观测读取失败后的恢复 resume 能让它
-  落到正在观测的 Turn，影响仅是该条目在过程卡中移到末尾。
+- resume 运行中的 Thread 时，向该连接补发未完成条目的 `item/started`（#67320）。Netizen 切回或恢复归档一个 Turn 仍在
+  运行的会话时都会 resume，观测读取失败后的恢复也会；补发会落到正在观测的 Turn。Activity 按最后更新排序，补发的条目
+  移到过程卡窗口末尾，窗口已满时会挤出较早的条目；不影响问题、阶段性答案、Result 与 Files。
 - 只剩自动进度观察者的空闲子 Thread 可按卸载延迟卸载（#67290），默认延迟仍为 60 秒。
 - 成功的 `turn/steer` 更新 Thread 的最近活动时间（#67261），响应不变。
 
@@ -36,7 +37,7 @@ Python SDK 的手写层、公开 API、通知注册表和错误类型不变，�
 `input_too_large` 拒绝时按未知处理并关闭实例准入；飞书入口的文本界限远低于原生上限，另案处理。
 
 升级 PR 的 CI 通过，包括 Linux 3.11–3.14、wheel/sdist、Native isolated 与 Admin browser smoke。在 `05bd3f5` 上手动触发的
-完整 workflow 也通过，包括 macOS arm64。最终提交上的本机 `make check` 执行 5,016 项测试（18 项条件跳过）。
+完整 workflow 也通过，包括 macOS arm64。本机最后一次 `make check` 通过，执行 5,016 项测试（18 项条件跳过）。
 
 live 全集在干净提交 `05bd3f5` 上经 `run_upgrade_regression.py --live` 执行，环境为 Linux x86_64 源码 checkout、
 CPython 3.11，使用默认模型 `gpt-6.3-astra`。共 52 项（17 个原生 phase、12 个账号专项、23 个隔离探针），首轮全部
