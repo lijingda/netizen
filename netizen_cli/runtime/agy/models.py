@@ -69,20 +69,34 @@ class AgyStoredModels:
             except RequestError:
                 self._creation = None
                 raise
-            initial = model_options(opened.config_options).model
-            if initial is None:
+
+            async def write(key: str, value: str) -> NativeModelOptions:
+                result = await conn.client.set_config_option(session_id=opened.session_id, config_id=key, value=value)
+                return model_options(result.config_options)
+
+            initial = model_options(opened.config_options)
+            if initial.model is None:
                 raise ModelCatalogError("模型目录暂不可用。")
-            refreshed = await conn.client.set_config_option(session_id=opened.session_id, config_id="model", value=initial.current)
-            defaults = model_options(refreshed.config_options)
-            menu = defaults.model
-            if menu is None or menu.current != initial.current or menu.current not in dict(menu.choices):
+            start_model = initial.model.current
+            start_effort = initial.effort.current if initial.effort else None
+            options = await write("model", start_model)
+            menu = options.model
+            if menu is None or menu.current != start_model or menu.current not in dict(menu.choices):
                 raise ModelCatalogError("模型目录暂不可用。")
             models = []
             for value, name in menu.choices:
-                options = defaults
-                if value != menu.current:
-                    result = await conn.client.set_config_option(session_id=opened.session_id, config_id="model", value=value)
-                    options = model_options(result.config_options)
+                # agy carries effort across switches. Measure every model from session/new.
+                if options.model is None or options.model.current != start_model:
+                    options = await write("model", start_model)
+                if options.model is None or options.model.current != start_model:
+                    raise ModelCatalogError("模型目录暂不可用。")
+                if start_effort is not None and (options.effort is None or options.effort.current != start_effort):
+                    options = await write("thought_level", start_effort)
+                    if (options.model is None or options.model.current != start_model
+                            or options.effort is None or options.effort.current != start_effort):
+                        raise ModelCatalogError("模型目录暂不可用。")
+                if value != start_model:
+                    options = await write("model", value)
                 if options.model is None or options.model.current != value:
                     raise ModelCatalogError("模型目录暂不可用。")
                 effort = options.effort

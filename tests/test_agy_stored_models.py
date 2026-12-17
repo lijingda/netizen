@@ -2,6 +2,7 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 from netizen_cli.bindings import BindingTurnSettings
+from netizen_cli.model_settings import ModelCatalogError
 from netizen_cli.runtime.agy.models import AgyStoredModels, NATIVE_DEFAULT_EFFORT
 from tests.support.agy_channel import AgyChannelFixture
 from tests.support.channel_cards import direct_card_event, form_values
@@ -24,7 +25,7 @@ def catalogue(cwd=None, *, extra=False):
     steps = [] if cwd is None else [
         {"expect": "session/new", "params": {"cwd": str(cwd), "mcpServers": []}},
         {"reply": "session/new", "result": {"sessionId": "catalog", "configOptions": options("a")}}]
-    for key in ("abcd" if extra else "abc"):
+    for key in ("abacad" if extra else "abac"):
         steps.extend([{"expect": "session/set_config_option", "params": {"configId": "model", "value": key, "sessionId": "catalog"}},
                       {"reply": "session/set_config_option", "result": {"configOptions": options(key)}}])
     return steps
@@ -37,6 +38,48 @@ def write(field, value, *, model="b", effort="small", error=None, session="s"):
 
 
 class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
+    async def test_catalog_restores_carried_effort_before_each_switch_and_across_reads(self):
+        cwd = self.directory / "catalog-cwd"
+        provider = AgyStoredModels(self.owner(), cwd)
+        menu = [{"value": key, "name": key} for key in ("a", "none", "b", "large-only")]
+
+        def options(model, effort):
+            choice, level, _ = configs(model, effort)
+            choice["options"] = menu
+            if model == "large-only":
+                level["options"] = [{"value": "large", "name": "Large"}]
+            return [choice, level] if effort else [choice]
+
+        def switch(model, effort):
+            request, reply = write("model", model, session="catalog")
+            reply["result"]["configOptions"] = options(model, effort)
+            return [request, reply]
+
+        restore = write("thought_level", "small", model="a", session="catalog")
+        # After an effortless model agy falls back to large. Switching back from b
+        # carries small, so the model write alone restores the creation state.
+        sweep = [*switch("none", None), *switch("a", "large"), *restore, *switch("b", "small"),
+                 *switch("a", "small"), *switch("large-only", "large")]
+        self.script({"expect": "session/new"},
+                    {"reply": "session/new", "result": {"sessionId": "catalog", "configOptions": options("a", "small")}},
+                    *switch("a", "small"), *sweep, *switch("a", "large"), *restore, *sweep)
+        first = await provider.model_catalog()
+        self.assertEqual([m.default_effort_id for m in first.models],
+                         ["small", NATIVE_DEFAULT_EFFORT, "small", "large"])
+        self.assertEqual(await provider.model_catalog(), first)
+
+    async def test_unconfirmed_restore_retries_on_same_catalog_session_on_next_read(self):
+        cwd = self.directory / "catalog-cwd"
+        provider = AgyStoredModels(self.owner(), cwd)
+        refresh = write("model", "a", model="a", effort="large", session="catalog")
+        self.script(*catalogue(cwd)[:2], *refresh,
+                    *write("thought_level", "small", model="a", effort="large", session="catalog"),
+                    *refresh, *write("thought_level", "small", model="a", session="catalog"),
+                    *write("model", "b", session="catalog"))
+        with self.assertRaisesRegex(ModelCatalogError, "模型目录暂不可用。"):
+            await provider.model_catalog()
+        self.assertEqual((await provider.model_catalog()).default_model.default_effort_id, "small")
+
     async def test_catalog_sweeps_models_per_read_and_initializes_once_per_generation(self):
         cwd = self.directory / "catalog-cwd"
         owner = self.owner()
