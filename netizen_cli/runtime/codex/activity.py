@@ -25,6 +25,7 @@ from openai_codex.generated.v2_all import (
     ReadCommandAction,
     SearchCommandAction,
     SearchWebSearchAction,
+    SleepThreadItem,
     SubAgentActivityThreadItem,
     ThreadItem,
     TurnCompletedNotification,
@@ -276,6 +277,17 @@ def _project_item(
             lifecycle_status,
             event_timestamp_ms=event_timestamp_ms,
             text=tool,
+        )
+    if type(item) is SleepThreadItem:
+        # Persistent Turns wait through the native sleep tool. Show only its
+        # tool name; the requested duration is a tool argument and stays out.
+        return _status_event(
+            item.id,
+            TurnActivityKind.TOOL,
+            None,
+            lifecycle_status,
+            event_timestamp_ms=event_timestamp_ms,
+            text="sleep",
         )
     if type(item) is FileChangeThreadItem:
         return _status_event(
