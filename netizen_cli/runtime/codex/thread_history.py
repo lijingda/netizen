@@ -50,7 +50,8 @@ class AppServerThreadHistory:
             "thread_id": "threadId", "turn_id": "turnId",
         })
         aliases = {"data": "data", "next_cursor": "nextCursor", "backwards_cursor": "backwardsCursor"}
-        self._turn_response = _model("ThreadTurnsListResponse", aliases)
+        # itemsRevision is an opaque cache hint for client-side page reuse; it is accepted, not used.
+        self._turn_response = _model("ThreadTurnsListResponse", {**aliases, "items_revision": "itemsRevision"})
         self._item_response = _model("ThreadItemsListResponse", aliases)
 
     async def list_turns(self, thread_id: str, *, cursor: str | None = None,

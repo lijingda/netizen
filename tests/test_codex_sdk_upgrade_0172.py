@@ -28,6 +28,7 @@ class CodexSdkUpgradeContractTest(unittest.TestCase):
             ("apiKeySpendLimitExceeded", CodexErrorInfoValue.api_key_spend_limit_exceeded),
             ("projectSpendLimitExceeded", CodexErrorInfoValue.project_spend_limit_exceeded),
             ("organizationSpendLimitExceeded", CodexErrorInfoValue.organization_spend_limit_exceeded),
+            ("gatewaySpendLimitExceeded", CodexErrorInfoValue.gateway_spend_limit_exceeded),
             ("bioPolicy", CodexErrorInfoValue.bio_policy),
         ):
             with self.subTest(code=code):
