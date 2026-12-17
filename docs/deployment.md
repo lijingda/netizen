@@ -95,7 +95,7 @@ purge 删除 Channel 数据库后受管工作区登记也消失；磁盘目录�
 
 ## 前置门禁
 
-Antigravity 实例先在服务账号下安装并登录 agy 1.5.26 或更高版本，确保登录 shell 的 PATH 可找到 `agy`，再运行 `netizen setup --backend agy`。setup 核验 ACP 握手；登录由 agy 自己管理。该实例只供所有者使用：飞书应用可用范围只含本人，不在有其他成员的群聊中启用。turbo 使用服务账号的文件权限，会自动批准 `ask`，限制操作请配置 `deny`。
+Antigravity 实例先在服务账号下安装并登录 agy 1.5.26 或更高版本，确保登录 shell 的 PATH 可找到 `agy`，再运行 `netizen setup --backend agy`。之后升级 agy（包括 agy 的自动更新）不需要重启实例：实例在下一条空闲时到达的输入切换到新安装的版本；安装位置改到 PATH 中的其他目录时才需重启。setup 核验 ACP 握手；登录由 agy 自己管理。该实例只供所有者使用：飞书应用可用范围只含本人，不在有其他成员的群聊中启用。turbo 使用服务账号的文件权限，会自动批准 `ask`，限制操作请配置 `deny`。
 
 Codex 实例先在将运行 Netizen 的账户中，通过 Codex CLI 或 Codex App 完成登录。若选择 CLI，可以
 独立确认：
