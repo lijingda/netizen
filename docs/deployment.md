@@ -21,7 +21,7 @@ user manager，macOS 14+ 使用当前 GUI 用户的 LaunchAgent，不提供 Laun
 | 调整工具环境、代理或证书 | [服务环境](#服务环境)及[安装前提](#安装)；修改账号 profile 后重启服务。 |
 | 配置项目、登录 Admin 或维护管理员 | [配置与管理页访问](#配置与管理页访问)。 |
 | 排查启动失败、未知状态或迁移失败 | [候选验证与切换](#候选验证与切换)、[Fail-closed 运维语义](#fail-closed-运维语义)、[平台服务管理器与日志](#平台服务管理器)。 |
-| 开发与发布 | [本地开发](CONTRIBUTING.md)、[Codex SDK 升级审查](#codex-sdk-升级审查)、[代码门禁与 live 触发条件](#代码门禁与按需实时兼容性验证)、[兼容性结论](#已验证的兼容性结论)、[正式发布](#发布正式-release)。 |
+| 开发与发布 | [本地开发](CONTRIBUTING.md)、[Codex SDK 升级审查](#codex-sdk-升级审查)、[agy 升级审查](#agy-升级审查)、[代码门禁与 live 触发条件](#代码门禁与按需实时兼容性验证)、[兼容性结论](#已验证的兼容性结论)、[正式发布](#发布正式-release)。 |
 
 ## 选择部署目标
 
@@ -293,6 +293,33 @@ container 两类 live probe。probe 要同时证明 lower/upper exact endpoint �
    [兼容性结论](#已验证的兼容性结论)。不能将候选计划写成已验证事实。单次日志、exact IDs
    和私有环境信息按该节约定留在验证产物中。升级审查不授权发布或部署。
 
+### agy 升级审查
+
+agy 不固定版本，原生更新本身不触发逐版验收（[ADR 0116](adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md) 第 5 条），实例在空闲时切换到新安装的版本（[ADR 0121](adr/0121-switch-the-agy-process-to-the-installed-version-when-idle.md)）。维护者要求审查新版本时，按本节进行。审查回答三件事：Netizen 是否要改；版本下限是否要提高；有移除条件的例外和关闭项能否移除。测试通过只证明已覆盖的行为，不能代替逐条审查。
+
+1. **确定基线。** 记录上次审查的版本（或当前下限）和目标版本。在隔离副本上运行 `agy update`，确认目标是否为最新稳定版。旧版本可取安装目录中 `agy update` 留下的 `agy.<纳秒>.old`，或上次审查保存的副本。
+2. **准备隔离环境。** 每个版本用一个一次性 HOME：复制服务账号的 agy 登录文件（`~/.gemini/antigravity-cli/antigravity-oauth-token` 和 `~/.config/antigravity/`，保持 0600），去掉 `XDG_*`，让 `PATH` 先找到该 HOME 中的副本；结束后删除复制的登录文件。不在真实 HOME 上运行旧版本。`agy usage` 等非 ACP 命令会启动原生后台更新，可能把旧副本换成新版本，所以每次采集前后核对 `agy --version`。
+3. **读完更新说明。** 用 `agy changelog` 列出区间内的全部条目，逐条判断是否触及下表的边界。触及的条目都要实测，不凭说明推断。
+4. **对比接口表面。** 在两个版本的隔离 HOME 中分别运行 `python -m scripts.probe_agy_surface --live --output <新文件>`，再用 `--compare <旧> <新>` 生成差异。[脚本](../scripts/probe_agy_surface.py)记录握手与能力、`session/new` 的配置和模式、命令列表、Netizen 读取的模型目录及其与新会话实测值是否一致、`session/list` 的行字段和特殊字符 cwd 的往返、裸 `/usage` 的应答形状、记录文件的步骤类型和字段、固定 SDK 不认识的更新类型，以及 CLI 帮助和 `usage --json` 的字段形状。它只产生原始材料：空差异不代表行为没有变化；脚本不适用于新版本时，在本次审查中修正它。
+5. **按边界核对。**
+
+   | Netizen 边界 | 关注点 |
+   | --- | --- |
+   | 握手门禁（`process.py`） | ACP 版本、`agentInfo.version`、会话能力、HTTP MCP、图片；新出现 delete 或 archive 能力时按第 7 步评估 |
+   | 会话目录与 cwd（`catalog.py`、`sessions.py`、`lifecycle.py`） | `session/list` 的行字段和 cwd；新建、恢复、分支使用的 cwd；含空格、中文和字面量 `%20` 的路径 |
+   | 段、追加、停止与退出（`execution.py`、`blocking.py`） | 应答和更新的先后、`stopReason`、取消、进程退出时挂起的请求 |
+   | 模型设置（`models.py`） | 模型和思考强度选项、切换模型时的沿用、默认值、拒绝形态 |
+   | 用量、命令与压缩（ADR 0117） | `usage_update` 的字段、命令列表中的 `compact`、新命令经 `//` 能否触发 |
+   | 权限（turbo） | `ask` 和 `deny` 规则在 turbo 下的行为 |
+   | MCP 身份与 Skills | `_meta` 中的会话和父会话身份、`additionalDirectories` 中的 Skills 发现 |
+   | 记录文件（`history.py`） | 步骤类型和字段、用户输入的包裹格式 |
+   | CLI 例外 | `conversations clean` 的退出码语义、`usage --json` 的字段 |
+   | 自动更新与切换（ADR 0121） | 替换方式、哪些命令启动更新、新版本能否恢复旧版本的会话 |
+
+6. **实时验证。** 在目标版本的隔离 HOME 中运行 `scripts/probe_agy_adapter.py --live` 的全部阶段，其临时目录已含空格、中文和 `%20`。`approval` 阶段由审查者把探针给出的 `ask` 规则写进这个隔离 HOME 的 agy 设置，再用同样方式临时加一条 `deny` 规则核对拒绝；不改服务账号的设置。对可疑条目，在新旧两版上用 Netizen 自己的适配器做定点对照。
+7. **评估移除条件与关闭项。** ADR 0116 第 7 条（ACP 提供会话删除）、第 8 条（公开的历史读取）、ADR 0117 第 3 条（公开的结构化额度接口）、归档（ACP 声明 archive 能力）。条件满足时另起 ADR。
+8. **分类结论。** 分为必须改、建议改、无需处理（写明理由）和既有问题（与本次升级无关，单列，由维护者决定）。在支持的版本上实测到 Netizen 的缺陷、且原生已在新版修复时，提高版本下限，不在本地增加防御分支。报告和原始证据保存在被 Git 忽略的本地研究目录，不保存登录文件、会话正文或思考内容。
+
 ### 代码门禁与按需实时兼容性验证
 
 所有面向 `main` 的代码先通过 `make check`。PR 和 main push 的 GitHub CI 都在 Linux x64
@@ -340,7 +367,7 @@ LaunchAgent 安装、启动和 ready 冒烟，不能用 CI 代替。
 只运行受影响的 phase。没有触及这些边界的迭代无需
 运行 live probe。
 
-修改 agy 适配器或其 ACP 接入时，按 [ADR 0116 §11](adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md#11-实施顺序与验收) 选择受影响的实时项目。用已登录的服务账号在 CI 外运行 `.venv/bin/python -m scripts.probe_agy_adapter --live --phase steer --evidence ./agy-steer.jsonl`（此例检查追加输入，证据路径须尚不存在）。探针在临时实例根和工作目录中创建、关闭和删除测试会话，证据仅记录脱敏结果。`approval` 阶段需维护者临时添加 `ask` 规则；1.5.30 起 turbo 下该规则发起权限请求，审批卡答复另由合成测试覆盖。单纯的 agy 原生版本更新不触发逐版验收。
+修改 agy 适配器或其 ACP 接入时，按 [ADR 0116 §11](adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md#11-实施顺序与验收) 选择受影响的实时项目。用已登录的服务账号在 CI 外运行 `.venv/bin/python -m scripts.probe_agy_adapter --live --phase steer --evidence ./agy-steer.jsonl`（此例检查追加输入，证据路径须尚不存在）。探针在临时实例根和工作目录中创建、关闭和删除测试会话，证据仅记录脱敏结果。`approval` 阶段需维护者临时添加 `ask` 规则；1.5.30 起 turbo 下该规则发起权限请求，审批卡答复另由合成测试覆盖。单纯的 agy 原生版本更新不触发逐版验收。维护者要求审查新版本时，按 [agy 升级审查](#agy-升级审查)进行。
 
 修改飞书过程消息适配层、固定的 `lark-channel-sdk` / `lark-oapi` 版本或过程消息展示时，
 在获准使用的实例和测试群运行 [ADR 0107](adr/0107-present-process-in-feishu-process-messages.md) 专项。

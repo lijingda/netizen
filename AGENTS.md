@@ -314,6 +314,8 @@ Boundaries and examples are in the [design principles](docs/CONTRIBUTING.md#设�
   [SDK upgrade review](docs/deployment.md#codex-sdk-升级审查): compare the full API and
   behavior changes, reassess adapters and workarounds, classify new capabilities,
   and report migration decisions and evidence beyond automated test results.
+- When asked to review a new agy release, follow the [agy upgrade review](docs/deployment.md#agy-升级审查);
+  a native agy update alone adds no per-version gate.
 - Use `make check` for the repository gate; it includes ruff and mypy. `CodexRuntime`
   and `ChannelApplication` are one-way layer chains enforced by mypy; follow the
   [static checks](docs/CONTRIBUTING.md#静态检查与类型债务) rules and never grow the typing
