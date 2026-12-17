@@ -500,7 +500,7 @@ class Probe:
 
 
 async def run_phase(phase):
-    with TemporaryDirectory(prefix="netizen-agy-probe-") as temporary:
+    with TemporaryDirectory(prefix="netizen agy 探针 %20-") as temporary:
         root = Path(temporary).resolve()
         previous = os.environ.get("NETIZEN_ROOT")
         os.environ["NETIZEN_ROOT"] = str(root)

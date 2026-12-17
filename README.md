@@ -67,7 +67,7 @@
 | Linux 或 macOS | Linux 使用 systemd user；macOS 14+ 支持 Apple Silicon 与 Intel，需已登录桌面 |
 | Python 3.11–3.14 | 使用用户选定的环境，不捆绑 Python；生产运行不依赖 Node.js |
 | Codex 实例 | 先在运行服务的同一账号下通过 Codex CLI 或 App 登录；不要求全局安装 CLI |
-| Antigravity 实例 | 服务账号已安装并登录 agy 1.5.26 或更高版本，登录 shell 的 PATH 可找到 `agy` |
+| Antigravity 实例 | 服务账号已安装并登录 agy 1.5.32 或更高版本，登录 shell 的 PATH 可找到 `agy` |
 | 飞书应用 | setup 引导创建或选择机器人应用；按租户要求完成授权、审批、发布和可用范围设置 |
 
 Netizen 使用服务账号的原生登录与工具权限。Codex 实例仅向受信用户开放。Antigravity 实例只供所有者本人使用，飞书应用可用范围只设本人，不在有其他成员的群里启用。

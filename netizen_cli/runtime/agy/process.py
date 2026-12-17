@@ -63,9 +63,9 @@ def _check_handshake(response: InitializeResponse) -> None:
     # Numeric identifiers have no leading zeros. Compare their length first so
     # the gate also handles identifiers larger than Python's int conversion limit.
     core = tuple((len(n), n) for n in parsed.group(1, 2, 3))
-    floor = ((1, "1"), (1, "5"), (2, "26"))
+    floor = ((1, "1"), (1, "5"), (2, "32"))
     if core < floor or (core == floor and parsed[4] is not None):
-        raise AgyUnavailable("需要 agy 1.5.26 或更高版本。")
+        raise AgyUnavailable("需要 agy 1.5.32 或更高版本。")
     caps = response.agent_capabilities
     if caps is None or caps.session_capabilities is None:
         raise AgyUnavailable("agy 缺少所需的会话功能。")

@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "agentInfo": {"name": "fixture", "version": "1.5.26"},
+  "agentInfo": {"name": "fixture", "version": "1.5.32"},
   "agentCapabilities": {
     "sessionCapabilities": {
       "list": {}, "resume": {}, "close": {}, "fork": {}, "additionalDirectories": {}
