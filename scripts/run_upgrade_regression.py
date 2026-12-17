@@ -82,9 +82,10 @@ REGISTRY = (
       for phase in ("mcp", "mcp-recovery", "dispatch", "manual", "binding")),
     Step("project-delete", "account", "probe_project_delete.py", live=True,
          evidence="project-delete"),
-    # Two providers: saved identity, cold rejection/recovery and warm/cold fork migration.
+    # Provider continuity/recovery and oversized turn/start and turn/steer.
     Step("provider-admission", "isolated", "probe_model_provider_admission.py",
-         ("--timeout", "100", "--output", "{json}"), deadline=120, grace=5, evidence_source="json"),
+         ("--timeout", "100", "--output", "{json}"), deadline=120, grace=5,
+         evidence="scenarios", evidence_source="json", case_count=3),
     Step("scheduled-outcome-mount", "isolated", "probe_scheduled_outcome_mount.py",
          ("--output", "{json}"), deadline=300, evidence="cases", evidence_source="json", case_count=6),
     Step("work-item-mount", "isolated", "probe_work_item_mount.py",

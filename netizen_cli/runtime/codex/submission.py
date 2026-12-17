@@ -30,7 +30,7 @@ from ...domain import (
 from ...model_settings import ModelCatalogError, TurnModelSettings
 from ..admission import require_unchanged_revisions, revisions as binding_revisions
 from ..contracts import (
-    ModelProviderRejected,
+    NativeSubmissionRejected,
     NativeThread,
     NativeTurnHandle,
     RuntimeClosed,
@@ -53,7 +53,7 @@ from ..contracts import (
 from ...prompt_inputs import PreparedPrompt
 from .native_inputs import to_codex_input
 from .native_values import (
-    _model_provider_rejection,
+    _input_rejection,
     _thread_creation_cwd,
     _accepted_execution_cwd,
 )
@@ -286,7 +286,7 @@ class SubmissionRuntime(CompactionRuntime):
             )
         except BaseException as error:
             self._admission.fail_initial(run_id, binding.id, begun=initial.begun,
-                                         rejected=isinstance(error, ModelProviderRejected))
+                                         rejected=isinstance(error, NativeSubmissionRejected))
             raise
 
     async def submit_external(
@@ -551,7 +551,7 @@ class SubmissionRuntime(CompactionRuntime):
                     external_model=external_model,
                     external=external,
                 )
-            except ModelProviderRejected:
+            except NativeSubmissionRejected:
                 self._schedule_subscription_release_locked(subscription)
                 raise
 
@@ -853,7 +853,7 @@ class SubmissionRuntime(CompactionRuntime):
             self._resolve_turn_start(binding_id, StartFailure.UNKNOWN)
             raise
         except Exception as error:
-            rejection = _model_provider_rejection(error)
+            rejection = _input_rejection(error)
             if rejection is not None:
                 self._resolve_turn_start(binding_id, StartFailure.REJECTED)
                 raise rejection from error

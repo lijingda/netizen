@@ -16,7 +16,7 @@ from openai_codex import AsyncCodex, CodexConfig, ImageInput, InternalRpcError, 
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.bindings import BindingNotFound, BindingStore, ProjectDisabled
 from netizen_cli.runtime.codex.runtime import (
-    ModelProviderRejected, ActiveState, CodexRuntime, RuntimeClosed, ScheduledInitialStartConflict,
+    InputTooLarge, ModelProviderRejected, ActiveState, CodexRuntime, RuntimeClosed, ScheduledInitialStartConflict,
     ScheduledTurnReadError, SkillReferenceError, SubmitDisposition, ThreadLifecycleState,
     ThreadLifecycleStateUnknown, TurnObservationUnavailable, TurnStartFailed,
 )
@@ -29,7 +29,7 @@ from netizen_cli.schedules.models import ScheduleConflict, ScheduleRule
 from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettings
 from tests.test_codex_runtime import (
     FakeCodex, FakeSkillCatalog, FakeTerminalCleanup, FakeThread,
-    FakeThreadDeleteControl, FakeGoalControl, FakeSideThreadControl, GoalStatus, goal_snapshot, fake_skills,
+    FakeThreadDeleteControl, FakeGoalControl, FakeSideThreadControl, GoalStatus, goal_snapshot, fake_skills, oversized_error,
 )
 from tests.test_sdk_gap_adapter import _close_probe_pipes
 
@@ -263,23 +263,29 @@ class ScheduledRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.codex.fork_calls, [(source.native_thread_id, {"ephemeral": ephemeral, "include_turns": False})
                                                 for ephemeral in (False, True)])
 
-    async def test_provider_rejection_releases_initial_as_input_rejected(self):
-        run_id, binding = self.occurrence()
-        error = InvalidRequestError(-32600, "provider rejected", data={
+    async def test_native_rejection_releases_initial_as_input_rejected(self):
+        missing_provider = InvalidRequestError(-32600, "provider rejected", data={
             "type": "modelProviderNotConfigured", "modelProvider": "missing",
         })
-        with patch.object(FakeThread, "turn", side_effect=error) as turn:
-            with self.assertRaises(ModelProviderRejected):
-                await self.start(run_id, binding)
-        turn.assert_awaited_once()
-        run = self.store.schedules.get_run(run_id)
-        self.assertEqual(run.barrier, "released")
-        self.assertEqual(run.error_code, "input_rejected")
-        self.assertIsNone(run.initial_turn_id)
-        self.assertIsNotNone(self.store.get(binding.id).native_thread_id)
-        self.assertNotIn(binding.id, self.runtime._active)
-        self.assertEqual(self.codex.handles, [])
-        self.assertTrue(self.runtime._accepting)
+        for error, expected in ((missing_provider, ModelProviderRejected), (oversized_error(), InputTooLarge)):
+            with self.subTest(rejection=expected):
+                run_id, binding = self.occurrence()
+                with patch.object(FakeThread, "turn", side_effect=error) as turn:
+                    with self.assertRaises(expected):
+                        await self.start(run_id, binding)
+                turn.assert_awaited_once()
+                run = self.store.schedules.get_run(run_id)
+                self.assertEqual(run.barrier, "released")
+                self.assertEqual(run.error_code, "input_rejected")
+                self.assertIsNone(run.initial_turn_id)
+                self.assertIsNotNone(self.store.get(binding.id).native_thread_id)
+                self.assertNotIn(binding.id, self.runtime._active)
+                self.assertEqual(self.codex.handles, [])
+                self.assertTrue(self.runtime._accepting)
+        self.codex.complete_immediately = True
+        other = await self.start(*self.occurrence())
+        other.release_receipt_attempt()
+        self.assertTrue(await self.runtime.wait_idle(timeout=1))
 
     async def test_immediate_terminal_releases_before_receipt_delivery(self):
         run_id, binding = self.occurrence()

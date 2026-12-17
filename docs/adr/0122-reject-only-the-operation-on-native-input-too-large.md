@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-17
 amends: 0093
 related: 0088, 0090, 0112
@@ -35,7 +35,7 @@ Netizen 目前不识别这个错误：
 修订 ADR 0093：在“已验证未投递”分类中增加原生超长输入拒绝。
 
 1. **只认一种结构化形状**：公开 `InvalidParamsError`、code `-32602`、`data` 为字典，`input_error_code` 等于
-   `input_too_large`，且 `max_chars`、`actual_chars` 为整数。不匹配文案或异常链；其他 `-32602` 和形状不符的响应仍按
+   `input_too_large`，且 `max_chars`、`actual_chars` 为非负整数（不含布尔值）。不匹配文案或异常链；其他 `-32602` 和形状不符的响应仍按
    本次操作原有的规则处理。原生若改变形状，分类自然回到原有的未知规则，由下文的探针在升级时发现。
 2. **只用于携带输入的请求**：普通与定时首轮 `turn/start`、Side `turn/start`、ExternalMessage 的启动或加入，以及普通、
    Side 与 Goal 物理 Turn 的 steer。resume、fork、compact、rename 不携带输入，不适用。Goal 目标最多 4,000 字符，

@@ -59,7 +59,7 @@ from .native_inputs import to_codex_input
 from .. import limits
 from .native_values import (
     _final_agent_response,
-    _model_provider_rejection,
+    _input_rejection,
     _enum_value,
     _native_cwd,
     _thread_status_type,
@@ -543,7 +543,7 @@ class SideRuntime(SubmissionRuntime):
             try:
                 handle = await session.thread.turn(native_input, **turn_kwargs)
             except BaseException as error:
-                rejection = _model_provider_rejection(error)
+                rejection = _input_rejection(error)
                 if rejection is not None:
                     raise rejection from error
                 session.state = SideSessionState.CLOSING

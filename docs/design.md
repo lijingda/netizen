@@ -397,13 +397,22 @@ model、config 或 env override。
 [ADR 0093](adr/0093-reject-only-the-operation-on-native-provider-mismatch.md) 另将结构化
 provider 拒绝视为已验证未投递：仅公开 `InvalidRequestError`、code `-32600` 且字典
 `data` 能按生成的 `ModelProviderError` 校验时，resume、turn/start（含 ExternalMessage
-和定时首轮）、steer、compact 只拒绝本次操作。保留 Binding／Goal／原执行与上下文边界，
-不关闭全局 admission、不重试或新建替代 Thread；未启动 Turn 的订阅排期释放，Side
-保持 open/idle，compaction 释放本次预留，定时首轮以 `input_rejected` 释放交接。
-归档恢复仍如实报告已解除归档的部分结果；rename 释放 lifecycle 后透传原因。
+和定时首轮）、steer、compact 只拒绝本次操作。
+[ADR 0122](adr/0122-reject-only-the-operation-on-native-input-too-large.md) 将结构化超长输入拒绝
+纳入已验证未投递，仅适用于普通、定时首轮与 Side 的 turn/start、ExternalMessage 启动或加入，
+以及普通、Side 与 Goal 物理 Turn 的 steer。只认公开 `InvalidParamsError`、code `-32602`、
+字典 `data` 中 `input_error_code` 为 `input_too_large` 且 `actual_chars`、`max_chars` 均为
+非负整数（不含布尔值）。按响应提示字符数和上限，建议精简或分条发送。Netizen 不预检长度、
+截断或自动拆分输入。其他参数错误沿用原操作的失败规则。
+
+两类拒绝均保留 Binding／Goal／原执行与上下文边界，不关闭全局 admission、不重试或新建替代
+Thread，不登记成功回执，清理本次未投递的附件。未启动 Turn 的订阅排期释放，Side 启动被拒后
+保持 open/idle，定时首轮以 `input_rejected` 释放交接，协作回执报告拒绝。
+压缩、归档恢复和重命名仍只适用 provider 分类。compaction 释放本次预留，
+归档恢复仍如实报告已解除归档的部分结果，rename 释放 lifecycle 后透传原因。
 Goal set 经 SDK helper 仍按原 mutation unknown 处理，未结构化配置读取失败不在此分类中。
 自 SDK/App Server `0.169.0` 起，会话保留自己保存的 provider；修改默认 provider 后，
-旧会话继续使用原 provider，新会话使用新默认。当前结构化拒绝只有
+旧会话继续使用原 provider，新会话使用新默认。当前结构化 provider 拒绝只有
 `modelProviderNotConfigured`（冷恢复时原 provider 定义已删除，在提交前拒绝、零模型请求）
 和 `modelProviderPolicyConflict`（组织 managed requirements 冲突，在提交前拒绝）。
 `modelProviderMismatch` 已无产生者，保留既有识别。客户端 resume 显式换 provider 的
@@ -1260,7 +1269,8 @@ release gate，也不让 observer 成为终态权威；这个边界不删除或�
 ### 普通 Turn 停止与压缩
 
 running 时普通消息调用同一 handle 的 `steer()`；stopping 明确拒绝。steer 若恰好
-撞上完成，只提示重发。普通、Side、Goal 的一般 steer SDK/RPC 失败共用
+撞上完成，只提示重发。结构化 provider 或超长输入拒绝（ADR 0093、0122）确认本条未投递，
+原 Turn 继续执行。普通、Side、Goal 的一般 steer SDK/RPC 失败共用
 [ADR 0088](adr/0088-align-steer-failures-and-input-resume-rejections.md) 的处理：报告本次
 追加未确认，保留原执行和观察，不自动重试，不登记成功回执、计数或 Context Boundary，
 不额外关闭其他会话准入。取消等待仍关闭全局准入，Side/Goal 保留各自 closing/unknown；
@@ -4160,7 +4170,7 @@ SDK/App Server 升级的检查集合、触发条件和顺序统一见
 | Admin mutation response loss/cancellation | grant 已消费，只报告已知结果 | 不自动重试；native 操作按下列各自范围隔离 | [管理动作](#管理动作与确认) |
 | Project 删除部分失败/超时/取消 | 保留停用 Project 与完成/剩余项；未知限 exact Binding/Side | 不回滚已删对象、不在重启后续删，重新预览确认 | [Project 删除](#project-删除与交接) |
 | 引用回查或 sender 姓名不可解析 | 本条明确失败、不调用 Codex；回查非持久 | 不自动重试、不用“未知发送者”；群引用需 `im:message.group_msg`；roster 缺 `im:chat.members:read`、权限未随版本发布或仍缺名均拒绝，撤回/超时/身份变化按输入规则 | [引用](#引用读取与-sdk-内容适配)、[sender](#当前消息与来源投影) |
-| start/resume、Context Boundary 提交副作用未知 | 按对应规则保留占用、关闭进程级 admission；已验证 resume 明确拒绝及结构化 provider 拒绝（ADR 0093）只拒绝本次操作 | 保留 Binding，不新建替代 Thread/自动重放；直接 resume unknown 不套用 unarchive 的局部边界 | [身份](#scopebinding-与会话配置)、[生命周期](#普通会话生命周期)、[边界](#补充历史与上下文边界) |
+| start/resume、Context Boundary 提交副作用未知 | 按对应规则保留占用、关闭进程级 admission；已验证的 resume 拒绝、结构化 provider 拒绝（ADR 0093）及 turn/start 超长输入拒绝（ADR 0122）只拒绝本次操作 | 保留 Binding，不新建替代 Thread/自动重放；直接 resume unknown 不套用 unarchive 的局部边界 | [身份](#scopebinding-与会话配置)、[生命周期](#普通会话生命周期)、[边界](#补充历史与上下文边界) |
 | ordinary 权威观测暂不可得 | 一次≤5 秒/3 次 I/O 恢复；仍未知则 Binding-local `turn-observation-unavailable`、无周期 I/O | exact active/inProgress 恢复无时限轮询；可经 `/sessions` 重检、停止、归档/删除，lifecycle 不等观察恢复 | [普通终态](#普通-turn-终态与观测恢复) |
 | completion 请求窗口／read recovery | `handle.run()` 请求窗口通知保留与公开 read recovery 均有 synthetic 门禁 | 普通持久 Thread 用公开 read；Side 仅唯一 `handle.run()`、不加持久 recovery；[证据](deployment.md#代码门禁与按需实时兼容性验证) | [普通终态](#普通-turn-终态与观测恢复)、[Side](#side-运行与关闭) |
 | ordinary/Side/Goal 一般 steer 错误 | 原执行/观察保持、本次追加未确认，不改变 Side/Goal 状态或其他 Binding 准入 | 不重试/登记成功；取消仍全局关闭、Side closing/Goal unknown；Goal receipt 畸形或 physical Turn 不符同样 unknown/关闭 | [共享 steer 规则](#普通-turn-停止与压缩)（ADR 0088） |

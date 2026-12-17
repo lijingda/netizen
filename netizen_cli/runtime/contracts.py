@@ -244,7 +244,20 @@ class ThreadResumeNotFound(ThreadLifecycleError):
     """Native resume explicitly found no restorable record for the exact ID."""
 
 
-class ModelProviderRejected(ThreadLifecycleError, InputRejected):
+class NativeSubmissionRejected(ThreadLifecycleError, InputRejected):
+    """The native service rejected this operation before submission (ADRs 0093, 0122)."""
+
+
+class InputTooLarge(NativeSubmissionRejected):
+    """The native input exceeded the character limit reported for this request."""
+
+    def __init__(self, message: str, *, actual_chars: int, max_chars: int) -> None:
+        super().__init__(message)
+        self.actual_chars = actual_chars
+        self.max_chars = max_chars
+
+
+class ModelProviderRejected(NativeSubmissionRejected):
     """App Server rejected one resume or input before submitting it (ADR 0093).
 
     Its structured ``ModelProviderError`` proves that the request was not sent.

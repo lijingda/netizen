@@ -7,6 +7,7 @@ from typing import Literal
 
 from openai_codex import (
     InternalRpcError,
+    InvalidParamsError,
     InvalidRequestError,
     MethodNotFoundError,
     TransportClosedError,
@@ -23,7 +24,9 @@ from ...bindings import (
     ThreadBinding,
 )
 from ..contracts import (
+    InputTooLarge,
     ModelProviderRejected,
+    NativeSubmissionRejected,
     SteerRace,
     ThreadCatalogError,
     ContextWindowUsage,
@@ -101,6 +104,27 @@ def _model_provider_rejection(error: BaseException) -> ModelProviderRejected | N
     return ModelProviderRejected(
         f"{reason}，Codex 拒绝执行本次操作，未发送给模型。"
         f"{recovery}；其他会话不受影响。"
+    )
+
+
+def _input_rejection(error: BaseException) -> NativeSubmissionRejected | None:
+    """Only turn/start and turn/steer can prove an oversized input (ADR 0122)."""
+
+    return _model_provider_rejection(error) or _input_too_large_rejection(error)
+
+
+def _input_too_large_rejection(error: BaseException) -> InputTooLarge | None:
+    if not isinstance(error, InvalidParamsError) or error.code != -32602:
+        return None
+    data = error.data
+    if not isinstance(data, dict) or data.get("input_error_code") != "input_too_large":
+        return None
+    actual, limit = data.get("actual_chars"), data.get("max_chars")
+    if type(actual) is not int or type(limit) is not int or actual < 0 or limit < 0:
+        return None
+    return InputTooLarge(
+        f"本条输入约 {actual:,} 字符，超过 Codex 单次输入上限 {limit:,} 字符，未执行；可精简或分成多条发送。",
+        actual_chars=actual, max_chars=limit,
     )
 
 
