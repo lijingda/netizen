@@ -53,6 +53,7 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 | [0112](0112-delegate-native-semantics-and-defer-antigravity.md) | 原生已实现的语义交给原生决定，Antigravity 待 ACP v2 后再接入 | 架构决策 | 有效 | 修订 [0111](0111-define-an-extensible-backend-contract.md)，[0116](0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md) 修订本条 |
 | [0116](0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md) | 以会话流模型在 ACP v1 上接入 Antigravity | 架构决策 | 有效 | 修订 [0096](0096-read-admin-conversations-through-summary-turn-pages.md)、[0106](0106-present-each-physical-turn-as-one-feishu-presentation-turn.md)、[0107](0107-present-process-in-feishu-process-messages.md)、[0111](0111-define-an-extensible-backend-contract.md)、[0112](0112-delegate-native-semantics-and-defer-antigravity.md)，[0117](0117-open-context-usage-compaction-and-quota-on-antigravity.md) 修订本条 |
 | [0117](0117-open-context-usage-compaction-and-quota-on-antigravity.md) | 在 agy 上开放上下文用量、压缩与账号额度 | 架构决策 | 有效 | 修订 [0116](0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md) |
+| [0121](0121-switch-the-agy-process-to-the-installed-version-when-idle.md) | agy 升级后，在空闲时切换到新安装的版本 | 架构决策 | 草案 | 修订 [0116](0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md) |
 
 ## 会话身份、生命周期与并发
 
