@@ -338,18 +338,6 @@ class TurnActivityProjectionTest(unittest.TestCase):
                 1,
                 None,
             ),
-            (
-                # Persistent Turns wait through the native sleep tool.
-                {
-                    "type": "sleep",
-                    "id": "sleep-one",
-                    "durationMs": 987654321,
-                    "startedAtMs": 1,
-                },
-                TurnActivityKind.TOOL,
-                1,
-                "sleep",
-            ),
         )
 
         projected = []
@@ -371,9 +359,28 @@ class TurnActivityProjectionTest(unittest.TestCase):
             "do-not-show",
             "private-thread",
             "file-private-image",
-            "987654321",
         ):
             self.assertNotIn(forbidden, safe)
+
+    def test_native_sleep_is_one_tool_operation_without_its_duration(self) -> None:
+        # Persistent Turns wait through the native sleep tool; a steer can end
+        # the sleep long before the requested duration.
+        item = {"type": "sleep", "id": "sleep-one", "durationMs": 987654321, "startedAtMs": 1000}
+        started = _project_item(item, started_at_ms=1000)
+        completed = _project_item(
+            {**item, "completedAtMs": 21000}, completed=True, completed_at_ms=21000,
+        )
+        for event, status, timestamp in (
+            (started, TurnActivityStatus.IN_PROGRESS, 1000),
+            (completed, TurnActivityStatus.COMPLETED, 21000),
+        ):
+            assert event is not None
+            self.assertEqual(event.item_id, "sleep-one")
+            self.assertIs(event.kind, TurnActivityKind.TOOL)
+            self.assertIs(event.status, status)
+            self.assertEqual(event.event_timestamp_ms, timestamp)
+            self.assertEqual(event.text, "sleep")
+            self.assertNotIn("987654321", repr(event))
 
     def test_command_summaries_use_native_details_with_raw_command_fallback(self) -> None:
         fallback = "执行命令 · pytest tests/test_forms.py -q"

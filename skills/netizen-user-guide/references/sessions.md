@@ -216,8 +216,9 @@ Antigravity 可在 `/new`、`/config`、聊天默认和定时计划中选择模�
 - 没有 Netizen 会话配置时，三项显示“继承 Codex”，启动 Turn 时不显式传入三项覆盖；
   这表示配置来源，不声称已经反查到 Codex 的实际有效值。保存显式选择后，每次新 Turn
   都会重新解析并应用；当前 running Turn 仍沿用其启动配置。
-- 部分模型提供 `persistent` Effort：Agent 在同一个 Turn 内长时间工作，需要等待时调用原生 `sleep`，过程卡显示
-  “调用工具：sleep”。在话题里发消息会立即唤醒它并按新消息继续；`/stop` 照常停止。
+- 部分模型提供 `persistent` Effort：Agent 在同一个 Turn 内长时间工作，需要等待时调用原生 `sleep`；开启过程展示且显示
+  最近操作时，过程卡或过程消息显示“调用工具：sleep”。向仍在等待的当前会话发送补充消息（群聊和群话题需 @机器人），
+  本轮收到后会提前结束等待并按新消息继续；也可用 `/stop` 停止本轮。
 - 不提供 `/model`、`/effort` 或 `/fast` 独立命令。Fast 是同一模型的 Service Tier；Codex Spark 是独立 Model。
 
 相关说明：[任务反馈的展示规则](feedback-and-files.md)、[群聊消息读取范围](messages.md#群聊的--时读取的消息范围)、

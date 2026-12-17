@@ -1957,7 +1957,7 @@ usage；不生成 elapsed time、百分比或 ETA，commentary/checklist 沿用�
 两种类型下，Runtime 都用现有 consumer/poll loop 或 Goal 唯一 Tap 更新 Activity。Presenter
 轮询同一快照，只按新 revision 或生命周期事件触发写入。阶段性答案与结构化问题共用既有观察链。
 event-store 及 Goal 唯一 Tap 门禁统一见
-[SDK 适配边界](#sdk-适配边界)；只接受 ADR 0052/0071/0079 白名单，未知事件忽略，白名单
+[SDK 适配边界](#sdk-适配边界)；只接受本节上述白名单（源自 ADR 0052/0071/0079），未知事件忽略，白名单
 shape 变化 fail closed，不扩展为任意通知或私有 RPC gateway。进度卡、`/status` 和分页
 callback 共用上述窗口、时间与过滤规则；观察/展示失败不改变 Turn、steer、stop、终态或最终回复。
 
