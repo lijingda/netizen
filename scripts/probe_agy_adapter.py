@@ -357,9 +357,9 @@ class Probe:
         finally:
             loop.remove_reader(sys.stdin.fileno())
         try:
-            # Restart so the native process certainly reads the rule. On agy 1.5.26 the
-            # skip-permissions flag auto-approves ask-rule matches (ADR 0116 section 4); this
-            # phase records which behavior the installed agy shows instead of asserting one.
+            # Restart so the native process certainly reads the rule. Since agy 1.5.30, ACP reads saved
+            # permission rules and turbo raises a request for an ask match (ADR 0116 section 4); this phase records
+            # which behavior the installed agy shows instead of asserting one.
             await self.runtime.close()
             await self.start_process()
             await self.prompt(text)

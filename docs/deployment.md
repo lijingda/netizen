@@ -95,7 +95,7 @@ purge 删除 Channel 数据库后受管工作区登记也消失；磁盘目录�
 
 ## 前置门禁
 
-Antigravity 实例先在服务账号下安装并登录 agy 1.5.32 或更高版本，确保登录 shell 的 PATH 可找到 `agy`，再运行 `netizen setup --backend agy`。之后升级 agy（包括 agy 的自动更新）不需要重启实例：实例在下一条空闲时到达的输入切换到新安装的版本；安装位置改到 PATH 中的其他目录时才需重启。setup 核验 ACP 握手；登录由 agy 自己管理。该实例只供所有者使用：飞书应用可用范围只含本人，不在有其他成员的群聊中启用。turbo 使用服务账号的文件权限，会自动批准 `ask`，限制操作请配置 `deny`。
+Antigravity 实例先在服务账号下安装并登录 agy 1.5.32 或更高版本，确保登录 shell 的 PATH 可找到 `agy`，再运行 `netizen setup --backend agy`。之后升级 agy（包括 agy 的自动更新）不需要重启实例：实例在下一条空闲时到达的输入切换到新安装的版本；安装位置改到 PATH 中的其他目录时才需重启。setup 核验 ACP 握手；登录由 agy 自己管理。该实例只供所有者使用：飞书应用可用范围只含本人，不在有其他成员的群聊中启用。turbo 使用服务账号的文件权限：需要在飞书中确认的操作配置 `ask`（显示审批卡），禁止的操作配置 `deny`。
 
 Codex 实例先在将运行 Netizen 的账户中，通过 Codex CLI 或 Codex App 完成登录。若选择 CLI，可以
 独立确认：
@@ -340,7 +340,7 @@ LaunchAgent 安装、启动和 ready 冒烟，不能用 CI 代替。
 只运行受影响的 phase。没有触及这些边界的迭代无需
 运行 live probe。
 
-修改 agy 适配器或其 ACP 接入时，按 [ADR 0116 §11](adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md#11-实施顺序与验收) 选择受影响的实时项目。用已登录的服务账号在 CI 外运行 `.venv/bin/python -m scripts.probe_agy_adapter --live --phase steer --evidence ./agy-steer.jsonl`（此例检查追加输入，证据路径须尚不存在）。探针在临时实例根和工作目录中创建、关闭和删除测试会话，证据仅记录脱敏结果。turbo 下显式 `ask` 已实测会自动批准，审批卡答复另由合成测试覆盖。单纯的 agy 原生版本更新不触发逐版验收。
+修改 agy 适配器或其 ACP 接入时，按 [ADR 0116 §11](adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md#11-实施顺序与验收) 选择受影响的实时项目。用已登录的服务账号在 CI 外运行 `.venv/bin/python -m scripts.probe_agy_adapter --live --phase steer --evidence ./agy-steer.jsonl`（此例检查追加输入，证据路径须尚不存在）。探针在临时实例根和工作目录中创建、关闭和删除测试会话，证据仅记录脱敏结果。`approval` 阶段需维护者临时添加 `ask` 规则；1.5.30 起 turbo 下该规则发起权限请求，审批卡答复另由合成测试覆盖。单纯的 agy 原生版本更新不触发逐版验收。
 
 修改飞书过程消息适配层、固定的 `lark-channel-sdk` / `lark-oapi` 版本或过程消息展示时，
 在获准使用的实例和测试群运行 [ADR 0107](adr/0107-present-process-in-feishu-process-messages.md) 专项。
