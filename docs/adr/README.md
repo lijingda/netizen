@@ -79,6 +79,7 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 | [0082](0082-restore-archived-sessions-from-exact-native-results.md) | 归档恢复直接使用精确原生结果 | 架构决策 | 有效 |  |
 | [0088](0088-align-steer-failures-and-input-resume-rejections.md) | 统一追加输入失败与普通消息的恢复拒绝 | 架构决策 | 有效 | 被 [0093](0093-reject-only-the-operation-on-native-provider-mismatch.md) 修订 |
 | [0093](0093-reject-only-the-operation-on-native-provider-mismatch.md) | 原生模型提供方拒绝只拒绝本次操作 | 架构决策 | 有效 |  |
+| [0122](0122-reject-only-the-operation-on-native-input-too-large.md) | 原生超长输入拒绝只拒绝本次操作 | 架构决策 | 草案 | 修订 [0093](0093-reject-only-the-operation-on-native-provider-mismatch.md) |
 | [0094](0094-preserve-execution-observation-on-delete-rejection.md) | 删除明确拒绝时保留原执行观测 | 架构决策 | 有效 |  |
 | [0097](0097-fork-into-chat-main-lines-with-replacement-confirmation.md) | 持久分支可落到聊天主线，替换当前会话前确认 | 架构决策 | 有效 |  |
 
