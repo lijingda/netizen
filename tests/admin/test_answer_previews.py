@@ -135,9 +135,11 @@ class AnswerPreviewsTest(unittest.TestCase):
         self.assertIn(r"x · a\|b", "".join(table.text))
 
     def test_web_citations_use_ordinary_external_links(self):
-        for url, label in (
-            ("http://example.org/sheet/?a=1&b=2#gid=0", None),
-            ("https://example.org/a)b?q=%20&amp;#part", "来源 [表格] **一**"),
+        plain = "http://example.org/sheet/?a=1&b=2#gid=0"
+        for url, label, href, visible in (
+            (plain, None, plain, plain),
+            ("https://example.org/a)b?q=%20&amp;#part", "来源 [表格] **一**",
+             "https://example.org/a)b?q=%20&#part", "来源 ［表格］ 一"),
         ):
             with self.subTest(url=url):
                 attrs = f' label="{label}"' if label else ""
@@ -145,9 +147,9 @@ class AnswerPreviewsTest(unittest.TestCase):
                 answer = NativeLatestAnswer("thread", "turn", "completed", text)
                 parsed = ParsedHTML(render_answer_preview(answer, answer_link=answer_file_link)["markdownHtml"])
                 self.assertEqual(parsed.attributes("a"), [
-                    {"href": url, "rel": "noopener noreferrer", "target": "_blank"},
+                    {"href": href, "rel": "noopener noreferrer", "target": "_blank"},
                 ])
-                self.assertEqual("".join(parsed.text).strip(), label or url)
+                self.assertEqual("".join(parsed.text).strip(), visible)
 
     def test_static_and_unavailable_citations(self):
         for path, label in (("sub/a", "a"), ("/dir/", "dir/"), ("/x:12", "x:12"), ("/x:10001", "x:10001"),

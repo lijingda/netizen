@@ -10,18 +10,42 @@ CITATION = ':codex-file-citation{path="/tmp/report.pdf"}'
 
 class FileCitationsTest(unittest.TestCase):
     def test_feishu_web_citation_text_and_destination(self):
-        for url, label in (
-            ("http://example.org/sheet/?a=1&b=2#gid=0", None),
-            ("https://example.org/a)b?q=%20&amp;#part", "来源 [表格] **一**"),
+        for url, label, expected_label, destination, href, text in (
+            (
+                "http://example.org/r_1?a[]=1&b=2#gid=0", None,
+                "http://example.org/r_1?a［］=1&b=2#gid=0", "http://example.org/r_1?a[]=1&b=2#gid=0",
+                "http://example.org/r_1?a%5B%5D=1&b=2#gid=0", "http://example.org/r_1?a［］=1&b=2#gid=0",
+            ),
+            (
+                "https://example.org/a)b?q=%20&amp;#part", "来源 [表格] **x**",
+                "来源 ［表格］ **x**", "https://example.org/a)b?q=%20&amp;#part",
+                "https://example.org/a)b?q=%20&#part", "来源 ［表格］ x",
+            ),
+            (
+                r"https://example.org/a(b <c>\d|e", r"表_1 <a>|`b`\c",
+                r"表_1 ＜a＞｜ˋbˋ\c", "https://example.org/a(b%20%3Cc%3E%5Cd%7Ce",
+                "https://example.org/a(b%20%3Cc%3E%5Cd%7Ce", r"表_1 ＜a＞｜ˋbˋ\c",
+            ),
         ):
             with self.subTest(url=url):
                 attrs = f' label="{label}"' if label else ""
                 markdown = feishu_answer_text(f':codex-file-citation{{path="{url}"{attrs}}}')
+                self.assertEqual(markdown, f"[{expected_label}](<{destination}>)")
                 tokens, _ = parse_markdown(markdown)
                 children = tokens[1].children
-                self.assertEqual([t.type for t in children], ["link_open", "text", "link_close"])
-                self.assertEqual(children[0].attrGet("href"), url)
-                self.assertEqual(children[1].content, label or url)
+                self.assertEqual([t.type for t in children if t.type.startswith("link_")], ["link_open", "link_close"])
+                self.assertEqual(children[0].attrGet("href"), href)
+                self.assertEqual("".join(t.content for t in children if t.type == "text"), text)
+
+    def test_web_citation_stays_in_one_table_cell(self):
+        citation = r':codex-file-citation{path="https://example.org/a\|b" label="表\|格"}'
+        table = "| 来源 |\n| --- |\n| {} |"
+        markdown = feishu_answer_text(table.format(citation))
+        self.assertEqual(markdown, table.format(r"[表\｜格](<https://example.org/a%5C%7Cb>)"))
+        tokens, _ = parse_markdown(markdown)
+        self.assertEqual(sum(t.type == "td_open" for t in tokens), 1)
+        links = [c.attrGet("href") for t in tokens for c in t.children or () if c.type == "link_open"]
+        self.assertEqual(links, ["https://example.org/a%5C%7Cb"])
 
     def test_feishu_non_web_citations_use_file_labels(self):
         for path, label in (

@@ -96,6 +96,11 @@ def image_locations(tokens: Sequence[Token]) -> Iterator[tuple[Token, LinkPositi
 _LABEL_TRANSLATION = str.maketrans("[]<>|`", "［］＜＞｜ˋ")
 
 
+def inert_link_text(text: str) -> str:
+    # Feishu cards show backslash escapes literally in link text.
+    return text.translate(_LABEL_TRANSLATION)
+
+
 @dataclass(frozen=True, slots=True)
 class ImageSite:
     start: int
@@ -107,8 +112,7 @@ class ImageSite:
 
     @property
     def label(self) -> str:
-        # Feishu shows backslash escapes literally in link text.
-        return _image_label(self.alt_source, self.src).translate(_LABEL_TRANSLATION)
+        return inert_link_text(_image_label(self.alt_source, self.src))
 
     def placeholder(self, detail: str) -> str:
         label = self.label
