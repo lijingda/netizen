@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -20,8 +21,9 @@ from ..user_questions import (
     question_target_payload,
 )
 from ..completion_mention import valid_completion_mention_user_id
+from ..result_images import images_as_text
 from .callbacks import CardActionError, _builder, _notice, _plain, _plain_text
-from .reply import TURN_FILE_CARD_JSON_LIMIT_BYTES
+from .reply import TURN_FILE_CARD_JSON_LIMIT_BYTES, feishu_answer_text
 
 
 _KIND = "netizen_question"
@@ -30,6 +32,7 @@ _CHOICE = "netizen_question_choice"
 _TEXT = "netizen_question_text"
 _MAX_ANSWER_CHARS = 1000
 QUESTION_CARD_JSON_LIMIT_BYTES = TURN_FILE_CARD_JSON_LIMIT_BYTES
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +201,15 @@ def numbered_suggestions(labels: tuple[str, ...]) -> list[str]:
     return [f"{index + 1}. {option}" for index, option in enumerate(labels)]
 
 
+def _question_markdown(text: str) -> str:
+    content = feishu_answer_text(text)
+    try:
+        return images_as_text(content, "问题卡片不显示图片")
+    except Exception:
+        logger.exception("could not prepare question images; preserving question text")
+        return content
+
+
 def render_question_context_card(
     context: QuestionCardContext,
     *,
@@ -212,7 +224,8 @@ def render_question_context_card(
     )
     if notice:
         builder.raw(_notice(notice, error=True))
-    builder.raw(_plain(context.question.title))
+    builder.markdown(_question_markdown(context.question.title))
+    suggestions = numbered_suggestions(context.question.options)
     options = question_choices(context.question.options, free=True)
     initial_choice = context.choice if isinstance(context, QuestionAnswer) else "free"
     initial_text = context.answer if isinstance(context, QuestionAnswer) and context.choice == "free" else ""
@@ -220,7 +233,7 @@ def render_question_context_card(
         "tag": "form",
         "name": "netizen_question",
         "elements": [
-            *(_plain(label) for label in numbered_suggestions(context.question.options)),
+            *([{"tag": "markdown", "content": _question_markdown("\n".join(suggestions))}] if suggestions else []),
             {"tag": "input", "name": _TEXT, "required": False,
              "input_type": "text", "max_length": _MAX_ANSWER_CHARS,
              "label": _plain_text(f"{len(context.question.options) + 1}. 自行填写"),
@@ -280,7 +293,7 @@ def render_question_submission_card(
 def _question_answer_content(
     builder: Any, answer: QuestionAnswer, *, sender_name: str, color: str,
 ) -> None:
-    builder.raw(_plain("问题\n" + answer.question.title))
+    builder.markdown("问题\n\n" + _question_markdown(answer.question.title))
     block = _notice(f"{sender_name} 的回答\n{answer.answer}")
     block["background_style"] = f"{color}-50"
     builder.raw(block)

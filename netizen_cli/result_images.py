@@ -49,6 +49,22 @@ class _Preview:
     reason: str = ""
 
 
+def images_as_text(content: str, detail: str) -> str:
+    """Use text placeholders for images that lack Feishu keys on cards with no uploads."""
+    if "![" not in content:
+        return content
+    tokens, env = parse_markdown(content)
+    changed = False
+    for token in image_tokens(tokens):
+        target = token.attrGet("src") or ""
+        if _IMAGE_KEY.fullmatch(target):
+            continue
+        name = Path(unquote(_path_text(target))).name
+        replace_image_with_text(token, detail, fallback_label=name)
+        changed = True
+    return render_markdown(tokens, env) if changed else content
+
+
 async def prepare_result_images(
     channel: ImageUploadChannel,
     content: str,

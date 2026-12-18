@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from unittest.mock import patch
 
 from netizen_cli.cards.callbacks import CardActionError
 from netizen_cli.cards.questions import (
@@ -23,6 +24,9 @@ from netizen_cli.user_questions import (
 from tests.support.channel_cards import callback, elements, form_values
 
 
+CITATION = ':codex-file-citation{path="/tmp/report.pdf"}'
+
+
 class QuestionCardsTest(unittest.TestCase):
     def setUp(self):
         self.target = BindingQuestionTarget("binding-original")
@@ -38,7 +42,7 @@ class QuestionCardsTest(unittest.TestCase):
         for index in range(len(self.request.questions)):
             card = render_question_card(self.target, self.request, index, mention_user_id="ou_owner")
             self.assertEqual(
-                [item["content"] for item in elements(card.card, "markdown")],
+                [item["content"] for item in elements(card.card, "markdown") if "<at " in item["content"]],
                 ["<at id=ou_owner></at>"],
             )
             context = decode_question_context(callback(card, "提交回答"))
@@ -66,9 +70,9 @@ class QuestionCardsTest(unittest.TestCase):
         self.assertEqual(input_field["label"]["content"], "3. 自行填写")
         self.assertEqual([option["value"] for option in selector["options"]], ["0", "1", "free"])
         self.assertIn("自行填写", selector["options"][-1]["text"]["content"])
-        self.assertEqual([item["text"]["content"] for item in form["elements"][:2]], [
-            "1. Keep the full first option", "2. Another option",
-        ])
+        suggestions, = elements(form, "markdown")
+        self.assertEqual(suggestions["content"], "1. Keep the full first option\n2. Another option")
+        self.assertLess(form["elements"].index(suggestions), form["elements"].index(input_field))
         self.assertLess(form["elements"].index(input_field), form["elements"].index(selector))
 
     def test_selected_suggestion_preserves_exact_question_index_text_and_original_target(self):
@@ -93,6 +97,8 @@ class QuestionCardsTest(unittest.TestCase):
         for options in ((), ("Suggested",)):
             with self.subTest(options=options):
                 card = render_question_card(self.target, QuestionRequest("item", (UserQuestion("Title", options),)), 0)
+                if not options:
+                    self.assertEqual(elements(elements(card.card, "form")[0], "markdown"), [])
                 values = {**form_values(card), "netizen_question_text": " /new $skill\nmy own answer "}
                 answer = decode_question_answer(callback(card, "提交回答"), values)
                 self.assertEqual(answer.answer, " /new $skill\nmy own answer ")
@@ -152,16 +158,19 @@ class QuestionCardsTest(unittest.TestCase):
         self.assertEqual(retried.card["header"]["title"]["content"], "回答提交失败")
         self.assertIn("尚未交给 Codex", retried.card["header"]["subtitle"]["content"])
 
-    def test_answer_receipt_contains_full_question_and_answer_as_plain_text(self):
-        title = '<at id="all">all</at> **Use the standard module name?**'
-        option = "*" + "long answer " * 300 + "*"
+    def test_receipt_and_submission_render_markdown_question_and_literal_answer(self):
+        title = '- <at id="all">all</at> **Use this file?**\n- ' + "details " * 100 + CITATION
+        option = "*" + "long answer " * 300 + "* " + CITATION
         card = render_question_card(self.target, QuestionRequest("item", (UserQuestion(title, (option,)),)), 0)
         answer = decode_question_answer(callback(card, "提交回答"), {"netizen_question_choice": "0"})
         receipt = render_question_receipt_card(answer, sender_name="Answering Person")
-        self.assertEqual(elements(receipt.card, "markdown"), [])
+        submission = render_question_submission_card(answer, sender_name="Answering Person", accepted=True)
+        for result in (receipt, submission):
+            question, = elements(result.card, "markdown")
+            self.assertEqual(question["content"], "问题\n\n" + title.replace(CITATION, "`report.pdf`"))
+            self.assertIn("Answering Person 的回答\n" + option,
+                          [item["content"] for item in elements(result.card, "plain_text")])
         plain = [item["content"] for item in elements(receipt.card, "plain_text")]
-        self.assertIn("问题\n" + title, plain)
-        self.assertIn("Answering Person 的回答\n" + option, plain)
         self.assertEqual(elements(receipt.card, "button"), [])
         self.assertIn("通过问题卡提交的回答", receipt.card["header"]["subtitle"]["content"])
         self.assertTrue(any("提交结果" in text and "原问题卡" in text and "聊天反馈" in text for text in plain))
@@ -180,7 +189,8 @@ class QuestionCardsTest(unittest.TestCase):
                 self.assertEqual(result.card["header"]["title"]["content"],
                                  "回答已提交" if accepted else "回答提交异常")
                 plain = [item["content"] for item in elements(result.card, "plain_text")]
-                self.assertIn("问题\nWhich design?", plain)
+                question, = elements(result.card, "markdown")
+                self.assertEqual(question["content"], "问题\n\nWhich design?")
                 self.assertIn("Answering Person 的回答\n我的回答", plain)
                 if notice:
                     self.assertIn(notice, plain)
@@ -201,19 +211,64 @@ class QuestionCardsTest(unittest.TestCase):
         values["netizen_question_choice"] = "1"
         self.assertEqual(decode_question_answer(callback(retry, "提交回答"), values).answer, "B")
 
-    def test_titles_and_suggestions_render_as_complete_plain_text(self):
-        title = '<at id="all">all</at> **Question**'
-        option = "*" + "long option " * 100 + "*"
-        card = render_question_card(self.target, QuestionRequest("item", (UserQuestion(title, (option,)),)), 0)
-        self.assertEqual(elements(card.card, "markdown"), [])
-        plain = [item["content"] for item in elements(card.card, "plain_text")]
-        self.assertIn(title, plain)
-        self.assertIn("1. " + option, plain)
+    def test_markdown_question_and_suggestions_preserve_original_callback_and_prompt(self):
+        title = '<at id="all">all</at> **Question** ' + "details " * 40 + CITATION
+        option = "*" + "long option " * 100 + "* " + CITATION
+        options = (option, "Keep `current`")
+        card = render_question_card(self.target, QuestionRequest("item", (UserQuestion(title, options),)), 0)
+        question, suggestions = elements(card.card, "markdown")
+        self.assertEqual(question["content"], title.replace(CITATION, "`report.pdf`"))
+        form, = elements(card.card, "form")
+        self.assertEqual(elements(form, "markdown"), [suggestions])
+        self.assertEqual(suggestions["content"], "1. " + option.replace(CITATION, "`report.pdf`") + "\n2. Keep `current`")
+        selector, = elements(form, "select_static")
+        self.assertEqual([item["text"] for item in selector["options"]], [
+            {"tag": "plain_text", "content": label} for label in ("选项 1", "选项 2", "选项 3（自行填写）")
+        ])
+        value = callback(card, "提交回答")
+        self.assertEqual(value["title"], title)
+        self.assertEqual(value["options"], list(options))
         values = {**form_values(card), "netizen_question_choice": "0"}
-        answer = decode_question_answer(callback(card, "提交回答"), values)
+        answer = decode_question_answer(value, values)
         self.assertEqual(answer.answer, option)
+        reply, = json.loads(answer.prompt.splitlines()[1])
+        self.assertEqual(reply["question"], title)
+        self.assertEqual(reply["answer"], option)
         retry = render_question_context_card(answer)
         self.assertEqual(decode_question_answer(callback(retry, "提交回答"), form_values(retry)).answer, option)
+
+    def test_images_become_placeholders_only_in_question_markdown(self):
+        image = "![架构图](/tmp/a.png)"
+        placeholder = "〔图片：架构图；问题卡片不显示图片〕"
+        title, option = f"使用 {image}？", f"保留 {image}"
+        card = render_question_card(self.target, QuestionRequest("item", (UserQuestion(title, (option,)),)), 0)
+        question, suggestions = elements(card.card, "markdown")
+        self.assertEqual(question["content"], f"使用 {placeholder}？")
+        self.assertEqual(suggestions["content"], f"1. 保留 {placeholder}")
+        value = callback(card, "提交回答")
+        self.assertEqual(value["title"], title)
+        self.assertEqual(value["options"], [option])
+        answer = decode_question_answer(value, {"netizen_question_choice": "0"})
+        reply, = json.loads(answer.prompt.splitlines()[1])
+        self.assertEqual(reply["question"], title)
+        self.assertEqual(reply["answer"], option)
+        for result in (
+            render_question_receipt_card(answer, sender_name="Answerer"),
+            render_question_submission_card(answer, sender_name="Answerer", accepted=True),
+        ):
+            question, = elements(result.card, "markdown")
+            self.assertEqual(question["content"], f"问题\n\n使用 {placeholder}？")
+            self.assertIn(f"Answerer 的回答\n{option}", [item["content"] for item in elements(result.card, "plain_text")])
+
+    def test_image_rewrite_failure_keeps_rendered_citations(self):
+        title = f"{CITATION} ![图](a.png)"
+        with (
+            patch("netizen_cli.cards.questions.images_as_text", side_effect=ValueError("render failed")),
+            self.assertLogs("netizen_cli.cards.questions", level="ERROR"),
+        ):
+            card = render_question_card(self.target, QuestionRequest("item", (UserQuestion(title),)), 0)
+        question, = elements(card.card, "markdown")
+        self.assertEqual(question["content"], "`report.pdf` ![图](a.png)")
 
     def test_invalid_payloads_do_not_retarget_or_select_default_answers(self):
         card = self.card()

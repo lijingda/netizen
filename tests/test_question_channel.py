@@ -90,7 +90,13 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(elements(card, "button"), [])
 
     async def test_late_answer_starts_ordinary_input_with_real_operator_and_new_anchor(self):
-        expect_presenter_trace(self, self.fx, "question_answer")
+        def markdown_questions(trace):
+            receipt = trace[3][1][1]["card"]
+            submission = trace[5][1][1]
+            for card in (receipt, submission):
+                card["body"]["elements"][0] = {"tag": "markdown", "content": "问题\n\nShould we use $unselected?"}
+
+        expect_presenter_trace(self, self.fx, "question_answer", expected_edits=markdown_questions)
         self.enterContext(patch("netizen_cli.cards.questions.uuid4", return_value=UUID(int=1)))
         self.queue_anchor()
         await self.app.handle_card_action(self.event())
@@ -116,7 +122,8 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assert_submission_summary(accepted=True)
         receipt = self.channel.send_calls[0][1].card
         plain = [item["content"] for item in elements(receipt, "plain_text")]
-        self.assertIn("问题\nShould we use $unselected?", plain)
+        question, = elements(receipt, "markdown")
+        self.assertEqual(question["content"], "问题\n\nShould we use $unselected?")
         self.assertIn("Answering Person 的回答\nUse the smaller change", plain)
 
     async def test_answer_uses_normal_steer_feedback_and_literal_slash_text(self):
@@ -374,7 +381,13 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.runtime.submit_calls[0]["origin"].conversation.thread_id, "omt_topic")
 
     async def test_display_sends_each_question_using_binding_scope(self):
-        expect_presenter_trace(self, self.fx, "question_cards")
+        def markdown_questions(trace):
+            first, second = (args[1]["card"]["body"]["elements"] for _, args, _ in trace)
+            first[0] = {"tag": "markdown", "content": "Should we use $unselected?"}
+            first[1]["elements"][:2] = [{"tag": "markdown", "content": "1. Yes\n2. No"}]
+            second[0] = {"tag": "markdown", "content": "Another question?"}
+
+        expect_presenter_trace(self, self.fx, "question_cards", expected_edits=markdown_questions)
         self.enterContext(patch("netizen_cli.cards.questions.uuid4", side_effect=(UUID(int=1), UUID(int=2))))
         self.channel.send_results.extend([
             sent_result("om_q1", chat_id=self.scope.chat_id),
@@ -412,8 +425,8 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(len(self.channel.send_calls), 2)
                 for _, card, _ in self.channel.send_calls:
-                    markdown = [item["content"] for item in elements(card.card, "markdown")]
-                    self.assertEqual(markdown, [f"<at id={expected}></at>"] if expected else [])
+                    mentions = [item["content"] for item in elements(card.card, "markdown") if "<at " in item["content"]]
+                    self.assertEqual(mentions, [f"<at id={expected}></at>"] if expected else [])
 
     async def test_goal_question_uses_original_prompt_independently_of_management_card(self):
         self.channel.send_results.append(sent_result("om_q", chat_id=self.scope.chat_id))
