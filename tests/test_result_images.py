@@ -75,7 +75,7 @@ class ResultImagesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(answer, (
             "# Report\n\nBefore ![图](img_v3_preview) after.\n"
             "![再看](img_v3_preview)\n"
-            "`![example](unused.png)`\n[download](chart.png)"
+            "`![example](unused.png)`\n[download](chart.png)\n"
         ))
         self.channel.upload_media.assert_awaited_once()
         call = self.channel.upload_media.await_args
@@ -150,7 +150,7 @@ class ResultImagesTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(answer, (
             "[报告](https://example.com/report?x=1&y=2) ![图](img_v3_preview) "
-            "[下载](<https://example.com/a%20(1).png?x=1&y=2>)"
+            "[下载](<https://example.com/a (1).png?x=1&y=2>)"
         ))
         self.channel.upload_media.assert_awaited_once()
 
@@ -163,13 +163,142 @@ class ResultImagesTest(unittest.IsolatedAsyncioTestCase):
         answer = await self.prepare(source)
         detail = "预览暂不可用：不下载网络图片"
         self.assertEqual(answer, (
-            f"〔图片：[a b(2).png](<{url}>)；{detail}〕 "
-            rf"〔图片：[\*\*标题\*\*](http://host/chart.png)；{detail}〕 "
+            f"〔图片：[a b(2).png]({url})；{detail}〕 "
+            f"〔图片：[**标题**](http://host/chart.png)；{detail}〕 "
             f"[〔图片：badge；{detail}〕](https://site) "
             f"〔图片：[图片](https://example.com)；{detail}〕"
         ))
-        self.assertIn(f"[a b(2).png](<{url}>)", images_as_text(source, "不显示图片"))
+        self.assertIn(f"[a b(2).png]({url})", images_as_text(source, "不显示图片"))
         self.channel.upload_media.assert_not_awaited()
+
+    async def test_only_image_syntax_changes_in_a_mixed_document(self) -> None:
+        self.image()
+        url = "<https://example.org/a (1).png?x=1&y=2>"
+        remote = f'![远程](  {url} "drop title" )'
+        local = '![本地](chart.png "drop title")'
+        missing = "![缺失](missing.png)"
+        source = (
+            "标题\n====\n\n第一行  \n第二行 &lt;b&gt; &nbsp;\n"
+            '<text_tag color="blue">标签</text_tag> <font color="green">文字</font> '
+            '<at id="ou_example"></at>\n\n'
+            f"* *强调* {remote}\n\n+ {local}\n\n"
+            "| 列一   |列二|\n| --- |---|\n|  x |![已有](<img_v3_existing> 'key title')|\n\n"
+            "[报告](https://host/a(1)?x=1&y=2) <https://host/?x=1&y=2>\n\n"
+            f"    {remote}\n\n~~~md\n{local}\n~~~\n\n"
+            f"结尾 {missing}  \n\n"
+        )
+        a, b, c = source.index(remote), source.index(local), source.index(missing)
+
+        def expected(first, second, third):
+            return (
+                source[:a] + first + source[a + len(remote):b] + second
+                + source[b + len(local):c] + third + source[c + len(missing):]
+            )
+
+        self.assertEqual(images_as_text(source, "略"), expected(
+            f"〔图片：[远程]({url})；略〕", "〔图片：本地；略〕", "〔图片：缺失；略〕",
+        ))
+        self.assertEqual(await self.prepare(source), expected(
+            f"〔图片：[远程]({url})；预览暂不可用：不下载网络图片〕",
+            "![本地](img_v3_preview)", "〔图片：缺失；预览暂不可用：图片文件不存在〕",
+        ))
+        self.channel.upload_media.assert_awaited_once()
+
+    async def test_identical_images_are_distinguished_from_code_and_each_other(self) -> None:
+        self.image()
+        image = "![图](chart.png)"
+        source = f"> `{image}` {image}  {image} `{image}`\n"
+        for actual, replacement in (
+            (images_as_text(source, "略"), "〔图片：图；略〕"),
+            (await self.prepare(source), "![图](img_v3_preview)"),
+        ):
+            self.assertEqual(actual, f"> `{image}` {replacement}  {replacement} `{image}`\n")
+        self.channel.upload_media.assert_awaited_once()
+
+    async def test_labels_use_inert_characters_in_alt_and_filename(self) -> None:
+        self.image()
+        alt = "  a [b](c)   <d>|`e`  "
+        label = "a ［b］(c) ＜d＞｜ˋeˋ"
+        url = "https://host/%5Bb%5D%3Cd%3E%7C%60.png"
+        source = f"![{alt}](chart.png) ![{alt}]({url}) ![]({url})"
+        for actual, first, detail in (
+            (images_as_text(source, "略"), f"〔图片：{label}；略〕", "略"),
+            (await self.prepare(source), f"![{label}](img_v3_preview)", "预览暂不可用：不下载网络图片"),
+        ):
+            self.assertEqual(actual, (
+                f"{first} 〔图片：[{label}]({url})；{detail}〕 "
+                f"〔图片：[［b］＜d＞｜ˋ.png]({url})；{detail}〕"
+            ))
+
+    async def test_unmappable_images_use_whole_document_rendering(self) -> None:
+        image = "![r](https://host/x.png)"
+        for source, expected in (
+            ("> before ![multi\n> line](https://host/x.png) after\n", "> before {multi} after"),
+            ("![r][r]\n\n[r]: https://host/x.png", "{r}"),
+            ("![r]\n\n[r]: https://host/x.png", "{r}"),
+            (f"before  \r\n{image}\r\n", "before\\\n{r}"),
+            (f"a\0 {image}\n", "a� {r}"),
+        ):
+            with self.subTest(source=source):
+                for actual, detail in (
+                    (images_as_text(source, "略"), "略"),
+                    (await self.prepare(source), "预览暂不可用：不下载网络图片"),
+                ):
+                    self.assertEqual(actual, expected.format(
+                        r=f"〔图片：[r](https://host/x.png)；{detail}〕",
+                        multi=f"〔图片：[multi line](https://host/x.png)；{detail}〕",
+                    ))
+                    self.assertFalse(list(image_tokens(parse_markdown(actual)[0])))
+
+    async def test_inline_image_replacements_in_context(self) -> None:
+        self.image()
+        for target in (
+            "chart.png", "missing.png", "img_v3_existing", "javascript:alert(1)",
+            "<https://host/a (1).png?x=1&y=2>", r"http://host/a\(1\)?x=1&amp;y=2",
+        ):
+            for alt in ("", "a  b", "[link](ref)", "outer ![inner](x.png)"):
+                image = f'![{alt}]({target} "title")'
+                for prefix, suffix in (
+                    ("| A | B |\n|---|---|\n|  one |", "  |\n"),
+                    ("+ first\n  * nested ", "\n"), ("* item ", "  \n"),
+                    ("> quote ", "  \n"), ("before **", "** after\n"),
+                    ("[", "](https://outer/x?a=1&b=2)\n"),
+                ):
+                    with self.subTest(target=target, alt=alt, prefix=prefix):
+                        source = prefix + image + suffix
+                        for actual, upload in ((images_as_text(source, "略"), False), (await self.prepare(source), True)):
+                            self.assertTrue(actual.startswith(prefix) and actual.endswith(suffix), actual)
+                            body = actual[len(prefix):-len(suffix)]
+                            keys = [t.attrGet("src") for t in image_tokens(parse_markdown(actual)[0])]
+                            if target == "img_v3_existing":
+                                self.assertEqual(body, image)
+                                self.assertEqual(keys, [target])
+                            elif upload and target == "chart.png":
+                                self.assertEqual(keys, ["img_v3_preview"])
+                            else:
+                                self.assertEqual(keys, [])
+                                self.assertTrue(body.startswith("〔图片：") and body.endswith("〕"), body)
+                                if target.startswith(("<https:", "http:")):
+                                    self.assertEqual(f"]({target})" in body, prefix != "[", body)
+
+    async def test_ambiguous_or_transformed_gfm_source_rewrites_every_image_once(self) -> None:
+        self.image()
+        for source in (
+            "| A | B |\n|---|---|\n| ![a](chart.png) | ![a](chart.png) |",
+            "| A | B |\n|---|---|\n| ![a\\|b](chart.png) | ![b](chart.png) |",
+            "- [x] task ![a](chart.png) and ![b](chart.png)\n",
+        ):
+            with self.subTest(source=source):
+                self.channel.upload_media.reset_mock()
+                text = images_as_text(source, "略")
+                self.assertEqual(text.count("〔图片："), 2)
+                self.assertFalse(list(image_tokens(parse_markdown(text)[0])))
+                result = await self.prepare(source)
+                self.assertEqual(
+                    [t.attrGet("src") for t in image_tokens(parse_markdown(result)[0])],
+                    ["img_v3_preview", "img_v3_preview"],
+                )
+                self.channel.upload_media.assert_awaited_once()
 
     async def test_mixed_result_keeps_only_uploaded_and_existing_keys(self) -> None:
         self.image()
@@ -276,7 +405,7 @@ class ResultImagesTest(unittest.IsolatedAsyncioTestCase):
         children = next(token.children for token in tokens if token.type == "inline")
         self.assertEqual([child.type for child in children], ["text"])
         self.assertIn("图片：source.png", children[0].content)
-        self.assertIn(f"图片：{alias.name}", children[0].content)
+        self.assertIn("图片：alias ［draft］(review).png", children[0].content)
         self.assertIn(f"图片：{named_alias.name}", children[0].content)
         self.assertIn("图片：👨‍💻", children[0].content)
         self.assertNotIn(str(self.root), answer)
