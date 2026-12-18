@@ -89,7 +89,7 @@ from .native_values import (
 RUNTIME_LOGGER_NAME = "netizen_cli.codex_runtime"
 logger = logging.getLogger(RUNTIME_LOGGER_NAME)
 
-QuestionHandler = Callable[[QuestionTarget, object, QuestionRequest, str], Awaitable[None]]
+QuestionHandler = Callable[[QuestionTarget, object, QuestionRequest, str, Path | None], Awaitable[None]]
 InputReceivedHandler = Callable[[str, str, str], None]
 
 
@@ -382,6 +382,7 @@ class RuntimeState:
         if handler is None or identity in active.question_ids:
             return
         target: QuestionTarget
+        cwd: Path | None
         if isinstance(active, _ActiveSideTurn):
             session = self._sides.get(active.side_id)
             if (
@@ -391,11 +392,13 @@ class RuntimeState:
             ):
                 return
             target = SideQuestionTarget(active.side_id)
+            cwd = session.cwd
             target_log = {"side_id": active.side_id}
         else:
             if not active.activity_observation_enabled:
                 return
             target = BindingQuestionTarget(active.binding_id)
+            cwd = active.cwd
             target_log = {"binding_id": active.binding_id}
         active.question_ids.add(identity)
         origin = active.origin
@@ -404,7 +407,7 @@ class RuntimeState:
         async def deliver() -> None:
             try:
                 async with asyncio.timeout(limits.QUESTION_DELIVERY_TIMEOUT_SECONDS):
-                    await handler(target, origin, request, owner_id)
+                    await handler(target, origin, request, owner_id, cwd)
             except asyncio.CancelledError:
                 raise
             except Exception:

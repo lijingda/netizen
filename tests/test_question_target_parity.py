@@ -150,7 +150,9 @@ class QuestionTargetParityTest(unittest.IsolatedAsyncioTestCase):
                         sent_result("om_q1", chat_id=c.scope.chat_id, thread_id=c.scope.topic_id),
                         sent_result("om_q2", chat_id=c.scope.chat_id, thread_id=c.scope.topic_id),
                     ])
-                    await c.fx.app.handle_questions(c.target, FakeMessage("go", message_id="om_start"), REQUEST)
+                    await c.fx.app.handle_questions(
+                        c.target, FakeMessage("go", message_id="om_start"), REQUEST, cwd=c.fx.project,
+                    )
                     calls = c.fx.channel.send_calls
                     self.assertEqual(len(calls), 2)
                     self.assertNotEqual(calls[0][2].uuid, calls[1][2].uuid)

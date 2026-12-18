@@ -13,10 +13,31 @@ from lark_channel import FeishuChannelError, FeishuChannelErrorCode
 
 from netizen_cli import result_images
 from netizen_cli.markdown_images import parse_markdown
-from netizen_cli.result_images import prepare_result_images
+from netizen_cli.result_images import images_as_text, prepare_result_images
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"fixture"
+
+
+class ImagesAsTextTest(unittest.TestCase):
+    def test_replaces_only_images_without_feishu_keys(self):
+        source = (
+            "![架构图](/tmp/a.png) ![](assets/b.png) "
+            "![远程](https://example.com/c.png) ![](file:///tmp/d%20e.png) "
+            "![已有](img_v3_existing) `![示例](chart.png)`\n\n"
+            "```md\n![示例](fenced.png)\n```"
+        )
+        self.assertEqual(images_as_text(source, "不显示图片"), (
+            "〔图片：架构图；不显示图片〕 〔图片：b.png；不显示图片〕 "
+            "〔图片：远程；不显示图片〕 〔图片：d e.png；不显示图片〕 "
+            "![已有](img_v3_existing) `![示例](chart.png)`\n\n"
+            "```md\n![示例](fenced.png)\n```"
+        ))
+
+    def test_no_replacement_preserves_original_text(self):
+        for source in ("plain text\n", "![已有](img_v3_existing)\n", "`![示例](a.png)`\n"):
+            with self.subTest(source=source):
+                self.assertIs(images_as_text(source, "不显示图片"), source)
 
 
 class ResultImagesTest(unittest.IsolatedAsyncioTestCase):

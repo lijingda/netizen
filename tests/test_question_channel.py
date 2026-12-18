@@ -90,7 +90,13 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(elements(card, "button"), [])
 
     async def test_late_answer_starts_ordinary_input_with_real_operator_and_new_anchor(self):
-        expect_presenter_trace(self, self.fx, "question_answer")
+        def markdown_questions(trace):
+            receipt = trace[3][1][1]["card"]
+            submission = trace[5][1][1]
+            for card in (receipt, submission):
+                card["body"]["elements"][0] = {"tag": "markdown", "content": "问题\n\nShould we use $unselected?"}
+
+        expect_presenter_trace(self, self.fx, "question_answer", expected_edits=markdown_questions)
         self.enterContext(patch("netizen_cli.cards.questions.uuid4", return_value=UUID(int=1)))
         self.queue_anchor()
         await self.app.handle_card_action(self.event())
@@ -116,7 +122,8 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assert_submission_summary(accepted=True)
         receipt = self.channel.send_calls[0][1].card
         plain = [item["content"] for item in elements(receipt, "plain_text")]
-        self.assertIn("问题\nShould we use $unselected?", plain)
+        question, = elements(receipt, "markdown")
+        self.assertEqual(question["content"], "问题\n\nShould we use $unselected?")
         self.assertIn("Answering Person 的回答\nUse the smaller change", plain)
 
     async def test_answer_uses_normal_steer_feedback_and_literal_slash_text(self):
@@ -374,16 +381,94 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.runtime.submit_calls[0]["origin"].conversation.thread_id, "omt_topic")
 
     async def test_display_sends_each_question_using_binding_scope(self):
-        expect_presenter_trace(self, self.fx, "question_cards")
+        def markdown_questions(trace):
+            first, second = (args[1]["card"]["body"]["elements"] for _, args, _ in trace)
+            first[0] = {"tag": "markdown", "content": "Should we use $unselected?"}
+            first[1]["elements"][:2] = [{"tag": "markdown", "content": "1. Yes\n2. No"}]
+            second[0] = {"tag": "markdown", "content": "Another question?"}
+
+        expect_presenter_trace(self, self.fx, "question_cards", expected_edits=markdown_questions)
         self.enterContext(patch("netizen_cli.cards.questions.uuid4", side_effect=(UUID(int=1), UUID(int=2))))
         self.channel.send_results.extend([
             sent_result("om_q1", chat_id=self.scope.chat_id),
             sent_result("om_q2", chat_id=self.scope.chat_id),
         ])
-        await self.app.handle_questions(BindingQuestionTarget(self.binding.id), FakeMessage("go", message_id="om_start"), self.request)
+        await self.app.handle_questions(
+            BindingQuestionTarget(self.binding.id), FakeMessage("go", message_id="om_start"),
+            self.request, cwd=self.fx.project,
+        )
         self.assertEqual(len(self.channel.send_calls), 2)
         self.assertEqual(self.runtime.submit_calls, [])
         self.assertNotEqual(self.channel.send_calls[0][2].uuid, self.channel.send_calls[1][2].uuid)
+
+    async def test_initial_questions_preview_images_concurrently_and_callbacks_never_reupload(self):
+        cwd = self.fx.project / "turn"
+        cwd.mkdir()
+        png = b"\x89PNG\r\n\x1a\n"
+        for name in ("title", "option", "next"):
+            (cwd / f"{name}.png").write_bytes(png + name.encode())
+        uploads = asyncio.Barrier(3)
+
+        async def upload(source, *, kind):
+            await uploads.wait()
+            return "img_" + source.buffer.removeprefix(png).decode()
+
+        self.channel.upload_media = AsyncMock(side_effect=upload)
+        first = UserQuestion("![题图](title.png)", (
+            "![选项](option.png)", "![远程](https://example.com/chart.png)", "![](missing.png)",
+        ))
+        request = QuestionRequest("images", (first, UserQuestion("![下题](next.png)")))
+        self.channel.send_results.extend([
+            sent_result("om_question", chat_id=self.scope.chat_id),
+            sent_result("om_next", chat_id=self.scope.chat_id),
+        ])
+        async with asyncio.timeout(3):
+            await self.app.handle_questions(
+                BindingQuestionTarget(self.binding.id), FakeMessage("go", message_id="om_start"), request, cwd=cwd,
+            )
+        card, next_card = [sent[1] for sent in self.channel.send_calls]
+        title, suggestions = elements(card.card, "markdown")
+        self.assertEqual(title["content"], "![题图](img_title)")
+        self.assertIn("1. ![选项](img_option)", suggestions["content"])
+        self.assertIn("〔图片：远程；此卡片不显示图片〕", suggestions["content"])
+        self.assertIn("〔图片：missing.png；预览暂不可用", suggestions["content"])
+        self.assertNotIn("https://", suggestions["content"])
+        self.assertEqual(elements(next_card.card, "markdown")[0]["content"], "![下题](img_next)")
+        value = callback(card, "提交回答")
+        self.assertEqual(value["title"], first.title)
+        self.assertEqual(value["options"], list(first.options))
+        self.assertEqual(self.channel.upload_media.await_count, 3)
+
+        self.channel.upload_media = AsyncMock(return_value="img_unexpected")
+        await self.app.handle_card_action(self.event(card=card, text=""))
+        retry = self.updated_card()
+        self.assertIn("〔图片：选项；此卡片不显示图片〕", elements(retry.card, "markdown")[1]["content"])
+        self.queue_anchor()
+        await self.app.handle_card_action(self.event(card=retry))
+        self.assert_submission_summary(accepted=True)
+        for result in (retry, self.channel.send_calls[-1][1], self.updated_card()):
+            self.assertIn("〔图片：题图；此卡片不显示图片〕", elements(result.card, "markdown")[0]["content"])
+        self.channel.upload_media.assert_not_called()
+
+    async def test_question_preview_failure_uses_placeholders_and_cancellation_stops_delivery(self):
+        request = QuestionRequest("images", (UserQuestion("![图](chart.png)", ("No image",)),))
+        args = (BindingQuestionTarget(self.binding.id), FakeMessage("go", message_id="om_start"), request)
+        self.channel.send_results.append(sent_result("om_question", chat_id=self.scope.chat_id))
+        with (
+            patch("netizen_cli.channel.presentation.prepare_result_images", side_effect=RuntimeError("failed")) as prepare,
+            self.assertLogs("netizen_cli.channel_app", level="ERROR") as logs,
+        ):
+            await self.app.handle_questions(*args)
+        prepare.assert_awaited_once()
+        self.assertEqual(len(logs.records), 1)
+        card = self.channel.send_calls[0][1]
+        self.assertEqual(elements(card.card, "markdown")[0]["content"], "〔图片：图；此卡片不显示图片〕")
+        with (
+            patch("netizen_cli.channel.presentation.prepare_result_images", side_effect=asyncio.CancelledError),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            await self.app.handle_questions(*args)
+        self.assertEqual(len(self.channel.send_calls), 1)
 
     async def test_mentions_use_captured_owner_per_new_card_and_independent_global_switch(self):
         from netizen_cli.bindings import BindingTaskFeedback
@@ -408,18 +493,18 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
                 await self.app.handle_questions(
                     BindingQuestionTarget(self.binding.id),
                     FakeMessage("go", message_id="om_start", sender_id="ou_not_owner"),
-                    self.request, owner,
+                    self.request, owner, self.fx.project,
                 )
                 self.assertEqual(len(self.channel.send_calls), 2)
                 for _, card, _ in self.channel.send_calls:
-                    markdown = [item["content"] for item in elements(card.card, "markdown")]
-                    self.assertEqual(markdown, [f"<at id={expected}></at>"] if expected else [])
+                    mentions = [item["content"] for item in elements(card.card, "markdown") if "<at " in item["content"]]
+                    self.assertEqual(mentions, [f"<at id={expected}></at>"] if expected else [])
 
     async def test_goal_question_uses_original_prompt_independently_of_management_card(self):
         self.channel.send_results.append(sent_result("om_q", chat_id=self.scope.chat_id))
         origin = FakeMessage("/goal finish", message_id="om_goal_input")
         await self.app.handle_questions(BindingQuestionTarget(self.binding.id), origin,
-            QuestionRequest("question", (UserQuestion("Which one?"),)))
+            QuestionRequest("question", (UserQuestion("Which one?"),)), cwd=self.fx.project)
         self.assertEqual(self.channel.send_calls[0][2].reply_to, "om_goal_input")
         self.assertEqual(self.channel.updates, [])
 

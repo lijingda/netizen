@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+from pathlib import Path
 from typing import Any
 
 from lark_channel import (
@@ -32,18 +33,23 @@ from .question_inputs import CardAnswerOrigin, card_answer_sender, fetch_exact_c
 from .topics import TopicPublishError, send_topic_message
 from ..cards.questions import (
     QuestionAnswer,
+    QuestionDisplay,
     decode_question_answer,
     decode_question_context,
+    numbered_suggestions,
+    question_image_placeholders,
     render_question_card,
     render_question_context_card,
     render_question_receipt_card,
     render_question_submission_card,
 )
+from ..cards.reply import feishu_answer_text
 from ..user_questions import (
     BindingQuestionTarget,
     QuestionRequest,
     QuestionTarget,
     SideQuestionTarget,
+    UserQuestion,
     question_target_payload,
 )
 from ..completion_mention import valid_completion_mention_user_id
@@ -97,9 +103,25 @@ class QuestionChannel(ScheduleChannel):
             return self._side_scope(side), side
         raise CardActionError("问题的回答目标无效。")
 
+    async def _prepare_question_display(self, question: UserQuestion, cwd: Path | None) -> QuestionDisplay:
+        async def prepare(text: str) -> str:
+            content = feishu_answer_text(text)
+            if "![" not in content:
+                return content
+            content = await self._prepare_result_images(content, cwd=cwd)
+            return question_image_placeholders(content)
+
+        if not question.options:
+            return QuestionDisplay(await prepare(question.title), None)
+        title, suggestions = await asyncio.gather(
+            prepare(question.title),
+            prepare("\n".join(numbered_suggestions(question.options))),
+        )
+        return QuestionDisplay(title, suggestions)
+
     async def handle_questions(
         self, target: QuestionTarget, origin: object, request: QuestionRequest,
-        owner_id: str = "",
+        owner_id: str = "", cwd: Path | None = None,
     ) -> None:
         """Project questions for either target without changing the producing Turn."""
         if not self._policy.supports(CapabilityItem.QUESTIONS) or not self._policy.allows(OperationId.QUESTIONS):
@@ -110,13 +132,16 @@ class QuestionChannel(ScheduleChannel):
         reply_to = _message_id(origin)
         if not reply_to:
             return
-        for index in range(len(request.questions)):
+        displays = await asyncio.gather(*(
+            self._prepare_question_display(question, cwd) for question in request.questions
+        ))
+        for index, display in enumerate(displays):
             identity = json.dumps([scope.key, question_target_payload(target), request.item_id, index])
             async with asyncio.timeout(15):
                 sent = await send_topic_message(
                     self._channel, scope.chat_id,
                     render_question_card(
-                        target, request, index,
+                        target, request, index, display=display,
                         mention_user_id=(
                             valid_completion_mention_user_id(owner_id)
                             if self._management.question_mention_enabled else None
