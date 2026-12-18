@@ -452,7 +452,7 @@ class PartialAnswerChannelTest(unittest.IsolatedAsyncioTestCase):
                 self.channel.replies.clear()
                 outcome = TurnOutcome(binding_id=self.binding.id, thread_id="native-one", turn_id="turn-one",
                     owner_id="ou_user", origin=FakeMessage("work", message_id="om_origin"),
-                    result=SimpleNamespace(status=status, final_response=None, items=[]),
+                    result=SimpleNamespace(status=status, final_response="![图](chart.png)", items=[]),
                     partial_answers=(answer(),), task_feedback=BindingTaskFeedback(progress_card_enabled=True))
                 await self.app.handle_completion(outcome)
                 self.assertEqual(len(self.channel.replies), 2)
@@ -461,6 +461,8 @@ class PartialAnswerChannelTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIsInstance(closing, (str, OutboundPost))
                 text = closing.markdown if isinstance(closing, OutboundPost) else closing
                 self.assertIn("中断" if status == "interrupted" else "未完成", text)
+                self.assertNotIn("![图]", text)
+                self.assertEqual("〔图片：图；预览暂不可用〕" in text, status == "failed")
                 self.assertNotIn("first stable answer", text)
 
     async def test_goal_failed_fallback_send_does_not_claim_partial_delivery(self):
@@ -719,6 +721,24 @@ class OrdinarySideTerminalFallbackTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.channel.upload_calls), 1)
         self.assertEqual(outcome.partial_answers[0].text, text)
 
+    async def test_failed_terminal_displays_images_as_placeholders_without_uploading(self):
+        text = "![图](chart.png)"
+        (self.fixture.project / "chart.png").write_bytes(b"\x89PNG\r\n\x1a\nfixture")
+        for side in (False, True):
+            with self.subTest(side=side):
+                outcome = self.outcome(side=side, result=SimpleNamespace(status="failed", final_response=text))
+                outcome = await self.start_progress(replace(outcome, cwd=self.fixture.project))
+                await self.app.handle_completion(outcome)
+                self.assertIn("〔图片：图；预览暂不可用〕", str(self.channel.updates[-1][1]))
+                self.assertEqual(self.channel.replies, [])
+        await self.app.handle_completion(GoalOutcome(
+            binding_id=self.binding.id, thread_id="native-one", logical_turn_id="goal-one",
+            owner_id="ou_user", origin=self.origin, final_physical_turn_id="turn-one",
+            final_turn_status="failed", final_response=text, cwd=self.fixture.project,
+        ))
+        self.assertIn("〔图片：图；预览暂不可用〕", self.post_text(self.channel.replies[-1][1]))
+        self.assertEqual(self.channel.upload_calls, [])
+
     async def test_citation_rewrite_failure_delivers_original(self):
         final = ":codex-file-citation{path=/tmp/original}"
         outcome = replace(self.outcome(progress=False, content=final), cwd=self.fixture.project)
@@ -812,7 +832,7 @@ class OrdinarySideTerminalFallbackTest(unittest.IsolatedAsyncioTestCase):
         path.write_text("result", encoding="utf-8")
         partial = answer("standalone partial")
         outcome = self.outcome(progress=False, partials=(partial,), result=completed_turn_result(
-            file_change_item(str(path)), final_response="final original",
+            file_change_item(str(path)), final_response="final original ![图](https://example.org/image.png)",
         ))
         outcome = replace(outcome, cwd=self.fixture.project)
         self.channel.reply_results.extend(sent_result(f"om_post_{index}", chat_id="oc_direct") for index in range(2))
@@ -822,6 +842,8 @@ class OrdinarySideTerminalFallbackTest(unittest.IsolatedAsyncioTestCase):
         card = self.channel.replies[1][1]
         self.assertIsInstance(card, OutboundCard)
         self.assertIn("final original", str(card.card))
+        self.assertIn("〔图片：[图](https://example.org/image.png)；预览暂不可用：不下载网络图片〕", str(card.card))
+        self.assertNotIn("![", str(card.card))
         self.assertIn("result.txt", str(card.card))
         self.assertNotIn(partial.text, str(card.card))
 

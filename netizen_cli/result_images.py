@@ -17,7 +17,7 @@ from lark_channel import FeishuChannelError, FeishuChannelErrorCode, MediaSource
 from markdown_it.token import Token
 
 from .external_calls import ExternalCallCancelled, external_call
-from .markdown_images import image_tokens, parse_markdown, render_markdown, replace_image_with_text
+from .markdown_images import image_locations, parse_markdown, render_markdown, replace_image_with_text
 from .turn_files import is_supported_image_header
 
 
@@ -64,12 +64,11 @@ def images_as_text(content: str, detail: str) -> str:
         return content
     tokens, env = parse_markdown(content)
     changed = False
-    for token in image_tokens(tokens):
+    for token, position in image_locations(tokens):
         target = token.attrGet("src") or ""
         if _IMAGE_KEY.fullmatch(target):
             continue
-        name = Path(unquote(_path_text(target))).name
-        replace_image_with_text(token, detail, fallback_label=name)
+        replace_image_with_text(token, detail, link_position=position)
         changed = True
     return render_markdown(tokens, env) if changed else content
 
@@ -87,14 +86,21 @@ async def prepare_result_images(
     deadline = loop.time() + _PREVIEW_TIMEOUT_SECONDS
     tokens, env = parse_markdown(content)
     references: dict[str, list[Token]] = {}
-    for token in image_tokens(tokens):
+    changed = False
+    for token, position in image_locations(tokens):
         target = token.attrGet("src") or ""
+        if _IMAGE_KEY.fullmatch(target):
+            continue
         parts = urlsplit(target)
-        if _IMAGE_KEY.fullmatch(target) or parts.scheme not in {"", "file"} or parts.netloc:
+        if (parts.scheme not in {"", "file"} or parts.netloc
+                or (parts.scheme == "file" and (parts.query or parts.fragment))):
+            reason = "不下载网络图片" if parts.scheme in {"http", "https"} else "不支持此图片地址"
+            replace_image_with_text(token, f"预览暂不可用：{reason}", link_position=position)
+            changed = True
             continue
         references.setdefault(target, []).append(token)
     if not references:
-        return content
+        return render_markdown(tokens, env) if changed else content
 
     slots = asyncio.Semaphore(_CONCURRENT_IMAGES)
     by_path: dict[Path, _Preview] = {}
@@ -129,8 +135,7 @@ async def prepare_result_images(
                 token.attrSet("src", preview.key)
             else:
                 reason = (preview and preview.reason) or _batch_timeout("此图尚未开始处理")
-                name = Path(unquote(_path_text(target))).name
-                replace_image_with_text(token, f"预览暂不可用：{reason}", fallback_label=name)
+                replace_image_with_text(token, f"预览暂不可用：{reason}")
     return render_markdown(tokens, env)
 
 

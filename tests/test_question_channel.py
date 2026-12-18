@@ -430,9 +430,9 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         title, suggestions = elements(card.card, "markdown")
         self.assertEqual(title["content"], "![题图](img_title)")
         self.assertIn("1. ![选项](img_option)", suggestions["content"])
-        self.assertIn("〔图片：远程；此卡片不显示图片〕", suggestions["content"])
+        self.assertIn("〔图片：[远程](https://example.com/chart.png)；预览暂不可用：不下载网络图片〕", suggestions["content"])
         self.assertIn("〔图片：missing.png；预览暂不可用", suggestions["content"])
-        self.assertNotIn("https://", suggestions["content"])
+        self.assertNotIn("![远程]", suggestions["content"])
         self.assertEqual(elements(next_card.card, "markdown")[0]["content"], "![下题](img_next)")
         value = callback(card, "提交回答")
         self.assertEqual(value["title"], first.title)
@@ -443,6 +443,8 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         await self.app.handle_card_action(self.event(card=card, text=""))
         retry = self.updated_card()
         self.assertIn("〔图片：选项；此卡片不显示图片〕", elements(retry.card, "markdown")[1]["content"])
+        self.assertIn("〔图片：[远程](https://example.com/chart.png)；此卡片不显示图片〕",
+                      elements(retry.card, "markdown")[1]["content"])
         self.queue_anchor()
         await self.app.handle_card_action(self.event(card=retry))
         self.assert_submission_summary(accepted=True)
@@ -462,7 +464,7 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         prepare.assert_awaited_once()
         self.assertEqual(len(logs.records), 1)
         card = self.channel.send_calls[0][1]
-        self.assertEqual(elements(card.card, "markdown")[0]["content"], "〔图片：图；此卡片不显示图片〕")
+        self.assertEqual(elements(card.card, "markdown")[0]["content"], "〔图片：图；预览暂不可用〕")
         with (
             patch("netizen_cli.channel.presentation.prepare_result_images", side_effect=asyncio.CancelledError),
             self.assertRaises(asyncio.CancelledError),

@@ -25,7 +25,7 @@ from ..domain import (
     FeishuScope,
 )
 from ..file_evidence import FileEvidence
-from ..result_images import prepare_result_images
+from ..result_images import image_placeholders, prepare_result_images
 from ..runtime.contracts import (
     SideTurnActivitySnapshot,
     TurnActivitySnapshot,
@@ -122,6 +122,8 @@ class CompletionPresentationChannel(ChannelReplies):
         prepared_response = None
         if not silent and outcome.status == "completed":
             task_files, prepared_response = await self._prepare_task_result(outcome, file_evidence)
+        elif outcome.status != "completed" and "![" in outcome.content:
+            outcome = replace(outcome, content=image_placeholders(outcome.content, "预览暂不可用"))
         if outcome.task_feedback.progress_card_enabled:
             # A missing card stays silent; failure of an existing card uses
             # the original result fallback below. Successful updates return.
@@ -219,8 +221,8 @@ class CompletionPresentationChannel(ChannelReplies):
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("could not prepare inline result images; preserving answer")
-            return content
+            logger.exception("could not prepare inline result images; using placeholders")
+            return image_placeholders(content, "预览暂不可用")
 
     async def _complete_task_progress_card(
         self,

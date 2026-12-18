@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 from lark_channel import FeishuChannelError, FeishuChannelErrorCode
 
 from netizen_cli import result_images
-from netizen_cli.markdown_images import parse_markdown
+from netizen_cli.markdown_images import image_tokens, parse_markdown
 from netizen_cli.result_images import images_as_text, prepare_result_images
 
 
@@ -29,7 +29,7 @@ class ImagesAsTextTest(unittest.TestCase):
         )
         self.assertEqual(images_as_text(source, "不显示图片"), (
             "〔图片：架构图；不显示图片〕 〔图片：b.png；不显示图片〕 "
-            "〔图片：远程；不显示图片〕 〔图片：d e.png；不显示图片〕 "
+            "〔图片：[远程](https://example.com/c.png)；不显示图片〕 〔图片：d e.png；不显示图片〕 "
             "![已有](img_v3_existing) `![示例](chart.png)`\n\n"
             "```md\n![示例](fenced.png)\n```"
         ))
@@ -84,10 +84,8 @@ class ResultImagesTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("目录", answer)
         self.channel.upload_media.assert_awaited_once()
 
-    async def test_remote_images_existing_keys_and_code_are_not_read_or_rewritten(self) -> None:
+    async def test_existing_keys_and_code_are_not_read_or_rewritten(self) -> None:
         for text in (
-            "![远程](https://example.com/image.png)\n",
-            "![数据](data:image/png;base64,AAAA)\n",
             "![已有](img_v3_existing)\n",
             "![已有](<img_v3_existing>)\n",
             "![已有][image]\n\n[image]: img_v3_existing\n",
@@ -99,6 +97,54 @@ class ResultImagesTest(unittest.IsolatedAsyncioTestCase):
             ):
                 self.assertEqual(await self.prepare(text), text)
         self.channel.upload_media.assert_not_awaited()
+
+    async def test_unsupported_images_are_replaced_without_reading_or_uploading(self) -> None:
+        for target in (
+            "data:image/png;base64,AAAA", "data:text/html,example", "file://host/tmp/a.png",
+            "file:///tmp/a.png?query", "ftp://host/b.png", "//host/c.png",
+            "javascript:alert(1)", "vbscript:example", "custom+image://host/image",
+        ):
+            with self.subTest(target=target), patch.object(result_images, "_local_path") as local:
+                source = f"![图片说明]({target})"
+                self.assertEqual(images_as_text(source, "不显示图片"), "〔图片：图片说明；不显示图片〕")
+                self.assertEqual(await self.prepare(source), "〔图片：图片说明；预览暂不可用：不支持此图片地址〕")
+                local.assert_not_called()
+        self.channel.upload_media.assert_not_awaited()
+
+    async def test_network_placeholders_preserve_destinations_without_nested_links(self) -> None:
+        url = "https://example.com/a%20b(2).png?x=1&y=2#figure"
+        source = (
+            f"![]({url}) ![**标题**](http://host/chart.png) "
+            "[![badge](https://img/x.svg)](https://site) ![](https://example.com)"
+        )
+        answer = await self.prepare(source)
+        tokens, _ = parse_markdown(answer)
+        children = [child for block in tokens for child in block.children or ()]
+        links = [(child.attrGet("href"), children[index + 1].content)
+                 for index, child in enumerate(children) if child.type == "link_open"]
+        self.assertEqual(links, [
+            (url, "a b(2).png"), ("http://host/chart.png", "**标题**"),
+            ("https://site", "〔图片：badge；预览暂不可用：不下载网络图片〕"),
+            ("https://example.com", "图片"),
+        ])
+        self.assertEqual(answer.count("预览暂不可用：不下载网络图片"), 4)
+        self.assertIn("[〔图片：badge；预览暂不可用：不下载网络图片〕](https://site)", answer)
+        self.assertEqual(list(image_tokens(tokens)), [])
+        self.channel.upload_media.assert_not_awaited()
+
+    async def test_mixed_result_keeps_only_uploaded_and_existing_keys(self) -> None:
+        self.image()
+        answer = await self.prepare(
+            "![本地](chart.png) ![远程](https://example.com/image.png) ![已有](img_v3_existing) "
+            "`![示例](source.png)`\n\n```md\n![示例](fenced.png)\n```"
+        )
+        tokens, _ = parse_markdown(answer)
+        self.assertEqual([token.attrGet("src") for token in image_tokens(tokens)],
+                         ["img_v3_preview", "img_v3_existing"])
+        self.assertIn("〔图片：[远程](https://example.com/image.png)；预览暂不可用：不下载网络图片〕", answer)
+        self.assertIn("`![示例](source.png)`", answer)
+        self.assertIn("```md\n![示例](fenced.png)\n```", answer)
+        self.channel.upload_media.assert_awaited_once()
 
     async def test_file_problems_have_distinct_reasons_without_uploading(self) -> None:
         self.image("bad.png", b"not image bytes")

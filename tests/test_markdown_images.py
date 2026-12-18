@@ -100,11 +100,12 @@ class MarkdownImagesTest(unittest.TestCase):
         for target in (
             "file://host/tmp/a.png", "file://localhost/tmp/a.png",
             "file:///tmp/a.png?query", "file:///tmp/a.png#fragment",
-            "javascript:alert(1)", "vbscript:example", "data:text/html,example",
+            "data:text/html,example", "javascript:alert(1)", "vbscript:example",
         ):
             with self.subTest(target=target):
-                tokens, _ = parse_markdown(f"![rejected]({target})")
-                self.assertEqual(tuple(image_tokens(tokens)), ())
+                tokens, _ = parse_markdown(f"![placeholder]({target}) [ordinary]({target})")
+                self.assertEqual([t.attrGet("src") for t in image_tokens(tokens)], [target])
+                self.assertFalse(any(t.type == "link_open" for block in tokens for t in block.children or ()))
 
     def test_image_in_link_and_nested_alt_image_are_not_uploaded_separately(self):
         source = "[![outer ![inner](inner.png) **label**](outer.png)](https://example.com)"
