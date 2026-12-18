@@ -55,6 +55,14 @@ class ResultImagesTest(unittest.IsolatedAsyncioTestCase):
     async def prepare(self, text: str) -> str:
         return await prepare_result_images(self.channel, text, cwd=self.root)
 
+    async def test_local_path_with_question_mark_or_hash_is_a_literal_file_name(self) -> None:
+        for name in ("截图#1.png", "chart?v=2.png"):
+            with self.subTest(name=name):
+                self.channel.upload_media.reset_mock()
+                self.image(name)
+                self.assertEqual(await self.prepare(f"![图]({name})"), "![图](img_v3_preview)")
+                self.channel.upload_media.assert_awaited_once()
+
     async def test_reads_referenced_local_image_once_without_any_files_manifest(self) -> None:
         chart = self.image("chart (1).png")
         self.image("unused.png")
@@ -110,6 +118,29 @@ class ResultImagesTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await self.prepare(source), "〔图片：图片说明；预览暂不可用：不支持此图片地址〕")
                 local.assert_not_called()
         self.channel.upload_media.assert_not_awaited()
+
+    async def test_image_references_are_replaced_without_leaving_the_definition(self) -> None:
+        for target in (
+            "javascript:alert(1)", "vbscript:example", "file://host/a.png", "data:text/html,example",
+            "https://example.org/a.png?x=1&y=2",
+        ):
+            network = target.startswith("https:")
+            label = f"[r]({target})" if network else "r"
+            reason = "不下载网络图片" if network else "不支持此图片地址"
+            for reference in ("![r][r]", "![r][]", "![r]"):
+                with self.subTest(target=target, reference=reference):
+                    source = f"{reference}\n\n[r]: <{target}>"
+                    self.assertEqual(images_as_text(source, "不显示图片"), f"〔图片：{label}；不显示图片〕")
+                    self.assertEqual(await self.prepare(source), f"〔图片：{label}；预览暂不可用：{reason}〕")
+        self.channel.upload_media.assert_not_awaited()
+
+    async def test_local_image_references_upload_once_and_keep_shared_links(self) -> None:
+        chart = self.image()
+        source = f"![图][r] ![r] [查看][r]\n\n[r]: <{chart.as_uri()}>"
+        self.assertEqual(await self.prepare(source), (
+            f"![图](img_v3_preview) ![r](img_v3_preview) [查看]({chart.as_uri()})"
+        ))
+        self.channel.upload_media.assert_awaited_once()
 
     async def test_uploaded_image_keeps_literal_query_strings_in_surrounding_links(self) -> None:
         self.image()

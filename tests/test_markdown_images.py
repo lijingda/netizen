@@ -6,6 +6,7 @@ from copy import deepcopy
 from markdown_it import MarkdownIt
 
 from netizen_cli.markdown_images import (
+    answer_markdown_parser,
     image_tokens,
     parse_markdown,
     render_markdown,
@@ -96,15 +97,20 @@ class MarkdownImagesTest(unittest.TestCase):
                 tokens, _ = parse_markdown(source)
                 self.assertEqual([t.attrGet("src") for t in image_tokens(tokens)], [target])
                 self.assert_rewrite_preserves_semantics(source)
+
+    def test_feishu_renders_ordinary_links_without_relaxing_the_default_parser(self):
+        default = answer_markdown_parser()
         for target in (
             "file://host/tmp/a.png", "file://localhost/tmp/a.png",
             "file:///tmp/a.png?query", "file:///tmp/a.png#fragment",
-            "data:text/html,example", "javascript:alert(1)", "vbscript:example",
+            "data:text/html,example", "javascript:example", "vbscript:example",
         ):
             with self.subTest(target=target):
-                tokens, _ = parse_markdown(f"![placeholder]({target}) [ordinary]({target})")
+                source = f"![placeholder]({target}) [ordinary]({target})"
+                tokens, env = parse_markdown(source)
                 self.assertEqual([t.attrGet("src") for t in image_tokens(tokens)], [target])
-                self.assertFalse(any(t.type == "link_open" for block in tokens for t in block.children or ()))
+                self.assertEqual(render_markdown(tokens, env), source)
+                self.assertFalse(default.validateLink(target))
 
     def test_image_in_link_and_nested_alt_image_are_not_uploaded_separately(self):
         source = "[![outer ![inner](inner.png) **label**](outer.png)](https://example.com)"

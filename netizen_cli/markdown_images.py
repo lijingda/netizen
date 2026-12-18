@@ -7,7 +7,6 @@ from unicodedata import category
 from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
-from markdown_it.rules_inline import StateInline, image
 from markdown_it.token import Token
 from mdformat.plugins import PARSER_EXTENSIONS
 from mdformat.renderer import MDRenderer
@@ -25,7 +24,8 @@ def answer_markdown_parser(*, image_targets: bool = False) -> MarkdownIt:
     default_validate_link = parser.validateLink
 
     def validate_local_file_link(target: str) -> bool:
-        # Image destinations must reach the preview or placeholder decision.
+        # Feishu resolves reference definitions as well as inline images.
+        # Preserve every destination here and check upload eligibility separately.
         if image_targets:
             return True
         # Permit local file URLs for image reads, retaining the other default restrictions.
@@ -41,22 +41,7 @@ def answer_markdown_parser(*, image_targets: bool = False) -> MarkdownIt:
     return parser
 
 
-def _parse_image(state: StateInline, silent: bool) -> bool:
-    # Recognize unsupported destinations for replacement only. Ordinary links
-    # and the file-citation parser retain their normal URL validation.
-    if not state.src.startswith("![", state.pos):
-        return False
-    original = state.md
-    state.md = _IMAGE_MARKDOWN
-    try:
-        return image(state, silent)
-    finally:
-        state.md = original
-
-
-_IMAGE_MARKDOWN = answer_markdown_parser(image_targets=True)
-_MARKDOWN = answer_markdown_parser()
-_MARKDOWN.inline.ruler.at("image", _parse_image)
+_MARKDOWN = answer_markdown_parser(image_targets=True)
 
 
 def parse_markdown(content: str) -> tuple[list[Token], dict[str, Any]]:
