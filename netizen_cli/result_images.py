@@ -14,10 +14,12 @@ from urllib.parse import unquote, urlsplit
 
 import httpx
 from lark_channel import FeishuChannelError, FeishuChannelErrorCode, MediaSource, classify_error
-from markdown_it.token import Token
 
 from .external_calls import ExternalCallCancelled, external_call
-from .markdown_images import image_locations, parse_markdown, render_markdown, replace_image_with_text
+from .markdown_images import (
+    image_locations, image_sites, image_tokens, parse_markdown, render_markdown,
+    replace_image_with_text, splice_images,
+)
 from .turn_files import is_supported_image_header
 
 
@@ -63,6 +65,11 @@ def images_as_text(content: str, detail: str) -> str:
     if "![" not in content:
         return content
     tokens, env = parse_markdown(content)
+    sites = image_sites(content, tokens)
+    if sites is not None:
+        return splice_images(content, [
+            (site, site.placeholder(detail)) for site in sites if not _IMAGE_KEY.fullmatch(site.src)
+        ])
     changed = False
     for token, position in image_locations(tokens):
         target = token.attrGet("src") or ""
@@ -85,30 +92,58 @@ async def prepare_result_images(
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _PREVIEW_TIMEOUT_SECONDS
     tokens, env = parse_markdown(content)
-    references: dict[str, list[Token]] = {}
-    changed = False
-    for token, position in image_locations(tokens):
-        target = token.attrGet("src") or ""
+    sites = image_sites(content, tokens)
+    targets = (site.src for site in sites) if sites is not None else (
+        str(token.attrGet("src") or "") for token in image_tokens(tokens)
+    )
+    by_target: dict[str, _Preview] = {}
+    local = []
+    for target in dict.fromkeys(targets):
         if _IMAGE_KEY.fullmatch(target):
             continue
         parts = urlsplit(target)
         if (parts.scheme not in {"", "file"} or parts.netloc
                 or (parts.scheme == "file" and (parts.query or parts.fragment))):
             reason = "不下载网络图片" if parts.scheme in {"http", "https"} else "不支持此图片地址"
-            replace_image_with_text(token, f"预览暂不可用：{reason}", link_position=position)
-            changed = True
-            continue
-        references.setdefault(target, []).append(token)
-    if not references:
-        return render_markdown(tokens, env) if changed else content
+            by_target[target] = _Preview(reason=reason)
+        else:
+            local.append(target)
+    if local:
+        by_target.update(await _prepare_local_images(channel, local, cwd, deadline))
+    if not by_target:
+        return content
 
+    if sites is not None:
+        replacements = []
+        for site in sites:
+            if preview := by_target.get(site.src):
+                replacement = (
+                    f"![{site.label}]({preview.key})" if preview.key is not None
+                    else site.placeholder(f"预览暂不可用：{preview.reason}")
+                )
+                replacements.append((site, replacement))
+        return splice_images(content, replacements)
+
+    for token, position in image_locations(tokens):
+        if preview := by_target.get(token.attrGet("src") or ""):
+            if preview.key is not None:
+                token.attrSet("src", preview.key)
+            else:
+                replace_image_with_text(token, f"预览暂不可用：{preview.reason}", link_position=position)
+    return render_markdown(tokens, env)
+
+
+async def _prepare_local_images(
+    channel: ImageUploadChannel, targets: list[str], cwd: Path | None, deadline: float,
+) -> dict[str, _Preview]:
+    loop = asyncio.get_running_loop()
     slots = asyncio.Semaphore(_CONCURRENT_IMAGES)
     by_path: dict[Path, _Preview] = {}
     by_target: dict[str, _Preview] = {}
     batch = asyncio.timeout_at(deadline)
     try:
         async with batch, asyncio.TaskGroup() as group:
-            for target in references:
+            for target in targets:
                 if loop.time() >= deadline:
                     break
                 try:
@@ -128,15 +163,11 @@ async def prepare_result_images(
         if not batch.expired():
             raise
         logger.warning("inline result image preview batch timed out")
-    for target, occurrences in references.items():
+    for target in targets:
         preview = by_target.get(target)
-        for token in occurrences:
-            if preview and preview.key is not None:
-                token.attrSet("src", preview.key)
-            else:
-                reason = (preview and preview.reason) or _batch_timeout("此图尚未开始处理")
-                replace_image_with_text(token, f"预览暂不可用：{reason}")
-    return render_markdown(tokens, env)
+        if preview is None or (preview.key is None and not preview.reason):
+            by_target[target] = _Preview(reason=_batch_timeout("此图尚未开始处理"))
+    return by_target
 
 
 def _read_failure(exc: Exception) -> str:

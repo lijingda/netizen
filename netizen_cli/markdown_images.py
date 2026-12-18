@@ -1,12 +1,16 @@
-"""Image-token editing through the standard Markdown parser and renderer."""
+"""Locate Markdown images in the source, with token rendering as a fallback."""
 
+import re
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from unicodedata import category
 from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
+from markdown_it.helpers import parseLinkDestination
+from markdown_it.rules_inline import StateInline, image
 from markdown_it.token import Token
 from mdformat.plugins import PARSER_EXTENSIONS
 from mdformat.renderer import MDRenderer
@@ -41,7 +45,16 @@ def answer_markdown_parser(*, image_targets: bool = False) -> MarkdownIt:
     return parser
 
 
+def _image_with_span(state: StateInline, silent: bool) -> bool:
+    start = state.pos
+    matched = image(state, silent)
+    if matched and not silent:
+        state.tokens[-1].meta["span"] = (start, state.pos)
+    return matched
+
+
 _MARKDOWN = answer_markdown_parser(image_targets=True)
+_MARKDOWN.inline.ruler.at("image", _image_with_span)
 
 
 def parse_markdown(content: str) -> tuple[list[Token], dict[str, Any]]:
@@ -60,8 +73,7 @@ def _walk_tokens(tokens: Sequence[Token]) -> Iterator[Token]:
 LinkPosition = tuple[list[Token], int]
 
 
-def image_locations(tokens: Sequence[Token]) -> Iterator[tuple[Token, LinkPosition | None]]:
-    """Yield each image with its inline position if a link can replace it."""
+def _inline_images(tokens: Sequence[Token]) -> Iterator[tuple[Token, Token, LinkPosition | None]]:
     for inline in _walk_tokens(tokens):
         if inline.type != "inline" or not inline.children:
             continue
@@ -72,7 +84,95 @@ def image_locations(tokens: Sequence[Token]) -> Iterator[tuple[Token, LinkPositi
             elif child.type == "link_close":
                 inside_link = False
             elif child.type == "image":
-                yield child, None if inside_link else (inline.children, index)
+                yield inline, child, None if inside_link else (inline.children, index)
+
+
+def image_locations(tokens: Sequence[Token]) -> Iterator[tuple[Token, LinkPosition | None]]:
+    """Yield each image with its inline position if a link can replace it."""
+    for _, child, position in _inline_images(tokens):
+        yield child, position
+
+
+_LABEL_TRANSLATION = str.maketrans("[]<>|`", "［］＜＞｜ˋ")
+
+
+@dataclass(frozen=True, slots=True)
+class ImageSite:
+    start: int
+    end: int
+    src: str
+    alt_source: str
+    inside_link: bool
+    destination_source: str
+
+    @property
+    def label(self) -> str:
+        # Feishu shows backslash escapes literally in link text.
+        return _image_label(self.alt_source, self.src).translate(_LABEL_TRANSLATION)
+
+    def placeholder(self, detail: str) -> str:
+        label = self.label
+        parts = urlsplit(self.src)
+        if not self.inside_link and parts.scheme in {"http", "https"} and parts.netloc:
+            label = f"[{label}]({self.destination_source})"
+        return f"〔图片：{label}；{detail}〕"
+
+
+def image_sites(content: str, tokens: Sequence[Token]) -> tuple[ImageSite, ...] | None:
+    """Map every inline image to disjoint source spans, or render the whole document."""
+    if "\r" in content or "\0" in content:
+        return None  # markdown-it normalizes these before parsing.
+    offsets = [0, *(match.end() for match in re.finditer("\n", content)), len(content)]
+    sites: list[ImageSite] = []
+    for inline, token, position in _inline_images(tokens):
+        span = token.meta.get("span")
+        if not inline.map or not span:
+            return None
+        start, end = span
+        raw = inline.content[start:end]
+        # Reference images need their definitions removed. A GFM extension
+        # may also have changed the inline content since the rule ran.
+        prefix = f"![{token.content}]("
+        if not raw.startswith(prefix) or not raw.endswith(")"):
+            return None
+        dest = len(prefix)
+        while raw[dest] in " \t\n":
+            dest += 1
+        parsed = parseLinkDestination(raw, dest, len(raw))
+        destination = raw[dest:parsed.pos] if parsed.ok else ""
+
+        # Block parsing strips prefixes such as "> ". Match the same occurrence
+        # in the original lines, including any earlier copies in code spans.
+        first, last = inline.map
+        offset = offsets[first]
+        region = content[offset:offsets[last]]
+        if inline.content.count(raw) != region.count(raw):
+            return None
+        if region.startswith(inline.content):
+            index = start
+        else:
+            index = region.find(raw)
+            for _ in range(inline.content.count(raw, 0, start)):
+                index = region.find(raw, index + len(raw))
+        left = offset + index
+        if sites and left < sites[-1].end:
+            return None
+        sites.append(ImageSite(
+            left, left + len(raw), token.attrGet("src") or "", token.content, position is None, destination,
+        ))
+    return tuple(sites)
+
+
+def splice_images(content: str, replacements: Sequence[tuple[ImageSite, str]]) -> str:
+    if not replacements:
+        return content
+    pieces: list[str] = []
+    end = len(content)
+    for site, replacement in reversed(replacements):
+        pieces.extend((content[site.end:end], replacement))
+        end = site.start
+    pieces.append(content[:end])
+    return "".join(reversed(pieces))
 
 
 def image_tokens(tokens: Sequence[Token]) -> Iterator[Token]:
@@ -96,17 +196,23 @@ def render_markdown(tokens: Sequence[Token], env: dict[str, Any]) -> str:
     return _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, env).rstrip("\n")
 
 
-def replace_image_with_text(token: Token, detail: str, *, link_position: LinkPosition | None = None) -> None:
-    target = token.attrGet("src") or ""
-    parts = urlsplit(target)
-    label = " ".join(token.content.split())[:120]
+def _image_label(alt: str, target: str) -> str:
+    label = " ".join(alt.split())[:120]
     if not label:
+        parts = urlsplit(target)
         path = parts.path if parts.scheme or parts.netloc else target
         fallback_label = Path(unquote(path)).name if parts.scheme != "data" else ""
         label = "".join(" " if category(char) == "Cc" else char for char in fallback_label) or "图片"
         # A Markdown target can exceed filesystem name limits. Keep its identifying suffix.
         if len(label) > 255:
             label = label[:127] + "…" + label[-127:]
+    return label
+
+
+def replace_image_with_text(token: Token, detail: str, *, link_position: LinkPosition | None = None) -> None:
+    target = token.attrGet("src") or ""
+    parts = urlsplit(target)
+    label = _image_label(token.content, target)
     if link_position is not None and parts.scheme in {"http", "https"} and parts.netloc:
         children, index = link_position
         children[index:index + 1] = [
