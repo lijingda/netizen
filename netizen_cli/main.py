@@ -65,6 +65,7 @@ from .backends import BackendPolicy, OperationId, instance_backend
 from .domain import NativeCapability
 from .mcp_callers import CallerDecoder
 from .schedules.port import SchedulingPort
+from .runtime.agy.delivery import AgyReplyChannel
 from .runtime.agy.models import AgyStoredModels
 from .runtime.agy.ordinary import AgyOrdinarySessions
 from .runtime.agy.history import AgyConversationRecords
@@ -239,7 +240,9 @@ def agy_backend(runtime: AgyOrdinarySessions, instance_root: Path) -> BackendAss
     lifecycle = runtime.lifecycle
 
     def attach(application: ChannelApplication, management: InstanceManagementService) -> None:
-        runtime.attach_channel(application)
+        # Keep protocol conformance checked despite this module's arg-type override.
+        channel: AgyReplyChannel = application
+        runtime.attach_channel(channel)
         management.conversation_records = AgyConversationRecords(
             runtime.process, management.file_reads, runtime.active_turn,
         )

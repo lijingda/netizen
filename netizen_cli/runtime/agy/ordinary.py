@@ -7,7 +7,6 @@ import logging
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from acp import RequestError, schema
 
@@ -28,7 +27,7 @@ from ..contracts import (
 from ...session_views import Availability, BackgroundWork, ContextUsageField, ModelStatusFields, SessionField
 from ..execution_host import HostedExecutions
 from ..turn_start import StartedTurn, StartFailure, TurnStartAttempt, acknowledge_stop
-from .delivery import AgyDelivery
+from .delivery import AgyDelivery, AgyReplyChannel
 from .catalog import exact_workspace_row
 from .execution import SessionStream
 from .lifecycle import AgyLifecycle
@@ -36,9 +35,6 @@ from .process import AgyUnavailable
 from .models import ModelField, NativeModelOptions, apply_opening_settings, require_opening_settings
 from .session_resources import AgySessionResources
 from .sessions import AgySessions
-
-if TYPE_CHECKING:
-    from ...channel.reply_adapters import NativeReplyChannel
 
 
 COMMAND_LIST_TIMEOUT = 2.0
@@ -66,7 +62,7 @@ class AgyOrdinarySessions(AgySessions):
         self.lifecycle.process_exited(number)
         await super()._exited(number)
 
-    def attach_channel(self, channel: NativeReplyChannel) -> None:
+    def attach_channel(self, channel: AgyReplyChannel) -> None:
         self._delivery.channel = channel
         self.requests = channel.blocking_requests
 

@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-
-from lark_channel import OutboundCard, OutboundPost, SendResult
-
 from ...bindings import BindingTaskFeedback
 from ...ordinary_sessions import OrdinarySessionPort
 from .replies import codex_result, goal_conclusion
@@ -13,8 +9,11 @@ from ..modules import ChannelModules, required
 from ...channel.reply_events import (
     Activity,
     ActivityChanged,
+    PartialSend,
     PresentationKey,
+    ReplySend,
     ReplyTarget,
+    ReplyValidate,
     TurnOpened,
 )
 
@@ -30,9 +29,9 @@ class CodexReplyEvents:
         origin: object,
         feedback: BindingTaskFeedback,
         *,
-        reply: Callable[[OutboundCard], Awaitable[SendResult]] | None,
-        reply_partial: Callable[[OutboundPost], Awaitable[SendResult]],
-        validate_reply: Callable[[SendResult], Awaitable[bool]] | None = None,
+        reply: ReplySend | None,
+        reply_partial: PartialSend,
+        validate_reply: ReplyValidate | None = None,
         goal: bool = False,
         allow_partials: bool = True,
         root_message_id: str | None = None,
