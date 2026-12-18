@@ -172,8 +172,9 @@ The usage guides are not implementation guides.
   These public overrides must not write user configuration, replace user
   MCP entries, or override developer/base instructions. Fresh Codex Threads use the public SDK's `auto_review` default;
   persistent forks retain native inherited permissions without client overrides. Start agy with `--dangerously-skip-permissions`
-  (turbo), which auto-approves `ask` and honors `deny`. agy keeps Model/Effort only per process, so its
-  Bindings store the intent and write any difference before an input opens a segment. Never write user configuration.
+  (turbo); explicit `ask` rules still raise native approvals and `deny` rules still refuse.
+  agy keeps Model/Effort only per process, so its Bindings store the intent and write any difference
+  before an input opens a segment. Never write user configuration.
 - Work items describe work and link to Bindings (ADR 0114). They never start, stop or
   authorize work. Only item creation auto-links the calling session. Derive caller identity
   for every MCP tool only from native call metadata (`_meta` on agy). Subagents can't use the tools, and Sides have limited
@@ -313,6 +314,8 @@ Boundaries and examples are in the [design principles](docs/CONTRIBUTING.md#设�
   [SDK upgrade review](docs/deployment.md#codex-sdk-升级审查): compare the full API and
   behavior changes, reassess adapters and workarounds, classify new capabilities,
   and report migration decisions and evidence beyond automated test results.
+- When asked to review a new agy release, follow the [agy upgrade review](docs/deployment.md#agy-升级审查);
+  a native agy update alone adds no per-version gate.
 - Use `make check` for the repository gate; it includes ruff and mypy. `CodexRuntime`
   and `ChannelApplication` are one-way layer chains enforced by mypy; follow the
   [static checks](docs/CONTRIBUTING.md#静态检查与类型债务) rules and never grow the typing

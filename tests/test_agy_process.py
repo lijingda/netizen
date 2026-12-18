@@ -212,7 +212,7 @@ class AgyProcessTests(ScriptedAcpTest):
                 with self.assertRaises(AgyUnavailable) as denied:
                     await owner.acquire()
                 if key == "version":
-                    self.assertIn("无法识别 agy 版本：1.5.invalid" if value == "1.5.invalid" else "需要 agy 1.5.26",
+                    self.assertIn("无法识别 agy 版本：1.5.invalid" if value == "1.5.invalid" else "需要 agy 1.5.32",
                                   str(denied.exception))
                 self.assert_exited(self.starts()[-1])
                 self.assertEqual(await self.next_exit(), index)
@@ -225,10 +225,10 @@ class AgyProcessTests(ScriptedAcpTest):
 
     def test_complete_semantic_version_and_stable_floor(self):
         for version, reason in (
-            ("1.5.26-alpha.7+build", "需要 agy"), ("1.5.25+new", "需要 agy"),
-            ("1.5.26garbage", "无法识别"), ("01.5.26", "无法识别"), ("1.5.26-01", "无法识别"),
-            ("1.5.26+", "无法识别"), ("1.5.26-rc..a", "无法识别"), ("1.5.26+中文", "无法识别"),
-            ("1.5.26+001", None), ("1.5.27-0.01a+local.0", None), ("2.0.0-alpha", None)):
+            ("1.5.32-alpha.7+build", "需要 agy"), ("1.5.31+new", "需要 agy"),
+            ("1.5.32garbage", "无法识别"), ("01.5.32", "无法识别"), ("1.5.32-01", "无法识别"),
+            ("1.5.32+", "无法识别"), ("1.5.32-rc..a", "无法识别"), ("1.5.32+中文", "无法识别"),
+            ("1.5.32+001", None), ("1.5.33-0.01a+local.0", None), ("2.0.0-alpha", None)):
             with self.subTest(version=version):
                 result = handshake()
                 result["agentInfo"]["version"] = version
