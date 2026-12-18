@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -21,7 +20,7 @@ from ..user_questions import (
     question_target_payload,
 )
 from ..completion_mention import valid_completion_mention_user_id
-from ..result_images import images_as_text
+from ..result_images import image_placeholders
 from .callbacks import CardActionError, _builder, _notice, _plain, _plain_text
 from .reply import TURN_FILE_CARD_JSON_LIMIT_BYTES, feishu_answer_text
 
@@ -32,7 +31,6 @@ _CHOICE = "netizen_question_choice"
 _TEXT = "netizen_question_text"
 _MAX_ANSWER_CHARS = 1000
 QUESTION_CARD_JSON_LIMIT_BYTES = TURN_FILE_CARD_JSON_LIMIT_BYTES
-logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,11 +207,7 @@ def numbered_suggestions(labels: tuple[str, ...]) -> list[str]:
 
 
 def question_image_placeholders(content: str) -> str:
-    try:
-        return images_as_text(content, "此卡片不显示图片")
-    except Exception:
-        logger.exception("could not prepare question images; preserving question text")
-        return content
+    return image_placeholders(content, "此卡片不显示图片")
 
 
 def _question_markdown(text: str) -> str:

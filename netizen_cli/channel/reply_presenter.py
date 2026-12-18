@@ -15,7 +15,7 @@ from lark_channel import OutboundCard, OutboundPost, SendResult
 
 from ..process_messages import PROCESS_OPERATION_TIMEOUT_SECONDS, ProcessMessages
 from ..cards import turn_progress_card
-from ..cards.reply import feishu_answer_text, unknown_result_card
+from ..cards.reply import feishu_partial_answer_text, unknown_result_card
 from ..partial_answers import PartialAnswer
 from .process_presentation import ProcessLocation, ProcessPresentation, Reason
 from .reply_events import Activity, ActivityChanged, PresentationKey, ReplyTarget, TurnOpened, TurnResult
@@ -349,7 +349,7 @@ class _ReplyCardPresenter:
             if identity in session.attempted_partials:
                 continue
             try:
-                post = OutboundPost(markdown=f"**阶段性答案**\n\n{feishu_answer_text(answer.text)}")
+                post = OutboundPost(markdown=f"**阶段性答案**\n\n{feishu_partial_answer_text(answer.text)}")
             except Exception:
                 # No transport call has happened: final delivery may retry
                 # this known unpublished item after rendering recovers.

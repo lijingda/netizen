@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 from ..completion_mention import valid_completion_mention_user_id
 from ..file_citations import citation_markdown, rewrite_file_citations
 from ..progress_card_settings import ProgressCardSettings
+from ..result_images import image_placeholders
 from ..domain import (
     ACTIVE_STATE_VALUES,
     ActiveState,
@@ -360,12 +361,16 @@ def feishu_answer_text(text: str) -> str:
         return text
 
 
+def feishu_partial_answer_text(text: str) -> str:
+    return image_placeholders(feishu_answer_text(text), "阶段性答案不显示图片")
+
+
 def _partial_answer_module(
     partial_answers: tuple[_PartialAnswerLike, ...],
 ) -> ReplyCardPartialAnswerModule | None:
     if not partial_answers:
         return None
-    return ReplyCardPartialAnswerModule(tuple(feishu_answer_text(item.text) for item in partial_answers))
+    return ReplyCardPartialAnswerModule(tuple(feishu_partial_answer_text(item.text) for item in partial_answers))
 
 
 def _sanitize_turn_progress_manifest(

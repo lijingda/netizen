@@ -3725,6 +3725,14 @@ class CardRendererTest(unittest.TestCase):
         self.assertNotIn("第二项答案", json.dumps(authoritative.card, ensure_ascii=False))
 
     def test_partial_answer_files_use_v5_and_preserve_text_on_pagination(self) -> None:
+        images = (
+            "![本地](/tmp/a.png) ![](assets/b.png) ![网络](https://example.org/c.png) "
+            "![已有](img_v3_existing) `![示例](demo.png)`"
+        )
+        rendered = (
+            "〔图片：本地；阶段性答案不显示图片〕 〔图片：b.png；阶段性答案不显示图片〕 "
+            "〔图片：网络；阶段性答案不显示图片〕 ![已有](img_v3_existing) `![示例](demo.png)`"
+        )
         files = tuple(
             TurnFile(f"report-{index}.txt", Path(f"/tmp/report-{index}.txt"), 1, "file")
             for index in range(10)
@@ -3733,8 +3741,10 @@ class CardRendererTest(unittest.TestCase):
             state="running", steer_count=0, plan_available=False,
             plan_generated=False, plan_may_be_stale=False, steps=(),
             commentary=(), operations=(),
-            partial_answers=(SimpleNamespace(text="早先完成的答案"),),
+            partial_answers=(SimpleNamespace(text="早先完成的答案"), SimpleNamespace(text=images)),
         )
+        running = turn_progress_card(snapshot=snapshot)
+        self.assertIn(rendered, [item["content"] for item in _elements(running.card, "markdown")])
         for progress in (False, True):
             with self.subTest(progress=progress):
                 kwargs = dict(
@@ -3746,6 +3756,7 @@ class CardRendererTest(unittest.TestCase):
                     turn_progress_card(snapshot=snapshot, terminal_status="completed", **kwargs)
                     if progress else turn_files_card(partial_answers=snapshot.partial_answers, **kwargs)
                 )
+                self.assertIn(rendered, [item["content"] for item in _elements(original.card, "markdown")])
                 page_value = next(
                     behavior["value"]
                     for button in _elements(original.card, "button")
@@ -3755,7 +3766,7 @@ class CardRendererTest(unittest.TestCase):
                 self.assertEqual(page_value["v"], 5)
                 self.assertEqual(
                     page_value["reply"]["partial_answer"],
-                    {"contents": ["早先完成的答案"]},
+                    {"contents": ["早先完成的答案", rendered]},
                 )
                 intent = decode_turn_file_action(
                     app_id="cli_test", message_id="om_card",
@@ -3764,7 +3775,7 @@ class CardRendererTest(unittest.TestCase):
                 )
                 self.assertEqual(
                     intent.reply.partial_answer,
-                    ReplyCardPartialAnswerModule(("早先完成的答案",)),
+                    ReplyCardPartialAnswerModule(("早先完成的答案", rendered)),
                 )
                 rebuilt = reply_card_from_manifest(
                     scope=intent.scope, binding_id=intent.binding_id,
@@ -3773,6 +3784,7 @@ class CardRendererTest(unittest.TestCase):
                 )
                 visible = "\n".join(item["content"] for item in _elements(rebuilt.card, "markdown"))
                 self.assertEqual(visible.count("早先完成的答案"), 1)
+                self.assertEqual(visible.count(rendered), 1)
                 self.assertIn("最终答案", visible)
                 self.assertIn("report-8.txt", visible)
                 self.assertNotIn("<at ", visible)

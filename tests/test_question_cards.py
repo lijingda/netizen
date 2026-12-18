@@ -263,8 +263,8 @@ class QuestionCardsTest(unittest.TestCase):
     def test_image_rewrite_failure_keeps_rendered_citations(self):
         title = f"{CITATION} ![图](a.png)"
         with (
-            patch("netizen_cli.cards.questions.images_as_text", side_effect=ValueError("render failed")),
-            self.assertLogs("netizen_cli.cards.questions", level="ERROR"),
+            patch("netizen_cli.result_images.images_as_text", side_effect=ValueError("render failed")),
+            self.assertLogs("netizen_cli.result_images", level="ERROR"),
         ):
             card = render_question_card(self.target, QuestionRequest("item", (UserQuestion(title),)), 0)
         question, = elements(card.card, "markdown")
