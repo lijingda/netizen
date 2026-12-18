@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import yaml
 
-from netizen_cli.admin.port_config import ConfigConflict, ConfigUnavailable, AdminPortConfigurationError, ConfigFileEditor, ConfigFileSnapshot
+from netizen_cli.config_file import ConfigConflict, ConfigUnavailable, AdminPortConfigurationError, ConfigFileEditor, ConfigFileSnapshot
 from netizen_cli.lark_app import encode_lark_app
 from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule, SessionPolicyService
 from netizen_cli.settings import Settings, SettingsError
@@ -91,7 +91,7 @@ class WorktreeSettingsTest(unittest.TestCase):
 
     def test_write_failure_preserves_active_settings_and_shared_editor(self):
         before = self.service.view()
-        with patch("netizen_cli.admin.port_config.os.replace", side_effect=OSError("read-only")):
+        with patch("netizen_cli.config_file.os.replace", side_effect=OSError("read-only")):
             with self.assertRaises(OSError):
                 self.service.update(WorktreeSettings(fetch_before_create=True), expected_revision=self.service.revision)
         self.assertEqual(self.service.view(), before)

@@ -13,7 +13,7 @@ from lark_channel import (
     OutboundPost,
 )
 
-from .modules import required
+from ..runtime.modules import required
 from ..bindings import (
     AmbiguousBinding,
     BindingNotFound,

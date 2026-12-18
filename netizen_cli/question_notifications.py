@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .admin.port_config import ConfigSection, ConfigFileEditor
+from .config_file import ConfigSection, ConfigFileEditor
 
 
 @dataclass(frozen=True, slots=True)

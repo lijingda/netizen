@@ -1,4 +1,4 @@
-"""Atomic persistence of the Admin port allocated during first startup."""
+"""Atomic updates to the instance configuration file and its shared snapshot."""
 
 from __future__ import annotations
 

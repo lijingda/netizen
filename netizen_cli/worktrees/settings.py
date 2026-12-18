@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..admin.port_config import ConfigSection, ConfigFileEditor, ConfigFileSnapshot
+from ..config_file import ConfigSection, ConfigFileEditor, ConfigFileSnapshot
 
 
 class WorktreeSettingsError(ValueError):

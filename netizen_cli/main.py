@@ -52,7 +52,7 @@ import lark_oapi as lark
 from openai_codex import AsyncCodex, CodexConfig
 
 from .admin.web import AdminWebRunner
-from .admin.port_config import ConfigFileEditor
+from .config_file import ConfigFileEditor
 from .process_messages import ProcessMessages
 from .progress_card_config import ProgressCardConfigService
 from .group_access import GroupAccessService
@@ -65,6 +65,7 @@ from .backends import BackendPolicy, OperationId, instance_backend
 from .domain import NativeCapability
 from .mcp_callers import CallerDecoder
 from .schedules.port import SchedulingPort
+from .runtime.agy.delivery import AgyReplyChannel
 from .runtime.agy.models import AgyStoredModels
 from .runtime.agy.ordinary import AgyOrdinarySessions
 from .runtime.agy.history import AgyConversationRecords
@@ -77,7 +78,7 @@ from .cli_data import (
     acquire_lifetime_lock,
     prepare_instance,
 )
-from .channel.modules import ChannelModules
+from .runtime.modules import ChannelModules
 from .runtime.codex.channel import attach_codex_channel, codex_channel_modules
 from .channel_app import ChannelApplication
 from .attachments import AttachmentStore
@@ -239,7 +240,9 @@ def agy_backend(runtime: AgyOrdinarySessions, instance_root: Path) -> BackendAss
     lifecycle = runtime.lifecycle
 
     def attach(application: ChannelApplication, management: InstanceManagementService) -> None:
-        runtime.attach_channel(application)
+        # Keep protocol conformance checked despite this module's arg-type override.
+        channel: AgyReplyChannel = application
+        runtime.attach_channel(channel)
         management.conversation_records = AgyConversationRecords(
             runtime.process, management.file_reads, runtime.active_turn,
         )

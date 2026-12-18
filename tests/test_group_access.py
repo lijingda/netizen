@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import yaml
 
-from netizen_cli.admin.port_config import ConfigConflict, AdminPortConfigurationError, ConfigFileEditor, ConfigFileSnapshot
+from netizen_cli.config_file import ConfigConflict, AdminPortConfigurationError, ConfigFileEditor, ConfigFileSnapshot
 from netizen_cli.admin.users import AdminIdentity, AdminUsers
 from netizen_cli.group_access import GroupAccessRule, GroupAccessService, GroupAccessError, GROUP_ACCESS_NOTICE
 from netizen_cli.domain import FeishuScope, ScopeKind
@@ -70,7 +70,7 @@ class GroupAccessRuleTest(unittest.TestCase):
         with self.assertRaises(ConfigConflict):
             self.service.update(GroupAccessRule(), expected_revision=revision)
         before = self.service.snapshot()
-        with patch("netizen_cli.admin.port_config.os.replace", side_effect=OSError("read only")):
+        with patch("netizen_cli.config_file.os.replace", side_effect=OSError("read only")):
             with self.assertRaises(OSError):
                 self.service.update(GroupAccessRule(), expected_revision=before[1])
         self.assertEqual(before, self.service.snapshot())
@@ -466,7 +466,7 @@ class EnableGroupChannelTest(unittest.IsolatedAsyncioTestCase):
                 if failure == "external":
                     self.path.write_text(self.path.read_text() + "# external change\n")
                 elif failure == "write":
-                    stack.enter_context(patch("netizen_cli.admin.port_config.os.replace", side_effect=OSError("read only")))
+                    stack.enter_context(patch("netizen_cli.config_file.os.replace", side_effect=OSError("read only")))
                 before, content = service.snapshot(), self.path.read_bytes()
                 with self.assertLogs("netizen_cli.channel_app", level="WARNING"):
                     await self.app.handle_message(self.message())

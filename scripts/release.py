@@ -374,7 +374,8 @@ AREAS = (
          "identity, GitHub Immutable Releases, tag protection and environment permissions.", (
              ".github/workflows/release.yml",
          ), (("pyproject.toml", toml_fields("project.name")),)),
-    Area("admin", "automated", "Admin behavior and browser smoke.", ("netizen_cli/admin/**", "tests/admin/**")),
+    Area("admin", "automated", "Admin behavior and browser smoke.",
+         ("netizen_cli/admin/**", "netizen_cli/config_file.py", "tests/admin/**")),
     Area("cards", "automated", "Card and presentation behavior.", ("netizen_cli/cards/**", "tests/*card*.py")),
     Area("migrations", "automated", "Migration behavior and frozen fixtures.",
          ("netizen_cli/database_migrations.py", "netizen_cli/migrations/**",

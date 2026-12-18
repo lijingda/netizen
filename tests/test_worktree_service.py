@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 
 from netizen_cli.session_providers import SessionDirectory, StatusSource
-from netizen_cli.admin.port_config import ConfigFileSnapshot
+from netizen_cli.config_file import ConfigFileSnapshot
 from netizen_cli.bindings import BindingNotFound, BindingStore, SideTopicState
 from netizen_cli.backends import BackendPolicy, BackendDeclaration, CapabilityItem
 from netizen_cli.session_handoffs import SessionHandoffs
@@ -563,7 +563,7 @@ class WorktreeServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(task.cancelled())
 
     async def test_settings_errors_preserve_safe_configuration_feedback(self):
-        from netizen_cli.admin.port_config import AdminPortConfigurationError
+        from netizen_cli.config_file import AdminPortConfigurationError
         before = self.service.settings_view()
         for error, code in ((AdminPortConfigurationError("private path"), "configuration_changed"),
                             (OSError("private disk"), "configuration_unavailable")):

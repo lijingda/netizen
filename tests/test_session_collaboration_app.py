@@ -11,7 +11,7 @@ from openai_codex import ExternalMessage, InvalidRequestError
 from mcp.types import CallToolRequestParams
 
 from netizen_cli.channel.reply_events import PresentationKey
-from netizen_cli.admin.port_config import ConfigFileSnapshot
+from netizen_cli.config_file import ConfigFileSnapshot
 from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule, SessionPolicyService
 from netizen_cli.runtime.codex.session_reads import CodexSessionReads
 from netizen_cli.sessions.service import SessionService

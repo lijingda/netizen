@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..admin.port_config import AdminPortConfigurationError, ConfigConflict, ConfigUnavailable
+from ..config_file import AdminPortConfigurationError, ConfigConflict, ConfigUnavailable
 from ..bindings import BindingNotFound, ProjectConflict, ProjectNotFound, SideTopicQuery, SideTopicState
 from ..projects import ProjectError
 from .errors import WorktreeError

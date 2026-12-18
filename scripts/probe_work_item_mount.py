@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts import probe_scheduled_outcome_mount as mount
 from scripts.probe_sdk_partial_answers import isolated_config
-from netizen_cli.admin.port_config import ConfigFileEditor, ConfigFileSnapshot
+from netizen_cli.config_file import ConfigFileEditor, ConfigFileSnapshot
 from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingStore
 from netizen_cli.domain import FeishuScope, ScopeKind

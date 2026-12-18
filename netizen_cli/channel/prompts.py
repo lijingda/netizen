@@ -11,7 +11,7 @@ from lark_channel import (
     OutboundCard,
 )
 
-from .modules import required
+from ..runtime.modules import required
 from .base import CHANNEL_LOGGER_NAME
 from ..backends import CapabilityItem, OperationId
 from ..attachments import PreparedAttachments

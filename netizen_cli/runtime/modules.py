@@ -12,7 +12,7 @@ from ..domain import NativeCapability
 from ..model_settings import ModelCatalog
 from ..prompt_inputs import PreparedPrompt
 from ..schedules.port import SchedulingPort
-from ..runtime.contracts import (
+from .contracts import (
     GoalSnapshot,
     ActiveGoalSnapshot,
     CompactSubmission,

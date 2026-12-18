@@ -29,7 +29,8 @@ The usage guides are not implementation guides.
 
 - [Backend contract](docs/design.md#后端契约): core native facts, capability modules and how a module is added (ADR 0111).
   Codex lives in `netizen_cli/runtime/codex/`, agy in `netizen_cli/runtime/agy/`; `tests/test_backend_boundaries.py`
-  keeps their SDK imports apart. agy specifics: [Antigravity adapter](docs/design.md#antigravity-适配器).
+  keeps their SDK imports apart and `runtime/`, `sessions/`, `work_items/` and `worktrees/` off the Feishu layer.
+  agy specifics: [Antigravity adapter](docs/design.md#antigravity-适配器).
 - [Identity](docs/design.md#scopebinding-与会话配置): Scope, Binding and Thread relationships, plus session configuration.
 - [Admission](docs/design.md#锁与输入准入): locks and which Turn may accept an input.
 - [Observation](docs/design.md#普通-turn-终态与观测恢复): ordinary Turn terminals and bounded observation recovery.

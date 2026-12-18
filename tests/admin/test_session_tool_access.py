@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from netizen_cli.backends import BackendPolicy, BackendDeclaration, CapabilityItem, Provider
 from netizen_cli.admin.auth import AdminAuth
-from netizen_cli.admin.port_config import ConfigFileSnapshot, write_configuration
+from netizen_cli.config_file import ConfigFileSnapshot, write_configuration
 from netizen_cli.admin.users import AdminUsers
 from netizen_cli.admin.web import AdminWebApplication
 from netizen_cli.instance import instance_digest
@@ -103,7 +103,7 @@ class SessionToolAccessWebTest(unittest.IsolatedAsyncioTestCase):
                 raise AssertionError("test did not release the configuration writer")
             return write_configuration(snapshot, loaded)
 
-        with patch("netizen_cli.admin.port_config.write_configuration", side_effect=slow_write):
+        with patch("netizen_cli.config_file.write_configuration", side_effect=slow_write):
             saving = asyncio.create_task(self.request("POST", payload=payload))
             try:
                 await asyncio.wait_for(entered.wait(), timeout=2)

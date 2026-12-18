@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import yaml
 
-from netizen_cli.admin.port_config import ConfigConflict, ConfigFileEditor, ConfigFileSnapshot, write_configuration
+from netizen_cli.config_file import ConfigConflict, ConfigFileEditor, ConfigFileSnapshot, write_configuration
 from netizen_cli.group_access import GroupAccessRule, GroupAccessService
 from netizen_cli.question_notifications import QuestionNotificationSettings, QuestionNotificationConfigService
 from netizen_cli.progress_card_config import ProgressCardConfigService
@@ -71,7 +71,7 @@ class ConfigurationPublicationTest(unittest.TestCase):
                             raise OSError("synthetic write failure")
                         return write_configuration(snapshot, loaded)
 
-                    with patch("netizen_cli.admin.port_config.write_configuration", side_effect=slow_write):
+                    with patch("netizen_cli.config_file.write_configuration", side_effect=slow_write):
                         with ThreadPoolExecutor(max_workers=2) as pool:
                             saving = pool.submit(service.update, settings, expected_revision=before[1]["revision"])
                             try:
@@ -125,7 +125,7 @@ class ConfigurationPublicationTest(unittest.TestCase):
                     competing.set()
                     service.update(before[0], expected_revision=before[1]["revision"])
 
-                with patch("netizen_cli.admin.port_config.write_configuration", side_effect=slow_write) as writer:
+                with patch("netizen_cli.config_file.write_configuration", side_effect=slow_write) as writer:
                     with ThreadPoolExecutor(max_workers=2) as pool:
                         first = pool.submit(service.update, settings, expected_revision=before[1]["revision"])
                         try:

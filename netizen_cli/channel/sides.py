@@ -11,8 +11,8 @@ from lark_channel import (
     SendOpts,
 )
 
-from .modules import required
-from ..admin.port_config import AdminPortConfigurationError
+from ..runtime.modules import required
+from ..config_file import AdminPortConfigurationError
 from ..group_access import GroupAccessLimitExceeded
 from ..backends import CapabilityItem, OperationId
 from ..bindings import (
