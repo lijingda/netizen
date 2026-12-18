@@ -22,7 +22,7 @@ from netizen_cli.admin.auth import AdminAuth
 from netizen_cli.admin.credentials import AdminCredentials
 from netizen_cli.admin.login import AdminLogin
 from netizen_cli.admin.users import AdminUsers
-from netizen_cli.admin.port_config import (
+from netizen_cli.config_file import (
     AdminPortConfigurationError,
     ConfigFileSnapshot,
     persist_admin_port,
@@ -94,7 +94,7 @@ class PortConfigurationTest(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b"unchanged")
 
     def test_failed_replace_retains_config_and_cleans_temporary(self) -> None:
-        with patch("netizen_cli.admin.port_config.os.replace", side_effect=OSError("read only")):
+        with patch("netizen_cli.config_file.os.replace", side_effect=OSError("read only")):
             with self.assertRaises(OSError):
                 persist_admin_port(ConfigFileSnapshot.read(self.path), 8788)
         self.assertEqual(self.path.read_bytes(), self.content)

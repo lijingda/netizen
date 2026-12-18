@@ -23,7 +23,7 @@ from ..bindings import (
     ThreadBinding,
 )
 from ..ordinary_sessions import BackgroundActivity, OrdinarySessionPort
-from .modules import GoalPort, required
+from ..runtime.modules import GoalPort, required
 from .topics import TopicMessage, TopicPublishError, complete_fresh_topic, send_topic_message
 from ..feishu_links import topic_open_url
 from ..runtime.contracts import (

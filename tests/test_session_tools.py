@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from jsonschema import Draft202012Validator
 from mcp.types import CallToolRequestParams
 
-from netizen_cli.admin.port_config import ConfigFileSnapshot
+from netizen_cli.config_file import ConfigFileSnapshot
 from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingStore, SideTopicState
 from netizen_cli.domain import FeishuScope, ScopeKind

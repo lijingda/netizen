@@ -17,7 +17,7 @@ from mcp.types import CallToolRequestParams
 import netizen_cli.schedules.mcp as schedules_mcp
 import netizen_cli.sessions.mcp as sessions_mcp
 import netizen_cli.work_items.mcp as items_mcp
-from netizen_cli.admin.port_config import ConfigConflict, ConfigFileEditor, ConfigFileSnapshot
+from netizen_cli.config_file import ConfigConflict, ConfigFileEditor, ConfigFileSnapshot
 from netizen_cli.backends import BackendPolicy, OPERATIONS, OperationId, Provider
 from netizen_cli.bindings import BindingStore, SideTopicState
 from netizen_cli.domain import FeishuScope, ScopeKind

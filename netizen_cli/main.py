@@ -52,7 +52,7 @@ import lark_oapi as lark
 from openai_codex import AsyncCodex, CodexConfig
 
 from .admin.web import AdminWebRunner
-from .admin.port_config import ConfigFileEditor
+from .config_file import ConfigFileEditor
 from .process_messages import ProcessMessages
 from .progress_card_config import ProgressCardConfigService
 from .group_access import GroupAccessService
@@ -77,7 +77,7 @@ from .cli_data import (
     acquire_lifetime_lock,
     prepare_instance,
 )
-from .channel.modules import ChannelModules
+from .runtime.modules import ChannelModules
 from .runtime.codex.channel import attach_codex_channel, codex_channel_modules
 from .channel_app import ChannelApplication
 from .attachments import AttachmentStore

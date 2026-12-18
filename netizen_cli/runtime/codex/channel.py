@@ -13,7 +13,7 @@ from ...model_settings import ModelCatalog
 from ...schedules.port import SchedulingPort
 from ...sessions.errors import SessionToolError
 from ...sessions.sources import SessionSource
-from ...channel.modules import ChannelModules
+from ..modules import ChannelModules
 from ...channel_app import ChannelApplication
 from .runtime import CodexRuntime
 from .contracts import CompletionHandler

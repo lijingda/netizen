@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from ..admin.port_config import ConfigFileEditor, ConfigSection
+from ..config_file import ConfigFileEditor, ConfigSection
 
 
 @dataclass(frozen=True, slots=True)

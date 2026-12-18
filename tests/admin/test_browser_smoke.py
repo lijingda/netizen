@@ -47,7 +47,7 @@ async def seed(fixture):
         NativeAnswerImage, NativeConversationPage, NativeConversationTurn, NativeThreadMetadata,
     )
     from netizen_cli.schedules.models import ScheduleRule
-    from netizen_cli.admin.port_config import ConfigFileEditor, ConfigFileSnapshot
+    from netizen_cli.config_file import ConfigFileEditor, ConfigFileSnapshot
     from netizen_cli.sessions.policy import SessionAccessRule, SessionPolicyService
     from netizen_cli.work_items.models import Status
     from netizen_cli.work_items.schema import CreateItem, InitialRelation

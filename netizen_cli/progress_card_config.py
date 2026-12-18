@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .admin.port_config import ConfigSection, ConfigFileEditor
+from .config_file import ConfigSection, ConfigFileEditor
 from .progress_card_settings import ProgressCardSettings
 
 

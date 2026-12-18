@@ -10,7 +10,7 @@ from lark_channel import (
     OutboundCard,
 )
 
-from .modules import required
+from ..runtime.modules import required
 from ..bindings import (
     BindingTaskFeedback,
     BindingTurnSettings,

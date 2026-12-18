@@ -14,7 +14,7 @@ from lark_channel import (
     SendOpts,
 )
 
-from .modules import required
+from ..runtime.modules import required
 from ..backends import CapabilityItem, OperationId
 from .base import CHANNEL_LOGGER_NAME
 from ..bindings import (

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import yaml
 
-from netizen_cli.admin.port_config import ConfigFileEditor, ConfigFileSnapshot
+from netizen_cli.config_file import ConfigFileEditor, ConfigFileSnapshot
 from netizen_cli.admin.auth import AdminAuth
 from netizen_cli.admin.transport import Request
 from netizen_cli.admin.users import AdminIdentity, AdminUsers
@@ -142,7 +142,7 @@ class AdminProgressCardConfigTest(unittest.IsolatedAsyncioTestCase):
         session = await self.login()
         settings = ProgressCardSettings(organization="time").to_dict()
         view = await self.settings_view(session)
-        with patch("netizen_cli.admin.port_config.os.replace", side_effect=OSError("read-only")):
+        with patch("netizen_cli.config_file.os.replace", side_effect=OSError("read-only")):
             status, _, error = await self.json_post("/api/v1/progress-card/settings", session, {
                 **_action_payload(view["actions"]["save"]), "settings": settings,
             })

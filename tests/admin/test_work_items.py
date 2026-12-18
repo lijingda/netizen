@@ -10,7 +10,7 @@ import yaml
 
 from netizen_cli.admin.auth import AdminAuth
 from netizen_cli.admin.file_previews import PreviewUnavailable, render_markdown
-from netizen_cli.admin.port_config import ConfigFileEditor, ConfigFileSnapshot
+from netizen_cli.config_file import ConfigFileEditor, ConfigFileSnapshot
 from netizen_cli.admin.transport import Request
 from netizen_cli.admin.users import AdminUsers
 from netizen_cli.admin.web import AdminWebApplication
@@ -115,7 +115,7 @@ class WorkItemAdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.request(suffix))[0], 200)
         self.assertEqual((await save(await self.grant(), True))[0], 200)
         self.assertEqual((await self.request("/detail?itemId=" + item))[0], 200)
-        with patch("netizen_cli.admin.port_config.os.replace", side_effect=OSError):
+        with patch("netizen_cli.config_file.os.replace", side_effect=OSError):
             self.assertEqual((await save(await self.grant(), False))[0], 503)
         self.assertTrue(self.config.current.enabled)
         grant = await self.grant()

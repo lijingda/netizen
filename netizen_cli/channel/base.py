@@ -51,7 +51,7 @@ from .reply_presenter import (
     _ReplyCardPresenter,
 )
 from .reply_suppression import ReplySuppression
-from .modules import ChannelModules, required
+from ..runtime.modules import ChannelModules, required
 from ..ordinary_sessions import OrdinarySessionPort
 from ..session_settings import SessionFormView
 from ..runtime.contracts import (

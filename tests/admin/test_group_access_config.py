@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from netizen_cli.admin.auth import AdminAuth
-from netizen_cli.admin.port_config import ConfigFileEditor, ConfigFileSnapshot
+from netizen_cli.config_file import ConfigFileEditor, ConfigFileSnapshot
 from netizen_cli.admin.transport import MAX_BODY_BYTES, Request
 from netizen_cli.admin.users import AdminUsers
 from netizen_cli.admin.web import AdminWebApplication
@@ -80,7 +80,7 @@ class GroupAccessWebTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.request("POST", payload=invalid))[0], 400)
         _, view = await self.request()
         before = self.service.snapshot()
-        with patch("netizen_cli.admin.port_config.os.replace", side_effect=OSError("read only")):
+        with patch("netizen_cli.config_file.os.replace", side_effect=OSError("read only")):
             status, error = await self.request("POST", payload=self.payload(view, "all"))
         self.assertEqual((status, error["code"]), (503, "configuration_unavailable"))
         self.assertEqual(before, self.service.snapshot())

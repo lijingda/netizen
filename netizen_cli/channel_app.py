@@ -47,7 +47,7 @@ from .channel.reply_presenter import (
     _ReplyCardPresenter,
 )
 from .channel.reply_suppression import ReplySuppression
-from .channel.modules import ChannelModules
+from .runtime.modules import ChannelModules
 from .ordinary_sessions import OrdinarySessionPort
 from .domain import (
     TurnFileActionIntent,

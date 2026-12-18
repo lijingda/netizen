@@ -9,7 +9,7 @@ from lark_channel import OutboundCard, OutboundPost, SendResult
 from ...bindings import BindingTaskFeedback
 from ...ordinary_sessions import OrdinarySessionPort
 from .replies import codex_result, goal_conclusion
-from ...channel.modules import ChannelModules, required
+from ..modules import ChannelModules, required
 from ...channel.reply_events import (
     Activity,
     ActivityChanged,

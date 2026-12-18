@@ -9,7 +9,7 @@ from dataclasses import replace
 from typing import Any
 
 
-from .modules import required
+from ..runtime.modules import required
 from ..bindings import (
     BindingContextRevisionConflict,
     BindingFeedbackRevisionConflict,
