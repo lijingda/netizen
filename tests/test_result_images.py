@@ -111,6 +111,18 @@ class ResultImagesTest(unittest.IsolatedAsyncioTestCase):
                 local.assert_not_called()
         self.channel.upload_media.assert_not_awaited()
 
+    async def test_uploaded_image_keeps_literal_query_strings_in_surrounding_links(self) -> None:
+        self.image()
+        answer = await self.prepare(
+            "[报告](https://example.com/report?x=1&y=2) ![图](chart.png) "
+            "[下载](<https://example.com/a (1).png?x=1&y=2>)"
+        )
+        self.assertEqual(answer, (
+            "[报告](https://example.com/report?x=1&y=2) ![图](img_v3_preview) "
+            "[下载](<https://example.com/a%20(1).png?x=1&y=2>)"
+        ))
+        self.channel.upload_media.assert_awaited_once()
+
     async def test_network_placeholders_preserve_destinations_without_nested_links(self) -> None:
         url = "https://example.com/a%20b(2).png?x=1&y=2#figure"
         source = (
@@ -118,18 +130,14 @@ class ResultImagesTest(unittest.IsolatedAsyncioTestCase):
             "[![badge](https://img/x.svg)](https://site) ![](https://example.com)"
         )
         answer = await self.prepare(source)
-        tokens, _ = parse_markdown(answer)
-        children = [child for block in tokens for child in block.children or ()]
-        links = [(child.attrGet("href"), children[index + 1].content)
-                 for index, child in enumerate(children) if child.type == "link_open"]
-        self.assertEqual(links, [
-            (url, "a b(2).png"), ("http://host/chart.png", "**标题**"),
-            ("https://site", "〔图片：badge；预览暂不可用：不下载网络图片〕"),
-            ("https://example.com", "图片"),
-        ])
-        self.assertEqual(answer.count("预览暂不可用：不下载网络图片"), 4)
-        self.assertIn("[〔图片：badge；预览暂不可用：不下载网络图片〕](https://site)", answer)
-        self.assertEqual(list(image_tokens(tokens)), [])
+        detail = "预览暂不可用：不下载网络图片"
+        self.assertEqual(answer, (
+            f"〔图片：[a b(2).png](<{url}>)；{detail}〕 "
+            rf"〔图片：[\*\*标题\*\*](http://host/chart.png)；{detail}〕 "
+            f"[〔图片：badge；{detail}〕](https://site) "
+            f"〔图片：[图片](https://example.com)；{detail}〕"
+        ))
+        self.assertIn(f"[a b(2).png](<{url}>)", images_as_text(source, "不显示图片"))
         self.channel.upload_media.assert_not_awaited()
 
     async def test_mixed_result_keeps_only_uploaded_and_existing_keys(self) -> None:

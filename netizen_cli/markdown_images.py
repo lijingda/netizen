@@ -101,11 +101,8 @@ def render_markdown(tokens: Sequence[Token], env: dict[str, Any]) -> str:
         if token.type == "image":
             # mdformat 1.0 otherwise drops escaped/entity text in image alt.
             token.children = [Token("text", "", 0, content=token.content)]
-        # Attributes are already decoded. Escape literal entities/backslashes
-        # for Markdown output; autolinks do not interpret character references.
-        uri_attr = "src" if token.type == "image" else "href"
-        if token.info != "auto" and (uri := token.attrGet(uri_attr)) is not None:
-            token.attrSet(uri_attr, uri.replace("&", "&amp;"))
+        # Feishu reads href/src literally, including entities and backslash
+        # escapes. Keep decoded destinations and let mdformat bracket parentheses.
         if (title := token.attrGet("title")) is not None:
             title = title.replace("&", "&amp;").replace("\\", "\\\\")
             if token.type == "image":  # Link rendering already escapes quotes.
