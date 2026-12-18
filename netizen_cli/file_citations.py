@@ -13,7 +13,7 @@ from markdown_it.rules_core import StateCore
 from markdown_it.rules_inline import StateInline
 from markdown_it.token import Token
 
-from .markdown_images import answer_markdown_parser
+from .markdown_images import answer_markdown_parser, inert_link_text
 
 
 _NAME = "codex-file-citation"
@@ -22,9 +22,8 @@ _END = re.compile(r"[ \t]*+}")
 _MAX_DIRECTIVE = 4096
 _MAX_LABEL = 200
 _ESCAPE_LINK_TEXT = str.maketrans({char: "\\" + char for char in string.punctuation})
-_ESCAPE_WEB_DESTINATION = str.maketrans({
-    "(": r"\(", ")": r"\)", "&": "&amp;", " ": "%20", "\\": "%5C",
-    "<": "%3C", ">": "%3E", "|": "%7C",
+_WEB_DESTINATION = str.maketrans({
+    " ": "%20", "<": "%3C", ">": "%3E", "\\": "%5C", "|": "%7C",
 })
 
 
@@ -178,7 +177,9 @@ def citation_markdown(citation: FileCitation) -> str:
         host = None
     if not host or any(c.isspace() for c in host) or any(category(c) == "Cc" for c in path):
         return citation_code(citation)
-    return markdown_link(citation.attributes.get("label", path), path.translate(_ESCAPE_WEB_DESTINATION))
+    # Feishu reads entities and backslashes literally in link destinations.
+    label = inert_link_text(citation.attributes.get("label", path))
+    return f"[{label}](<{path.translate(_WEB_DESTINATION)}>)"
 
 
 def citation_code(citation: FileCitation) -> str:

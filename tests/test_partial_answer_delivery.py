@@ -685,7 +685,7 @@ class OrdinarySideTerminalFallbackTest(unittest.IsolatedAsyncioTestCase):
         web = ' :codex-file-citation{path="https://example.org/edit?view=1#gid=0" label="表格"}'
         final += web
         partial_text += web
-        link = "[表格](https://example.org/edit?view=1#gid=0)"
+        link = "[表格](<https://example.org/edit?view=1#gid=0>)"
         partial = answer(partial_text)
         for progress in (False, True):
             with self.subTest(progress=progress):
