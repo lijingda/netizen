@@ -705,6 +705,20 @@ class OrdinarySideTerminalFallbackTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(outcome.final_response, final)
                 self.assertEqual(outcome.partial_answers[0].text, partial_text)
 
+    async def test_partial_post_uses_image_placeholders_and_only_final_uploads(self):
+        (self.fixture.project / "chart.png").write_bytes(b"\x89PNG\r\n\x1a\nfixture")
+        image = "![图](chart.png)"
+        text = f'{image} :codex-file-citation{{path="/tmp/report.pdf"}}'
+        outcome = replace(self.outcome(progress=False, content=image, partials=(answer(text),)),
+                          cwd=self.fixture.project)
+        await self.app.handle_completion(outcome)
+        self.assertEqual([self.post_text(post) for _, post in self.channel.replies], [
+            "**阶段性答案**\n\n〔图片：图；阶段性答案不显示图片〕 `report.pdf`",
+            "![图](img_uploaded_1)",
+        ])
+        self.assertEqual(len(self.channel.upload_calls), 1)
+        self.assertEqual(outcome.partial_answers[0].text, text)
+
     async def test_citation_rewrite_failure_delivers_original(self):
         final = ":codex-file-citation{path=/tmp/original}"
         outcome = replace(self.outcome(progress=False, content=final), cwd=self.fixture.project)

@@ -49,8 +49,17 @@ class _Preview:
     reason: str = ""
 
 
+def image_placeholders(content: str, detail: str) -> str:
+    """Keep the original Markdown if placeholder formatting fails."""
+    try:
+        return images_as_text(content, detail)
+    except Exception:
+        logger.exception("could not prepare image placeholders; preserving Markdown")
+        return content
+
+
 def images_as_text(content: str, detail: str) -> str:
-    """Use text placeholders for images that lack Feishu keys on cards with no uploads."""
+    """Use text placeholders for images that lack Feishu keys."""
     if "![" not in content:
         return content
     tokens, env = parse_markdown(content)
