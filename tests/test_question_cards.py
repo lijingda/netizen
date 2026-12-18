@@ -239,7 +239,7 @@ class QuestionCardsTest(unittest.TestCase):
 
     def test_images_become_placeholders_only_in_question_markdown(self):
         image = "![架构图](/tmp/a.png)"
-        placeholder = "〔图片：架构图；问题卡片不显示图片〕"
+        placeholder = "〔图片：架构图；此卡片不显示图片〕"
         title, option = f"使用 {image}？", f"保留 {image}"
         card = render_question_card(self.target, QuestionRequest("item", (UserQuestion(title, (option,)),)), 0)
         question, suggestions = elements(card.card, "markdown")

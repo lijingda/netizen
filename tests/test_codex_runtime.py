@@ -2899,7 +2899,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(handler.await_count, turn_number + 1)
                     self.assertEqual(
                         handler.await_args.args,
-                        (SideQuestionTarget(record.id), origin, request, "ou_owner"),
+                        (SideQuestionTarget(record.id), origin, request, "ou_owner", self.cwd),
                     )
                     await self.finish_side_turn(started, items=(completed_question(request),))
                     self.assertEqual(handle.run_calls, 1)
@@ -3007,7 +3007,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(handle.stream_calls, 0)
                 self.assertEqual(
                     [call.args for call in handler.await_args_list],
-                    [(SideQuestionTarget(record.id), origin, request, "ou_owner") for request in expected],
+                    [(SideQuestionTarget(record.id), origin, request, "ou_owner", self.cwd) for request in expected],
                 )
                 self.assertIsNone(self.outcomes[-1].error)
                 self.assertEqual(self.runtime.side_snapshot(record.id).state, SideSessionState.OPEN)
@@ -3027,7 +3027,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             await self.finish_side_turn(started, items=(malformed, completed_question(request)))
 
-        handler.assert_awaited_once_with(SideQuestionTarget(record.id), origin, request, "ou_owner")
+        handler.assert_awaited_once_with(SideQuestionTarget(record.id), origin, request, "ou_owner", self.cwd)
         self.assertIsNone(self.outcomes[-1].error)
         self.assertEqual(self.outcomes[-1].result.status.value, "completed")
         self.assertEqual(self.runtime.side_snapshot(record.id).state, SideSessionState.OPEN)
@@ -9041,6 +9041,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             [BindingQuestionTarget(binding.id)] * 2,
         )
         self.assertEqual([call.args[3] for call in handler.await_args_list], ["ou_user"] * 2)
+        self.assertEqual([call.args[4] for call in handler.await_args_list], [self.cwd] * 2)
         self.assertEqual(self.outcomes[-1].final_response, "final")
         self.assertIsNotNone(self.outcomes[-1].activity)
 
@@ -11173,8 +11174,8 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         received = asyncio.Event()
         requests = []
 
-        async def capture(target, origin, request, owner_id):
-            requests.append((target, origin, request, owner_id))
+        async def capture(target, origin, request, owner_id, cwd):
+            requests.append((target, origin, request, owner_id, cwd))
             received.set()
 
         self.runtime.set_question_handler(capture)
@@ -11200,7 +11201,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.runtime.active_turn(binding.id))
         self.assertEqual(self.outcomes, [])
         self.assertEqual(requests, [
-            (BindingQuestionTarget(binding.id), self.runtime._active[binding.id].origin, request, "ou_user"),
+            (BindingQuestionTarget(binding.id), self.runtime._active[binding.id].origin, request, "ou_user", self.cwd),
         ])
         await self.finish(self.codex.handles[0], submission)
         self.assertEqual(len(requests), 1)

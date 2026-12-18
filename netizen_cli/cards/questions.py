@@ -36,6 +36,12 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
+class QuestionDisplay:
+    title: str
+    suggestions: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class QuestionCardContext:
     target: QuestionTarget
     item_id: str
@@ -174,12 +180,13 @@ def render_question_card(
     *,
     notice: str | None = None,
     mention_user_id: str | None = None,
+    display: QuestionDisplay | None = None,
 ) -> OutboundCard:
     if type(question_index) is not int or not 0 <= question_index < len(request.questions):
         raise CardActionError("问题序号无效。")
     rendered = render_question_context_card(
         QuestionCardContext(target, request.item_id, question_index, request.questions[question_index]),
-        notice=notice,
+        notice=notice, display=display,
     )
     user_id = valid_completion_mention_user_id(mention_user_id)
     if user_id is not None and notice is None:
@@ -201,19 +208,23 @@ def numbered_suggestions(labels: tuple[str, ...]) -> list[str]:
     return [f"{index + 1}. {option}" for index, option in enumerate(labels)]
 
 
-def _question_markdown(text: str) -> str:
-    content = feishu_answer_text(text)
+def question_image_placeholders(content: str) -> str:
     try:
-        return images_as_text(content, "问题卡片不显示图片")
+        return images_as_text(content, "此卡片不显示图片")
     except Exception:
         logger.exception("could not prepare question images; preserving question text")
         return content
+
+
+def _question_markdown(text: str) -> str:
+    return question_image_placeholders(feishu_answer_text(text))
 
 
 def render_question_context_card(
     context: QuestionCardContext,
     *,
     notice: str | None = None,
+    display: QuestionDisplay | None = None,
 ) -> OutboundCard:
     payload = _payload(context)
     _decoded(payload)
@@ -224,8 +235,13 @@ def render_question_context_card(
     )
     if notice:
         builder.raw(_notice(notice, error=True))
-    builder.markdown(_question_markdown(context.question.title))
-    suggestions = numbered_suggestions(context.question.options)
+    if display is None:
+        suggestions = numbered_suggestions(context.question.options)
+        display = QuestionDisplay(
+            _question_markdown(context.question.title),
+            _question_markdown("\n".join(suggestions)) if suggestions else None,
+        )
+    builder.markdown(display.title)
     options = question_choices(context.question.options, free=True)
     initial_choice = context.choice if isinstance(context, QuestionAnswer) else "free"
     initial_text = context.answer if isinstance(context, QuestionAnswer) and context.choice == "free" else ""
@@ -233,7 +249,7 @@ def render_question_context_card(
         "tag": "form",
         "name": "netizen_question",
         "elements": [
-            *([{"tag": "markdown", "content": _question_markdown("\n".join(suggestions))}] if suggestions else []),
+            *([{"tag": "markdown", "content": display.suggestions}] if display.suggestions is not None else []),
             {"tag": "input", "name": _TEXT, "required": False,
              "input_type": "text", "max_length": _MAX_ANSWER_CHARS,
              "label": _plain_text(f"{len(context.question.options) + 1}. 自行填写"),
