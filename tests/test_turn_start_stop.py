@@ -152,7 +152,8 @@ class StopCase:
 @asynccontextmanager
 async def stop_case(outcome="success", call=1):
     async with asyncio.timeout(5), AsyncExitStack() as resources:
-        cwd = Path(resources.enter_context(tempfile.TemporaryDirectory()))
+        # Attachment storage refuses symlinked components, such as macOS /var -> /private/var.
+        cwd = Path(resources.enter_context(tempfile.TemporaryDirectory())).resolve()
         store = resources.enter_context(closing(BindingStore()))
         held = HeldReceipt(outcome, call)
         resources.enter_context(held.install())
