@@ -3731,7 +3731,7 @@ class CardRendererTest(unittest.TestCase):
         )
         rendered = (
             "〔图片：本地；阶段性答案不显示图片〕 〔图片：b.png；阶段性答案不显示图片〕 "
-            "〔图片：网络；阶段性答案不显示图片〕 ![已有](img_v3_existing) `![示例](demo.png)`"
+            "〔图片：[网络](https://example.org/c.png)；阶段性答案不显示图片〕 ![已有](img_v3_existing) `![示例](demo.png)`"
         )
         files = tuple(
             TurnFile(f"report-{index}.txt", Path(f"/tmp/report-{index}.txt"), 1, "file")

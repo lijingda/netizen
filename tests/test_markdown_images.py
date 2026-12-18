@@ -6,6 +6,7 @@ from copy import deepcopy
 from markdown_it import MarkdownIt
 
 from netizen_cli.markdown_images import (
+    answer_markdown_parser,
     image_tokens,
     parse_markdown,
     render_markdown,
@@ -14,12 +15,11 @@ from netizen_cli.markdown_images import (
 
 
 class MarkdownImagesTest(unittest.TestCase):
-    def assert_rewrite_preserves_semantics(self, source, *, rewrite_images=True):
+    def assert_rewrite_preserves_semantics(self, source):
         tokens, env = parse_markdown(source)
         images = tuple(image_tokens(tokens))
-        if rewrite_images:
-            for index, token in enumerate(images, 1):
-                token.attrSet("src", f"img_uploaded_{index}")
+        for index, token in enumerate(images, 1):
+            token.attrSet("src", f"img_uploaded_{index}")
         expected_sources = [token.attrGet("src") for token in images]
         html = MarkdownIt("commonmark")
         expected = html.renderer.render(deepcopy(tokens), html.options, env)
@@ -97,14 +97,20 @@ class MarkdownImagesTest(unittest.TestCase):
                 tokens, _ = parse_markdown(source)
                 self.assertEqual([t.attrGet("src") for t in image_tokens(tokens)], [target])
                 self.assert_rewrite_preserves_semantics(source)
+
+    def test_feishu_renders_ordinary_links_without_relaxing_the_default_parser(self):
+        default = answer_markdown_parser()
         for target in (
             "file://host/tmp/a.png", "file://localhost/tmp/a.png",
             "file:///tmp/a.png?query", "file:///tmp/a.png#fragment",
-            "javascript:alert(1)", "vbscript:example", "data:text/html,example",
+            "data:text/html,example", "javascript:example", "vbscript:example",
         ):
             with self.subTest(target=target):
-                tokens, _ = parse_markdown(f"![rejected]({target})")
-                self.assertEqual(tuple(image_tokens(tokens)), ())
+                source = f"![placeholder]({target}) [ordinary]({target})"
+                tokens, env = parse_markdown(source)
+                self.assertEqual([t.attrGet("src") for t in image_tokens(tokens)], [target])
+                self.assertEqual(render_markdown(tokens, env), source)
+                self.assertFalse(default.validateLink(target))
 
     def test_image_in_link_and_nested_alt_image_are_not_uploaded_separately(self):
         source = "[![outer ![inner](inner.png) **label**](outer.png)](https://example.com)"
@@ -154,17 +160,21 @@ class MarkdownImagesTest(unittest.TestCase):
             with self.subTest(source=source):
                 self.assert_rewrite_preserves_semantics(source)
 
-    def test_literal_entities_and_backslashes_in_attributes_are_not_decoded_twice(self):
-        for source in (
-            r'[download](report&amp;amp;.pdf "literal \\*star and &amp;quot;")',
-            '![remote](https://example.com/x?literal=&amp;amp; "&amp;lt;")',
-            '<https://example.com/x?literal=&amp;amp;>',
-            '[download][ref]\n\n[ref]: report&amp;quot;.pdf "literal &amp;lt;"',
+    def test_feishu_destinations_are_literal_and_titles_stay_escaped(self):
+        for source, expected in (
+            (r'[download](report&amp;amp;.pdf "literal \\*star and &amp;quot;")',
+             r'[download](report&amp;.pdf "literal \\*star and &amp;quot;")'),
+            ('![remote](https://example.com/x?first=1&amp;second=2 "&amp;lt;")',
+             '![remote](https://example.com/x?first=1&second=2 "&amp;lt;")'),
+            ('<https://example.com/x?literal=&amp;amp;>', '<https://example.com/x?literal=&amp;amp;>'),
+            ('[download][ref]\n\n[ref]: report&amp;quot;.pdf "literal &amp;lt;"',
+             '[download](report&quot;.pdf "literal &amp;lt;")'),
+            (r'[file](https://example.com/a\(1\).png?x=1&y=2)', '[file](<https://example.com/a(1).png?x=1&y=2>)'),
+            ('[file](<https://example.com/a b.png>)', '[file](https://example.com/a%20b.png)'),
+            ('[file](https://example.com/a<b>.png)', '[file](https://example.com/a%3Cb%3E.png)'),
         ):
             with self.subTest(source=source):
-                self.assert_rewrite_preserves_semantics(
-                    "![local](img_uploaded_1)\n\n" + source, rewrite_images=False,
-                )
+                self.assertEqual(render_markdown(*parse_markdown(source)), expected)
 
     def test_replacing_image_with_text_cannot_inject_markup_or_another_image(self):
         tokens, env = parse_markdown(
