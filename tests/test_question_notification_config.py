@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import yaml
 
-from netizen_cli.admin.port_config import ConfigConflict, ConfigUnavailable, AdminPortConfigurationError, ConfigFileEditor, ConfigFileSnapshot
+from netizen_cli.config_file import ConfigConflict, ConfigUnavailable, AdminPortConfigurationError, ConfigFileEditor, ConfigFileSnapshot
 from netizen_cli.lark_app import encode_lark_app
 from netizen_cli.question_notifications import QuestionNotificationConfigService, QuestionNotificationSettings
 from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule, SessionPolicyService
@@ -77,7 +77,7 @@ class QuestionNotificationConfigTest(unittest.TestCase):
     def test_write_failure_keeps_current_settings_and_allows_later_save(self):
         before = self.service.view()
         settings = QuestionNotificationSettings(mention_initiator=True)
-        with patch("netizen_cli.admin.port_config.os.replace", side_effect=OSError("read-only")):
+        with patch("netizen_cli.config_file.os.replace", side_effect=OSError("read-only")):
             with self.assertRaises(OSError):
                 self.service.update(settings, expected_revision=before["revision"])
         self.assertEqual(self.service.view(), before)

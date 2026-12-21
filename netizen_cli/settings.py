@@ -14,7 +14,7 @@ import yaml
 
 from .backends import DEFAULT_BACKEND, BackendError, instance_backend
 from .lark_app import LARK_APP_RELATIVE_PATH, LarkAppConfigError, load_lark_app
-from .admin.port_config import ConfigFileSnapshot
+from .config_file import ConfigFileSnapshot
 from .group_access import GroupAccessRule, GroupAccessError
 from .work_items.settings import WorkItemSettings
 from .sessions.policy import SessionAccessPolicy, SessionPolicyError

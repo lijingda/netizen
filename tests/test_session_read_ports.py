@@ -187,7 +187,7 @@ class SessionReadPortsTest(unittest.IsolatedAsyncioTestCase):
                     failing.side_effect = blocked if timeout else RuntimeError("private payload")
                     runtime = self.terminal_runtime(read, count)
                     observe = codex_status_source(runtime, BackendPolicy("codex")).background_work
-                    with (patch("netizen_cli.channel.constants.SESSION_QUERY_TIMEOUT_SECONDS", 0),
+                    with (patch("netizen_cli.runtime.limits.SESSION_QUERY_TIMEOUT_SECONDS", 0),
                           self.assertLogs("netizen_cli.codex_runtime", level="WARNING") as logs):
                         self.assertEqual(await asyncio.wait_for(observe(binding), 2), BackgroundWork(None))
                     record, = logs.records

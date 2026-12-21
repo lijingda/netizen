@@ -7,21 +7,38 @@ import logging
 from collections.abc import Callable, Coroutine
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Protocol
 
-from ...channel.reply_events import PresentationKey, TurnSuperseded
-from ...ordinary_sessions import OrdinaryConclusion
-from ..contracts import ThreadActivityDiscardedOutcome, TurnActivitySnapshot
+from ...bindings import BindingTaskFeedback
+from ...blocking_requests import BlockingRequests
+from ...channel.reply_events import Activity, PresentationKey, TurnSuperseded
+from ...ordinary_sessions import OrdinaryConclusion, OrdinaryEvent
+from ..contracts import CompactionOutcome, ThreadActivityDiscardedOutcome, TurnActivitySnapshot
 from ..turn_start import StartedTurn
 from .execution import Segment
 
-if TYPE_CHECKING:
-    from ...channel.reply_adapters import NativeReplyChannel
+
+class AgyReplyChannel(Protocol):
+    blocking_requests: BlockingRequests | None
+
+    async def open_background_turn(self, turn: StartedTurn, feedback: BindingTaskFeedback) -> bool: ...
+    async def open_dispatched_turn(self, key: PresentationKey, origin: object, feedback: BindingTaskFeedback) -> None: ...
+    async def handle_turn_superseded(self, event: TurnSuperseded) -> None: ...
+    async def finish_background_turn(
+        self, turn: StartedTurn, activity: Activity, answer: str | None, *, card_reply: bool, cwd: Path | None = None,
+    ) -> None: ...
+    async def handle_ordinary_completion(self, outcome: OrdinaryEvent) -> None: ...
+    async def stop_dispatched_reaction(self, turn_id: str) -> None: ...
+    async def host_execution_unknown(
+        self, turn: StartedTurn, origin: object | None, activity: Activity | None = None, *, reason: str = ...,
+    ) -> None: ...
+    async def handle_discarded_activity(self, outcome: ThreadActivityDiscardedOutcome) -> None: ...
+    async def handle_compaction_completion(self, outcome: CompactionOutcome) -> None: ...
 
 
 class AgyDelivery:
     def __init__(self) -> None:
-        self.channel: NativeReplyChannel
+        self.channel: AgyReplyChannel
         self._opening: dict[PresentationKey, tuple[Segment, asyncio.Task[None]]] = {}
         self._superseding: dict[str, asyncio.Task[None]] = {}
         self._tasks: set[asyncio.Task[None]] = set()

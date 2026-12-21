@@ -23,7 +23,6 @@ from ...account_rate_limits import (
     AccountRateLimitsUnavailable,
 )
 from ...bindings import ThreadBinding
-from ...channel import constants
 from ...delegation_envelope import SIDE_SOURCE_NOTICE, recognize_delegated_output
 from ...management_errors import ConversationReadError
 from ...model_settings import ModelCatalog, ModelCatalogError, TurnModelSettings
@@ -187,7 +186,7 @@ class NativeQueryRuntime(ForkRuntime):
         if thread_id is None:
             return BackgroundWork(0)
         try:
-            async with asyncio.timeout(constants.SESSION_QUERY_TIMEOUT_SECONDS):
+            async with asyncio.timeout(limits.SESSION_QUERY_TIMEOUT_SECONDS):
                 response = await self._thread_handle(thread_id).read(include_turns=False)
                 status = _thread_status_type(response.thread)
                 # Only Threads loaded in this App Server can own registered terminals.

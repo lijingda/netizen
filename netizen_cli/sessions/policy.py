@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from ..chat_access import exact_chat_ids, parse_chat_rule
-from ..admin.port_config import ConfigSection, ConfigFileEditor, ConfigFileSnapshot
+from ..config_file import ConfigSection, ConfigFileEditor, ConfigFileSnapshot
 from ..backends import BackendPolicy
 from ..mcp_tools import McpToolNames
 

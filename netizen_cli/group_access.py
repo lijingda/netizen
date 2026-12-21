@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .chat_access import exact_chat_ids, parse_chat_rule
-from .admin.port_config import ConfigSection, ConfigFileEditor
+from .config_file import ConfigSection, ConfigFileEditor
 
 
 GROUP_ACCESS_NOTICE = "本群尚未启用 Netizen，消息不会执行。请实例管理员在本群发送 /enable，或在 Admin 中启用本群。"

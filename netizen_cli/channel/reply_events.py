@@ -17,6 +17,9 @@ from ..runtime.contracts import (
 )
 
 Activity = TurnActivitySnapshot | SideTurnActivitySnapshot
+ReplySend = Callable[[OutboundCard], Awaitable[SendResult]]
+PartialSend = Callable[[OutboundPost], Awaitable[SendResult]]
+ReplyValidate = Callable[[SendResult], Awaitable[bool]]
 
 
 def terminal_view(
@@ -101,9 +104,9 @@ class TurnOpened:
     feedback: BindingTaskFeedback
     observe: Callable[[], ActivityChanged | None]
     blocked_by_lifecycle: Callable[[], bool]
-    reply: Callable[[OutboundCard], Awaitable[SendResult]] | None
-    reply_partial: Callable[[OutboundPost], Awaitable[SendResult]] | None
-    validate_reply: Callable[[SendResult], Awaitable[bool]] | None = None
+    reply: ReplySend | None
+    reply_partial: PartialSend | None
+    validate_reply: ReplyValidate | None = None
     reuse_existing: bool = False
     process_root_id: str | None = None
 

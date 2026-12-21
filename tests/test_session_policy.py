@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import yaml
 
-from netizen_cli.admin.port_config import (
+from netizen_cli.config_file import (
     ConfigConflict,
     AdminPortConfigurationError, ConfigFileSnapshot, persist_admin_port,
 )
@@ -96,7 +96,7 @@ class SessionPolicyTest(unittest.TestCase):
     def test_file_edit_or_write_failure_does_not_change_current_rules(self) -> None:
         policy = SessionAccessPolicy(discovery=SessionAccessRule("disabled"))
         before = self.service.view()
-        with patch("netizen_cli.admin.port_config.os.replace", side_effect=OSError("read-only")):
+        with patch("netizen_cli.config_file.os.replace", side_effect=OSError("read-only")):
             with self.assertRaises(OSError):
                 self.service.update(policy, expected_revision=self.service.revision)
         self.assertEqual(self.service.view(), before)

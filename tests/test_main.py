@@ -29,7 +29,7 @@ from netizen_cli.backends import BackendPolicy, CapabilityItem
 from netizen_cli.schedules import mcp as schedule_mcp
 from netizen_cli.work_items import mcp as item_mcp
 from netizen_cli.session_providers import SessionDirectory, StatusSource
-from netizen_cli.admin.port_config import ConfigFileSnapshot
+from netizen_cli.config_file import ConfigFileSnapshot
 from netizen_cli.admin.users import AdminUsers
 from netizen_cli.bindings import BindingStore, SideTopicState
 from netizen_cli.work_items.settings import WorkItemSettings
@@ -933,7 +933,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_ordinary_only_factory_constructs_channel_and_drains_its_own_port(self):
         from netizen_cli.backends import BackendDeclaration, BackendPolicy
-        from netizen_cli.channel.modules import ChannelModules
+        from netizen_cli.runtime.modules import ChannelModules
         from netizen_cli.main import BackendAssembly
         from netizen_cli.ordinary_sessions import OrdinarySessionPort, SessionShutdownPort
         from tests.support.channel_messages import FakeMessage
@@ -975,7 +975,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_binding_schedule_factory_uses_one_registered_listener_and_no_history_reader(self):
         from netizen_cli.backends import BackendDeclaration, BackendPolicy, CapabilityItem
-        from netizen_cli.channel.modules import ChannelModules
+        from netizen_cli.runtime.modules import ChannelModules
         from netizen_cli.main import BackendAssembly
         from netizen_cli.ordinary_sessions import OrdinarySessionPort, SessionShutdownPort
         from netizen_cli.schedules.port import SchedulingPort

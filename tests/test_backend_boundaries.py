@@ -1,4 +1,4 @@
-"""Keep native SDK imports and the two backend implementations separate."""
+"""Separate native SDKs and backends, and keep Feishu imports out of core packages."""
 
 import ast
 from importlib.util import resolve_name
@@ -28,6 +28,19 @@ def _under(name: str, package: str) -> bool:
 
 
 class BackendBoundariesTest(unittest.TestCase):
+    def test_core_imports(self):
+        forbidden = ("lark_oapi", "lark_channel", "netizen_cli.channel", "netizen_cli.cards", "netizen_cli.admin")
+        events = "netizen_cli.channel.reply_events"
+        for package in ("runtime", "sessions", "work_items", "worktrees"):
+            for path in (PACKAGE / package).rglob("*.py"):
+                for name, node in _imports(path):
+                    # The shared events still carry Feishu delivery handles. Remove this exception
+                    # when an ADR 0111 amendment moves them out of channel/ for a second channel.
+                    if name == events or (isinstance(node, ast.ImportFrom) and name.rpartition(".")[0] == events):
+                        continue
+                    if any(_under(name, prefix) for prefix in forbidden):
+                        self.fail(f"{path.relative_to(PACKAGE)}:{node.lineno} imports {name} via {ast.unparse(node)}")
+
     def test_backend_imports(self):
         for path in PACKAGE.rglob("*.py"):
             module = ".".join(path.relative_to(PACKAGE.parent).with_suffix("").parts)

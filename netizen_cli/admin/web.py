@@ -88,7 +88,7 @@ from .queries import (
     _updated_range_query,
 )
 from .transport import AdminHttpState, AdminHttpTransport, Request, Response
-from .port_config import ConfigConflict, ConfigUnavailable, AdminPortConfigurationError, ConfigFileSnapshot, persist_admin_port
+from ..config_file import ConfigConflict, ConfigUnavailable, AdminPortConfigurationError, ConfigFileSnapshot, persist_admin_port
 from ..session_inventory import NATIVE_SESSION_PAGE_SIZE
 from ..prompt_projection import project_preview
 from ..bindings import ThreadBinding
