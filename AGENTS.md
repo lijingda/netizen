@@ -75,205 +75,125 @@ The usage guides are not implementation guides.
 
 ## Architecture
 
-- Every backend meets the [backend contract](docs/design.md#后端契约) (ADR 0111): the
-  core native facts plus only the capability modules it declares. Each capability item
-  is either implemented through its module port or closed at every entry. Shared
-  execution, eligibility and delivery logic never branches on backend identity or grows
-  parallel paths; existing direct Codex calls move behind ports as ADR 0111 §6 describes.
-  The shared presentation event vocabulary and its single delivery policy change only
-  by ADR. Guarantees rest on native facts pinned by gates, never on measured timing.
-  Define modules in Netizen terms. In review, [apply the withdrawal test](docs/adr/0111-define-an-extensible-backend-contract.md#5-结构规则): removing a backend may change only its wiring, setup, packaging and whole exclusive units outside its own code.
+Each rule below is a cross-cutting guardrail. The mechanics behind it live in the
+linked design section or ADR; read them before changing that boundary.
+
+- Every backend meets the [backend contract](docs/design.md#后端契约) (ADR 0111): core
+  native facts plus only the capability modules it declares. Each capability item is
+  implemented through its module port or closed at every entry. Shared execution,
+  eligibility and delivery logic never branches on backend identity or grows parallel
+  paths. The shared presentation event vocabulary and its single delivery policy change
+  only by ADR. Guarantees rest on native facts pinned by gates, never on measured
+  timing. Define modules in Netizen terms. In review, [apply the withdrawal test](docs/adr/0111-define-an-extensible-backend-contract.md#5-结构规则):
+  removing a backend may change only its wiring, setup, packaging and whole exclusive units outside its own code.
 - Delegate native-owned semantics (ADR 0112). First check host-owned state (owner
   gate, capability items, Scope/Binding identity, captured version, cursor, stop,
   lifecycle and unknown occupancy) and reject before writing if any fails. Then, for
   native-owned behavior such as busy handling, configuration validity or permissions,
   send the request and map the native response. Pre-reject only when a native response
   could not prove what happened.
-- The in-process Admin Web is a management-only adapter over the shared
-  application/runtime boundary (ADR 0031). It manages existing sessions but does
-  not create ordinary Bindings; interactive session creation belongs to Feishu.
-  The one-shot Admin deployment process for explicit instance restarts is the sole
-  deployment exception (ADR 0057/0059/0076). Admin cannot upgrade the shared program.
-  Batch archive and delete apply only to explicitly selected rows on the current
-  page, sequentially through existing exact single-item endpoints (ADR 0100);
-  arbitrary filter results, cross-page selection and server-side batches remain excluded.
-- The sole in-process Scheduler uses the shared application/runtime boundary. Admin
-  may maintain Scheduled Plans and request manual runs of their saved versions,
-  but cannot submit arbitrary immediate Prompts (ADR 0061/0068).
-  A scheduled plan suspended because its target session's lifecycle changed keeps
-  its manual enablement unchanged.
-- Project browsing must use current-directory identity, bounded descriptor-relative
-  reads and inert previews, remain separate from exact-Turn Files, and expose no
-  download endpoint. Answer-link directory roots (ADR 0098) follow the same read rules;
-  Admin file viewing reaches whatever the service account can read, so do not add
-  secret-path denylists. Its HEAD diff (ADR 0095) persists no Git state and runs only the
-  isolated read-only Git commands with lazy fetch and transports disabled; viewing
-  must never execute repository-configured programs.
-- Preserve exact Scope/Binding-to-native-session identity. Never queue an input
-  or convert it into a later Turn. On Codex, steer and stop the exact physical Turn.
-  On agy, input that arrives while an input-opened segment runs joins that segment; input during a
-  background segment ends that segment's display and opens a new one. Stop targets the session’s current activity.
-  Only the verified session-tool entry uses native ExternalMessage start/join
-  (ADR 0081); it does not change ordinary input admission. On Codex, human
-  messages, question-card answers and scheduled inputs retain exact-Turn admission.
-  A backend using the handoff model targets the captured session and admission
-  version; an entry requiring an exact physical Turn still requires that identity
-  (ADR 0112).
-  Collaboration tools use native Thread IDs and respect this instance's configured
-  access ranges.
-  Goal rollover never redirects a prepared input to another physical Turn.
-  Unknown side effects fail closed at the documented operation-specific scope.
-  Structured provider (ADR 0093) and oversized input (ADR 0122) rejections prove non-delivery and reject only that operation.
-  Question answers use the admission rules of the Binding or Side that the original
-  question card targets.
-- Keep `/new`, input admission and Project deletion independent of automatic
-  session creation.
-- Different Bindings may run concurrently in the same actual working directory.
-  Keep Project identity, its default cwd and the selected managed Worktree separate.
-  Resolve a materialized session's cwd from its native backend. Do not add a global
+- Preserve exact Scope/Binding-to-native-session identity. Never queue an input or
+  convert it into a later Turn, and never redirect a prepared input to another physical
+  Turn. Entries that require an exact physical Turn keep that identity; handoff backends
+  target the captured session and admission version. Unknown side effects fail closed
+  at the documented operation-specific scope; a native rejection that proves
+  non-delivery, such as a structured provider (ADR 0093) or oversized input (ADR 0122)
+  rejection, rejects only that operation. Never fabricate a terminal. Per-backend
+  admission is in [Admission](docs/design.md#锁与输入准入) and the
+  [Antigravity adapter](docs/design.md#antigravity-适配器).
+- Different Bindings may run concurrently in the same actual working directory. Keep
+  Project identity, its default cwd and the selected managed Worktree separate, and
+  resolve a materialized session's cwd from its native backend. Do not add a global
   semaphore, Project lock, workspace copy or cross-session execution limit. Codex
-  Bindings share the standard `CODEX_HOME`.
-- A worktree is not owned by any one session. Keep deletion cascades optional.
-  Manage only worktrees created by this instance's shared service, never external
-  App/CLI worktrees.
-- Channel SQLite may store only the metadata and narrow exceptions explicitly listed
-  in the [current data contract](docs/design.md#channel-数据库与结构校验), including the
-  scheduled topic Run self-assessment enum (ADR 0102) and work-item data (ADR 0114).
-  Do not persist Git state or duplicate native cwd authority. Never store prompts
-  beyond those exceptions, message bodies, responses, Turn history/activity, card
-  sessions, effective agent configuration, or Admin sessions/tokens/indexes/audit records.
-  Side routes never store native Thread IDs.
+  Bindings share the standard `CODEX_HOME`. Worktrees belong to no single session:
+  deletion cascades stay optional, and only this instance's own worktrees are managed.
+- Keep `/new`, input admission and Project deletion independent of automatic session creation.
+- Channel SQLite stores only what the [data contract](docs/design.md#channel-数据库与结构校验)
+  lists. Never store prompts beyond its exceptions, message bodies, responses, Turn
+  history/activity, card sessions, Git state, native cwd authority, effective agent
+  configuration, or Admin sessions/tokens/indexes/audit records.
 - Use exact-pinned official SDKs and public high-level APIs. Only the approved
-  [narrow adapters](docs/design.md#sdk-适配边界) may cross that boundary.
-  Do not add a generic/private RPC gateway, parse CLI output, patch SDK internals,
-  copy protocol models, or signal arbitrary processes. New gaps require an accepted
-  ADR and a removal trigger. The separate narrow Feishu Admin OAuth/ticket HTTP
-  exception and its SDK replacement trigger remain defined in
-  [ADR 0080](docs/adr/0080-authenticate-admins-with-feishu-identities.md).
-- Preserve each adapter's documented gate: cleanup and Activity retain exact
-  version/fingerprint checks; the other adapters use capability shape,
-  synthetic, and live harnesses. Delete requires disposable live coverage. Codex trusts its exact native response (ADR 0078).
-  For agy, restrict [CLI deletion](docs/adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md#7-删除使用-cli有移除条件的例外), [quota reads](docs/adr/0117-open-context-usage-compaction-and-quota-on-antigravity.md#决定) and [Admin transcript reads](docs/adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md#8-admin-对话记录读取原生记录文件有移除条件的例外修订-adr-0096) to their documented scope and removal triggers.
-  Model upgrades do not replace these gates.
-- Every materialized persisted non-ephemeral Codex Thread retains archive/delete
-  controls. Delegate shutdown to App Server after reserving exact lifecycle
-  intent and releasing Binding/Scope locks; do not pre-interrupt, cleanup, or
-  wait for idle. Preserve bounded observation/reconciliation and Binding-local
-  unknown states (ADR 0037/0049); never fabricate a terminal.
-- Feishu app availability and chat membership govern Channel admission, with optional
-  instance group access under [ADR 0092](docs/adr/0092-restrict-execution-to-enabled-group-chats-on-demand.md).
-  The group switch leaves direct chats and their topics unaffected. Instance
-  Administrators have equal Admin Web authority. Their only additional Feishu command
-  is `/enable` in groups. Keep multi-role RBAC and Project ACLs out of this boundary.
-- On Codex instances, Codex controls model, tools, Skills, MCP, sandboxing, and
-  environment policy except the documented Binding Model/Effort/Speed intent,
-  non-login tool boundary, and dedicated temporary
-  Scheduler/session collaboration/work-item MCP server entries (ADR 0061/0081/0114) and the
-  Thread-level entry for a scheduled new-topic Run (ADR 0102).
-  These public overrides must not write user configuration, replace user
-  MCP entries, or override developer/base instructions. Fresh Codex Threads use the public SDK's `auto_review` default;
-  persistent forks retain native inherited permissions without client overrides. Start agy with `--dangerously-skip-permissions`
-  (turbo); explicit `ask` rules still raise native approvals and `deny` rules still refuse.
-  agy keeps Model/Effort only per process, so its Bindings store the intent and write any difference
-  before an input opens a segment. Never write user configuration.
-- Work items describe work and link to Bindings (ADR 0114). They never start, stop or
-  authorize work. Only item creation auto-links the calling session. Derive caller identity
-  for every MCP tool only from native call metadata (`_meta` on agy). Subagents can't use the tools, and Sides have limited
-  read-only access. Keep the saved switch separate from whether this process loaded the
-  tools, and never restart when saving it. Before changing the tool texts, evaluate them
-  with real models as ADR 0114 requires.
-- Message-history access remains the narrow, public, typed, read-only
-  `lark-oapi` port using the same app credentials (ADR 0039). Preserve chat-main
-  versus thread-topic semantics, inert historical context, and its rollout gate.
-- Validate exact local ownership of input attachments. Keep manual deletion
-  independent of whether native execution accepted the input. Do not add attachment
-  receipt locks or infer attachment history.
-- Display is best effort and never changes native execution. Keep Reply Cards
-  within the closed Activity/Partial Answer/Result/Files set. Goal management cards
-  are separate. Outside Reply Cards, ADR 0107 permits process messages carrying only
-  the safe Activity projection. Keep reasoning and raw tool data out of replies and process messages.
-  Only a separate [native approval card](docs/adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md#3-新模块原生阻塞请求) shows the request details needed for a decision. Files require exact Turn evidence, not workspace scans.
-  Partial Answers use the existing observation/consumption chain independently of
-  Progress Card, never signal completion, and never create database answer history.
-  Preserve Goal's four-proof completion and exact final-Turn Result/Files handoff contract,
-  including confirmed explicit clear while the current Turn completes (ADR 0084).
-- Collaboration with other Feishu bots rides on Feishu @ (ADR 0115). The agent decides
-  whether its final answer mentions a bot; Netizen never auto-mentions bot senders or
-  rewrites answer @ tags. Completion mentions and question notifications @ only human
-  initiators.
-- Resolve a missing progress setting from the instance fallback only when capturing
-  settings for execution; never persist the resolved fallback into a Binding,
-  default rule or plan. Preserve all historical progress settings as explicit choices.
-- Preserve native capabilities. Users can disable them in native settings.
-  A per-session override requires a concrete Feishu benefit.
-  Weigh each capability against the Feishu interaction context: terminal-only interactions
-  (for example `@` autocomplete) need not be reproduced, and conflicts with Netizen's own
-  commands are decided explicitly. Gate unsupported operations at every entry and never simulate them with prompts or local state.
+  [narrow adapters](docs/design.md#sdk-适配边界) cross that boundary, each within its
+  documented gate, scope and removal trigger; model upgrades do not replace gates. Do
+  not add a generic/private RPC gateway, parse CLI output, patch SDK internals, copy
+  protocol models, or signal arbitrary processes. A new gap requires an accepted ADR
+  and a removal trigger. Outside that table, message-history reads stay the narrow typed
+  read-only `lark-oapi` port (ADR 0039), and Admin OAuth/ticket HTTP stays the narrow
+  exception of [ADR 0080](docs/adr/0080-authenticate-admins-with-feishu-identities.md).
+- The native agent controls model, tools, Skills, MCP, sandboxing, permissions and
+  environment policy. Netizen's public overrides are only those documented for each
+  backend: Codex in [Native environment](docs/design.md#原生环境与能力配置), agy (turbo
+  start and stored Model/Effort intent) in the [Antigravity adapter](docs/design.md#antigravity-适配器).
+  They never write user configuration, replace user MCP entries, or override
+  developer/base instructions.
+- Preserve native capabilities; users disable them in native settings. A per-session
+  override requires a concrete Feishu benefit. Terminal-only interactions need not be
+  reproduced, and conflicts with Netizen commands are decided explicitly. Gate an
+  unsupported operation at every entry; never simulate it with prompts or local state.
   See [product boundaries](docs/design.md#目标与边界).
-- Keep runtime Agent guidance separate from user guidance. It rides in every
-  wrapped input on both backends (ADR 0118); follow its documented scope and size
-  budget before adding execution hints.
+- Every materialized persisted non-ephemeral Codex Thread retains archive/delete
+  controls. Shutdown is delegated to the native backend after reserving the exact
+  lifecycle intent and releasing Binding/Scope locks: do not pre-interrupt, clean up,
+  or wait for idle.
+- Display is best effort and never changes native execution. Reply Cards stay within
+  Activity/Partial Answer/Result/Files; Goal management cards are separate; process
+  messages carry only the safe Activity projection (ADR 0107). Reasoning and raw tool
+  data never reach replies or process messages; only a native approval card shows the
+  request details needed for a decision. Files require exact Turn evidence, not
+  workspace scans. Partial Answers never signal completion or create answer history.
+- Netizen never auto-mentions bot senders or rewrites answer @ tags; notifications @
+  only human initiators (ADR 0115).
+- Derive the caller of every Netizen MCP tool only from native call metadata. Work
+  items describe work and never start, stop or authorize it (ADR 0114); evaluate tool
+  text changes with real models first.
+- Admin Web is a management-only adapter over the shared application/runtime boundary
+  (ADR 0031). It never creates ordinary Bindings or upgrades the program; the one-shot
+  restart process is its sole deployment exception and never performs browser authorization. The sole in-process Scheduler uses
+  the same boundary; Admin may request manual runs of saved plans but never submit
+  arbitrary immediate Prompts.
+- Feishu app availability and chat membership govern Channel admission, with optional
+  group access (ADR 0092). Administrators have equal authority; their only extra Feishu
+  command is `/enable`. Keep multi-role RBAC and Project ACLs out.
+- Project browsing uses current-directory identity, bounded descriptor-relative reads and
+  inert previews, stays separate from exact-Turn Files, exposes no download endpoint and
+  never executes repository-configured programs. Admin file viewing reaches whatever the
+  service account can read; do not add secret-path denylists.
+- Validate exact local ownership of input attachments; keep their manual deletion
+  independent of native acceptance. Do not add receipt locks or infer attachment history.
+- Keep runtime Agent guidance separate from user guidance. It rides in every wrapped
+  input (ADR 0118); follow its scope and size budget before adding execution hints.
 
 ## Deployment boundaries
 
-- Select one canonical root by `--root` > `NETIZEN_ROOT` > the effective user's
-  `~/.netizen`; derive exact systemd user unit/LaunchAgent and maintenance job
-  names from that root (ADR 0074). Do not add a registry,
-  cross-instance manager, XDG profiles, LaunchDaemon, root helper, persistent
-  Netizen environment file, or PATH snapshot.
-  Reload the exported interactive-login-shell environment at each start; Codex
-  tool shells must not replace it (ADR 0022/0023). Reassert the captured root
-  after shell reload, validate derived paths before writes, and retain it for tools.
-- The fixed `netizen` profile in `<root>/lark-app/config.json` is the sole
-  application credential source (ADR 0066). Share its documented Lark CLI file
-  format without adding a CLI installation/runtime dependency. Preserve exact-App
-  repair versus whole-file deletion for rebinding and atomic credential writes.
-- Programs belong to the selected Python environment; instance roots contain data,
-  not release/venv/current trees. Explicit setup initializes new data. Every actual
-  service start validates and migrates under the lifetime lock before Runtime admission
-  (ADR 0076). Validate the configured backend at startup.
-  Preserve v14 baseline and frozen migration steps/fixtures. Missing data
-  never means a new instance. SQL failures before commit roll back; failures after
-  commit retain the new database, never automatically restore an old snapshot.
-  Restore CLOEXEC before Codex children start. Loaded/active is never a substitute
-  for the private ready marker.
-- Built-in Skills belong to the physical installed package. On Codex, register their root on
-  the same initialized App Server before catalog/Thread access; fail startup if
-  registration fails. Never install, snapshot, roll back, or uninstall global user
-  Skills/Codex state. Preserve root ownership markers and unrelated content; never
-  recursively remove an instance root. Do not add legacy-layout or global-Skill migration.
-- Bind each Admin independently. Only an absent port permits bounded allocation;
-  retain the actual listener and atomically save its port before readiness. An
-  explicit/persisted port never drifts. `/admin` reports this instance's live URLs;
-  Cookie names and the visible root identify the instance without a shared gateway.
-- The maintainer chooses formal release timing; nothing auto-releases on main or tag
-  pushes. `netizen update` uses only its selected environment, rejects --root, records
-  the running set, confirms stop before package replacement, validates with a new
-  process, then restores only that set. Stop failure aborts without compensation.
-  Unknown installation state never triggers blind restart. Do not add a runtime
-  version guard, separate instance registry, cross-instance rollback, or hidden
-  package-manager fallback.
-  Service definitions are the inventory; finite package-layout adapters must fail closed.
-- Control is root-scoped, update is environment-scoped. Existing bindings never follow
-  the calling venv. Explicit switching is remove (retain data) then target-environment
-  start; do not add a rebind command. Removal displays exact scope; `-y` skips confirmation only.
-  `--purge` deletes only verified instance-owned files, never Projects, Worktree contents,
-  or a whole root.
-- For routine Agent installation, start with README and setup output. Install the
-  ordinary netizen-cli package with the user's package manager, then run netizen
-  setup and start. The package install does not configure or start services.
-  Public setup can perform initial browser setup and exact-App repair without a TTY
-  (ADR 0062); Admin restart never performs browser authorization.
-  Relay any verification URL to the user while retaining the same setup
-  process and reading its stderr progress; credentials are saved privately.
-  Never request an App Secret in chat. Other interaction modes are documented
-  in the deployment handoff procedure.
-  Package update and per-instance ready results are separate evidence; do not report
-  a zero package-manager exit as proof every instance recovered. Native uninstall is
-  not intercepted; remove/transfer all service bindings before uninstalling the package.
-- No default remote target is defined. For operations, read ignored
-  `LOCAL_ENVIRONMENT.md` when present; otherwise use an explicit target. Never
-  copy its coordinates into tracked files/artifacts or treat it as runtime config.
+Procedures and their exact steps are in [deployment](docs/deployment.md) and [CLI](docs/cli.md).
+
+- One canonical root (`--root` > `NETIZEN_ROOT` > the effective user's `~/.netizen`)
+  derives the exact service and job names (ADR 0074). Do not add a registry,
+  cross-instance manager, XDG profiles, LaunchDaemon, root helper, persistent Netizen
+  environment file, or PATH snapshot. Reload the interactive-login-shell environment at
+  each start; Codex tool shells must not replace it (ADR 0022/0023). Reassert the
+  captured root after the shell reload, validate derived paths before any write, and
+  retain the root for tools.
+- The fixed `netizen` profile in `<root>/lark-app/config.json` is the sole application
+  credential source (ADR 0066), without a Lark CLI dependency.
+- Programs belong to the selected Python environment; instance roots hold data only.
+  Every service start validates and migrates under the lifetime lock before Runtime
+  admission (ADR 0076). Released migration steps and fixtures are frozen; missing data
+  never means a new instance; never automatically restore an old snapshot. Only the
+  private ready marker proves readiness.
+- Never install, snapshot, roll back or uninstall global user Skills or Codex state, and
+  never recursively remove an instance root. `--purge` deletes only verified
+  instance-owned files, never Projects or Worktree contents.
+- Control is root-scoped; `netizen update` is environment-scoped. Do not add a runtime
+  version guard, rebind command, instance registry, cross-instance rollback or hidden
+  package-manager fallback. Unknown installation state never triggers a blind restart.
+- The maintainer chooses formal release timing; nothing auto-releases on main or tag pushes.
+- For routine Agent installation follow README and setup output. Relay any verification
+  URL from the same running setup process; never request an App Secret in chat. Package
+  update and per-instance ready results are separate evidence.
+- No default remote target is defined. For operations read the ignored
+  `LOCAL_ENVIRONMENT.md` when present, otherwise use an explicit target. Never copy its
+  coordinates into tracked files or artifacts.
 
 ## Design principles
 
