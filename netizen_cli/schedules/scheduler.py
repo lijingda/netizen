@@ -94,7 +94,7 @@ class Scheduler:
                 except sqlite3.Error:
                     raise  # The Store failed, not this plan. Recovery must not skip it.
                 except Exception as error:
-                    # For example, a saved time zone this host no longer provides.
+                    # For example, a saved rule that no longer decodes.
                     logger.warning("Scheduled plan could not be read",
                                    extra={"plan_id": plan_id, "error_type": type(error).__name__})
                     continue

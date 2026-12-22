@@ -49,6 +49,7 @@ truststore==0.10.4; sys_platform == 'darwin'
 truststore==0.10.4; sys_platform != 'darwin'
 typing-inspection==0.4.2
 typing_extensions==4.15.0
+tzdata==2026.6
 urllib3==2.7.0
 uvicorn==0.52.4
 wcwidth==0.8.3

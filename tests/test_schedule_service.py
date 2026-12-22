@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from zoneinfo import ZoneInfo, reset_tzpath
 
 from netizen_cli.bindings import BindingQueryBusy, BindingQueryClosed, BindingQueryTimeout, BindingStore, ScopeNotFound, BindingTurnSettings, BindingTaskFeedback
 from netizen_cli.chat_targets import ChatTargetError
@@ -752,6 +753,22 @@ class ScheduleServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(missing["error"]["code"], "timezone_required")
         explicit = await self.create(service=service, timezone="UTC")
         self.assertEqual(explicit["schedule"]["timezone"], "UTC")
+
+    async def test_saved_time_zone_does_not_depend_on_the_system_library(self):
+        plan = await self.create(timezone="US/Pacific", schedule={"kind": "daily", "at": "09:00"})
+        self.addCleanup(ZoneInfo.clear_cache)
+        self.addCleanup(reset_tzpath)
+        reset_tzpath(to=())
+        ZoneInfo.clear_cache()
+
+        for filters in ({}, {"ended": False}):
+            with self.subTest(filters=filters):
+                listing = await self.service.manage({"mode": "list", **filters}, native_thread_id="native-a")
+                self.assertEqual([item["next_due_local"] for item in listing["plans"]], ["2026-09-08T09:00-07:00"])
+        deleted = await self.service.manage({
+            "mode": "delete", "plan_id": plan["id"], "expected_revision": 1, "request_id": "delete-pacific",
+        })
+        self.assertTrue(deleted["ok"], deleted)
 
     async def test_all_four_rules_use_the_same_preview_and_next_due(self):
         examples = (
