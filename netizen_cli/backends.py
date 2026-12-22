@@ -656,10 +656,6 @@ class BackendPolicy:
             return Provider.HOST  # The blocking-request cards also use the instance notification setting.
         return definition.provider
 
-    def require_provider(self, provider: Provider, label: str) -> None:
-        if not self.has_provider(provider):
-            raise BackendUnsupported(label, detail=self.refusal(label))
-
     def refusal(self, label: str) -> str:
         return f"当前实例不支持【{label}】。"
 

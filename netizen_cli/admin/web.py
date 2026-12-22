@@ -204,7 +204,10 @@ _MAX_QUERY_FIELDS = 256
 _MAX_JSON_FIELDS = 20
 _RUNTIME_SNAPSHOT_BATCH_SIZE = 50
 _AUTO_PORTS = range(8787, 8887)
-_CONTENT_VIEWER_ASSETS = (
+# Served only after authentication; the sign-in page has its own public files.
+_STATIC_ASSETS = (
+    "admin.js", "admin-ui.js", "config-editor.js", "chat-picker.js", "chat-picker.css", "identity.js",
+    "session-access.js", "group-access.js", "worktrees.js", "progress-card.js", "question-notifications.js",
     "work-items.js",
     "content-preview.js", "content-preview.css", "file-browser.js", "project-files.js", "attachment-files.js", "path-files.js", "conversation.js", "time-range.js", "session-lists.js", "session-batch.js",
     "vendor/ace/ace.js",
@@ -658,8 +661,8 @@ class AdminWebApplication:
             response = handler(self, context)
             return response if isinstance(response, Response) else await response
         route = (context.method, context.path)
-        if context.method == "GET" and context.path.removeprefix("/static/") in _CONTENT_VIEWER_ASSETS and context.path.startswith("/static/"):
-            name = context.path.removeprefix("/static/")
+        name = context.path.removeprefix("/static/")
+        if context.method == "GET" and context.path != name and name in _STATIC_ASSETS:
             mime = b"text/css; charset=utf-8" if name.endswith(".css") else b"text/javascript; charset=utf-8"
             return Response(200, ((b"Content-Type", mime),), self._assets[name])
         if context.method == "GET" and context.path in _ADMIN_PAGE_PATHS:
@@ -705,32 +708,6 @@ class AdminWebApplication:
                 ((b"Content-Type", b"text/html; charset=utf-8"), (b"Content-Security-Policy", _SELECTOR_CSP)),
                 page,
             )
-        if route == ("GET", "/static/admin.js"):
-            return Response(
-                200,
-                ((b"Content-Type", b"text/javascript; charset=utf-8"),),
-                self._assets["admin.js"],
-            )
-        if route == ("GET", "/static/admin-ui.js"):
-            return Response(200, ((b"Content-Type", b"text/javascript; charset=utf-8"),), self._assets["admin-ui.js"])
-        if route == ("GET", "/static/config-editor.js"):
-            return Response(200, ((b"Content-Type", b"text/javascript; charset=utf-8"),), self._assets["config-editor.js"])
-        if route == ("GET", "/static/identity.js"):
-            return Response(200, ((b"Content-Type", b"text/javascript; charset=utf-8"),), self._assets["identity.js"])
-        if route == ("GET", "/static/group-access.js"):
-            return Response(200, ((b"Content-Type", b"text/javascript; charset=utf-8"),), self._assets["group-access.js"])
-        if route == ("GET", "/static/session-access.js"):
-            return Response(200, ((b"Content-Type", b"text/javascript; charset=utf-8"),), self._assets["session-access.js"])
-        if route == ("GET", "/static/worktrees.js"):
-            return Response(200, ((b"Content-Type", b"text/javascript; charset=utf-8"),), self._assets["worktrees.js"])
-        if route == ("GET", "/static/progress-card.js"):
-            return Response(200, ((b"Content-Type", b"text/javascript; charset=utf-8"),), self._assets["progress-card.js"])
-        if route == ("GET", "/static/question-notifications.js"):
-            return Response(200, ((b"Content-Type", b"text/javascript; charset=utf-8"),), self._assets["question-notifications.js"])
-        if context.method == "GET" and context.path in {"/static/chat-picker.js", "/static/chat-picker.css"}:
-            name = context.path.removeprefix("/static/")
-            content_type = b"text/javascript; charset=utf-8" if name.endswith(".js") else b"text/css; charset=utf-8"
-            return Response(200, ((b"Content-Type", content_type),), self._assets[name])
         if route == ("POST", "/logout"):
             self._auth.logout(context.session_token)
             return Response(
@@ -744,8 +721,7 @@ class AdminWebApplication:
         _require_query_keys(context.query, set())
         session = self._authenticate(context)
         profile = await self._identity_call(context, self._identity_credentials().profile(session.identity, session.add_revision))
-        return _json_response(200, {"openId": profile.open_id, "name": profile.name, "avatarUrl": _user_avatar(profile.avatar_url),
-            **({})})
+        return _json_response(200, {"openId": profile.open_id, "name": profile.name, "avatarUrl": _user_avatar(profile.avatar_url)})
 
     async def _validate_chat(self, context: _RequestContext) -> Response:
         _require_query_keys(context.query, {"chatId"})
@@ -3328,7 +3304,7 @@ def admin_access_urls(
 def _load_assets() -> dict[str, bytes]:
     root = importlib.resources.files("netizen_cli.admin").joinpath("static")
     assets: dict[str, bytes] = {}
-    for name in ("index.html", "admin.css", "admin.js", "admin-ui.js", "config-editor.js", "chat-picker.js", "chat-picker.css", "login.html", "login.js", "identity.js", "session-access.js", "group-access.js", "worktrees.js", "progress-card.js", "question-notifications.js", "netizen.svg", *_CONTENT_VIEWER_ASSETS):
+    for name in ("index.html", "admin.css", "login.html", "login.js", "netizen.svg", *_STATIC_ASSETS):
         assets[name] = root.joinpath(name).read_bytes()
     return assets
 

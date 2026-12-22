@@ -124,6 +124,7 @@ class SessionService:
         mutation = tool_name in {"create_thread", "send_message_to_thread", "create_worktree"}
         fit = _fit_worktree_result if tool_name in _WORKTREE_TOOLS else fit_result
         invoked = False
+        data: dict[str, Any] = {}
         try:
             if tool_name in TOOL_ITEMS and tool_name not in self._tools:
                 raise SessionToolError("backend_unsupported", "This tool is unavailable.")
@@ -212,7 +213,7 @@ class SessionService:
                     "operation": tool_name,
                     "source_thread_id": native_thread_id,
                     "source_turn_id": source_turn_id,
-                    "thread_id": locals().get("data", {}).get("threadId"),
+                    "thread_id": data.get("threadId"),
                     "error_type": type(diagnostic_error).__name__,
                 },
             )
@@ -221,7 +222,7 @@ class SessionService:
                                   "message": "Could not confirm reply suppression for the current physical Turn. This does not end the Turn."}}
             return {"error": {"code": "outcome_unknown" if mutation and invoked else "unavailable",
                               "message": "Operation outcome is unknown; inspect the exact target before taking further action. Do not automatically retry." if mutation and invoked else "Session information is unavailable. Retry this read later."},
-                    **({"threadId": data["threadId"]} if mutation and "threadId" in locals().get("data", {}) else {}),
+                    **({"threadId": data["threadId"]} if mutation and "threadId" in data else {}),
                     **({"netizen": {"accepted": None}} if mutation and invoked else {})}
 
     async def _list(self, data: dict[str, Any], policy: SessionAccessPolicy, *, archived: bool) -> dict[str, Any]:

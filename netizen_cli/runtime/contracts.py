@@ -669,15 +669,6 @@ class NativeThreadCatalogState(str, Enum):
 
 
 @dataclass(frozen=True, slots=True)
-class NativeThreadCatalog:
-    archived: bool
-    threads: tuple[NativeThreadMetadata, ...]
-
-    def by_id(self) -> dict[str, NativeThreadMetadata]:
-        return {thread.thread_id: thread for thread in self.threads}
-
-
-@dataclass(frozen=True, slots=True)
 class ContextWindowUsage:
     used_tokens: int
     context_window_tokens: int | None

@@ -652,9 +652,6 @@ class ManagementRuntimePort:
             current_binding_id,
         )
 
-    def runtime_snapshot_exact(self, binding_id: str) -> BindingRuntimeSnapshot:
-        return self.__runtime.binding_runtime_snapshot(binding_id)
-
     async def goal_snapshot_exact(
         self,
         binding: ThreadBinding,
