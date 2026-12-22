@@ -234,6 +234,52 @@ class AdminHttpTransportTest(unittest.IsolatedAsyncioTestCase):
         finally:
             await asyncio.gather(*(_close_client(writer) for _reader, writer in held))
 
+    async def test_unread_response_returns_its_connection_slot(self) -> None:
+        requested = asyncio.Event()
+
+        async def large(_request: Request) -> Response:
+            requested.set()
+            return Response(200, body=b"x" * (32 * 1024 * 1024))
+
+        loop = asyncio.get_running_loop()
+        with (
+            patch.object(admin_transport, "RESPONSE_TIMEOUT_SECONDS", 0.2),
+            patch.object(admin_transport, "MIN_RESPONSE_BYTES_PER_SECOND", 1024 ** 3),
+            self.assertLogs("netizen_cli.admin.transport", level="WARNING") as logs,
+            socket.socket() as client,
+        ):
+            transport = await self._transport(large)
+            # A fixed small buffer keeps the kernel from absorbing the whole response.
+            client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            client.setblocking(False)
+            await loop.sock_connect(client, transport.addresses[0])
+            await loop.sock_sendall(client, b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            await asyncio.wait_for(requested.wait(), timeout=2)
+            await _wait_until(lambda: transport.active_connection_count == 0)
+            await _wait_until(lambda: not transport._connection_tasks)
+        self.assertEqual([record.error_type for record in logs.records], ["ConnectionAbortedError"])
+
+    async def test_slow_but_reading_client_gets_time_for_a_large_response(self) -> None:
+        body = b"x" * (8 * 1024 * 1024)
+
+        async def large(_request: Request) -> Response:
+            return Response(200, body=body)
+
+        # The base time alone is too short; the size allowance adds two seconds.
+        with (
+            patch.object(admin_transport, "RESPONSE_TIMEOUT_SECONDS", 0.05),
+            patch.object(admin_transport, "MIN_RESPONSE_BYTES_PER_SECOND", len(body) // 2),
+        ):
+            transport = await self._transport(large)
+            reader, writer = await self._connect(transport)
+            try:
+                writer.write(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                await asyncio.sleep(0.3)
+                status, _headers, received = await _read_response(reader)
+            finally:
+                await _close_client(writer)
+        self.assertEqual((status, len(received)), (200, len(body)))
+
     async def test_header_deadline_is_absolute_despite_drip(self) -> None:
         fragments = iter((b"GET / HTTP/1.1\r\n", b"Host: local", b"host\r\n\r\n"))
         read_before = admin_transport._read_before

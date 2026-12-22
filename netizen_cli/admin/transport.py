@@ -26,6 +26,9 @@ MAX_ACTIVE_CONNECTIONS: Final = 32
 HEADER_TIMEOUT_SECONDS: Final = 5.0
 BODY_TIMEOUT_SECONDS: Final = 5.0
 KEEPALIVE_TIMEOUT_SECONDS: Final = 15.0
+# A response gets this base time plus its size at the slowest supported rate.
+RESPONSE_TIMEOUT_SECONDS: Final = 15.0
+MIN_RESPONSE_BYTES_PER_SECOND: Final = 128 * 1024
 MAX_REQUEST_OR_HEADER_LINE_BYTES: Final = 8192
 MAX_HEADER_SECTION_BYTES: Final = 32768
 MAX_BODY_BYTES: Final = 65536
@@ -641,8 +644,7 @@ class AdminHttpTransport:
         )
         data = parser.send(h11.Data(data=response.body))
         end = parser.send(h11.EndOfMessage())
-        writer.write(head + data + end)
-        await writer.drain()
+        await _write_before_deadline(writer, head + data + end)
 
     async def _safe_error(
         self,
@@ -677,8 +679,7 @@ class AdminHttpTransport:
         status: int,
         body: bytes,
     ) -> None:
-        writer.write(_minimal_response_bytes(status, body))
-        await writer.drain()
+        await _write_before_deadline(writer, _minimal_response_bytes(status, body))
 
     def _log_rejection(self, request_id: str, code: str) -> None:
         logger.info(
@@ -865,9 +866,27 @@ def _immutable_address(value: object) -> Address:
     return repr(type(value).__name__)
 
 
+async def _write_before_deadline(writer: asyncio.StreamWriter, payload: bytes) -> None:
+    """Send one response; a client that stops reading cannot keep its connection slot."""
+
+    writer.write(payload)
+    try:
+        async with asyncio.timeout(
+            RESPONSE_TIMEOUT_SECONDS + len(payload) / MIN_RESPONSE_BYTES_PER_SECOND
+        ):
+            await writer.drain()
+    except TimeoutError:
+        writer.transport.abort()
+        raise ConnectionAbortedError("client did not read the response in time") from None
+
+
 async def _close_writer(writer: asyncio.StreamWriter) -> None:
     writer.close()
-    await _wait_writer_closed(writer)
+    try:
+        async with asyncio.timeout(RESPONSE_TIMEOUT_SECONDS):
+            await _wait_writer_closed(writer)
+    except TimeoutError:
+        writer.transport.abort()  # Drop the unread tail with its socket.
 
 
 async def _wait_writer_closed(writer: asyncio.StreamWriter) -> None:
