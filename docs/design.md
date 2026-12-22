@@ -1332,6 +1332,8 @@ native Thread 在该生命周期内不支持外部 CLI/App Server 并发写；�
 
 ### Goal 物理 Turn 与逻辑终态
 
+每个等待通知的 Goal 和共享连接观察各占用一个 SDK 工作线程，Codex 实例将 Channel 事件循环的默认线程池上限设为 256，按需创建线程，减少并发等待阻塞其他会话和 `/stop` 的风险。
+
 Goal active 时，同一 Binding 的普通 Prompt 复用当前物理 Turn 的 exact steer
 （[ADR 0069](adr/0069-steer-the-current-physical-goal-turn.md)）；准备前捕获现有 revision
 与 exact Thread/物理 Turn，提交时换轮则明确拒绝，不改投、不排队。只允许本进程安全 route 上仍在

@@ -933,6 +933,40 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
             ),
         )
 
+    async def test_quiet_goals_leave_workers_for_other_codex_calls(self):
+        from openai_codex.async_client import AsyncCodexClient
+
+        loop = asyncio.get_running_loop()
+        waiting = asyncio.Queue()
+        release = threading.Event()
+
+        class QuietGoal:
+            def next_notification(self):
+                loop.call_soon_threadsafe(waiting.put_nowait, None)
+                release.wait()
+
+        client = AsyncCodexClient()
+        codex = SimpleNamespace(__aenter__=AsyncMock(), close=AsyncMock())
+        with (tempfile.TemporaryDirectory() as raw,
+              patch("os.cpu_count", return_value=2),
+              patch("os.process_cpu_count", return_value=2, create=True),
+              patch("netizen_cli.main.AsyncCodex", return_value=codex),
+              patch("netizen_cli.main.PinnedExperimentalTerminalCleanup"),
+              patch("netizen_cli.main.AppServerThreadSubscriptionControl")):
+            core = self._make_core(Path(raw))
+            await core.start()
+            waits = [asyncio.create_task(client.next_goal_notification(QuietGoal())) for _ in range(7)]
+            try:
+                # Two CPUs give the default executor six workers.
+                async with asyncio.timeout(5):
+                    for _ in range(6):
+                        await waiting.get()
+                    await asyncio.to_thread(lambda: None)
+            finally:
+                release.set()
+                await asyncio.gather(*waits)
+                await core.close()
+
     async def test_shared_connection_loss_and_requested_shutdown_across_loops(self):
         loop = asyncio.get_running_loop()
         for stop in (None, "running", "cleanup"):

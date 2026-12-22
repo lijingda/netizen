@@ -140,6 +140,7 @@ logger = logging.getLogger(__name__)
 
 
 _CODEX_SERVICE_CONFIG_OVERRIDES = ("allow_login_shell=false",)
+_CODEX_EXECUTOR_WORKERS = 256
 _SHUTDOWN_BUDGET_SECONDS = 60.0
 _READY_MARKER_CONTENT = b"netizen service ready\n"
 _LOG_MAX_BYTES = 5 * 1024 * 1024
@@ -405,6 +406,11 @@ class ServiceCore:
         self, session_policy: SessionPolicyService, progress_card_config: ProgressCardConfigService,
     ) -> BackendAssembly:
         stage_started_at = time.monotonic()
+        # Quiet Goals and the connection watch each block an SDK worker.
+        # Leave room for other sessions and interrupts. Threads start on demand.
+        asyncio.get_running_loop().set_default_executor(
+            concurrent.futures.ThreadPoolExecutor(max_workers=_CODEX_EXECUTOR_WORKERS)
+        )
         # Bind the native MCP transport before App Server initializes its
         # catalog. Calls remain closed until the shared application is ready.
         policy = BackendPolicy("codex")
