@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 from ...backends import BackendPolicy, CapabilityItem
 from ...bindings import ThreadBinding
-from ...model_settings import ModelCatalogError
+from ...model_settings import ModelCatalogError, effort_label
 from ...session_providers import ExactThreadRecords, SessionDirectory, StatusSource
 from ...session_views import Availability, ContextUsageField, ModelStatusFields, SessionField
 from ..contracts import BindingRuntimeSnapshot
@@ -52,7 +52,8 @@ def codex_status_source(runtime: CodexRuntime, policy: BackendPolicy) -> StatusS
                 availability = Availability.UNOBSERVED if value is None else Availability.OBSERVED
                 return SessionField(availability, origin, value, read_at)
 
-            return ModelStatusFields(observed(model, source), observed(effort, source), observed(speed, source),
+            label = effort_label(effort) if effort is not None else None
+            return ModelStatusFields(observed(model, source), observed(label, source), observed(speed, source),
                                      observed(configuration, "Binding settings"))
 
         if configured is None:

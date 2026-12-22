@@ -2,8 +2,8 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 from netizen_cli.bindings import BindingTurnSettings
-from netizen_cli.model_settings import ModelCatalogError
-from netizen_cli.runtime.agy.models import AgyStoredModels, NATIVE_DEFAULT_EFFORT
+from netizen_cli.model_settings import DEFAULT_EFFORT_ID, ModelCatalogError
+from netizen_cli.runtime.agy.models import AgyStoredModels
 from tests.support.agy_channel import AgyChannelFixture
 from tests.support.channel_cards import direct_card_event, form_values
 from tests.test_agy_execution import ERROR, expect_prompt, response, text_update
@@ -65,7 +65,7 @@ class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
                     *switch("a", "small"), *sweep, *switch("a", "large"), *restore, *sweep)
         first = await provider.model_catalog()
         self.assertEqual([m.default_effort_id for m in first.models],
-                         ["small", NATIVE_DEFAULT_EFFORT, "small", "large"])
+                         ["small", DEFAULT_EFFORT_ID, "small", "large"])
         self.assertEqual(await provider.model_catalog(), first)
 
     async def test_unconfirmed_restore_retries_on_same_catalog_session_on_next_read(self):
@@ -91,8 +91,8 @@ class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertEqual(first.default_model.display_name, "Alpha")
         self.assertEqual([(m.default_effort_id, tuple(e.id for e in m.efforts), m.service_tiers) for m in first.models],
                          [("small", ("small", "large"), ()), ("medium", ("medium",), ()),
-                          (NATIVE_DEFAULT_EFFORT, (NATIVE_DEFAULT_EFFORT,), ())])
-        self.assertIsNone(first.resolve(model_id="c", effort_id=NATIVE_DEFAULT_EFFORT, service_tier_id="default").effort)
+                          (DEFAULT_EFFORT_ID, (DEFAULT_EFFORT_ID,), ())])
+        self.assertIsNone(first.resolve(model_id="c", effort_id=DEFAULT_EFFORT_ID, service_tier_id="default").effort)
         await self.at_barrier()
         self.script(*catalogue(cwd))
         (self.directory / "finish").touch()
@@ -118,13 +118,16 @@ class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
         await self.message("new", "/new")
         card = self.transport.replies[-1][1]
         fields = form_values(card)
-        self.assertIn("new_effort", fields)
+        self.assertEqual(fields["new_effort"], DEFAULT_EFFORT_ID)
+        self.assertIn("Alpha：默认 small，可选 small、large\nBeta：默认 medium，可选 medium\nGamma：仅默认",
+                      card.card["body"]["elements"][-2]["elements"][0]["text"]["content"])
         self.assertNotIn("new_speed", fields)
         self.assertNotIn("Codex", str(card.card))
         await self.app.handle_card_action(direct_card_event(self.transport, fields))
         saved = self.store.active_binding(self.binding.scope_key)
         self.assertNotEqual(saved.id, self.binding.id)
         self.assertEqual(saved.turn_settings, BindingTurnSettings("a", "small", "default"))
+        self.assertIn("Effort=`small`", str(self.transport.updates[-1]))
         self.assertIsNone(saved.native_thread_id)
         self.assertFalse(self.runtime.attached)
 
@@ -254,7 +257,9 @@ class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
         select, reply = write("model", "b")
         reply["result"]["configOptions"] = [configs("b")[0]]
         self.script(*self.new_session(), select, reply, expect_prompt("no-effort"), response("no-effort"))
-        await self.save("b", NATIVE_DEFAULT_EFFORT)
+        await self.save("b", DEFAULT_EFFORT_ID)
+        status = await self.runtime.model_status(self.store.get(self.binding.id))
+        self.assertEqual(status.effort.value, "默认")
         await self.message("no-effort")
         self.assertIsNone(self.runtime.attached["s"].model_options.effort)
         self.assertIsNone(self.runtime.active_turn(self.binding.id))

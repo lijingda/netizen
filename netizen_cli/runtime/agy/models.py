@@ -10,7 +10,10 @@ from typing import TYPE_CHECKING
 from acp import RequestError, schema
 
 from ...bindings import BindingTurnSettings
-from ...model_settings import STANDARD_SERVICE_TIER_ID, EffortOption, ModelCatalog, ModelCatalogError, ModelOption, TurnModelSettings
+from ...model_settings import (
+    DEFAULT_EFFORT_ID, STANDARD_SERVICE_TIER_ID, EffortOption, ModelCatalog, ModelCatalogError,
+    ModelOption, TurnModelSettings, effort_label,
+)
 from ...error_text import safe_error_text
 from ..contracts import InputRejected
 from .process import AgyProcess
@@ -19,7 +22,6 @@ if TYPE_CHECKING:
     from .execution import SessionStream
 
 
-NATIVE_DEFAULT_EFFORT = "原生默认"
 # A cold read starts the process and pays its first session/new (measured 2.9-4.2 s on 1.5.27).
 _CATALOG_READ_SECONDS = 15
 
@@ -102,8 +104,8 @@ class AgyStoredModels:
                 effort = options.effort
                 levels: tuple[EffortOption, ...]
                 if effort is None:
-                    levels = (EffortOption(NATIVE_DEFAULT_EFFORT, NATIVE_DEFAULT_EFFORT, None),)
-                    default = NATIVE_DEFAULT_EFFORT
+                    levels = (EffortOption(DEFAULT_EFFORT_ID, effort_label(DEFAULT_EFFORT_ID), None),)
+                    default = DEFAULT_EFFORT_ID
                 else:
                     if effort.current not in dict(effort.choices):
                         raise ModelCatalogError("思考强度目录暂不可用。")
@@ -119,7 +121,7 @@ class AgyStoredModels:
 
 def require_opening_settings(options: NativeModelOptions, settings: BindingTurnSettings) -> None:
     if (options.model is None or options.model.current != settings.model_id
-            or (settings.effort_id != NATIVE_DEFAULT_EFFORT
+            or (settings.effort_id != DEFAULT_EFFORT_ID
                 and (options.effort is None or options.effort.current != settings.effort_id))):
         raise InputRejected("无法确认模型设置，本条消息未发送。请重发或通过 /config 修改。")
 
@@ -146,7 +148,7 @@ async def apply_opening_settings(stream: SessionStream, settings: BindingTurnSet
     if options.model is None or options.model.current != settings.model_id:
         options = await write("model", settings.model_id)
     if (options.model is not None and options.model.current == settings.model_id
-            and settings.effort_id != NATIVE_DEFAULT_EFFORT
+            and settings.effort_id != DEFAULT_EFFORT_ID
             and (options.effort is None or options.effort.current != settings.effort_id)):
         options = await write("thought_level", settings.effort_id)
     require_opening_settings(options, settings)

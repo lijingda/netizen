@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -11,6 +12,12 @@ from typing import Any, Protocol
 # from ``codex.models()``.  Keep this aligned with the exact release source:
 # https://github.com/openai/codex/blob/rust-v0.154.0/codex-rs/protocol/src/config_types.rs
 STANDARD_SERVICE_TIER_ID = "default"
+# Persisted for models without selectable levels. Keep the ID stable across backends.
+DEFAULT_EFFORT_ID = "原生默认"
+
+
+def effort_label(effort_id: str) -> str:
+    return "默认" if effort_id == DEFAULT_EFFORT_ID else effort_id
 
 
 class ModelCatalogError(ValueError):
@@ -42,6 +49,10 @@ class ModelOption:
     default_service_tier_id: str
     efforts: tuple[EffortOption, ...]
     service_tiers: tuple[ServiceTierOption, ...]
+
+    @property
+    def effort_choices(self) -> str:
+        return "、".join(effort_label(option.id) for option in self.efforts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,7 +99,7 @@ class ModelCatalog:
 
     @property
     def effort_options(self) -> tuple[EffortOption, ...]:
-        seen: set[str] = set()
+        seen = {DEFAULT_EFFORT_ID}
         options: list[EffortOption] = []
         for model in self.models:
             for option in model.efforts:
@@ -126,11 +137,13 @@ class ModelCatalog:
         model = next((item for item in self.models if item.id == model_id), None)
         if model is None:
             raise ModelCatalogError("所选 Model 已不可用，请重新打开卡片。")
+        if effort_id == DEFAULT_EFFORT_ID:
+            effort_id = model.default_effort_id
         effort = next((item for item in model.efforts if item.id == effort_id), None)
         if effort is None:
             raise ModelCatalogError(
-                f"Model {model.display_name} 不支持 Effort {effort_id}，"
-                "请重新选择。"
+                f"Model {model.display_name} 不支持{_rejected('Effort', effort_id, self.effort_options)}，"
+                f"可选：{model.effort_choices}。请重新选择。"
             )
         if service_tier_id == STANDARD_SERVICE_TIER_ID:
             service_tier_name = "Standard"
@@ -145,7 +158,7 @@ class ModelCatalog:
             )
             if service_tier is None:
                 raise ModelCatalogError(
-                    f"Model {model.display_name} 不支持 Speed {service_tier_id}，"
+                    f"Model {model.display_name} 不支持{_rejected('Speed', service_tier_id, self.service_tier_options)}，"
                     "请重新选择。"
                 )
             service_tier_name = service_tier.name
@@ -168,6 +181,11 @@ class StoredModelSettings(Protocol):
     ) -> TurnModelSettings: ...
 
 
+def _rejected(field: str, value: str, options: Sequence[EffortOption | ServiceTierOption]) -> str:
+    """Name a rejected choice only if the catalog lists it; agents can submit arbitrary text."""
+    return f" {field} {value}" if any(option.id == value for option in options) else f"所选 {field}"
+
+
 def _model_option(raw: Any) -> ModelOption:
     model_id = _nonempty_string(getattr(raw, "id", None), "model.id")
     model = _nonempty_string(getattr(raw, "model", None), "model.model")
@@ -181,16 +199,16 @@ def _model_option(raw: Any) -> ModelOption:
         _effort_option(option)
         for option in (getattr(raw, "supported_reasoning_efforts", None) or [])
     )
+    default_effort = getattr(raw, "default_reasoning_effort", None)
+    default_effort_id = _enum_value(default_effort, "model.default_reasoning_effort")
     if not efforts:
-        raise ModelCatalogError(f"Model {display_name} 没有可用 Effort。")
+        # Omitting effort can carry a previous Turn's setting into this model.
+        default_effort_id = DEFAULT_EFFORT_ID
+        efforts = (EffortOption(DEFAULT_EFFORT_ID, effort_label(DEFAULT_EFFORT_ID), default_effort),)
     effort_ids = [option.id for option in efforts]
     if len(effort_ids) != len(set(effort_ids)):
         raise ModelCatalogError(f"Model {display_name} 包含重复 Effort。")
 
-    default_effort_id = _enum_value(
-        getattr(raw, "default_reasoning_effort", None),
-        "model.default_reasoning_effort",
-    )
     if default_effort_id not in set(effort_ids):
         raise ModelCatalogError(
             f"Model {display_name} 的默认 Effort 不在支持列表中。"

@@ -15,6 +15,7 @@ from ...turn_activity import sanitize_activity_text
 from ...schedules.deferred import DeferredRunHandoff
 from ...bindings import BindingStore, BindingTaskFeedback, BindingTurnSettings, ThreadBinding
 from ...domain import ActiveState, MentionContextMode, MessageContextAnchor
+from ...model_settings import effort_label
 from ...ordinary_sessions import PreparedPrompt, StopPreview
 from ...progress_card_settings import ProgressCardSettings
 from ..admission import OrdinaryAdmission, PendingInput, require_unchanged_revisions, revisions
@@ -190,7 +191,7 @@ class AgyOrdinarySessions(AgySessions):
         configured = binding.turn_settings
         if configured is not None:
             return ModelStatusFields(SessionField(Availability.OBSERVED, "Binding settings", configured.model_id, sampled_at),
-                SessionField(Availability.OBSERVED, "Binding settings", configured.effort_id, sampled_at),
+                SessionField(Availability.OBSERVED, "Binding settings", effort_label(configured.effort_id), sampled_at),
                 configuration=SessionField(Availability.OBSERVED, "Binding settings", "configured", sampled_at))
         stream = self._stream(binding.id)
         options = stream.model_options if stream and stream.session_id == binding.native_thread_id else NativeModelOptions()

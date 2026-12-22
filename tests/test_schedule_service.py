@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo, reset_tzpath
 from netizen_cli.bindings import BindingQueryBusy, BindingQueryClosed, BindingQueryTimeout, BindingStore, ScopeNotFound, BindingTurnSettings, BindingTaskFeedback
 from netizen_cli.chat_targets import ChatTargetError
 from netizen_cli.domain import FeishuScope, ScopeKind, MentionContextMode, MessageContextAnchor
-from netizen_cli.model_settings import ModelCatalog, ModelOption, EffortOption, ServiceTierOption
+from netizen_cli.model_settings import DEFAULT_EFFORT_ID, ModelCatalog, ModelOption, EffortOption, ServiceTierOption
 from netizen_cli.session_settings import SessionSettings
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.schedules.scheduler import Scheduler
@@ -467,6 +467,16 @@ class ScheduleServiceTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.store.schedules.get(plan["id"]).session_settings.to_dict(), expected)
 
+    async def test_default_effort_resolves_on_save_and_admin_options_use_concrete_default(self):
+        self.session_catalog()
+        options = await self.service.options()
+        self.assertEqual(options["session_settings"]["turn_settings"]["effort_id"], "high")
+        plan = await self.create(session_settings={"turn_settings": {
+            "model_id": "model-a", "effort_id": DEFAULT_EFFORT_ID, "service_tier_id": "default",
+        }})
+        self.assertEqual(plan["session_settings"]["turn_settings"]["effort_id"], "high")
+        self.assertEqual(self.store.schedules.get(plan["id"]).session_settings.turn_settings.effort_id, "high")
+
     async def test_new_session_defaults_match_catalog_without_overriding_native_inheritance(self):
         catalog = self.session_catalog()
         inherited = await self.create()
@@ -646,6 +656,7 @@ class ScheduleServiceTest(unittest.IsolatedAsyncioTestCase):
             "request_id": "invalid-model", "session_settings": {"turn_settings": {"model_id": "model-a", "effort_id": "SECRET_UNSUPPORTED_EFFORT", "service_tier_id": "default"}}})
         self.assertEqual(invalid["error"]["code"], "invalid_model_settings")
         self.assertNotIn("SECRET_UNSUPPORTED_EFFORT", str(invalid))
+        self.assertIn("不支持所选 Effort，可选：low、high。", invalid["error"]["message"])
         self.assertEqual(self.store.schedules.get(plan["id"]).revision, 1)
         self.runtime.catalog = None
         calls = self.runtime.catalog_calls

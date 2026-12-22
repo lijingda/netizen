@@ -523,9 +523,10 @@ class ScheduleService:
                 assert catalog_error is not None
                 raise _InputError(catalog_error["code"], catalog_error["message"])
             try:
-                settings.validate_catalog(catalog)
+                settings = settings.validate_catalog(catalog)
             except ModelCatalogError as error:
-                raise _InputError("invalid_model_settings", "所选模型、思考强度或速度组合已不可用。请通过 options 读取当前可选项后重新选择；已有计划的其他设置可以单独修改。") from error
+                raise _InputError("invalid_model_settings",
+                    f"{error}可通过 options 读取当前可选项；已有计划的其他设置可以单独修改。") from error
         return settings
 
     async def options(self, *, native_thread_id: str | None = None, scope_key: str | None = None,

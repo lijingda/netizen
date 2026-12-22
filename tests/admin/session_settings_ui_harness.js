@@ -165,6 +165,18 @@ const cases = {
     const row = document.querySelector("#sessions-body").textContent;
     assert.match(row, /model-two.*推理 high/);
     assert(!row.includes("速度"));
+    models.push({ id: "plain", display_name: "Plain", default_effort_id: "原生默认",
+      efforts: [{ id: "原生默认" }], service_tiers: [] });
+    await openFromList();
+    change("model", "plain");
+    assert.equal(field("effort").value, "原生默认");
+    assert.equal(field("effort").querySelectorAll("option")[0].textContent, "默认");
+    await submit();
+    assert.equal(posts.at(-1).body.sessionSettings.turn_settings.effort_id, "原生默认");
+    assert.match(document.querySelector("#sessions-body").textContent, /plain.*推理 默认/);
+    catalogError = "模型目录暂时不可用";
+    await openFromList();
+    assert.match(field("effort").querySelectorAll("option")[0].textContent, /^默认（保留/);
   },
   async localized_presentation() {
     const runtimeCell = document.createElement("td");

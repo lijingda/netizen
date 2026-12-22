@@ -33,7 +33,7 @@ from ..domain import (
     ScopeKind,
     session_stop_available,
 )
-from ..model_settings import STANDARD_SERVICE_TIER_ID, ModelCatalog, TurnModelSettings
+from ..model_settings import DEFAULT_EFFORT_ID, STANDARD_SERVICE_TIER_ID, ModelCatalog, TurnModelSettings, effort_label
 from ..session_inventory import NATIVE_SESSION_PAGE_SIZE
 from ..projects import Project
 from ..progress_card_settings import ProgressCardSettings
@@ -396,11 +396,7 @@ def _new_binding_form(
         for name, label in (("new_effort", "Effort"), ("new_speed", "Speed")):
             if settings_draft is not None and name in settings_draft and (label != "Speed" or form_view.speed):
                 value = settings_draft[name]
-                model_fields.extend([
-                    _form_label(label),
-                    _static_select(name=name, placeholder=label,
-                                   options=((value, value),), initial_option=value),
-                ])
+                model_fields.extend([_form_label(label), _retained_model_select(name, label, value)])
     else:
         model_fields = _model_settings_form_elements(
             prefix="new", form_view=form_view,
@@ -703,6 +699,27 @@ def _binding_config_form(
     }
 
 
+def _retained_model_select(name: str, label: str, value: str) -> dict[str, Any]:
+    text = effort_label(value) if name.endswith("_effort") else value
+    return _static_select(name=name, placeholder=label, options=((text, value),) if value else (),
+                          initial_option=value or None)
+
+
+def _add_effort_panel(builder: Any, form_view: SessionFormView, catalog: ModelCatalog | None) -> None:
+    if catalog is None or not form_view.model_editable:
+        return
+    lines = []
+    for model in catalog.models:
+        choices = ("仅默认" if model.default_effort_id == DEFAULT_EFFORT_ID else
+                   f"默认 {effort_label(model.default_effort_id)}，可选 {model.effort_choices}")
+        lines.append(f"{model.display_name}：{choices}")
+    builder.raw({
+        "tag": "collapsible_panel", "expanded": False,
+        "header": {"title": _plain_text("各模型可选 Effort")},
+        "elements": [_plain("\n".join(lines))],
+    })
+
+
 def _model_settings_form_elements(
     *,
     form_view: SessionFormView,
@@ -717,7 +734,7 @@ def _model_settings_form_elements(
     model_id: str | None = (
         None if inherit_initial_when_unset else default.id
     )
-    effort_id = default.default_effort_id
+    effort_id = DEFAULT_EFFORT_ID
     service_tier_id = default.default_service_tier_id
     if turn_settings is not None:
         try:
@@ -755,8 +772,9 @@ def _model_settings_form_elements(
         _static_select(
             name=f"{prefix}_effort",
             placeholder="选择 Effort",
-            options=tuple(
-                (option.id, option.id) for option in catalog.effort_options
+            options=(
+                (effort_label(DEFAULT_EFFORT_ID), DEFAULT_EFFORT_ID),
+                *((effort_label(option.id), option.id) for option in catalog.effort_options),
             ),
             initial_option=effort_id,
         ),
@@ -954,21 +972,13 @@ def session_settings_form_elements(
             for field, label, value in (("effort", "Effort", turn.effort_id), ("speed", "Speed", turn.service_tier_id)):
                 if field == "speed" and not form_view.speed:
                     continue
-                model_fields.extend([
-                    _form_label(label),
-                    _static_select(name=f"{prefix}_{field}", placeholder=label,
-                        options=((value, value),), initial_option=value),
-                ])
+                model_fields.extend([_form_label(label), _retained_model_select(f"{prefix}_{field}", label, value)])
         elif settings_draft is not None:
             for field, label in (("effort", "Effort"), ("speed", "Speed")):
                 name = f"{prefix}_{field}"
                 if name in settings_draft and (field != "speed" or form_view.speed):
                     value = settings_draft[name]
-                    model_fields.extend([
-                        _form_label(label),
-                        _static_select(name=name, placeholder=label,
-                            options=((value, value),) if value else (), initial_option=value or None),
-                    ])
+                    model_fields.extend([_form_label(label), _retained_model_select(name, label, value)])
     context = (
         _context_mode_form_elements(prefix=prefix, initial_mode=settings.message_context_mode, backend_name=form_view.backend_name)
         if allow_context_mode else []
@@ -988,7 +998,7 @@ def session_settings_form_elements(
 def session_settings_summary(settings: SessionSettings, *, backend_name: str, allow_context_mode: bool = True, speed: bool = True) -> str:
     turn = settings.turn_settings
     model = f"Model：继承 {backend_name}" if turn is None else (
-        f"Model：{turn.model_id}\nEffort：{turn.effort_id}" + (f"\nSpeed：{turn.service_tier_id}" if speed else "")
+        f"Model：{turn.model_id}\nEffort：{effort_label(turn.effort_id)}" + (f"\nSpeed：{turn.service_tier_id}" if speed else "")
     )
     context = "\n" + _context_mode_summary(settings.message_context_mode, backend_name) if allow_context_mode else ""
     return model + context + "\n" + task_feedback_summary(settings.task_feedback)
@@ -1124,6 +1134,7 @@ def new_binding_card(
                     error=True,
                 )
             )
+        _add_effort_panel(builder, form_view, catalog)
         builder.raw(
             _new_binding_form(
                 projects,
@@ -1173,6 +1184,7 @@ def config_card(
         )
 
     editor.heading(builder, catalog, turn_settings, catalog_error, context_allowed=allow_context_mode)
+    _add_effort_panel(builder, form_view, catalog)
     builder.raw(
         _binding_config_form(
             editor=editor,
@@ -2043,7 +2055,7 @@ def _model_source_summary(settings: TurnModelSettings | None, form_view: Session
     return (
         "Model 来源：Netizen 会话显式配置。后续新任务将使用："
         f"Model=`{_md_code(settings.model)}` · "
-        f"Effort=`{_md_code(settings.effort_id)}`"
+        f"Effort=`{_md_code(effort_label(settings.effort_id))}`"
         + (f" · Speed=`{_md_code(settings.service_tier_name)}`" if form_view.speed else "")
     )
 
