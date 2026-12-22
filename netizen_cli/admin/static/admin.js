@@ -3599,8 +3599,9 @@ function renderSessionSettingsFields(input, settings, models, contextAvailable, 
   } else {
     scheduleSelectOptions(input("model"), [["", inheritedModelLabel],
       ...models.map((item) => [item.id, item.display_name])], turn?.model_id);
-    scheduleSelectOptions(input("effort"), (model?.efforts || []).map((item) => [item.id, effortLabel(item.id, item)]),
-      turn?.effort_id, effortLabel(turn?.effort_id));
+    const efforts = (model?.efforts || []).map((item) => [item.id, effortLabel(item.id, item)]);
+    if (model?.default_effort_id === null && !turn.effort_id) efforts.unshift(["", "请选择"]);
+    scheduleSelectOptions(input("effort"), efforts, turn?.effort_id, effortLabel(turn?.effort_id));
     scheduleSelectOptions(input("tier"), (model?.service_tiers || []).map((item) => [item.id, catalogChoiceLabel(item)]), turn?.service_tier_id);
     input("effort").disabled = !model;
     input("tier").disabled = !model || !speedAvailable;
@@ -3627,7 +3628,7 @@ function changeSessionSettingsField(input, settings, models, field, baseTurn = n
     const selected = models.find((item) => item.id === id);
     if (!id) settings.turn_settings = null;
     else if (selected) settings.turn_settings = { model_id: selected.id,
-      effort_id: selected.default_effort_id, service_tier_id: speedAvailable ? selected.default_service_tier_id : "default" };
+      effort_id: selected.default_effort_id ?? "", service_tier_id: speedAvailable ? selected.default_service_tier_id : "default" };
     else if (id === baseTurn?.model_id) settings.turn_settings = structuredClone(baseTurn);
   } else if (field === "effort" && settings.turn_settings) settings.turn_settings.effort_id = input("effort").value;
   else if (field === "tier" && speedAvailable && settings.turn_settings) settings.turn_settings.service_tier_id = input("tier").value;

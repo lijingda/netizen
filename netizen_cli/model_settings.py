@@ -45,7 +45,7 @@ class ModelOption:
     display_name: str
     description: str
     is_default: bool
-    default_effort_id: str
+    default_effort_id: str | None
     default_service_tier_id: str
     efforts: tuple[EffortOption, ...]
     service_tiers: tuple[ServiceTierOption, ...]
@@ -53,6 +53,11 @@ class ModelOption:
     @property
     def effort_choices(self) -> str:
         return "、".join(effort_label(option.id) for option in self.efforts)
+
+    def require_default_effort_id(self) -> str:
+        if self.default_effort_id is None:
+            raise ModelCatalogError(f"Model {self.display_name} 没有默认 Effort，可选：{self.effort_choices}。请重新选择。")
+        return self.default_effort_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +143,7 @@ class ModelCatalog:
         if model is None:
             raise ModelCatalogError("所选 Model 已不可用，请重新打开卡片。")
         if effort_id == DEFAULT_EFFORT_ID:
-            effort_id = model.default_effort_id
+            effort_id = model.require_default_effort_id()
         effort = next((item for item in model.efforts if item.id == effort_id), None)
         if effort is None:
             raise ModelCatalogError(
@@ -200,7 +205,7 @@ def _model_option(raw: Any) -> ModelOption:
         for option in (getattr(raw, "supported_reasoning_efforts", None) or [])
     )
     default_effort = getattr(raw, "default_reasoning_effort", None)
-    default_effort_id = _enum_value(default_effort, "model.default_reasoning_effort")
+    default_effort_id: str | None = _enum_value(default_effort, "model.default_reasoning_effort")
     if not efforts:
         # Omitting effort can carry a previous Turn's setting into this model.
         default_effort_id = DEFAULT_EFFORT_ID
@@ -209,10 +214,8 @@ def _model_option(raw: Any) -> ModelOption:
     if len(effort_ids) != len(set(effort_ids)):
         raise ModelCatalogError(f"Model {display_name} 包含重复 Effort。")
 
-    if default_effort_id not in set(effort_ids):
-        raise ModelCatalogError(
-            f"Model {display_name} 的默认 Effort 不在支持列表中。"
-        )
+    if default_effort_id not in effort_ids:
+        default_effort_id = None
 
     tiers = tuple(
         _service_tier_option(option)

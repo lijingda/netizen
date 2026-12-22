@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -90,7 +91,7 @@ from netizen_cli.turn_activity import (
     TurnActivityStatus,
 )
 from netizen_cli.turn_files import TurnFile
-from tests.support.channel_cards import form_controls
+from tests.support.channel_cards import form_controls, form_values
 from tests.support.codex_policy import CODEX_FORM, CODEX_POLICY
 
 
@@ -2675,6 +2676,14 @@ class CardRendererTest(unittest.TestCase):
             if element.get("name") == "project_manage_target"
         )
         self.assertEqual(len(target["options"]), 51)
+
+    def test_new_card_inherits_when_default_model_has_no_default_effort(self):
+        model = replace(self.catalog.default_model, default_effort_id=None)
+        card = new_binding_card(scope=self.scope, projects=self.projects[:1],
+                                catalog=ModelCatalog((model,)), form_view=CODEX_FORM)
+        self.assertEqual(form_values(card)["new_model"], "new-model:v1:inherit")
+        panel, = _elements(card.card, "collapsible_panel")
+        self.assertEqual(panel["elements"][0]["text"]["content"], "GPT Future：无默认，可选 low、ultra")
 
     def test_new_card_has_one_form_with_inherit_explicit_and_context_mode(
         self,
