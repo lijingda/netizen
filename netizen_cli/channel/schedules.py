@@ -513,7 +513,8 @@ class ScheduleChannel(SessionToolChannel):
                     default_timezone=service.default_timezone, plan=plan,
                     target_binding_id=target_binding_id,
                     initial_project=binding.project_alias if binding else None,
-                    session_settings=options["session_settings"], catalog=catalog,
+                    session_settings=(options["session_settings"] if options["source_binding_id"]
+                                      else self._session_form.card_defaults(catalog)), catalog=catalog,
                     catalog_error=catalog_error.get("message") if catalog_error else None,
                     allow_context_mode=options["context_mode_available"] is not False,
                     workspace_options=options.get("workspace_options"),

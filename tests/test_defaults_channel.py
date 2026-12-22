@@ -350,9 +350,11 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         saved = self.store.defaults.exact("cli_test", "oc_group")
         self.assertIsNotNone(saved)
         self.assertEqual(saved.project, "test")
+        self.assertEqual(saved.session_settings.turn_settings.effort_id, "ultra")
         self.assertIsNone(self.store.active_binding(self.app._scope(message).key))
         refreshed = OutboundCard(card=self.channel.updates[-1][1])
         updated_form = form_values(refreshed)
+        self.assertEqual(updated_form["defaults_session_effort"], "ultra")
         updated_form["defaults_session_completion_mention"] = "task-feedback:v2:off"
         await self.app.handle_card_action(self.card_event(form=updated_form, topic_id="omt_config"))
         updated = self.store.defaults.exact("cli_test", "oc_group")

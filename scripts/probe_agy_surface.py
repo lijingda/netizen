@@ -26,7 +26,8 @@ from acp.connection import StreamDirection, StreamEvent
 
 from netizen_cli.management_errors import ConversationReadError
 from netizen_cli.runtime.agy import history
-from netizen_cli.runtime.agy.models import AgyStoredModels, NATIVE_DEFAULT_EFFORT, model_options
+from netizen_cli.model_settings import DEFAULT_EFFORT_ID
+from netizen_cli.runtime.agy.models import AgyStoredModels, model_options
 from netizen_cli.runtime.agy.process import AgyConnection, AgyProcess, valid_session_id
 
 
@@ -188,7 +189,7 @@ async def catalog_facts(client, work, extra):
             options = model_options(selected.config_options)
         if not options.model or options.model.current != key:
             raise ValueError("unconfirmed fresh model")
-        fresh[key] = options.effort.current if options.effort else NATIVE_DEFAULT_EFFORT
+        fresh[key] = options.effort.current if options.effort else DEFAULT_EFFORT_ID
     return {"catalog": catalog, "catalog_stable": first == second, "fresh_defaults": fresh,
             "catalog_matches_fresh": fresh == {m.id: m.default_effort_id for m in first.models}}
 

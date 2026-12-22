@@ -22,6 +22,7 @@ from netizen_cli.runtime.codex.runtime import CodexRuntime
 from netizen_cli.domain import FeishuScope, NativeCapability, ScopeKind
 from netizen_cli.management import SessionQuery, SessionInventoryState, CurrentBindingTarget, InstanceManagementService, ManagementRuntimePort
 from netizen_cli.ordinary_sessions import OrdinaryConclusion
+from netizen_cli.model_settings import DEFAULT_EFFORT_ID
 from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.runtime.contracts import NativeThreadMetadata
 from netizen_cli.session_views import BackgroundWork
@@ -263,8 +264,23 @@ class CodexSurfaceContract(unittest.IsolatedAsyncioTestCase):
     async def test_reference(self):
         expected = json.loads(FIXTURE.read_text())
         actual = await reference()
-        # Verify just the new status field and help phrase before comparing the
-        # remaining transport payloads against the historical capture.
+        # Verify intentional UI changes before comparing the remaining payloads
+        # against the historical capture.
+        for name in ("new_direct", "defaults_group", "lazy_config"):
+            body = actual["channel"][name]["delivery"][0][1][1]["card"]["body"]["elements"]
+            panel, = _elements(body, "collapsible_panel")
+            form, = _elements(body, "form")
+            self.assertLess(body.index(panel), body.index(form))
+            self.assertFalse(panel["expanded"])
+            self.assertEqual(panel["header"]["title"]["content"], "各模型可选 Effort")
+            self.assertEqual(_elements(panel["elements"], "plain_text"), [
+                {"tag": "plain_text", "content": "GPT Future：默认 ultra，可选 low、ultra"}])
+            body.remove(panel)
+            effort, = [item for item in _elements(form, "select_static") if item["name"].endswith("_effort")]
+            self.assertEqual(effort["options"].pop(0), {
+                "text": {"tag": "plain_text", "content": "默认"}, "value": DEFAULT_EFFORT_ID})
+            self.assertEqual(effort["initial_option"], DEFAULT_EFFORT_ID)
+            effort["initial_option"] = "ultra"
         for name in ("degraded_help", "full_menu"):
             args = actual["channel"][name]["delivery"][0][1]
             self.assertIn("任务状态、后台工作和上下文用量", args[1])

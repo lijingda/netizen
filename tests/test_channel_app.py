@@ -37,6 +37,7 @@ from openai_codex.types import ThreadItem, TurnError
 from tests.support.prompt_wrappers import decode_context_prompt
 
 from netizen_cli.runtime.codex.status import codex_read_providers
+from netizen_cli.model_settings import DEFAULT_EFFORT_ID, EffortOption, ModelCatalog
 from tests.support.binding_inventory import scope_bindings
 from netizen_cli import channel_app
 from netizen_cli.channel.reply_events import PresentationKey
@@ -5361,6 +5362,19 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("history unavailable", self.channel.replies[-1][1])
 
+    async def test_new_card_and_status_show_default_for_model_without_effort_levels(self):
+        model = replace(self.runtime.catalog.default_model, default_effort_id=DEFAULT_EFFORT_ID,
+                        efforts=(EffortOption(DEFAULT_EFFORT_ID, "默认", "none"),))
+        self.runtime.catalog = ModelCatalog((model,))
+        await self.app.handle_message(FakeMessage("/new", message_id="om_picker"))
+        card = self.channel.replies[-1][1]
+        await self.app.handle_card_action(direct_card_event(self.channel, new_form_values(card)))
+        self.assertIn("Effort=`默认`", str(self.channel.updates[-1][1]))
+        for failure in (None, RuntimeError("offline")):
+            self.runtime.model_catalog_error = failure
+            await self.app.handle_message(FakeMessage("/status", message_id=f"om_status_{bool(failure)}"))
+            self.assertIn("Effort：默认", _status_text(self.channel.replies[-1][1]).splitlines())
+
     async def test_status_resolves_exact_persistent_turn_settings(self) -> None:
         await self.fixture.new()
         scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
@@ -6852,6 +6866,16 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(scope_bindings(self.store, scope.key)), 3)
         self.assertEqual(first.project_alias, "test")
         self.assertFalse(other.enabled)
+
+    async def test_card_effort_rejection_lists_choices_and_reopens_matching_command(self):
+        await self.fixture.new()
+        for command, values in (("new", new_form_values), ("config", config_form_values)):
+            await self.app.handle_message(FakeMessage(f"/{command}", message_id=f"om_{command}"))
+            fields = values(self.channel.replies[-1][1])
+            fields[f"{command}_effort"] = "max"
+            await self.app.handle_card_action(direct_card_event(self.channel, fields, message_id=f"om_{command}_card"))
+            self.assertIn("Model GPT Future 不支持所选 Effort，可选：low、ultra。请重新选择。"
+                          f"发送 /{command} 可重新打开表单。", str(self.channel.updates[-1][1]))
 
     async def test_new_model_configuration_creates_only_lazy_binding(self) -> None:
         await self.app.handle_message(FakeMessage("/new", message_id="om_picker"))

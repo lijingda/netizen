@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
-from typing import TYPE_CHECKING, Any
+from dataclasses import asdict, dataclass, field, replace
+from typing import Any
 
 from .backends import BackendUnsupported, OperationId
 from .domain import MentionContextMode
+from .model_settings import DEFAULT_EFFORT_ID, ModelCatalog
 from .progress_card_settings import ProgressCardSettings
 from .thread_binding import BindingTaskFeedback, BindingTurnSettings, ThreadBinding
-
-if TYPE_CHECKING:
-    from .model_settings import ModelCatalog
 
 
 class SessionSettingsError(ValueError):
@@ -55,6 +53,13 @@ class SessionFormView:
 
     def defaults(self, catalog: ModelCatalog | None) -> SessionSettings:
         return SessionSettings.new_defaults(catalog if self.model_editable else None)
+
+    def card_defaults(self, catalog: ModelCatalog | None) -> SessionSettings:
+        """Keep Effort relative to the model the user will select on the card."""
+        settings = self.defaults(catalog)
+        if settings.turn_settings is None:
+            return settings
+        return replace(settings, turn_settings=replace(settings.turn_settings, effort_id=DEFAULT_EFFORT_ID))
 
     def validate(self, has_model: bool, feedback: BindingTaskFeedback, mode: MentionContextMode | None = None) -> None:
         if mode is MentionContextMode.CATCH_UP and not self.catch_up:
@@ -151,10 +156,11 @@ class SessionSettings:
             model.id, model.default_effort_id, model.default_service_tier_id,
         ))
 
-    def validate_catalog(self, catalog: ModelCatalog) -> None:
-        if self.turn_settings is not None:
-            catalog.resolve(
-                model_id=self.turn_settings.model_id,
-                effort_id=self.turn_settings.effort_id,
-                service_tier_id=self.turn_settings.service_tier_id,
-            )
+    def validate_catalog(self, catalog: ModelCatalog) -> SessionSettings:
+        turn = self.turn_settings
+        if turn is None:
+            return self
+        resolved = catalog.resolve(
+            model_id=turn.model_id, effort_id=turn.effort_id, service_tier_id=turn.service_tier_id,
+        )
+        return replace(self, turn_settings=replace(turn, effort_id=resolved.effort_id))

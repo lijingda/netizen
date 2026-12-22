@@ -17,7 +17,7 @@ from netizen_cli.defaults import DefaultConfigurationError
 from netizen_cli.worktrees.policy import WorkspacePolicy, WorkspacePolicyError
 from netizen_cli.defaults.service import SessionDefaultsService
 from netizen_cli.domain import MentionContextMode
-from netizen_cli.model_settings import EffortOption, ModelCatalog, ModelOption
+from netizen_cli.model_settings import DEFAULT_EFFORT_ID, EffortOption, ModelCatalog, ModelOption
 from netizen_cli.management import InstanceManagementService, ScopeCoordinator
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.session_settings import BindingTurnSettings, SessionSettings
@@ -260,6 +260,15 @@ class SessionDefaultsTest(unittest.IsolatedAsyncioTestCase):
         ids = [item["id"] for item in reversed(listing["items"])]
         await self.service.manage({"mode": "reorder", "rule_ids": ids, "order_revision": listing["order_revision"]})
         self.assertEqual([rule.id for rule in self.bindings.defaults.group_rules("app")], ids)
+
+    async def test_default_effort_saves_concrete_choice_and_options_keep_catalog_default(self):
+        settings = SessionSettings(BindingTurnSettings("model", DEFAULT_EFFORT_ID, "default"))
+        saved = await self.save(session_settings=settings.to_dict())
+        self.assertEqual(saved["session_settings"]["turn_settings"]["effort_id"], "high")
+        self.assertEqual((await self.service.resolve("oc_chat")).session_settings.turn_settings.effort_id, "high")
+        self.assertEqual(self.runtime.model_catalog.await_count, 1)
+        options = await self.service.manage({"mode": "options"})
+        self.assertEqual(options["session_settings"]["turn_settings"]["effort_id"], "high")
 
     async def test_explicit_model_validates_on_save_and_use_inheritance_skips_catalog(self):
         explicit = SessionSettings(turn_settings=BindingTurnSettings("model", "high", "default"))

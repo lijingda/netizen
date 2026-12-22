@@ -18,6 +18,7 @@ from ..session_settings import SessionFormView, SessionSettings
 from .callbacks import CardActionError, _builder, _notice, _plain, _plain_text
 from .workspace import decode_workspace_form, workspace_form_elements
 from .controls import (
+    _add_effort_panel,
     _form_hint,
     _form_section,
     _form_submit_button,
@@ -102,7 +103,7 @@ def defaults_card(
         state.update(id=draft.get("id"), expected_revision=draft["expected_revision"])
     _validate_state(scope, state)
     if effective is None:
-        settings = form_view.defaults(catalog)
+        settings = form_view.card_defaults(catalog)
         selected_project = None
     else:
         raw_settings = effective["session_settings"]
@@ -170,6 +171,7 @@ def defaults_card(
             selected_project, None if selected_value is None else _decoded(selected_value)["project_revision"],
             workspace, options=workspace_options, error=workspace_error,
         ))]
+    _add_effort_panel(builder, form_view, catalog)
     builder.raw({"tag": "form", "name": "defaults_v1", "vertical_spacing": "12px", "elements": [
         _form_section("项目", [project_select]),
         *settings_elements, *workspace_elements,
