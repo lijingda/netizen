@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import sqlite3
 import time
 from collections.abc import Awaitable, Callable
 
@@ -90,6 +91,8 @@ class Scheduler:
                         self._validate_plan(plan)
                 except BackendUnsupported:
                     continue
+                except sqlite3.Error:
+                    raise  # The Store failed, not this plan. Recovery must not skip it.
                 except Exception as error:
                     # For example, a saved time zone this host no longer provides.
                     logger.warning("Scheduled plan could not be read",
@@ -214,6 +217,7 @@ class Scheduler:
         processed = 0
         try:
             deadline = loop.time() + RECOVERY_TIMEOUT_SECONDS
+            self._settle_unsaved()
             plans = await self._due_batch()
             for index, plan in enumerate(plans):
                 if not self._admission:
@@ -224,8 +228,6 @@ class Scheduler:
                         self._recovered_running.pop(plan.id, None)
                     elif self._recovered_running.get(plan.id) == pending.id:
                         await self._observe(pending, deadline=deadline)
-                    elif pending.id in self._unsaved:
-                        self._settle_unsaved(pending)
                     if not self._admission:
                         break
                     claim = self._store.claim_due(plan.id, app_id=self._app_id, now=self._wall_clock(), validate=self._validate_plan)
@@ -260,9 +262,6 @@ class Scheduler:
         if run is None or run.app_id != self._app_id:
             self._recovered_running.pop(plan_id, None)
             return None
-        if run.id in self._unsaved:
-            self._settle_unsaved(run)
-            return None
         if run.id in self._dispatches or run.phase in _PRE_NATIVE:
             return None
         if run.target_kind == "binding":
@@ -273,8 +272,17 @@ class Scheduler:
     async def _observe(self, run: Run, *, deadline: float) -> str | None:
         if run.target_kind == "binding":
             return None
+        tracked = self._recovered_running.pop(run.plan_id, None)
+        try:
+            return await self._observe_initial_turn(run, deadline=deadline)
+        except Exception:
+            # The result could not be saved, so the next due scan reads the Turn again.
+            if tracked is not None:
+                self._recovered_running[run.plan_id] = tracked
+            raise
+
+    async def _observe_initial_turn(self, run: Run, *, deadline: float) -> str | None:
         loop = self._own_loop()
-        self._recovered_running.pop(run.plan_id, None)
         try:
             current = self._store.get_run(run.id)
         except ScheduleNotFound:
@@ -380,9 +388,17 @@ class Scheduler:
         )):
             self._settle_dispatch(run.id, "dispatch_incomplete")
 
-    def _settle_unsaved(self, run: Run) -> None:
-        self._settle_unfinished(run)
-        self._unsaved.discard(run.id)
+    def _settle_unsaved(self) -> None:
+        for run_id in tuple(self._unsaved):
+            try:
+                self._settle_unfinished(self._store.get_run(run_id))
+            except ScheduleNotFound:
+                pass
+            except Exception as error:
+                logger.error("Scheduled dispatch state could not be saved",
+                             extra={"run_id": run_id, "error_type": type(error).__name__})
+                continue
+            self._unsaved.discard(run_id)
 
     def _settle_dispatch(self, run_id: str, reason: str) -> None:
         try:
@@ -408,7 +424,7 @@ class Scheduler:
     def _dispatch_done(self, run_id: str, task: asyncio.Task[None]) -> None:
         self._dispatches.pop(run_id, None)
         if not task.cancelled() and task.exception() is not None:
-            # Only this Run keeps its barrier, until the next due scan or refresh of its plan.
+            # Only this Run keeps its barrier, until a later scan can settle it.
             self._unsaved.add(run_id)
             logger.error("Scheduled dispatch state could not be saved", extra={"run_id": run_id})
 

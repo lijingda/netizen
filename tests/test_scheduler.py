@@ -434,6 +434,30 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.get_run(run.id).barrier, "released")
         self.assertEqual(len(self.reader.calls), 3)
 
+    async def test_recovered_turn_is_read_again_when_its_result_could_not_be_saved(self):
+        run = self.native(self.occurrence().id)
+        self.now = 200
+        await self.start()
+        self.reader.status[run.initial_turn_id] = "completed"
+        self.now = 220
+        with patch.object(self.store, "release", side_effect=sqlite3.OperationalError("database or disk is full")), (
+            self.assertLogs("netizen_cli.schedules.scheduler", level="ERROR")
+        ):
+            self.assertEqual(await self.scheduler.tick(), 0)
+        self.assertEqual(self.store.get_run(run.id).barrier, "held")
+        self.now = 280
+        self.assertEqual(await self.scheduler.tick(), 1)
+        self.assertEqual(self.store.get_run(run.id).barrier, "released")
+
+    async def test_recovery_fails_instead_of_skipping_an_offline_point_it_could_not_read(self):
+        self.plan()
+        self.now = 170
+        with patch.object(self.store, "get", side_effect=sqlite3.OperationalError("disk I/O error")):
+            with self.assertRaises(sqlite3.OperationalError):
+                await self.scheduler.recover()
+        with self.assertRaises(RuntimeError):
+            self.scheduler.start()
+
     async def test_read_failure_stops_automatic_rechecks_but_explicit_refresh_works(self):
         run = self.native(self.occurrence().id)
         self.reader.status[run.initial_turn_id] = TurnObservationUnavailable("ordinary observation stopped")
@@ -702,7 +726,7 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             await self.scheduler.drain(asyncio.get_running_loop().time() + 1)
         self.assertEqual([claim.plan.id for claim in self.dispatched], [healthy, failing])
 
-    async def test_unsaved_dispatch_state_blocks_only_that_run_until_its_next_occurrence(self):
+    async def test_unsaved_dispatch_state_is_settled_by_the_next_scan(self):
         async def dispatch(claim):
             self.dispatched.append(claim)
             if len(self.dispatched) <= 2:
@@ -722,15 +746,16 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             await self.until(lambda: not self.scheduler._dispatches)
         stuck = self.store.pending_for_plan(plan_id)
         self.assertEqual(stuck.barrier, "held")
-        # A plan with no later occurrence is settled by an explicit refresh instead.
-        self.assertIsNone(await self.scheduler.refresh(once_id))
-        self.assertIsNone(self.store.pending_for_plan(once_id))
+        self.assertEqual(self.store.pending_for_plan(once_id).barrier, "held")
         self.now = 220
         self.assertEqual(await self.scheduler.tick(), 1)
         await self.scheduler.drain(asyncio.get_running_loop().time() + 1)
         settled = self.store.get_run(stuck.id)
         self.assertEqual((settled.barrier, settled.error_code), ("released", "dispatch_incomplete"))
         self.assertEqual(self.dispatched[-1].run.due_at, 220)
+        # A plan with no later occurrence is settled as well.
+        self.assertIsNone(self.store.pending_for_plan(once_id))
+        self.assertFalse(self.scheduler._unsaved)
 
     async def test_wake_runs_timer_and_close_stops_new_claims(self):
         self.plan()
