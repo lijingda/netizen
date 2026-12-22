@@ -11,7 +11,7 @@ from netizen_cli.cards.callbacks import CardActionError, _new_model_reference
 from netizen_cli.cards.controls import decode_session_settings_form, session_settings_form_elements
 from netizen_cli.cards.defaults import defaults_card, decode_defaults_action, is_defaults_card_action
 from netizen_cli.domain import FeishuScope, MentionContextMode, ScopeKind
-from netizen_cli.model_settings import EffortOption, ModelCatalog, ModelOption, ServiceTierOption
+from netizen_cli.model_settings import DEFAULT_EFFORT_ID, EffortOption, ModelCatalog, ModelOption, ServiceTierOption
 from netizen_cli.projects import Project
 from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettings
 from tests.support.channel_cards import callback, elements, form_controls, form_values, option_value
@@ -112,9 +112,25 @@ class DefaultsCardsTest(unittest.TestCase):
                     decode_defaults_action(self.scope, {}, form, form_view=CODEX_FORM)
                 form[field["name"]] = field["options"][0]["value"]
                 request = decode_defaults_action(self.scope, {}, form, form_view=CODEX_FORM)
-                self.assertEqual(request["session_settings"], SessionSettings.new_defaults(self.catalog if catalog else None).to_dict())
+                expected = BindingTurnSettings("model", DEFAULT_EFFORT_ID, "default") if catalog else None
+                self.assertEqual(request["session_settings"], SessionSettings(expected).to_dict())
                 self.assertIsNone(request["expected_revision"])
                 self.assertNotIn("删除默认配置", str(card.card))
+
+    def test_unconfigured_inherits_when_default_model_has_no_default_effort(self):
+        self.catalog = ModelCatalog((replace(self.catalog.default_model, default_effort_id=None),))
+        card = self.card(view={**self.view, "exact": None, "effective": None})
+        self.assertEqual(form_values(card)["defaults_session_model"], _new_model_reference(None))
+        self.assertEqual(form_values(self.card())["defaults_session_effort"], "high")
+
+    def test_unavailable_catalog_retains_default_effort_id_with_display_label(self):
+        settings = SessionSettings(BindingTurnSettings("plain", DEFAULT_EFFORT_ID, "default"))
+        record = {**self.record, "session_settings": settings.to_dict()}
+        card = self.card(view={**self.view, "exact": record}, catalog=False)
+        self.assertNotIn("各模型可选 Effort", str(card.card))
+        effort = next(item for item in elements(card.card, "select_static") if item["name"] == "defaults_session_effort")
+        self.assertEqual(effort["initial_option"], DEFAULT_EFFORT_ID)
+        self.assertEqual(effort["options"][0]["text"]["content"], "默认")
 
     def test_delete_is_independent_of_invalid_project_and_catalog(self):
         invalid = {**self.record, "project": "removed", "session_settings": {

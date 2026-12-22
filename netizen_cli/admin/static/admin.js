@@ -3515,6 +3515,10 @@ function catalogChoiceLabel(choice) {
   return choice.display_name || choice.name || choice.id;
 }
 
+function effortLabel(id, choice) {
+  return id === "原生默认" ? "默认" : choice ? catalogChoiceLabel(choice) : id;
+}
+
 function messageContextLabel(value) {
   return localizedLabel({ "current-only": "当前消息", "catch-up": "补齐未读上下文" }, value);
 }
@@ -3527,7 +3531,7 @@ function sessionConfigurationSummary(settings, models = []) {
   const model = models.find((item) => item.id === turn.model_id);
   const effort = model?.efforts?.find((item) => item.id === turn.effort_id);
   const tier = model?.service_tiers?.find((item) => item.id === turn.service_tier_id);
-  return `${context} · ${turn.model_id} · 推理 ${effort ? catalogChoiceLabel(effort) : turn.effort_id}`
+  return `${context} · ${turn.model_id} · 推理 ${effortLabel(turn.effort_id, effort)}`
     + (speedAvailable ? ` · 速度 ${tier ? catalogChoiceLabel(tier) : turn.service_tier_id}` : "");
 }
 
@@ -3563,7 +3567,7 @@ function scheduleSessionSummary(settings, models = []) {
   return [sessionConfigurationSummary(settings, models), ...sessionFeedbackLabels(settings)].join(" · ");
 }
 
-function scheduleSelectOptions(node, choices, selected) {
+function scheduleSelectOptions(node, choices, selected, retainedLabel = selected) {
   node.replaceChildren();
   for (const [value, label] of choices) {
     const option = document.createElement("option");
@@ -3574,7 +3578,7 @@ function scheduleSelectOptions(node, choices, selected) {
   if (selected && !choices.some(([value]) => value === selected)) {
     const option = document.createElement("option");
     option.value = selected;
-    option.textContent = `${selected}（保留已存设置，当前目录不可用）`;
+    option.textContent = `${retainedLabel}（保留已存设置，当前目录不可用）`;
     node.append(option);
   }
   node.value = selected || "";
@@ -3595,7 +3599,9 @@ function renderSessionSettingsFields(input, settings, models, contextAvailable, 
   } else {
     scheduleSelectOptions(input("model"), [["", inheritedModelLabel],
       ...models.map((item) => [item.id, item.display_name])], turn?.model_id);
-    scheduleSelectOptions(input("effort"), (model?.efforts || []).map((item) => [item.id, catalogChoiceLabel(item)]), turn?.effort_id);
+    const efforts = (model?.efforts || []).map((item) => [item.id, effortLabel(item.id, item)]);
+    if (model?.default_effort_id === null && !turn.effort_id) efforts.unshift(["", "请选择"]);
+    scheduleSelectOptions(input("effort"), efforts, turn?.effort_id, effortLabel(turn?.effort_id));
     scheduleSelectOptions(input("tier"), (model?.service_tiers || []).map((item) => [item.id, catalogChoiceLabel(item)]), turn?.service_tier_id);
     input("effort").disabled = !model;
     input("tier").disabled = !model || !speedAvailable;
@@ -3622,7 +3628,7 @@ function changeSessionSettingsField(input, settings, models, field, baseTurn = n
     const selected = models.find((item) => item.id === id);
     if (!id) settings.turn_settings = null;
     else if (selected) settings.turn_settings = { model_id: selected.id,
-      effort_id: selected.default_effort_id, service_tier_id: speedAvailable ? selected.default_service_tier_id : "default" };
+      effort_id: selected.default_effort_id ?? "", service_tier_id: speedAvailable ? selected.default_service_tier_id : "default" };
     else if (id === baseTurn?.model_id) settings.turn_settings = structuredClone(baseTurn);
   } else if (field === "effort" && settings.turn_settings) settings.turn_settings.effort_id = input("effort").value;
   else if (field === "tier" && speedAvailable && settings.turn_settings) settings.turn_settings.service_tier_id = input("tier").value;

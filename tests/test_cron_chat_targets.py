@@ -8,12 +8,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
 from netizen_cli.backends import CapabilityItem
+from netizen_cli.cards.callbacks import _new_model_reference
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.cards.scheduled import _element_count, read_schedule_form
 from netizen_cli.cards.workspace import workspace_reference
 from netizen_cli.chat_targets import ChatTargetError
 from netizen_cli.domain import FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind
 from netizen_cli.management.chat_directory import AvailableChat, AvailableChatPage
+from netizen_cli.model_settings import DEFAULT_EFFORT_ID, ModelCatalog
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.session_settings import BindingTurnSettings, SessionSettings
 from tests.support.channel_cards import callback, elements, form_values, option_value
@@ -89,6 +91,23 @@ class CronChatTargetsTest(unittest.IsolatedAsyncioTestCase):
         values = {"cron_group_id": "", **values}
         return {"cron_name" if key.startswith("cron_name") else key: value
                 for key, value in values.items() if key not in {"cron_chat_query", "cron_chat_page"}}
+
+    async def test_new_plan_effort_follows_selected_model_unless_copied_from_binding(self):
+        card = await self.editor()
+        self.assertNotIn("各模型可选 Effort", str(card.card))
+        self.assertEqual(form_values(card)["cron_session_model"], _new_model_reference("future-model"))
+        self.assertEqual(form_values(card)["cron_session_effort"], DEFAULT_EFFORT_ID)
+        self.assertEqual(self.field(card, "cron_session_effort")["options"][0]["text"]["content"], "默认")
+        self.assertEqual(form_values(card)["cron_session_speed"], "priority-v2")
+        model = replace(self.fixture.runtime.catalog.default_model, default_effort_id=None)
+        self.fixture.runtime.catalog = ModelCatalog((model,))
+        self.assertEqual(form_values(await self.editor())["cron_session_model"], _new_model_reference(None))
+        self.store.create_channel_binding(scope=self.scope, project_alias="work", creator_id="ou_user",
+            turn_settings=BindingTurnSettings("future-model", "ultra", "default"))
+        copied = form_values(await self.editor())
+        self.assertEqual(copied["cron_session_model"], form_values(card)["cron_session_model"])
+        self.assertEqual(copied["cron_session_effort"], "ultra")
+        self.assertEqual(copied["cron_session_speed"], "default")
 
     async def test_internal_workspace_save_failure_keeps_draft_without_logging_exception_text(self):
         card = await self.editor()

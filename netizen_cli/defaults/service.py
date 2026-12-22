@@ -94,6 +94,10 @@ class SessionDefaultsService:
 
     async def validate(self, rule: DefaultRule, *, expected_project_revision: int | None = None) -> Project:
         """Validate at use time; no Project revision or effective config is saved."""
+        project, _ = await self._validate_rule(rule, expected_project_revision)
+        return project
+
+    async def _validate_rule(self, rule: DefaultRule, expected_project_revision: int | None) -> tuple[Project, SessionSettings]:
         settings = rule.session_settings
         self._form.validate(settings.turn_settings is not None, settings.task_feedback, settings.message_context_mode)
         if rule.app_id != self.app_id:
@@ -116,13 +120,13 @@ class SessionDefaultsService:
             )
             raise DefaultConfigurationError("暂时无法校验默认配置的 Project，请稍后重试。", code="project_unavailable") from error
         await self._validate_workspace(rule, project)
-        if rule.session_settings.turn_settings is None:
-            return project
+        if settings.turn_settings is None:
+            return project, settings
         try:
             async with asyncio.timeout(5):
                 assert self._stored_models is not None
                 catalog = await self._stored_models.model_catalog()
-                rule.session_settings.validate_catalog(catalog)
+                settings = settings.validate_catalog(catalog)
         except ModelCatalogError as error:
             raise DefaultConfigurationError(f"默认配置的模型、思考强度或速度不可用：{error}", code="invalid_model_settings") from error
         except Exception as error:
@@ -131,7 +135,7 @@ class SessionDefaultsService:
                 extra={"rule_id": rule.id, "chat_id": rule.chat_id, "error_type": type(error).__name__},
             )
             raise DefaultConfigurationError("暂时无法校验默认配置的模型目录，请稍后重试。", code="model_catalog_unavailable") from error
-        return project
+        return project, settings
 
     def _worktree_service(self) -> WorktreeService:
         service = self._worktrees() if self._worktrees is not None else None
@@ -256,7 +260,7 @@ class SessionDefaultsService:
         project_revision = request.get("expected_project_revision")
         if project_revision is not None:
             project_revision = _integer(project_revision, "expected_project_revision")
-        checked_project = await self.validate(candidate, expected_project_revision=project_revision)
+        checked_project, settings = await self._validate_rule(candidate, project_revision)
         return self._store.save(
             app_id=self.app_id, kind=kind, chat_id=chat_id, keyword=keyword,
             project=project, session_settings=settings, rule_id=rule_id, expected_revision=expected,

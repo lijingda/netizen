@@ -108,7 +108,7 @@ from netizen_cli.domain import (
     MessageContextAnchor,
     ScopeKind,
 )
-from netizen_cli.model_settings import ModelCatalogError
+from netizen_cli.model_settings import DEFAULT_EFFORT_ID, ModelCatalogError
 from netizen_cli.runtime.codex.channel import codex_channel_modules
 from netizen_cli.runtime.codex.ordinary import CodexOrdinarySessions
 from netizen_cli.channel_app import ChannelApplication
@@ -9563,6 +9563,17 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.runtime._tasks, set())
         with self.assertRaises(RuntimeClosed):
             await self.submit(self.store.get(binding.id), "must remain closed")
+
+    async def test_model_settings_without_levels_send_explicit_default_to_turn(self):
+        native_default = self.install_model_catalog(effort_id="none")
+        self.codex.model_response.data[0].supported_reasoning_efforts = []
+        binding = self.store.create_channel_binding(
+            scope=self.scope, project_alias="test", creator_id="ou_user",
+            turn_settings=BindingTurnSettings("catalog-model", DEFAULT_EFFORT_ID, "default"),
+        )
+        submission = await self.submit(binding, "no selectable effort")
+        self.assertIs(self.codex.turn_calls[-1][2]["effort"], native_default)
+        await self.finish(self.codex.handles[-1], submission)
 
     async def test_binding_settings_apply_to_every_new_turn(
         self,

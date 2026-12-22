@@ -1765,6 +1765,20 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(status, 400, result)
         self.assertEqual(self.management.calls, [])
 
+    async def test_session_configuration_rejects_empty_effort_with_readable_error(self):
+        self.runner.open_admission()
+        session = await self.login()
+        _, _, page = await self.json_get("/api/v1/sessions?inventoryState=lazy", session)
+        settings = SessionSettings().to_dict()
+        settings["turn_settings"] = {"model_id": "model", "effort_id": "", "service_tier_id": "default"}
+        payload = _action_payload(page["items"][0]["actions"]["configure"], sessionSettings=settings)
+        status, _, result = await self.json_post("/api/v1/sessions/configure", session, payload)
+        self.assertEqual(status, 400, result)
+        self.assertEqual(result["code"], "invalid_session_settings")
+        self.assertIn("思考强度", result["message"])
+        self.assertIn("非空", result["message"])
+        self.assertEqual(self.management.calls, [])
+
     async def test_session_configuration_maps_each_revision_conflict_to_409(self):
         self.runner.open_admission()
         session = await self.login()

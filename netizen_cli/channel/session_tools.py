@@ -354,7 +354,7 @@ class SessionToolChannel(ForkChannel):
                     raise SessionToolError("invalid_model", "指定或继承的模型当前不可用。")
                 settings = source.turn_settings
                 if settings is None or settings.model_id != option.id:
-                    settings = BindingTurnSettings(option.id, option.default_effort_id, option.default_service_tier_id)
+                    settings = BindingTurnSettings(option.id, option.require_default_effort_id(), option.default_service_tier_id)
                 catalog.resolve(model_id=settings.model_id, effort_id=settings.effort_id, service_tier_id=settings.service_tier_id)
             project = self._bindings.get_project(source.project_alias)
             self._bindings.require_project_not_deleting(project.alias)

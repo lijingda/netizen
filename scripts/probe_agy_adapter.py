@@ -30,7 +30,8 @@ from netizen_cli.management.blocking_io import BoundedBlockingIOExecutor
 from netizen_cli.ordinary_sessions import PreparedPrompt
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.projects import ProjectRegistry
-from netizen_cli.runtime.agy.models import AgyStoredModels, NATIVE_DEFAULT_EFFORT
+from netizen_cli.model_settings import DEFAULT_EFFORT_ID
+from netizen_cli.runtime.agy.models import AgyStoredModels
 from netizen_cli.runtime.agy.execution import BACKGROUND_IDLE_GRACE_SECONDS
 from netizen_cli.runtime.agy.history import AgyConversationRecords
 from netizen_cli.runtime.agy.ordinary import AgyOrdinarySessions
@@ -393,7 +394,7 @@ class Probe:
     async def model(self):
         provider = AgyStoredModels(self.runtime.process, self.cwd.parent / "model-catalog")
         catalog = await provider.model_catalog()
-        chosen = next(m for m in catalog.models if not m.is_default and m.default_effort_id != NATIVE_DEFAULT_EFFORT)
+        chosen = next(m for m in catalog.models if not m.is_default and m.default_effort_id != DEFAULT_EFFORT_ID)
         effort = next(e.id for e in chosen.efforts if e.id != chosen.default_effort_id)
         choice = BindingTurnSettings(chosen.id, effort, chosen.default_service_tier_id)
 

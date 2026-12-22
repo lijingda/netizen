@@ -74,6 +74,7 @@ async function fixtureResponse(path, options = {}) {
     assert.equal(options.headers["Content-Type"], "application/json");
     const body = JSON.parse(options.body);
     posts.push({ path, body });
+    if (body.sessionSettings.turn_settings?.effort_id === "") throw new Error("模型、思考强度和速度 ID 必须是非空字符串。");
     if (postGate) return paused(postGate, { message: "已保存 exact 会话配置" });
     if (postFailure) throw new Error("配置已变化");
     serverSessions.find((session) => session.bindingId === body.target.targetId).sessionSettings =
@@ -165,6 +166,18 @@ const cases = {
     const row = document.querySelector("#sessions-body").textContent;
     assert.match(row, /model-two.*推理 high/);
     assert(!row.includes("速度"));
+    models.push({ id: "plain", display_name: "Plain", default_effort_id: "原生默认",
+      efforts: [{ id: "原生默认" }], service_tiers: [] });
+    await openFromList();
+    change("model", "plain");
+    assert.equal(field("effort").value, "原生默认");
+    assert.equal(field("effort").querySelectorAll("option")[0].textContent, "默认");
+    await submit();
+    assert.equal(posts.at(-1).body.sessionSettings.turn_settings.effort_id, "原生默认");
+    assert.match(document.querySelector("#sessions-body").textContent, /plain.*推理 默认/);
+    catalogError = "模型目录暂时不可用";
+    await openFromList();
+    assert.match(field("effort").querySelectorAll("option")[0].textContent, /^默认（保留/);
   },
   async localized_presentation() {
     const runtimeCell = document.createElement("td");
@@ -451,6 +464,21 @@ const cases = {
     assert(field("tier").disabled);
     await submit();
     assert.equal(posts[2].body.sessionSettings.turn_settings, null);
+  },
+  async missing_default_effort() {
+    models[1].default_effort_id = null;
+    await loadSessions();
+    await openFromList();
+    change("model", "model-two");
+    assert.equal(field("effort").value, "");
+    assert.deepEqual(field("effort").querySelectorAll("option").map((item) => [item.value, item.textContent]),
+      [["", "请选择"], ["low", "low"], ["high", "high"]]);
+    await submit();
+    assert.equal(posts[0].body.sessionSettings.turn_settings.effort_id, "");
+    assert(field("drawer").open);
+    assert.match(field("note").textContent, /思考强度.*非空/);
+    assert.equal(field("model").value, "model-two");
+    assert.equal(field("effort").value, "");
   },
   async context_and_private_chat() {
     serverSessions[0].sessionSettings.message_context_mode = "current-only";

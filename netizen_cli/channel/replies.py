@@ -254,6 +254,10 @@ class ChannelReplies(ChannelState):
             intent.settings_section if intent is not None else None
         )
         detail = str(error) if isinstance(error, CardActionError) else describe_error(error)
+        if isinstance(error, ModelCatalogError) and intent is not None:
+            command = {CardControlName.CREATE_BINDING: "/new", CardControlName.CONFIGURE_BINDING: "/config"}.get(intent.name)
+            if command:
+                detail += f"发送 {command} 可重新打开表单。"
         if unexpected:
             command = "/goal" if goal else "/projects" if settings_scope is not None else recovery_command
             detail = f"卡片操作未完成：{detail}。请发送 {command} 检查当前状态。"

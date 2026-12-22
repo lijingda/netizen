@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -75,6 +76,7 @@ from netizen_cli.domain import (
 )
 from netizen_cli.projects import Project
 from netizen_cli.model_settings import (
+    DEFAULT_EFFORT_ID,
     EffortOption,
     ModelCatalog,
     ModelOption,
@@ -89,7 +91,7 @@ from netizen_cli.turn_activity import (
     TurnActivityStatus,
 )
 from netizen_cli.turn_files import TurnFile
-from tests.support.channel_cards import form_controls
+from tests.support.channel_cards import form_controls, form_values
 from tests.support.codex_policy import CODEX_FORM, CODEX_POLICY
 
 
@@ -2675,6 +2677,14 @@ class CardRendererTest(unittest.TestCase):
         )
         self.assertEqual(len(target["options"]), 51)
 
+    def test_new_card_inherits_when_default_model_has_no_default_effort(self):
+        model = replace(self.catalog.default_model, default_effort_id=None)
+        card = new_binding_card(scope=self.scope, projects=self.projects[:1],
+                                catalog=ModelCatalog((model,)), form_view=CODEX_FORM)
+        self.assertEqual(form_values(card)["new_model"], "new-model:v1:inherit")
+        panel, = _elements(card.card, "collapsible_panel")
+        self.assertEqual(panel["elements"][0]["text"]["content"], "GPT Future：无默认，可选 low、ultra")
+
     def test_new_card_has_one_form_with_inherit_explicit_and_context_mode(
         self,
     ) -> None:
@@ -2686,7 +2696,9 @@ class CardRendererTest(unittest.TestCase):
             form_view=CODEX_FORM,
         )
         serialized = str(outbound.card)
-        self.assertEqual(_elements(outbound.card, "collapsible_panel"), [])
+        panel, = _elements(outbound.card, "collapsible_panel")
+        self.assertFalse(panel["expanded"])
+        self.assertEqual(panel["header"]["title"]["content"], "各模型可选 Effort")
         self.assertIn("alpha · /home/user/alpha", serialized)
         self.assertIn("test · /home/user/test", serialized)
         self.assertNotIn("off · /home/user/off", serialized)
@@ -2739,13 +2751,13 @@ class CardRendererTest(unittest.TestCase):
         )
         self.assertEqual(
             [option["value"] for option in fields["new_effort"]["options"]],
-            ["low", "ultra"],
+            [DEFAULT_EFFORT_ID, "low", "ultra"],
         )
         self.assertEqual(
             [option["value"] for option in fields["new_speed"]["options"]],
             ["default", "priority-v2"],
         )
-        self.assertEqual(fields["new_effort"]["initial_option"], "ultra")
+        self.assertEqual(fields["new_effort"]["initial_option"], DEFAULT_EFFORT_ID)
         self.assertEqual(
             fields["new_speed"]["initial_option"],
             "priority-v2",
@@ -2841,7 +2853,7 @@ class CardRendererTest(unittest.TestCase):
                                              (feedback.reaction_pulse_enabled, feedback.progress_card_enabled,
                                               feedback.completion_mention_enabled))
                             self.assertEqual(decoded.model_id, "future-model" if catalog is not None else None)
-                            self.assertEqual(decoded.effort_id, "ultra" if catalog is not None else None)
+                            self.assertEqual(decoded.effort_id, DEFAULT_EFFORT_ID if catalog is not None else None)
                             self.assertEqual(decoded.service_tier_id, "priority-v2" if catalog is not None else None)
 
     def test_new_layout_is_expanded_and_keeps_model_above_paired_effort_speed(self) -> None:
@@ -3005,7 +3017,9 @@ class CardRendererTest(unittest.TestCase):
             allow_context_mode=True,
             form_view=CODEX_FORM,
         )
-        self.assertEqual(_elements(outbound.card, "collapsible_panel"), [])
+        panel, = _elements(outbound.card, "collapsible_panel")
+        self.assertFalse(panel["expanded"])
+        self.assertEqual(panel["header"]["title"]["content"], "各模型可选 Effort")
         form = next(
             item
             for item in _elements(outbound.card, "form")
@@ -3218,6 +3232,7 @@ class CardRendererTest(unittest.TestCase):
             },
         )
         self.assertIn("模型目录暂不可用", serialized)
+        self.assertNotIn("各模型可选 Effort", serialized)
         self.assertIn("继承 Codex", serialized)
         self.assertNotIn("/new alias", serialized)
 
