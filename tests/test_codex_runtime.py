@@ -3562,6 +3562,24 @@ class ThreadSubscriptionRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.cleanup.calls, [])
         self.assertEqual(self.subscription.calls, [binding.native_thread_id])
 
+    async def test_disproven_archive_rearms_the_release_that_expired_during_it(self) -> None:
+        binding = await self._complete_turn(self.binding())
+        idle_task = self.runtime._subscriptions[binding.id].idle_task
+
+        async def archive(_thread_id: str) -> None:
+            await asyncio.wait_for(asyncio.shield(idle_task), EXPECTED_PROGRESS_TIMEOUT)
+            raise RuntimeError("lost response")
+
+        with (
+            patch.object(self.codex, "thread_archive", archive),
+            patch.object(self.runtime, "thread_catalog_state", return_value=NativeThreadCatalogState.ACTIVE),
+            self.assertRaises(ThreadLifecycleError),
+        ):
+            await self.runtime.archive_exact(binding.id)
+
+        await self._wait_for_calls(1)
+        self.assertEqual(self.subscription.calls, ["native-1"])
+
     async def test_unsubscribe_unknown_waits_a_full_window_then_converges(self) -> None:
         self.subscription.errors.append(
             ThreadUnsubscribeStateUnknown("response lost")

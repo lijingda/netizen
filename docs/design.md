@@ -1581,7 +1581,8 @@ shutdown 是否发生。释放 intent 恢复仍存活 owner 的 Activity 观测�
 或脱离历史，也不扩大 Project 删除清单。
 
 archive 的原有规则不变：非取消响应异常只做一次有界只读对账，exact ID 只在 archived
-catalog 时提交本地成功，仍在 active 时保留 Binding、释放 intent 并恢复可用 Activity。
+catalog 时提交本地成功，仍在 active 时保留 Binding、释放 intent 并恢复可用 Activity，
+并与删除被拒一样补一次空闲订阅排期检查，避免归档途中到期的 timer 不再重建。
 对账冲突、失败、超时或调用取消保留 Binding-local unknown；取消不追加目录 I/O。
 
 ### 普通 Turn 终态与观测恢复
