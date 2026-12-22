@@ -740,12 +740,13 @@ Parent Turn；在该 Turn 仍 running 时用公开 `thread_fork(..., ephemeral=T
 ID、ephemeral 与 parent shape，通过固定 Adapter 注入 boundary，并在 Parent marker 仍存活
 时启动 Side Turn，证明 Parent/Side 真并发。随后在同一 Side Thread 连续完成至少两轮，
 请求 terminal cleanup 和 unsubscribe，最后证明 Parent 仍能继续并将 Parent 归档。Parent
-的 seed、并发 Turn 和 after Turn 都使用公开 full-history 终态恢复；只有 ephemeral Side
-使用 `handle.run()`。它不增加 Side 专项 completion-race gate；普通持久 Thread 的
+的 seed、并发 Turn 和 after Turn 都使用公开 full-history 终态恢复；此 phase 的 ephemeral Side
+使用 SDK `handle.run()` 验证成功路径，生产 Side 直接消费同一公开 `handle.stream()`。
+此 phase 不增加 Side 专项 completion-race gate；普通持久 Thread 的
 read-recovery 门禁仍由 `make check` 保留。
 Runtime synthetic 门禁须覆盖 steer 前刷新先读取 exact completion 并推进 cursor
-后，active Turn 保留的 `completion_notification_seen` 仍触发唯一 `handle.run()`；
-该标记不能代替 `run()` 的终态返回值。
+后，active Turn 保留的 `completion_notification_seen` 仍触发唯一 `handle.stream()`；
+该标记不能代替流中 exact Thread、Turn 的 `turn/completed`。
 飞书 topic 能力另做下文五入口 live 验收，尤其不能用 FakeChannel 宣称 P2P Topic 已支持。
 
 自动命名边界或 SDK/App Server 变化时，另在同一 interactive login 环境运行
@@ -807,7 +808,7 @@ interrupt，并为 exact Thread 请求清理 App Server 已登记的后台 termi
 
 - `include_turns=False` 的 resume 保持 exact Thread 和模型上下文连续性；该选项仅省略
   返回历史。普通持久 Thread 需要终态或 Files 证据时另做公开 read；ephemeral Side
-  fork 同样使用此选项，但仍由唯一 `handle.run()` 确认终态。
+  fork 同样使用此选项，由唯一 `handle.stream()` 确认终态。
 - 原生 `update_plan` 默认关闭，plan fixture 显式开启；生产 Thread 继承用户工具配置。
   checklist 整体替换与非消费 Activity 观察必须保留同一公开 stream 的原始通知。
 - Project 删除的原生兼容性覆盖 mixed-sessions 与 orphan-Side；四视图 absent、
@@ -1810,7 +1811,7 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
    | F09 两项同时开，在 P2P、群主线、普通话题各一次 | 两套 presenter 并存且最终结果不重复。 | 三类真实飞书入口 | [反馈设置](design.md#反馈设置与结束提及) |
    | F09a 过程展示关闭，分别选择卡片和普通消息；运行中追加、产生 partial，覆盖有/无文件及静默结束 | 卡片：开始即发同一张卡，正文仅一行状态和 partial，无折叠框；终态更新原卡并另发引用该卡的 @。普通消息：零过程消息，最终回复内 @。重新开启后恢复原细项。 | 真实飞书桌面/手机 | [反馈设置](design.md#反馈设置与结束提及)（ADR 0113） |
    | F10 普通、持久 fork、Side 分别开/关 Progress，产生多个 completed partial | 初始无空模块，按原生顺序同卡更新或逐条富文本，零完成 @/DONE/提前槽释放；终态 partial 始终展开，保留 final 自身复述、不机械重发片段；partial-only 仅确认交付后相应收尾。 | 分列原生生成、真实发送、客户端显示；未生成不可用合成冒充 | [阶段性答案][验收18]（ADR 0079） |
-   | F11 partial 重复事件、终态补读、明确失败/未知发送、观察降级、failed/interrupted；阻塞更新后终态/Side close | 沿 F10 交付判据；Side 降级后 failed `run()` 抛错仍保留已观察片段，不虚构未取得 items 的恢复；容量超限沿既有规则、无 partial 专用兜底；Goal logical reply 同判据，管理卡成功不算答案交付。 | 故障/竞态注入＋原生及投递分层记录 | [阶段性答案][验收18] |
+   | F11 partial 重复事件、终态补读、明确失败/未知发送、观察降级、failed/interrupted；阻塞更新后终态/Side close | 沿 F10 交付判据；Side 观察降级后确认 failed 仍从唯一流补齐已完成片段，流异常不伪造终态；容量超限沿既有规则、无 partial 专用兜底；Goal logical reply 同判据，管理卡成功不算答案交付。 | 故障/竞态注入＋原生及投递分层记录 | [阶段性答案][验收18] |
    | F12 running `/status`；可观测完成并排空 usage，再新 Turn、快速 Turn、无新 usage | running 显示完整 native ID、已接受 steer 次数及同一 checklist；完成显示窗口已用 tokens/上限/百分比。下一轮 running 保留标注“上一轮完成时”，完成覆盖；快速完成也读原 handle 保留通知，无新 usage 则清旧值、显示暂不可用。inherit 路径零模型目录读取、零 Model/Effort/Speed override。 | 原生 usage/请求记录＋飞书状态 | [状态用量](design.md#状态查询与用量) |
 
 3. 零参数 `/new` 在存在 enabled Project 时保留一个创建 form，并增加独立的只读目录加载

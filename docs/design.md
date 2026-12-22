@@ -1243,10 +1243,10 @@ Side 可作为[五个会话协作工具](#工具与可访问目录)的调用来�
 
 Side idle 两小时后过期；active Turn 完成后重新开始完整窗口。长期 timer 不进入普通
 `wait_idle()` task set。close 在 Side 锁内先切 `closing` 并快照 active，释放锁后才
-interrupt 并等待 `handle.run()` 的 exact terminal evidence，再对 exact Side Thread
+interrupt 并等待唯一事件流确认 exact Turn 终态，再对 exact Side Thread
 terminal cleanup 和 unsubscribe。interrupt 成功不是前台终态证明，drain timeout 仍保留
 non-admitting Session 与非 terminal route。已知 handle 的 interrupt/cleanup/unsubscribe
-结果未知可由 close/shutdown 重试；`turn/start` 响应或 `handle.run()` 终态未知则关闭全服务
+结果未知可由 close/shutdown 重试；`turn/start` 响应或事件流终态未知则关闭全服务
 native admission，要求 transport 重启，且不得 cleanup/unsubscribe 后伪造 terminal route。
 全部确认后才写 closed/expired/failed 墓碑并清 registry。shutdown 在 Codex transport close
 前并发执行所有普通/Goal/Side cleanup。
@@ -1258,11 +1258,14 @@ ephemeral Side 明确不复用[普通 Turn 的持久 history recovery](#普通-t
 按 ADR 0052/0072/0079 在同一循环只读观察 exact Turn 的 retained events，阶段性答案和
 已注册的问题展示独立于回复消息类型。任一次刷新（包括 steer 前刷新）观察到 `turn/completed` 后，在该
 active Turn 保留 `completion_notification_seen`，即使其他刷新已推进 cursor，consumer
-仍进入同一个 `handle.run()` 唯一 drain。
-该标记只触发 drain，终态仍由 `run()` 返回值确认。observer 不可用、cursor 回退、
+仍进入同一个 `handle.stream()` 唯一 drain，退出时关闭流（[ADR 0123](adr/0123-read-side-terminals-from-the-public-stream.md)）。
+该标记只触发 drain。只收集 exact Thread、Turn 的 `item/completed`，由流中的
+`turn/completed` 确认同一轮终态。确认 `failed` 后按普通 Turn 规则展示原生错误、表情和
+结束提及，提示可发送“继续”重试，Side 回到空闲并重新计时。流异常或结束时缺少准确终态
+仍按终态未知处理。observer 不可用、cursor 回退、
 allowlisted shape 异常或原始通知保留数（包括被投影忽略的 delta）达到固定 4096 high
-water 时立即回退直接 `run()`。进入 drain 或 Side close 后停止新观察，不等待已发起的问题卡发送。
-`run()` 返回后从结果 items 补投遗漏的问题，复用原有 Turn/item 去重，不重试已尝试发送的
+water 时立即进入 drain。进入 drain 或 Side close 后停止新观察，不等待已发起的问题卡发送。
+流正常结束后从结果 items 补投遗漏的问题，复用原有 Turn/item 去重，不重试已尝试发送的
 卡片；Side 已进入关闭或原 active 已替换时不补投。问题解析失败仅影响展示，不改变原生终态。
 该阈值只限制原始通知保留数，
 不提供 wall-clock timeout 或 notification payload 的 byte 上界。Side 不轮询 history、不增加
@@ -1769,7 +1772,7 @@ Turn；阶段性答案独立按同次连续执行保留，不改变该文件边�
 最终 physical Turn 没有 final/文件时不从上一轮填充 Result/Files；已确认交付的阶段性答案
 仅由独立模块保留，并按下文收尾。成功 Side Turn 共用同一 patch 统计和子任务读取，
 也显示已知行数；不补读 Side aggregate diff 或更早 Side Turn，其 observer、唯一
-`handle.run()` consumer 和 4096 high-water 保持不变。compaction、失败和中断终态不进入
+`handle.stream()` consumer 和 4096 high-water 保持不变。compaction、失败和中断终态不进入
 本轮文件路径。
 
 不含 Partial Answer 的文件卡继续使用 v4 callback；Partial Answer
@@ -2017,10 +2020,8 @@ Thread 或文件目录，不增加数据库历史。
 复用现有非消费 observer 和 Goal 唯一 logical stream tap，保留 exact Thread/physical
 Turn/item 身份并去重；重复/迟到事件、补读和重试不能重复追加或改换归属。普通观察
 不可用后停止周期观察 I/O；Side 的 observer/cursor 降级及 4096 high-water 仍转入唯一
-`run()`，不为提前推送增加消费者或 ephemeral history 轮询。终态从可取得的权威 typed
-items 补齐已知遗漏。SDK `0.178.0` 的 Side `handle.run()` 遇到 failed 直接抛错、不返回
-items；若先因 high-water 或 observer 异常降级，只能保留此前已观察片段，之后未观察且
-未返回 items 的片段不能补齐。Goal 只补读最终物理 Turn，不追补旧轮。
+`handle.stream()`，不为提前推送增加消费者或 ephemeral history 轮询。Side 即使
+`failed` 也用流中已完成的 items 补齐遗漏。Goal 只补读最终物理 Turn，不追补旧轮。
 
 阶段性与最终正文分别投影，不机械拼接已交付片段，模型 final 自身的复述原样保留。
 终态先停止运行中更新器并保留独立消息的 attempted/confirmed item 记录，再把全部
@@ -4208,13 +4209,13 @@ SDK/App Server 升级的检查集合、触发条件和顺序统一见
 | 引用回查或 sender 姓名不可解析 | 本条明确失败、不调用 Codex；回查非持久 | 不自动重试、不用“未知发送者”；群引用需 `im:message.group_msg`；roster 缺 `im:chat.members:read`、权限未随版本发布或仍缺名均拒绝，撤回/超时/身份变化按输入规则 | [引用](#引用读取与-sdk-内容适配)、[sender](#当前消息与来源投影) |
 | start/resume、Context Boundary 提交副作用未知 | 按对应规则保留占用、关闭进程级 admission；已验证的 resume 拒绝、结构化 provider 拒绝（ADR 0093）及 turn/start 超长输入拒绝（ADR 0122）只拒绝本次操作 | 保留 Binding，不新建替代 Thread/自动重放；直接 resume unknown 不套用 unarchive 的局部边界 | [身份](#scopebinding-与会话配置)、[生命周期](#普通会话生命周期)、[边界](#补充历史与上下文边界) |
 | ordinary 权威观测暂不可得 | 一次≤5 秒/3 次 I/O 恢复；仍未知则 Binding-local `turn-observation-unavailable`、无周期 I/O | exact active/inProgress 恢复无时限轮询；可经 `/sessions` 重检、停止、归档/删除，lifecycle 不等观察恢复 | [普通终态](#普通-turn-终态与观测恢复) |
-| completion 请求窗口／read recovery | `handle.run()` 请求窗口通知保留与公开 read recovery 均有 synthetic 门禁 | 普通持久 Thread 用公开 read；Side 仅唯一 `handle.run()`、不加持久 recovery；[证据](deployment.md#代码门禁与按需实时兼容性验证) | [普通终态](#普通-turn-终态与观测恢复)、[Side](#side-运行与关闭) |
+| completion 请求窗口／read recovery | `handle.run()` 请求窗口通知保留与公开 read recovery 均有 synthetic 门禁 | 普通持久 Thread 用公开 read；Side 仅唯一 `handle.stream()`、不加持久 recovery；[证据](deployment.md#代码门禁与按需实时兼容性验证) | [普通终态](#普通-turn-终态与观测恢复)、[Side](#side-运行与关闭) |
 | ordinary/Side/Goal 一般 steer 错误 | 原执行/观察保持、本次追加未确认，不改变 Side/Goal 状态或其他 Binding 准入 | 不重试/登记成功；取消仍全局关闭、Side closing/Goal unknown；Goal receipt 畸形或 physical Turn 不符同样 unknown/关闭 | [共享 steer 规则](#普通-turn-停止与压缩)（ADR 0088） |
 | interrupt/cleanup 未确认 | 保持 stopping；cleanup 仅已登记后台 terminal | 按确认阶段重试；`/stop` 警告前台可能继续，空响应不证明退出；[Linux 探针](deployment.md#代码门禁与按需实时兼容性验证)分类且清理测试进程 | [停止](#普通-turn-停止与压缩) |
 | compact candidate/终态未知 | 保留 Binding reserved，关闭新 admission | ACK 不是终态；多 candidate、无法确认唯一 candidate 或 10 分钟无终态均不能视为 idle | [压缩](#普通-turn-停止与压缩) |
 | Goal 流／四证的纯观察失败 | 只保留当前 Goal slot，其他 Binding 可用 | consumer handoff 后按需有界只读确认 idle/非 active/无 inProgress 才释放；不自动 pause/clear 或补造回复 | [Goal](#goal-物理-turn-与逻辑终态) |
 | Goal mutation／complete-only clear 未确认 | 保留 slot；有副作用可能的 start/resume/clear 关闭进程级 admission | 不重试、不按纯观察恢复释放；paused/blocked/限额不自动 clear，仍显示权威结果；重启外部 active 只读隔离、不能安全重挂 | [Goal](#goal-物理-turn-与逻辑终态) |
-| Side 创建失败／close 未确认 | creating/failed route 防落入普通 Binding；关闭未知保持 closing、拒绝 Prompt | 重试仅未确认步骤；重启不恢复 ephemeral Thread，在 handler 注册前把遗留 creating/open 转 expired；start/终态未知按 Side 全局边界 | [创建](#side-创建与路由)、[关闭](#side-运行与关闭) |
+| Side 创建失败／close 未确认 | creating/failed route 防落入普通 Binding；关闭未知保持 closing、拒绝 Prompt | 重试仅未确认步骤；重启不恢复 ephemeral Thread，在 handler 注册前把遗留 creating/open 转 expired；已确认的 `failed` 只结束本轮，start/流终态未知按 Side 全局边界 | [创建](#side-创建与路由)、[关闭](#side-运行与关闭) |
 | rename mutation 未确认 | 保留目标 lifecycle slot | 不自动重写，后台自动命名沿用原生规则 | [生命周期](#普通会话生命周期) |
 | unarchive/resume | 按 ADR 0082 两条精确移动前拒绝及 resume 拒绝分类；未知只隔离目标 Binding | 报告部分结果，不重试/目录对账；原生成功、本地未确认保留已知订阅，不声称 current 回滚 | [归档恢复](#普通会话生命周期) |
 | archive 异常 | 一次有界 catalog 对账：archived 才提交、active 释放、无法确认仅隔离目标 | 不重发 mutation，取消不追加目录 I/O | [归档](#原生归档与删除) |

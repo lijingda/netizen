@@ -106,6 +106,8 @@ def _task_failure_text(outcome: OrdinaryConclusion | SideTurnOutcome) -> str:
             "\n本轮已结束，原会话及上下文仍保留；"
             "可发送“继续”或调整 /config 后重试。"
         )
+    elif isinstance(outcome, SideTurnOutcome) and outcome.status == "failed":
+        message += "\n本轮已结束，可发送“继续”重试。"
     return message
 
 
@@ -127,8 +129,7 @@ def outcome_completion_mention_user_id(
     if isinstance(outcome, SideTurnOutcome) and (
         outcome.error is not None or outcome.stop_requested
     ):
-        # Side's public handle.run() failure has no persistent-history proof
-        # of a terminal; Runtime retains an unknown Side slot in this case.
+        # A failed terminal carries result.error. A stream error leaves execution unknown.
         return None
     elif outcome.status == "interrupted" or (
         not _task_has_error(outcome) and outcome.status not in {"completed", "failed"}

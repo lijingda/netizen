@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from openai_codex import (
+    AsyncTurnHandle,
     CodexError,
     ExternalMessage,
     ImageInput,
@@ -22,10 +23,13 @@ from openai_codex import (
     TextInput,
     TransportClosedError,
 )
+from openai_codex.generated.v2_all import ItemCompletedNotification
 from openai_codex.types import (
     Notification,
     ThreadItem,
     ThreadTokenUsageUpdatedNotification,
+    Turn,
+    TurnCompletedNotification,
     TurnError,
 )
 
@@ -206,8 +210,6 @@ class FakeTurnHandle:
         thread_id: str,
         turn_id: str,
         events: list[tuple[str, str]],
-        *,
-        allow_run: bool = False,
     ) -> None:
         self.thread_id = thread_id
         self.id = turn_id
@@ -231,7 +233,6 @@ class FakeTurnHandle:
         self.run_calls = 0
         self.stream_calls = 0
         self.notifications: asyncio.Queue[object] = asyncio.Queue()
-        self.allow_run = allow_run
 
     async def steer(self, input: object) -> object:
         if self.steer_error is not None:
@@ -255,30 +256,27 @@ class FakeTurnHandle:
 
     async def run(self) -> object:
         self.run_calls += 1
-        if not self.allow_run:
-            raise AssertionError(
-                "ordinary CodexRuntime must not consume completion through handle.run()"
-            )
-        while True:
-            notification = await self.notifications.get()
-            if notification is _STREAM_END:
-                final_response = None
-                if self.record.items:
-                    final_response = self.record.items[-1].root.text
-                return SimpleNamespace(
-                    status=self.record.status,
-                    error=self.record.error,
-                    final_response=final_response,
-                    items=list(self.record.items),
-                )
-            if isinstance(notification, BaseException):
-                raise notification
+        # Use the public SDK collector, including its exception on failed Turns.
+        return await AsyncTurnHandle.run(self)
 
     async def stream(self):
         self.stream_calls += 1
         while True:
             notification = await self.notifications.get()
             if notification is _STREAM_END:
+                if self.record.status.value != "inProgress":
+                    for item in self.record.items:
+                        yield Notification("item/completed", ItemCompletedNotification(
+                            threadId=self.thread_id, turnId=self.id, item=item, completedAtMs=2,
+                        ))
+                    yield Notification("turn/completed", TurnCompletedNotification(
+                        threadId=self.thread_id,
+                        turn=Turn.model_validate({
+                            "id": self.id, "status": self.record.status.value, "items": [],
+                            "error": self.record.error, "startedAt": self.record.started_at,
+                            "completedAt": self.record.completed_at,
+                        }),
+                    ))
                 return
             if isinstance(notification, BaseException):
                 raise notification
@@ -288,15 +286,10 @@ class FakeTurnHandle:
         self.record.status.value = status
         self.record.completed_at = 2
         if status == "completed":
-            self.record.items = [
-                SimpleNamespace(
-                    root=SimpleNamespace(
-                        type="agentMessage",
-                        text=response or f"done:{self.id}",
-                        phase=FakeStatus("final_answer"),
-                    )
-                )
-            ]
+            self.record.items = [ThreadItem.model_validate({
+                "type": "agentMessage", "id": f"answer-{self.id}",
+                "text": response or f"done:{self.id}", "phase": "final_answer",
+            })]
         self.notifications.put_nowait(_STREAM_END)
 
     def fail(self, message: str, code: str | None = None) -> None:
@@ -411,7 +404,6 @@ class FakeThread:
             handle_thread_id,
             f"turn-{len(self.codex.handles) + 1}",
             self.codex.events,
-            allow_run=self.ephemeral,
         )
         self.codex.turn_inputs.append((self.id, input))
         self.codex.turn_calls.append((self.id, input, kwargs))
@@ -1410,8 +1402,8 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual([item.final_response for item in side_outcomes], ["one", "two", "three"])
         self.assertTrue(all(not item.stop_requested for item in side_outcomes))
-        self.assertTrue(all(handle.run_calls == 1 for handle in self.codex.handles))
-        self.assertTrue(all(handle.stream_calls == 0 for handle in self.codex.handles))
+        self.assertTrue(all(handle.stream_calls == 1 for handle in self.codex.handles))
+        self.assertTrue(all(handle.run_calls == 0 for handle in self.codex.handles))
         self.input_received.assert_called_once_with(first.thread_id, first.turn_id, first.turn_id)
 
     async def test_side_submission_admission_rejects_idle_running_idle_aba(self) -> None:
@@ -1656,7 +1648,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         first.release_receipt_attempt()
         handle = self.codex.handles[-1]
         await asyncio.sleep(0)
-        self.assertEqual(handle.run_calls, 0)
+        self.assertEqual(handle.stream_calls, 0)
 
         cancelled_ack = asyncio.get_running_loop().create_future()
         cancelled_ack.cancel()
@@ -1673,13 +1665,13 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(handle.interrupt_count, 1)
         self.assertEqual(before_stop, [(0, ())])
-        self.assertEqual(handle.run_calls, 0)
+        self.assertEqual(handle.stream_calls, 0)
         observer.complete(
             thread_id=snapshot.thread_id,
             turn_id=first.turn_id,
         )
         self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
-        self.assertEqual(handle.run_calls, 1)
+        self.assertEqual(handle.stream_calls, 1)
         self.assertEqual(self.cleanup.calls, [snapshot.thread_id])
         self.assertIsNone(self.runtime.side_snapshot(record.id).turn_id)
 
@@ -1833,7 +1825,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         # Closing stops display observation and waits on the sole SDK drain;
         # entering that drain is not evidence that the Turn has terminated.
-        self.assertEqual(handle.run_calls, 1)
+        self.assertEqual(handle.stream_calls, 1)
 
         handle.complete(status="interrupted")
         observer.complete(
@@ -1842,7 +1834,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         outcome = await self.runtime.close_side(record.id)
         self.assertEqual(outcome.state, SideTopicState.CLOSED)
-        self.assertEqual(handle.run_calls, 1)
+        self.assertEqual(handle.stream_calls, 1)
 
     async def test_close_takes_over_stop_cleanup_debt(self) -> None:
         _binding, record, snapshot = await self.open_side()
@@ -1933,7 +1925,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
             [snapshot.thread_id, snapshot.thread_id],
         )
 
-    async def test_run_failure_poison_cannot_be_reported_closed_without_terminal(
+    async def test_stream_failure_cannot_be_reported_closed_without_terminal(
         self,
     ) -> None:
         _binding, record, _snapshot = await self.open_side()
@@ -2361,7 +2353,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         handle = self.codex.handles[-1]
         await asyncio.sleep(0)
-        self.assertEqual(handle.run_calls, 0)
+        self.assertEqual(handle.stream_calls, 0)
         initial = self.runtime.side_turn_activity(
             record.id,
             thread_id=started.thread_id,
@@ -2429,7 +2421,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
             ),
         )
         await self.finish_side_turn(started)
-        self.assertEqual(handle.run_calls, 1)
+        self.assertEqual(handle.stream_calls, 1)
 
         outcome = next(
             item
@@ -2493,7 +2485,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         started.release_receipt_attempt()
         handle = self.codex.handles[-1]
         await asyncio.sleep(0)
-        self.assertEqual(handle.run_calls, 0)
+        self.assertEqual(handle.stream_calls, 0)
 
         # Completion arrives between consumer polls; the user's next input
         # observes it first, then native steer rejects the completed Turn.
@@ -2505,7 +2497,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 side_id=record.id, input="next", owner_id="ou_owner", origin=object()
             )
         self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
-        self.assertEqual(handle.run_calls, 1)
+        self.assertEqual(handle.stream_calls, 1)
         self.assertEqual(len(self.outcomes), 1)
         self.assertEqual(self.outcomes[0].result.final_response, "first result")
         self.input_received.assert_called_once_with(started.thread_id, started.turn_id, started.turn_id)
@@ -2516,9 +2508,9 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         following_handle = self.codex.handles[-1]
         await asyncio.sleep(0)
-        self.assertEqual(following_handle.run_calls, 0)
+        self.assertEqual(following_handle.stream_calls, 0)
         await self.finish_side_turn(following)
-        self.assertEqual(following_handle.run_calls, 1)
+        self.assertEqual(following_handle.stream_calls, 1)
         self.assertEqual(len(self.outcomes), 2)
 
     async def test_side_observed_completion_only_triggers_the_unique_consumer(self) -> None:
@@ -2536,14 +2528,14 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         observer.complete(thread_id=started.thread_id, turn_id=started.turn_id)
         self.runtime.side_turn_activity(record.id, refresh_plan=True)
         await asyncio.sleep(0)
-        self.assertEqual(handle.run_calls, 1)
+        self.assertEqual(handle.stream_calls, 1)
         self.assertEqual(self.outcomes, [])
         self.assertIsNotNone(self.runtime._sides[record.id].active)
         self.assertFalse(self.runtime._sides[record.id].active.terminal_observed)
 
         handle.complete(response="authoritative result")
         self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
-        self.assertEqual(handle.run_calls, 1)
+        self.assertEqual(handle.stream_calls, 1)
         self.assertEqual(self.outcomes[0].result.final_response, "authoritative result")
 
     async def test_side_patch_children_use_completed_items_without_progress(self) -> None:
@@ -2581,8 +2573,8 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
             turn_id=started.turn_id,
             items=tuple(handle.record.items),
         )
-        self.assertEqual(handle.run_calls, 1)
-        self.assertEqual(handle.stream_calls, 0)
+        self.assertEqual(handle.stream_calls, 1)
+        self.assertEqual(handle.run_calls, 0)
 
     async def test_side_patch_collection_failure_preserves_completed_result(self) -> None:
         _binding, record, _snapshot = await self.open_side()
@@ -2656,8 +2648,8 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(session.turn_terminal_state_unknown)
                 self.assertEqual(session.state, SideSessionState.OPEN)
                 self.assertTrue(self.runtime._accepting)
-                self.assertEqual(handle.run_calls, 1)
-                self.assertEqual(handle.stream_calls, 0)
+                self.assertEqual(handle.stream_calls, 1)
+                self.assertEqual(handle.run_calls, 0)
                 log = logs.records[-1]
                 self.assertEqual((log.side_id, log.turn_id, log.error_type),
                                  (record.id, started.turn_id, "AttributeError"))
@@ -2684,7 +2676,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         handle = self.codex.handles[-1]
         with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
             async with asyncio.timeout(EXPECTED_PROGRESS_TIMEOUT):
-                while handle.run_calls != 1:
+                while handle.stream_calls != 1:
                     await asyncio.sleep(0)
         calls = len(observer.calls)
         self.runtime.side_turn_activity(record.id, refresh_plan=True)
@@ -2699,15 +2691,12 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         ))
         self.assertEqual(outcome.final_response, "separate final")
         self.assertIsNotNone(outcome.activity)
-        self.assertEqual(handle.run_calls, 1)
-        self.assertEqual(handle.stream_calls, 0)
+        self.assertEqual(handle.stream_calls, 1)
+        self.assertEqual(handle.run_calls, 0)
         self.assertFalse(any(include_turns for _, include_turns in self.codex.read_calls))
 
-    async def test_side_failed_sdk_run_retains_only_answers_observed_before_fallback(self) -> None:
-        from openai_codex._run import _collect_async_turn_result
-        from openai_codex.generated.v2_all import (
-            ItemCompletedNotification, Turn, TurnCompletedNotification,
-        )
+    async def test_side_failed_turn_backfills_answers_and_releases_only_the_turn(self) -> None:
+        from netizen_cli.runtime.codex.replies import codex_result
 
         observer = FakeTurnPlanObserver()
         self.runtime._turn_plan_observer = observer
@@ -2723,68 +2712,69 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
             while self.runtime.side_turn_activity(record.id).partial_answers != (first,):
                 await asyncio.sleep(0)
 
-        run_started, finish_run = asyncio.Event(), asyncio.Event()
-        late_item = ThreadItem.model_validate({
-            "type": "agentMessage", "id": "p2", "phase": "partial_answer",
-            "text": "not observed before the SDK raises",
-        })
-
-        async def failed_stream():
-            yield Notification(method="item/completed", payload=ItemCompletedNotification(
-                item=late_item, threadId=started.thread_id, turnId=started.turn_id,
-                completedAtMs=2,
-            ))
-            yield Notification(method="turn/completed", payload=TurnCompletedNotification(
-                threadId=started.thread_id,
-                turn=Turn.model_validate({
-                    "id": started.turn_id, "status": "failed", "items": [late_item],
-                    "error": {"message": "native failure after partial"},
-                }),
-            ))
-
-        async def failed_sdk_run():
-            handle.run_calls += 1
-            run_started.set()
-            await finish_run.wait()
-            # Use the pinned SDK collector: failed Turns raise after collecting
-            # p2, so no TurnResult/items are available to the Channel adapter.
-            return await _collect_async_turn_result(failed_stream(), turn_id=started.turn_id)
-
-        with patch.object(handle, "run", side_effect=failed_sdk_run):
-            observer.retained_count_override = SIDE_ACTIVITY_QUEUE_HIGH_WATER
-            observer.next_cursor_override = SIDE_ACTIVITY_QUEUE_HIGH_WATER
-            with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
-                await asyncio.wait_for(run_started.wait(), timeout=EXPECTED_PROGRESS_TIMEOUT)
-            calls = len(observer.calls)
-            observer.append_partial(PartialAnswer(
-                started.thread_id, started.turn_id, "p2", late_item.root.text,
-            ))
-            self.runtime.side_turn_activity(record.id, refresh_plan=True)
-            self.assertEqual(len(observer.calls), calls)
-            finish_run.set()
-            started.release_receipt_attempt()
-            self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
-
+        observer.retained_count_override = SIDE_ACTIVITY_QUEUE_HIGH_WATER
+        observer.next_cursor_override = SIDE_ACTIVITY_QUEUE_HIGH_WATER
+        with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
+            async with asyncio.timeout(EXPECTED_PROGRESS_TIMEOUT):
+                while not handle.stream_calls:
+                    await asyncio.sleep(0)
+        calls = len(observer.calls)
+        handle.record.items.append(ThreadItem.model_validate({
+            "type": "agentMessage", "id": "p2", "phase": "partial_answer", "text": "after fallback",
+        }))
+        handle.fail("native failure after partial", "serverOverloaded")
+        started.release_receipt_attempt()
+        self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
         outcome = self.outcomes[-1]
-        self.assertIsInstance(outcome, SideTurnOutcome)
-        self.assertEqual(outcome.partial_answers, (first,))
-        self.assertIsNone(outcome.result)
-        self.assertIsNone(outcome.final_response)
-        self.assertIsInstance(outcome.error, RuntimeError)
-        self.assertEqual(str(outcome.error), "native failure after partial")
-        self.assertEqual(handle.run_calls, 1)
-        self.assertEqual(handle.stream_calls, 0)
+        self.assertEqual(outcome.status, "failed")
+        self.assertIsNone(outcome.error)
+        self.assertFalse(outcome.execution_unknown)
+        self.assertEqual(outcome.result.error, handle.record.error)
+        self.assertEqual(outcome.partial_answers, (
+            first, PartialAnswer(started.thread_id, started.turn_id, "p2", "after fallback"),
+        ))
+        event = codex_result(outcome)
+        self.assertEqual((event.process_reason, event.mention_user_id), ("error", "ou_owner"))
+        self.assertIn("Codex 错误码 serverOverloaded：native failure after partial", event.content)
+        self.assertIsNone(codex_result(replace(outcome, stop_requested=True)).mention_user_id)
+        self.assertEqual((handle.stream_calls, handle.run_calls), (1, 0))
         self.assertEqual(self.codex.read_calls, reads_before)
         self.assertEqual(len(observer.calls), calls)
-        self.assertEqual(self.runtime._sides[record.id].state, SideSessionState.CLOSING)
-        self.assertTrue(self.runtime._sides[record.id].turn_terminal_state_unknown)
+        snapshot = self.runtime.side_snapshot(record.id)
+        self.assertEqual((snapshot.state, snapshot.turn_id), (SideSessionState.OPEN, None))
+        self.assertIsNotNone(self.runtime._sides[record.id].idle_task)
+        self.runtime._turn_plan_observer = None
+        following = await self.runtime.submit_side(
+            side_id=record.id, input="continue", owner_id="ou_owner", origin=object(),
+        )
+        self.assertEqual(following.thread_id, started.thread_id)
+        await self.finish_side_turn(following)
+        self.assertEqual((await self.runtime.close_side(record.id)).state, SideTopicState.CLOSED)
+
+    async def test_side_stream_ending_without_exact_terminal_closes_admission(self) -> None:
+        from netizen_cli.runtime.codex.replies import codex_result
+
+        _, record, _ = await self.open_side()
+        started = await self.runtime.submit_side(
+            side_id=record.id, input="work", owner_id="ou_owner", origin=object(),
+        )
+        handle = self.codex.handles[-1]
+        for thread, turn in ((started.thread_id, "other"), ("other", started.turn_id)):
+            handle.notifications.put_nowait(Notification("turn/completed", TurnCompletedNotification(
+                threadId=thread, turn=Turn.model_validate({"id": turn, "status": "completed", "items": []}),
+            )))
+        handle.notifications.put_nowait(_STREAM_END)
+        started.release_receipt_attempt()
+        self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
+        outcome = self.outcomes[-1]
+        self.assertTrue(outcome.execution_unknown)
+        self.assertIsNone(outcome.result)
+        self.assertIsNone(codex_result(outcome).mention_user_id)
+        self.assertEqual(self.runtime.side_snapshot(record.id).state, SideSessionState.CLOSING)
+        with self.assertRaises(RuntimeClosed):
+            await self.runtime.capture_submission_admission(record.parent_binding_id)
 
     async def test_side_sdk_result_keeps_async_user_messages_out_of_the_answer(self) -> None:
-        from openai_codex._run import _collect_async_turn_result
-        from openai_codex.generated.v2_all import (
-            ItemCompletedNotification, Turn, TurnCompletedNotification,
-        )
-
         _, record, _ = await self.open_side()
         started = await self.runtime.submit_side(
             side_id=record.id, input="work", owner_id="ou_owner", origin=object(),
@@ -2798,26 +2788,10 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "delivery": "async", "text": "blocked on access",
         })
 
-        async def completed_stream():
-            for item in (final, sent):
-                yield Notification(method="item/completed", payload=ItemCompletedNotification(
-                    item=item, threadId=started.thread_id, turnId=started.turn_id, completedAtMs=2,
-                ))
-            yield Notification(method="turn/completed", payload=TurnCompletedNotification(
-                threadId=started.thread_id,
-                turn=Turn.model_validate({"id": started.turn_id, "status": "completed", "items": [final, sent]}),
-            ))
-
-        async def sdk_run():
-            handle.run_calls += 1
-            # The pinned SDK collector selects the async message as its answer.
-            result = await _collect_async_turn_result(completed_stream(), turn_id=started.turn_id)
-            self.assertEqual(result.final_response, "blocked on access")
-            return result
-
-        with patch.object(handle, "run", side_effect=sdk_run):
-            started.release_receipt_attempt()
-            self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
+        handle.complete()
+        handle.record.items = [final, sent]
+        started.release_receipt_attempt()
+        self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
 
         outcome = self.outcomes[-1]
         self.assertIsInstance(outcome, SideTurnOutcome)
@@ -2827,7 +2801,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome.partial_answers, (
             PartialAnswer(started.thread_id, started.turn_id, "call-sent", "blocked on access"),
         ))
-        self.assertEqual(handle.run_calls, 1)
+        self.assertEqual(handle.stream_calls, 1)
 
     async def test_disabled_side_progress_still_observes_answer_notifications(self) -> None:
         observer = FakeTurnPlanObserver()
@@ -2894,15 +2868,15 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
                     # Question sends do not wait for the initial task receipt.
                     # This checks ordering, not subsecond CI scheduling latency.
                     await asyncio.wait_for(received.wait(), timeout=2)
-                    self.assertEqual(handle.run_calls, 0)
+                    self.assertEqual(handle.stream_calls, 0)
                     self.assertEqual(handler.await_count, turn_number + 1)
                     self.assertEqual(
                         handler.await_args.args,
                         (SideQuestionTarget(record.id), origin, request, "ou_owner", self.cwd),
                     )
                     await self.finish_side_turn(started, items=(completed_question(request),))
-                    self.assertEqual(handle.run_calls, 1)
-                    self.assertEqual(handle.stream_calls, 0)
+                    self.assertEqual(handle.stream_calls, 1)
+                    self.assertEqual(handle.run_calls, 0)
                     self.assertEqual(handler.await_count, turn_number + 1)
                     self.assertIsNotNone(self.outcomes[-1].activity)
                 self.assertTrue(all(
@@ -2929,7 +2903,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         observer.complete(thread_id=started.thread_id, turn_id=started.turn_id)
         await asyncio.wait_for(received.wait(), timeout=EXPECTED_PROGRESS_TIMEOUT)
 
-        self.assertEqual(handle.run_calls, 1)
+        self.assertEqual(handle.stream_calls, 1)
         self.assertEqual(self.outcomes, [])
         self.assertFalse(self.runtime._sides[record.id].active.terminal_observed)
         # The observer is no longer a reader once the unique drain is running.
@@ -2946,7 +2920,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
         handler.assert_awaited_once()
         self.assertEqual(handler.await_args.args[2], request)
-        self.assertEqual(handle.run_calls, 1)
+        self.assertEqual(handle.stream_calls, 1)
         self.assertEqual(self.outcomes[0].result.final_response, "authoritative result")
 
     async def test_side_question_observer_fallback_keeps_one_consumer_without_progress(
@@ -2988,7 +2962,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
                         await asyncio.sleep(0)
                     expected_log = "fixed high water" if mode == "high-water" else "observation unavailable"
                     self.assertTrue(any(expected_log in line for line in logs.output))
-                self.assertEqual(handle.run_calls, 1)
+                self.assertEqual(handle.stream_calls, 1)
                 self.assertFalse(self.runtime._sides[record.id].active.activity_observation_enabled)
                 observer.append_question(
                     thread_id=started.thread_id, turn_id=started.turn_id,
@@ -3002,8 +2976,8 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
                     started,
                     items=tuple(completed_question(request) for request in (*expected, late)),
                 )
-                self.assertEqual(handle.run_calls, 1)
-                self.assertEqual(handle.stream_calls, 0)
+                self.assertEqual(handle.stream_calls, 1)
+                self.assertEqual(handle.run_calls, 0)
                 self.assertEqual(
                     [call.args for call in handler.await_args_list],
                     [(SideQuestionTarget(record.id), origin, request, "ou_owner", self.cwd) for request in expected],
@@ -3057,7 +3031,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
             )
             observer.complete(thread_id=started.thread_id, turn_id=started.turn_id)
             self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
-        self.assertEqual(handle.run_calls, 1)
+        self.assertEqual(handle.stream_calls, 1)
         self.assertEqual(self.outcomes[-1].result.status.value, "interrupted")
         self.assertIsNone(self.outcomes[-1].error)
         self.assertEqual(self.runtime.side_snapshot(record.id).state, SideSessionState.OPEN)
@@ -3115,7 +3089,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(handle, "interrupt", side_effect=interrupt_with_late_question):
             outcome = await asyncio.wait_for(self.runtime.close_side(record.id), timeout=0.2)
         self.assertEqual(outcome.state, SideTopicState.CLOSED)
-        self.assertEqual(handle.run_calls, 1)
+        self.assertEqual(handle.stream_calls, 1)
         self.assertFalse(cancelled.is_set())
         handler.assert_awaited_once()
         # In-flight sends remain bounded, service-owned best-effort work.
@@ -3161,13 +3135,14 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         observer.append_activity(thread_id=start.thread_id, turn_id=start.turn_id,
             event=TurnActivityEvent("read", TurnActivityKind.COMMAND, TurnActivityStatus.IN_PROGRESS, 1, text="Read"))
         drain, release = asyncio.Event(), asyncio.Event()
-        run = handle.run
+        stream = handle.stream
         async def held():
             drain.set()
             if fails:
                 raise RuntimeError("drain failed")
             await release.wait()
-            return await run()
+            async for event in stream():
+                yield event
         async with channel_fixture() as fx, asyncio.timeout(EXPECTED_PROGRESS_TIMEOUT):
             wire = ProcessTransport([])
             presenter = fx.app._progress_cards
@@ -3180,7 +3155,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
             opened = CodexReplyEvents(codex_channel_modules(self.runtime), CodexOrdinarySessions(self.runtime)).opened(
                 key, origin, BindingTaskFeedback(), root_message_id=record.root_message_id,
                 reply=AsyncMock(), reply_partial=AsyncMock())
-            with patch.object(handle, "run", side_effect=held):
+            with patch.object(handle, "stream", held):
                 steer = None
                 if fails:
                     handle.steer_gate = asyncio.Event()
@@ -3268,7 +3243,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(any("fixed high water" in line for line in logs.output))
                     self.assertFalse(any("observation unavailable" in line for line in logs.output))
                 handle = self.codex.handles[-1]
-                self.assertEqual(handle.run_calls, 1)
+                self.assertEqual(handle.stream_calls, 1)
                 await self.finish_side_turn(started)
 
     async def test_side_absolute_cursor_is_not_the_retained_notification_count(self) -> None:
@@ -3289,7 +3264,7 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         handle = self.codex.handles[-1]
         await asyncio.sleep(0)
         self.assertTrue(observer.calls)
-        self.assertEqual(handle.run_calls, 0)
+        self.assertEqual(handle.stream_calls, 0)
         # Let the normal observer-failure fallback finish this test's stream.
         observer.error = RuntimeError("observation ended")
         with self.assertLogs("netizen_cli.codex_runtime", level="WARNING"):
