@@ -91,7 +91,7 @@ def _task_interruption_text(outcome: OrdinaryConclusion | SideTurnOutcome) -> st
     return message
 
 
-def _task_failure_text(outcome: OrdinaryConclusion | SideTurnOutcome) -> str:
+def _task_failure_text(outcome: OrdinaryConclusion | SideTurnOutcome, *, goal: bool) -> str:
     if isinstance(outcome, OrdinaryConclusion):
         detail = outcome.error_detail or outcome.native_failure_detail
     elif outcome.error is not None:
@@ -101,11 +101,13 @@ def _task_failure_text(outcome: OrdinaryConclusion | SideTurnOutcome) -> str:
     if detail is None:
         detail = describe_error(RuntimeError(outcome.final_response or f"Codex Turn 状态为 {outcome.status!r}。"))
     message = f"任务未完成：{detail}"
-    if isinstance(outcome, OrdinaryConclusion) and outcome.status == "failed":
+    if not goal and isinstance(outcome, OrdinaryConclusion) and outcome.status == "failed":
         message += (
             "\n本轮已结束，原会话及上下文仍保留；"
             "可发送“继续”或调整 /config 后重试。"
         )
+    elif isinstance(outcome, SideTurnOutcome) and outcome.status == "failed":
+        message += "\n本轮已结束，可发送“继续”重试。"
     return message
 
 
@@ -127,8 +129,7 @@ def outcome_completion_mention_user_id(
     if isinstance(outcome, SideTurnOutcome) and (
         outcome.error is not None or outcome.stop_requested
     ):
-        # Side's public handle.run() failure has no persistent-history proof
-        # of a terminal; Runtime retains an unknown Side slot in this case.
+        # A failed terminal carries result.error. A stream error leaves execution unknown.
         return None
     elif outcome.status == "interrupted" or (
         not _task_has_error(outcome) and outcome.status not in {"completed", "failed"}
@@ -187,6 +188,7 @@ def goal_conclusion(outcome: GoalOutcome) -> OrdinaryConclusion:
         status=outcome.final_turn_status if terminal else None,
         final_response=response,
         error_detail=describe_error(error) if error is not None else None,
+        native_failure_detail=outcome.native_failure_detail if terminal else None,
         execution_unknown=not terminal and isinstance(outcome.error, (GoalStateUnknown, TerminalStateUnknown)),
         background_cleanup_requested=outcome.background_cleanup_requested,
         task_feedback=(
@@ -210,7 +212,7 @@ def codex_result(native: OrdinaryConclusion | SideTurnOutcome | GoalOutcome) -> 
     notice = outcome.terminal_notice if isinstance(outcome, OrdinaryConclusion) else None
     status, content = terminal_view(
         outcome.status, _task_has_error(outcome),
-        failure=lambda: notice or _task_failure_text(outcome),
+        failure=lambda: notice or _task_failure_text(outcome, goal=isinstance(native, GoalOutcome)),
         interruption=lambda: notice or _task_interruption_text(outcome),
         answer=outcome.final_response, empty="任务已结束，未产生文本回复。",
     )

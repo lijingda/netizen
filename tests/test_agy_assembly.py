@@ -333,12 +333,43 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertEqual(dict(self.channel.replies)["next"].markdown, "still running")
         self.assertEqual(len(self.starts()), 1)
 
+    async def test_lost_prompt_stream_ends_the_child_and_both_sessions_work_afterwards(self):
+        app, runtime = await self.assembled(
+            {"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+            expect_prompt("opening"), "disconnect")
+        for chat_id in ("oc_direct", "oc_other"):
+            self.store.create_channel_binding(scope=FeishuScope("cli_test", chat_id, ScopeKind.DIRECT),
+                project_alias="test", creator_id="ou_user", task_feedback=BindingTaskFeedback(completion_mention_enabled=False))
+
+        pid, = self.starts()
+        generation = runtime.number
+        await asyncio.wait_for(app.handle_message(FakeMessage("work", message_id="opening")), 5)
+        self.assertIsNotNone(runtime.active_turn(runtime.attached["s"].binding_id))
+        await asyncio.wait_for(runtime.process.wait_for_exit(generation), 5)
+        self.assert_exited(pid)
+        self.assertEqual(self.starts(), [pid])
+        await runtime._delivery.drain()
+        self.assertEqual(self.channel.replies, [("opening", "执行进程已退出，本次执行的结果未知。")])
+
+        row = {"sessionId": "s", "cwd": str(self.directory / "project")}
+        self.script(*page(row), {"expect": "session/resume", "params": row}, {"reply": "session/resume", "result": {}},
+            expect_prompt("next"), text_update("resumed"), response("next"),
+            {"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "other"}},
+            expect_prompt("other", "other"), text_update("also works", "other"), response("other"),
+            {"expect": "session/cancel"}, {"expect": "session/cancel"})
+        async with asyncio.timeout(5):
+            await app.handle_message(FakeMessage("continue", message_id="next"))
+            await app.handle_message(FakeMessage("hello", message_id="other", chat_id="oc_other"))
+            await runtime._delivery.drain()
+        self.assertCountEqual(self.channel.replies[1:], [("next", "resumed"), ("other", "also works")])
+        self.assertEqual(len(self.starts()), 2)
+
     async def test_compaction_transport_loss_holds_only_its_binding_until_confirmed_exit(self):
         app, runtime, binding = await self.assembled_compaction(
             expect_prompt("compact"), {"barrier": "parallel"},
             {"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "other"}},
             expect_prompt("parallel", "other"), text_update("parallel answer", "other"), response("parallel"),
-            {"barrier": "disconnect"}, "disconnect", {"barrier": "exit"}, "exit")
+            {"barrier": "disconnect"}, "disconnect")
         other = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_other", ScopeKind.DIRECT),
             project_alias="test", creator_id="ou_user")
         client = (await runtime.acquire_generation()).client
@@ -372,8 +403,10 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.script(*page({"sessionId": "s", "cwd": str(self.directory / "project")}),
             {"expect": "session/resume"}, {"reply": "session/resume", "result": {}},
             expect_prompt("resumed"), text_update("resumed answer"), response("resumed"), {"expect": "session/cancel"})
-        (self.directory / "exit").touch()
+        pid, = self.starts()
         self.assertTrue(await runtime.wait_idle(5))
+        self.assert_exited(pid)
+        self.assertEqual(self.starts(), [pid])
         self.assertEqual(self.channel.replies[-1], ("compact", "会话上下文压缩未完成：执行进程已退出，压缩结果未知。"))
         self.assertFalse(runtime.is_compacting(binding.id))
         await runtime.capture_submission_admission(other.id)

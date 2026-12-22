@@ -96,6 +96,7 @@ from .message_history import FeishuMessageHistoryReader
 from .runtime.codex.account_rate_limits import AppServerAccountRateLimits
 from .projects import ProjectError, ProjectRegistry
 from .runtime.codex.sdk_gap_adapter import (
+    AppServerConnectionWatch,
     AppServerGoalControl,
     AppServerSideBoundaryControl,
     AppServerSkillCatalog,
@@ -139,6 +140,7 @@ logger = logging.getLogger(__name__)
 
 
 _CODEX_SERVICE_CONFIG_OVERRIDES = ("allow_login_shell=false",)
+_CODEX_EXECUTOR_WORKERS = 256
 _SHUTDOWN_BUDGET_SECONDS = 60.0
 _READY_MARKER_CONTENT = b"netizen service ready\n"
 _LOG_MAX_BYTES = 5 * 1024 * 1024
@@ -210,6 +212,10 @@ class NativeTransport(Protocol):
     async def close(self) -> None: ...
 
 
+class NativeConnectionLost(RuntimeError):
+    """The shared native connection cannot recover within this service."""
+
+
 @dataclass(frozen=True, slots=True)
 class BackendAssembly:
     ordinary: OrdinarySessionPort
@@ -220,6 +226,7 @@ class BackendAssembly:
     directory: SessionDirectory
     status_source: StatusSource
     transport: NativeTransport | None = None
+    wait_closed: Callable[[], Awaitable[None]] | None = None
     stored_models: StoredModelSettings | None = None
     deletions: SessionDeletion | None = None
     handoffs: SessionHandoffs | None = None
@@ -297,6 +304,8 @@ class ServiceCore:
         self._started = False
         self._closed = False
         self._start_loop: asyncio.AbstractEventLoop | None = None
+        self._connection_watch: asyncio.Task[None] | None = None
+        self.connection_lost: concurrent.futures.Future[None] = concurrent.futures.Future()
 
     async def _bind_mcp(self, role: McpRole, runner: EmbeddedMcpRunner, *, optional: bool = False) -> bool:
         if role in self._mcp:
@@ -397,6 +406,11 @@ class ServiceCore:
         self, session_policy: SessionPolicyService, progress_card_config: ProgressCardConfigService,
     ) -> BackendAssembly:
         stage_started_at = time.monotonic()
+        # Quiet Goals and the connection watch each block an SDK worker.
+        # Leave room for other sessions and interrupts. Threads start on demand.
+        asyncio.get_running_loop().set_default_executor(
+            concurrent.futures.ThreadPoolExecutor(max_workers=_CODEX_EXECUTOR_WORKERS)
+        )
         # Bind the native MCP transport before App Server initializes its
         # catalog. Calls remain closed until the shared application is ready.
         policy = BackendPolicy("codex")
@@ -448,6 +462,11 @@ class ServiceCore:
         side_boundary_control = None
         thread_delete_control = None
         turn_plan_observer = None
+        wait_closed = None
+        try:
+            wait_closed = AppServerConnectionWatch(client).wait_closed
+        except SdkGapCapabilityUnavailable as error:
+            logger.warning("native connection watch unavailable: %s", error)
         try:
             skill_catalog = AppServerSkillCatalog(client)
         except SdkGapCapabilityUnavailable as error:
@@ -513,6 +532,7 @@ class ServiceCore:
             ordinary=ordinary, management=management_port, handoffs=codex_session_handoffs(management_port), deletions=runtime.session_deletion, stored_models=runtime,
             **reads,
             modules=codex_channel_modules(runtime), policy=policy, shutdown=runtime, transport=client,
+            wait_closed=wait_closed,
             attach=attach, expired_sides=expired_sides, recovery_started_at=recovery_started_at,
         )
 
@@ -642,6 +662,15 @@ class ServiceCore:
             self._scheduler.start()
         if (item := self._mcp.get("work-item")) is not None:
             item.open_admission()
+        # A failed Channel start can destroy this loop without closing the transport.
+        # Only start the blocking SDK wait once the Channel is up.
+        if self._backend is not None and self._backend.wait_closed is not None:
+            self._connection_watch = asyncio.create_task(self._watch_connection(self._backend.wait_closed))
+
+    async def _watch_connection(self, wait_closed: Callable[[], Awaitable[None]]) -> None:
+        await wait_closed()
+        logger.error("native connection lost, shutting down the service")
+        self.connection_lost.set_result(None)
 
     @property
     def _session_shutdown(self) -> SessionShutdownPort | None:
@@ -733,6 +762,9 @@ class ServiceCore:
         if self._closed:
             return
         self._closed = True
+        if self._connection_watch is not None:
+            self._connection_watch.cancel()
+            await asyncio.gather(self._connection_watch, return_exceptions=True)
         if self._management is not None:
             self._management.set_service_ready(False)
         deadline = asyncio.get_running_loop().time() + _SHUTDOWN_BUDGET_SECONDS
@@ -877,11 +909,19 @@ async def run(
         instance_root=instance_root,
     )
     _log_startup_timing("Projects and Channel construction", stage_started_at)
-    stop_event = asyncio.Event()
+    shutdown = asyncio.Event()
+    stop_requested = False
     loop = asyncio.get_running_loop()
+    core.connection_lost.add_done_callback(lambda _: loop.call_soon_threadsafe(shutdown.set))
+
+    def request_stop() -> None:
+        nonlocal stop_requested
+        stop_requested = True
+        shutdown.set()
+
     for signal_name in (signal.SIGINT, signal.SIGTERM):
         try:
-            loop.add_signal_handler(signal_name, stop_event.set)
+            loop.add_signal_handler(signal_name, request_stop)
         except NotImplementedError:  # pragma: no cover - Windows
             pass
 
@@ -898,7 +938,7 @@ async def run(
             "netizen service ready",
             extra={"projects": len(projects.list())},
         )
-        await stop_event.wait()
+        await shutdown.wait()
     finally:
         try:
             if core_started:
@@ -922,6 +962,9 @@ async def run(
             finally:
                 if ready_file is not None:
                     _clear_ready_marker(ready_file)
+    # A service manager can signal both processes together, in either order.
+    if core.connection_lost.done() and not stop_requested:
+        raise NativeConnectionLost("native connection lost")
 
 
 async def _start_channel_input(

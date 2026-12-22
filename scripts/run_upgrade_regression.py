@@ -110,7 +110,7 @@ REGISTRY = (
            evidence="cases", evidence_source="json", case_count=1)
       for case in ("incomplete_max_output_tokens", "incomplete_unknown", "incomplete_content_filter",
                    "incomplete_max_output_tokens_retries", "incomplete_unknown_retries",
-                   "interrupted_continuation", "cold_permissions")),
+                   "interrupted_continuation", "cold_permissions", "failure_containment")),
     Step("thread-history", "isolated", "probe_thread_history.py", deadline=210,
          evidence="exit-only", weakness="仅退出码：stdout 为多个 JSON，无整体通过标记；断言在探针内执行"),
     Step("admin-sessions", "isolated", "probe_admin_sessions.py",

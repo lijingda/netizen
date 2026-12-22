@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from weakref import WeakValueDictionary
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from openai_codex import TurnResult
+from openai_codex.generated.v2_all import ItemCompletedNotification
+from openai_codex.types import (
+    Notification, ThreadTokenUsageUpdatedNotification, TurnCompletedNotification, TurnStatus,
+)
 
 from ...activity_accumulator import ActivityAccumulator
 from ...bindings import (
@@ -23,6 +28,7 @@ from ...domain import (
     ActiveState,
 )
 from ..contracts import (
+    NativeTurnHandle,
     TaskPatchChildren,
     ModelProviderRejected,
     RuntimeClosed,
@@ -60,8 +66,8 @@ from .. import limits
 from .native_values import (
     _final_agent_response,
     _input_rejection,
-    _enum_value,
     _native_cwd,
+    _thread_at_rest,
     _thread_status_type,
 )
 from .state import (
@@ -74,6 +80,34 @@ from .submission import SubmissionRuntime
 
 
 logger = logging.getLogger(RUNTIME_LOGGER_NAME)
+
+
+async def _read_side_result(handle: NativeTurnHandle) -> TurnResult:
+    """Keep failed terminals and their items, which SDK run() discards (ADR 0123)."""
+    items = []
+    terminal = None
+    usage = None
+    stream = cast(AsyncGenerator[Notification, None], handle.stream())
+    async with aclosing(stream):
+        async for event in stream:
+            payload = event.payload
+            if isinstance(payload, ItemCompletedNotification):
+                if payload.thread_id == handle.thread_id and payload.turn_id == handle.id:
+                    items.append(payload.item)
+            elif isinstance(payload, ThreadTokenUsageUpdatedNotification):
+                if payload.thread_id == handle.thread_id and payload.turn_id == handle.id:
+                    usage = payload.token_usage
+            elif isinstance(payload, TurnCompletedNotification):
+                if payload.thread_id == handle.thread_id and payload.turn.id == handle.id:
+                    terminal = payload.turn
+    if terminal is None or terminal.status is TurnStatus.in_progress:
+        raise RuntimeError("Side stream ended without the exact Turn terminal")
+    return TurnResult(
+        id=terminal.id, status=terminal.status, error=terminal.error,
+        started_at=terminal.started_at, completed_at=terminal.completed_at,
+        duration_ms=terminal.duration_ms, final_response=_final_agent_response(list(items)),
+        items=items, usage=usage,
+    )
 
 
 class SideRuntime(SubmissionRuntime):
@@ -190,7 +224,7 @@ class SideRuntime(SubmissionRuntime):
                     if getattr(native_parent, "id", None) != current.native_thread_id:
                         raise RuntimeError("parent Thread read identity mismatch")
                     parent_status = _thread_status_type(native_parent)
-                    if parent_status != "idle":
+                    if not _thread_at_rest(parent_status):
                         if parent_status == "active":
                             raise ThreadRunningConfiguration(
                                 "父 Codex Thread 正由外部客户端执行未知 Turn，"
@@ -964,15 +998,13 @@ class SideRuntime(SubmissionRuntime):
         session: _SideSession,
         active: _ActiveSideTurn,
     ) -> None:
-        result: object | None = None
+        result: TurnResult | None = None
         error: BaseException | None = None
         activity: SideTurnActivitySnapshot | None = None
         execution_unknown = False
         try:
-            # Side Threads are ephemeral. Intentionally use the normal SDK
-            # handle path and do not apply persisted-thread completion recovery.
             # Activity, answers and questions share one observation loop. Only
-            # peek until exact completion is queued; ``handle.run()`` remains
+            # peek until exact completion is queued; the public stream remains
             # the sole consumer and terminal authority.
             while True:
                 observation = self._refresh_turn_activity(active)
@@ -999,11 +1031,8 @@ class SideRuntime(SubmissionRuntime):
             # Once drain starts, status/steer refreshes must no longer peek at
             # notifications concurrently consumed by the SDK handle.
             active.activity_observation_enabled = False
-            result = await active.handle.run()
+            result = await _read_side_result(active.handle)
             active.terminal_observed = True
-            if isinstance(result, TurnResult):
-                # The SDK collector may select an async user message as the answer.
-                result = replace(result, final_response=_final_agent_response(list(result.items)))
         except asyncio.CancelledError:
             raise
         except BaseException as caught:
@@ -1012,13 +1041,13 @@ class SideRuntime(SubmissionRuntime):
             try:
                 self._supplement_partial_answers(
                     active, thread_id=active.handle.thread_id, turn_id=active.handle.id,
-                    items=tuple(getattr(result, "items", ())),
+                    items=tuple(result.items),
                 )
                 # Drain can include questions missed after observation fell back.
                 # Reuse delivery dedup and the live Side guard, without restarting
                 # observation or retrying earlier presentation attempts.
                 if self._on_question is not None:
-                    for item in getattr(result, "items", ()):
+                    for item in result.items:
                         try:
                             request = project_question(getattr(item, "root", None))
                             if request is not None:
@@ -1102,9 +1131,9 @@ class SideRuntime(SubmissionRuntime):
             patch_children=(
                 await self._completion_patch_children(
                     session.thread.id, active.handle.id,
-                    tuple(getattr(result, "items", ())),
+                    tuple(result.items),
                 )
-                if error is None and _enum_value(getattr(result, "status", None)) == "completed"
+                if result is not None and result.status is TurnStatus.completed
                 else TaskPatchChildren()
             ),
         )

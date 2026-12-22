@@ -152,7 +152,8 @@ class SessionReadPortsTest(unittest.IsolatedAsyncioTestCase):
             ("idle", (0, False), BackgroundWork(0)),
             ("active", (3, False), BackgroundWork(3)),
             ("idle", (50, True), BackgroundWork(50, True)),
-            ("systemError", None, BackgroundWork(None)),
+            ("systemError", (2, True), BackgroundWork(2, True)),
+            ("unknown", None, BackgroundWork(None)),
         ):
             with self.subTest(status=status, page=page):
                 runtime._thread_handle.reset_mock()

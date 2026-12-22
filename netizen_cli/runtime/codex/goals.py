@@ -11,6 +11,8 @@ from openai_codex import (
     InvalidRequestError,
 )
 
+from ...error_messages import describe_error
+from .errors import native_turn_failure
 from ...bindings import (
     ThreadBinding,
 )
@@ -54,6 +56,7 @@ from .native_values import (
     _enum_value,
     _thread_creation_cwd,
     _native_cwd,
+    _thread_at_rest,
     _thread_status_type,
     _final_agent_response,
     _keeps_native_item_ids,
@@ -238,12 +241,8 @@ class GoalRuntime(TurnObservationRuntime):
             raise GoalStateUnknown(
                 "Codex Goal 已启动，但 generation 无法确认；服务已关闭 admission。"
             ) from error
-        if (
-            started is None
-            or started.thread_id != thread.id
-            or started.status is not GoalStatus.ACTIVE
-            or started.objective != objective
-        ):
+        # The stream may already have ended. This read identifies its generation.
+        if started is None or started.thread_id != thread.id or started.objective != objective:
             receipt_attempted.set()
             self.close_admission()
             active.state = GoalOperationState.UNKNOWN
@@ -420,7 +419,6 @@ class GoalRuntime(TurnObservationRuntime):
         if (
             resumed is None
             or resumed.thread_id != thread.id
-            or resumed.status is not GoalStatus.ACTIVE
             or not _same_goal_generation(active, resumed)
         ):
             receipt_attempted.set()
@@ -560,7 +558,7 @@ class GoalRuntime(TurnObservationRuntime):
                     thread = ordinary.thread
                 else:
                     thread = await self._open_goal_thread(binding=binding, creation_cwd=None)
-                    await self._validate_goal_thread_ready(thread)
+                    await self._validate_goal_thread_ready(thread, for_clear=True)
                 sentinel = _ActiveGoal(
                     binding_id=binding.id,
                     thread_id=thread.id,
@@ -641,7 +639,9 @@ class GoalRuntime(TurnObservationRuntime):
                 "Codex Thread 启动或恢复结果未确认；服务已关闭 admission。"
             ) from error
 
-    async def _validate_goal_thread_ready(self, thread: NativeThread) -> Path:
+    async def _validate_goal_thread_ready(
+        self, thread: NativeThread, *, for_clear: bool = False,
+    ) -> Path:
         try:
             response = await thread.read(include_turns=False)
         except InvalidRequestError as error:
@@ -655,9 +655,14 @@ class GoalRuntime(TurnObservationRuntime):
             raise GoalControlError("无法读取 Goal 对应的 Codex 会话。") from error
         native = getattr(response, "thread", None)
         status = _thread_status_type(native)
-        if status != "idle":
+        if not _thread_at_rest(status):
             raise ThreadRunningConfiguration(
                 f"Codex 会话状态为 {status!r}，不能修改 Goal。"
+            )
+        # The SDK requires literal idle to start a logical stream, including resume.
+        if not for_clear and status != "idle":
+            raise ThreadRunningConfiguration(
+                "上一轮任务出错，Codex 暂时无法启动或恢复 Goal。请先发送一条普通消息，成功后再重试。"
             )
         if getattr(native, "ephemeral", None) is not False:
             raise GoalNotMaterialized("Goal 只允许使用已持久化的 Codex 会话。")
@@ -1000,6 +1005,7 @@ class GoalRuntime(TurnObservationRuntime):
                     else None
                 ),
                 final_turn_status=active.final_turn_status,
+                native_failure_detail=active.native_failure_detail,
                 final_items=active.final_items,
                 final_response=active.final_response,
                 turn_diff=(
@@ -1087,7 +1093,8 @@ class GoalRuntime(TurnObservationRuntime):
             if getattr(native, "id", None) != active.thread_id:
                 raise RuntimeError("Goal Thread identity mismatch")
             status = _thread_status_type(native)
-            if status not in {"idle", "active", "notLoaded"}:
+            at_rest = _thread_at_rest(status)
+            if not at_rest and status not in {"active", "notLoaded"}:
                 raise RuntimeError(f"unexpected Goal Thread status: {status!r}")
             if status == "notLoaded":
                 await asyncio.sleep(self._poll_interval_seconds)
@@ -1097,7 +1104,8 @@ class GoalRuntime(TurnObservationRuntime):
             if getattr(native, "id", None) != active.thread_id:
                 raise RuntimeError("Goal history Thread identity mismatch")
             history_status = _thread_status_type(native)
-            if history_status not in {"idle", "active", "notLoaded"}:
+            history_at_rest = _thread_at_rest(history_status)
+            if not history_at_rest and history_status not in {"active", "notLoaded"}:
                 raise RuntimeError(
                     f"unexpected Goal history Thread status: {history_status!r}"
                 )
@@ -1117,8 +1125,8 @@ class GoalRuntime(TurnObservationRuntime):
                 raise RuntimeError("Goal stream final Turn is not the latest history Turn")
             if (
                 (persisted is not None and persisted.status is GoalStatus.ACTIVE)
-                or status != "idle"
-                or history_status != "idle"
+                or not at_rest
+                or not history_at_rest
                 or any(_enum_value(getattr(turn, "status", None)) == "inProgress" for turn in turns)
             ):
                 await asyncio.sleep(self._poll_interval_seconds)
@@ -1153,6 +1161,10 @@ class GoalRuntime(TurnObservationRuntime):
                 response_materialization_retries -= 1
                 await asyncio.sleep(self._poll_interval_seconds)
                 continue
+            if turn_status == "failed":
+                active.native_failure_detail = describe_error(
+                    native_turn_failure(getattr(exact, "error", None))
+                )
             active.final_turn_status = turn_status
             active.final_items = items
             active.final_response = final_response

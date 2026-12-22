@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Probe native incomplete responses and cold-resume permissions in disposable state.
+"""Probe native response failures and cold-resume permissions in disposable state.
 
 Incomplete responses run through production CodexRuntime, including its only
 notification consumer and terminal read recovery. Permission responses use the
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from contextlib import suppress
+from contextlib import closing, suppress
 from dataclasses import asdict
 import importlib.metadata
 import json
@@ -30,7 +30,7 @@ from typing import Any
 CASES = (
     "incomplete_max_output_tokens", "incomplete_unknown", "incomplete_content_filter",
     "incomplete_max_output_tokens_retries", "incomplete_unknown_retries",
-    "interrupted_continuation", "cold_permissions",
+    "interrupted_continuation", "cold_permissions", "failure_containment",
 )
 
 
@@ -60,9 +60,6 @@ async def incomplete_case(root: Path, reason: str | None, *, retries: int = 0) -
     from openai_codex import AsyncCodex, AsyncThread, CodexConfig
     from probe_sdk_partial_answers import isolated_config, mock_provider
 
-    source_root = str(Path(__file__).resolve().parents[1])
-    if source_root not in sys.path:
-        sys.path.insert(0, source_root)
     from netizen_cli.bindings import BindingStore
     from netizen_cli.runtime.codex.runtime import CodexRuntime
     from netizen_cli.domain import FeishuScope, ScopeKind
@@ -216,6 +213,137 @@ async def incomplete_case(root: Path, reason: str | None, *, retries: int = 0) -
             store.close()
 
 
+async def failure_containment_case(root: Path) -> dict[str, Any]:
+    """Exercise failed native operations on one loaded Thread without restarting."""
+    from openai_codex import AsyncCodex, AsyncThread, CodexConfig
+    from probe_sdk_partial_answers import isolated_config, mock_provider
+
+    from netizen_cli.bindings import BindingStore, SideTopicState
+    from netizen_cli.domain import FeishuScope, GoalStatus, ScopeKind
+    from netizen_cli.runtime.codex.replies import codex_result
+    from netizen_cli.runtime.codex.runtime import CodexRuntime, CompactionFailed
+    from netizen_cli.runtime.codex.sdk_gap_adapter import (
+        AppServerGoalControl, AppServerSideBoundaryControl, AppServerThreadSubscriptionControl,
+    )
+    from netizen_cli.runtime.codex.terminal_cleanup import PinnedExperimentalTerminalCleanup
+    from netizen_cli.runtime.codex.turn_plan_observer import PinnedTurnActivityObserver
+
+    failure = 500, b'{"error":{"message":"mock provider failure"}}'
+    replies = [
+        final_reply("parent", "Ready."), final_reply("other", "Here."),
+        failure, final_reply("side", "Side continued."),
+        failure, final_reply("after-goal", "Conversation continued."),
+        failure, failure, final_reply("compact", "Summary."),
+        final_reply("other-again", "Still here."),
+    ]
+    with mock_provider(replies) as provider, closing(BindingStore(root / "channel.sqlite3")) as store:
+        cwd, env = isolated_config(root, provider)
+        store.bootstrap_project(alias="probe", cwd=str(cwd))
+        parent, other = [
+            store.create_channel_binding(
+                scope=FeishuScope("app", chat, ScopeKind.GROUP), project_alias="probe", creator_id="ou_owner",
+            ) for chat in ("parent", "other")
+        ]
+        outcomes = []
+
+        async def completed(outcome: Any) -> None:
+            outcomes.append(outcome)
+
+        async with AsyncCodex(CodexConfig(cwd=str(cwd), env=env)) as codex:
+            cleanup = PinnedExperimentalTerminalCleanup(codex)
+            runtime = CodexRuntime(
+                codex=codex, bindings=store, terminal_cleanup=cleanup, background_terminal_inspector=cleanup,
+                on_completion=completed, poll_interval_seconds=0.01, automatic_thread_naming=False,
+                goal_control=AppServerGoalControl(codex), side_boundary_control=AppServerSideBoundaryControl(codex),
+                thread_subscription_control=AppServerThreadSubscriptionControl(codex),
+                turn_plan_observer=PinnedTurnActivityObserver(codex),
+            )
+            owner = {"owner_id": "ou_owner", "origin": "failure-probe"}
+
+            async def finish(submission: Any) -> Any:
+                before = len(outcomes)
+                submission.release_receipt_attempt()
+                assert await runtime.wait_idle(timeout=10), "Runtime consumer did not drain"
+                assert len(outcomes) == before + 1 and outcomes[-1].thread_id == submission.thread_id
+                return outcomes[-1]
+
+            async def say(binding: Any, text: str) -> Any:
+                return await finish(await runtime.submit(binding=store.get(binding.id), cwd=cwd, input=text, **owner))
+
+            async def open_side(name: str) -> str:
+                record = store.create_side_topic(
+                    app_id="app", chat_id="parent", source_message_id=name, parent_binding_id=parent.id,
+                    creator_id="ou_owner", requires_mention=False,
+                )
+                await runtime.create_side(side_id=record.id, binding=parent, cwd=cwd, creator_id="ou_owner")
+                store.set_side_topic_root(record.id, name + "-root")
+                await runtime.attach_side_topic(side_id=record.id, topic_id=name, root_message_id=name + "-root")
+                store.open_side_topic(record.id, name)
+                return record.id
+
+            try:
+                seed = await say(parent, "seed")
+                peer = await say(other, "other")
+                assert seed.status == peer.status == "completed" and seed.thread_id != peer.thread_id
+                parent = store.get(parent.id)
+                thread = AsyncThread(codex, seed.thread_id)
+                side = await open_side("side")
+                failed = await finish(await runtime.submit_side(side_id=side, input="fail", **owner))
+                assert failed.status == "failed" and failed.result.error and not failed.execution_unknown
+                assert codex_result(failed).mention_user_id == "ou_owner"
+                continued = await finish(await runtime.submit_side(side_id=side, input="continue", **owner))
+                assert continued.thread_id == failed.thread_id and continued.final_response == "Side continued."
+                assert (await runtime.close_side(side)).state is SideTopicState.CLOSED
+
+                started = await runtime.start_goal(binding=parent, cwd=cwd, objective="probe", **owner)
+                goal = await finish(started)
+                assert goal.final_turn_status == "failed" and goal.goal.status is GoalStatus.BLOCKED
+                assert goal.error is None and goal.native_failure_detail
+                assert goal.native_failure_detail in codex_result(goal).content
+                assert (await thread.read()).thread.status.root.type == "systemError"
+                assert await runtime.clear_goal(parent, expected_created_at=goal.goal.created_at)
+                after_goal = await say(parent, "continue")
+                assert after_goal.thread_id == seed.thread_id and after_goal.final_response == "Conversation continued."
+
+                baseline = (await thread.read(include_turns=True)).thread
+                compact = await finish(await runtime.compact(binding=parent, **owner))
+                assert compact.status == "failed" and isinstance(compact.error, CompactionFailed)
+                history = (await thread.read(include_turns=True)).thread
+                assert history.status.root.type == "systemError" and len(history.turns) == len(baseline.turns) + 1
+                last = history.turns[-1]
+                assert last.id == compact.compact_turn_id and last.status.value == "failed" and not last.items
+                assert last.error.message in str(compact.error)
+
+                ordinary = await say(parent, "fail before session commands")
+                assert ordinary.status == "failed" and (await thread.read()).thread.status.root.type == "systemError"
+                assert (await runtime.background_terminal_count(parent)).count == 0
+                assert (await runtime.worktree_usage(parent.id))["status"] == "idle"
+                async with runtime.track_fork_creation("probe"):
+                    fork = await runtime.fork_exact(parent, expected_project_revision=store.get_project("probe").revision)
+                    assert fork.id != seed.thread_id and await runtime.release_unbound_fork(fork)
+                side = await open_side("after-failure")
+                assert (await runtime.close_side(side)).state is SideTopicState.CLOSED
+                assert (await thread.read()).thread.status.root.type == "systemError"
+                recovered = await finish(await runtime.compact(binding=parent, **owner))
+                assert recovered.status == "completed" and recovered.error is None
+                other_again = await say(other, "still there?")
+                assert other_again.thread_id == peer.thread_id and other_again.final_response == "Still here."
+                assert not provider.errors and not provider.replies, (provider.errors, len(provider.replies))
+                return {
+                    "scenario": "failure_containment", "passed": True, "production_runtime": True,
+                    "side": failed.status, "side_continued_and_closed": True,
+                    "goal": goal.goal.status.value, "goal_cleared_after_failure": True,
+                    "compaction": compact.status, "failed_compaction_items": len(last.items),
+                    "after_failure": ["fork", "side", "compact"], "other_binding_continued": True,
+                    "model_request_count": len(provider.requests),
+                }
+            finally:
+                try:
+                    await runtime.interrupt_all()
+                finally:
+                    await runtime.cancel_tasks()
+
+
 def permissions(response: dict[str, Any]) -> dict[str, Any]:
     return {key: response.get(key) for key in (
         "approvalPolicy", "approvalsReviewer", "sandbox", "activePermissionProfile",
@@ -318,6 +446,9 @@ async def cold_permissions_case(root: Path) -> dict[str, Any]:
 
 
 async def run_probe(selected: str) -> dict[str, Any]:
+    source_root = str(Path(__file__).resolve().parents[1])
+    if source_root not in sys.path:
+        sys.path.insert(0, source_root)
     cases = []
     with tempfile.TemporaryDirectory(prefix="netizen-response-recovery-") as temporary:
         for name in CASES if selected == "all" else (selected,):
@@ -326,6 +457,8 @@ async def run_probe(selected: str) -> dict[str, Any]:
             async with asyncio.timeout(60):
                 if name == "cold_permissions":
                     cases.append(await cold_permissions_case(root))
+                elif name == "failure_containment":
+                    cases.append(await failure_containment_case(root))
                 else:
                     reason = "interrupted" if name == "interrupted_continuation" else name.removeprefix("incomplete_").removesuffix("_retries")
                     cases.append(await incomplete_case(

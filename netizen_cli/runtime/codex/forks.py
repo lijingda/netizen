@@ -31,6 +31,7 @@ from ..contracts import (
 
 from .. import limits
 from .native_values import (
+    _thread_at_rest,
     _thread_status_type,
 )
 from ...session_providers import ForkPublications
@@ -117,7 +118,8 @@ class ForkRuntime(BindingOccupancyRuntime):
                 or getattr(native, "ephemeral", None) is not False
             ):
                 raise ThreadLifecycleError("无法确认来源 Codex 会话身份，本次未创建分支。")
-            if _thread_status_type(native) not in {"idle", "notLoaded"}:
+            status = _thread_status_type(native)
+            if status != "notLoaded" and not _thread_at_rest(status):
                 raise ThreadRunningConfiguration(
                     "来源 Codex 会话尚未确认空闲，本次未创建分支。"
                 )

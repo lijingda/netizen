@@ -6,6 +6,7 @@ import io
 import logging
 import os
 import select
+import signal
 import stat
 import sqlite3
 import subprocess
@@ -45,6 +46,7 @@ from netizen_cli.cli_data import (
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.lark_app import encode_lark_app
 from netizen_cli.main import (
+    NativeConnectionLost,
     ServiceCore,
     _adopt_lifetime_lock,
     _clear_ready_marker,
@@ -930,6 +932,94 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                 project_root=configured.project_root,
             ),
         )
+
+    async def test_quiet_goals_leave_workers_for_other_codex_calls(self):
+        from openai_codex.async_client import AsyncCodexClient
+
+        loop = asyncio.get_running_loop()
+        waiting = asyncio.Queue()
+        release = threading.Event()
+
+        class QuietGoal:
+            def next_notification(self):
+                loop.call_soon_threadsafe(waiting.put_nowait, None)
+                release.wait()
+
+        client = AsyncCodexClient()
+        codex = SimpleNamespace(__aenter__=AsyncMock(), close=AsyncMock())
+        with (tempfile.TemporaryDirectory() as raw,
+              patch("os.cpu_count", return_value=2),
+              patch("os.process_cpu_count", return_value=2, create=True),
+              patch("netizen_cli.main.AsyncCodex", return_value=codex),
+              patch("netizen_cli.main.PinnedExperimentalTerminalCleanup"),
+              patch("netizen_cli.main.AppServerThreadSubscriptionControl")):
+            core = self._make_core(Path(raw))
+            await core.start()
+            waits = [asyncio.create_task(client.next_goal_notification(QuietGoal())) for _ in range(7)]
+            try:
+                # Two CPUs give the default executor six workers.
+                async with asyncio.timeout(5):
+                    for _ in range(6):
+                        await waiting.get()
+                    await asyncio.to_thread(lambda: None)
+            finally:
+                release.set()
+                await asyncio.gather(*waits)
+                await core.close()
+
+    async def test_shared_connection_loss_and_requested_shutdown_across_loops(self):
+        loop = asyncio.get_running_loop()
+        for stop in (None, "running", "cleanup"):
+            with self.subTest(stop=stop), tempfile.TemporaryDirectory() as raw:
+                root = Path(raw)
+                configured = settings(root)
+                BindingStore(configured.data_dir / "channel.sqlite3").close()
+                ready = root / "service.ready"
+                channel = FailingStartChannel()
+                channel.start_background = AsyncMock()
+                channel.update_policy = Mock()
+                channel.get_chat_info = AsyncMock()
+                handlers = {}
+                events = []
+
+                async def next_notification():
+                    events.append("read")
+                    if len(events) == 1:
+                        return object()
+                    if stop == "running":
+                        loop.call_soon_threadsafe(handlers[signal.SIGINT])
+                        try:
+                            await asyncio.Future()
+                        finally:
+                            events.append("cancelled")
+                    raise OSError("reader failed")
+
+                async def close():
+                    events.append("close")
+                    if stop == "cleanup":
+                        loop.call_soon_threadsafe(handlers[signal.SIGTERM])
+
+                codex = SimpleNamespace(
+                    __aenter__=AsyncMock(), close=close, _initialized=True,
+                    _client=SimpleNamespace(request=AsyncMock(), next_notification=next_notification),
+                )
+                with (patch.object(loop, "add_signal_handler", side_effect=handlers.__setitem__),
+                      patch("netizen_cli.main.build_channel", return_value=channel),
+                      patch("netizen_cli.main.AsyncCodex", return_value=codex),
+                      patch("netizen_cli.main.PinnedExperimentalTerminalCleanup"),
+                      patch("netizen_cli.main.AppServerThreadSubscriptionControl"),
+                      self.assertLogs("netizen_cli.main", level="INFO") as logs):
+                    service = run(configured, instance_root=root, ready_file=ready)
+                    if stop is None:
+                        with self.assertRaises(NativeConnectionLost):
+                            await asyncio.wait_for(service, timeout=5)
+                    else:
+                        await asyncio.wait_for(service, timeout=5)
+                self.assertEqual(events, ["read", "read"] + (["cancelled"] if stop == "running" else []) + ["close"])
+                errors = [record for record in logs.records if record.levelno >= logging.ERROR]
+                self.assertEqual(len(errors), 0 if stop == "running" else 1)
+                channel.stop.assert_called_once_with()
+                self.assertFalse(ready.exists())
 
     async def test_ordinary_only_factory_constructs_channel_and_drains_its_own_port(self):
         from netizen_cli.backends import BackendDeclaration, BackendPolicy

@@ -33,6 +33,7 @@ from .sdk_gap_adapter import (
 )
 
 from .native_values import (
+    _thread_at_rest,
     _thread_status_type,
 )
 from .state import (
@@ -423,7 +424,7 @@ class ThreadSubscriptionRuntime(RuntimeState):
             )
             return ReleaseDisposition.NOT_SUBSCRIBED
 
-        if status != "idle" or getattr(native, "ephemeral", None) is not False:
+        if not _thread_at_rest(status) or getattr(native, "ephemeral", None) is not False:
             self._schedule_subscription_release_locked(
                 record,
                 delay=self._ordinary_thread_idle_seconds,

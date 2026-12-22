@@ -54,6 +54,7 @@ from .. import limits
 from .native_values import (
     _enum_value,
     _native_cwd,
+    _thread_at_rest,
     _thread_status_type,
     _thread_updated_at,
     _thread_created_at,
@@ -192,7 +193,7 @@ class NativeQueryRuntime(ForkRuntime):
                 if status == "notLoaded":
                     return BackgroundWork(0)
                 inspector = self._background_terminal_inspector
-                if status not in {"idle", "active"} or inspector is None:
+                if inspector is None or (status != "active" and not _thread_at_rest(status)):
                     return BackgroundWork(None)
                 count, more = await inspector.running_count(thread_id)
                 return BackgroundWork(count, more)
@@ -229,7 +230,7 @@ class NativeQueryRuntime(ForkRuntime):
                     return {"cwd": cwd, "status": "active"}
                 if status == "notLoaded":
                     return {"cwd": cwd, "status": "idle"}
-                if status != "idle" or self._background_terminal_inspector is None:
+                if not _thread_at_rest(status) or self._background_terminal_inspector is None:
                     return {"cwd": cwd, "status": "unknown"}
                 if await self._background_terminal_inspector.has_running(binding.native_thread_id):
                     return {"cwd": cwd, "status": "active"}

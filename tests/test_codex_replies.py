@@ -120,12 +120,13 @@ class TerminalPresentationContract(unittest.TestCase):
         interrupted = "Codex Turn 已中断；本服务未请求清理已登记的后台终端。前台工具进程可能仍在运行。"
         cleaned = "Codex Turn 已中断；已请求清理该 Thread 中已登记的后台终端。前台工具进程不受此接口保证，可能仍在运行。"
         retry = "\n本轮已结束，原会话及上下文仍保留；可发送“继续”或调整 /config 后重试。"
+        side_retry = "\n本轮已结束，可发送“继续”重试。"
         for side in (False, True):
             for status, answer, error, cleanup, expected, body, reason in (
                 ("completed", "", None, False, "completed", "任务已结束，未产生文本回复。", "done"),
                 ("interrupted", "ignored", None, False, "interrupted", interrupted, "done"),
                 ("interrupted", None, None, True, "interrupted", cleaned, "done"),
-                ("failed", "ignored", None, False, "failed", "任务未完成：provider" + ("" if side else retry), "error"),
+                ("failed", "ignored", None, False, "failed", "任务未完成：provider" + (side_retry if side else retry), "error"),
                 ("other", "ignored", TerminalStateUnknown("lost"), False, "failed", "任务未完成：lost", "timeout"),
             ):
                 with self.subTest(side=side, status=status, cleanup=cleanup):
