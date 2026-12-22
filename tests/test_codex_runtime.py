@@ -13191,7 +13191,8 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(wire.completed)
                 submission.release_receipt_attempt()
                 await self.runtime.wait_idle()
-                await fx.app.handle_ordinary_completion(replace(self.outcomes[-1], origin=origin))
+                # The runtime delivers from its own observer task.
+                await asyncio.create_task(fx.app.handle_ordinary_completion(replace(self.outcomes[-1], origin=origin)))
                 await asyncio.wait_for(writer.task, EXPECTED_PROGRESS_TIMEOUT)
                 wire.assert_retained_completion(self, "timeout")
         finally:

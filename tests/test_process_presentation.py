@@ -33,6 +33,8 @@ from netizen_cli.runtime.contracts import (
     SideTurnOutcome,
     Submission,
     SubmitDisposition,
+    TerminalStateUnknown,
+    TurnObservationUnavailableOutcome,
     TurnOutcome,
 )
 from netizen_cli.turn_activity import TurnActivityEvent, TurnActivityKind, TurnActivityStatus, TurnPlanStepSnapshot, TurnPlanStepState
@@ -46,6 +48,7 @@ from tests.support.channel_results import (
 )
 from tests.support.presenter_traces import delivery_recorder
 from tests.support.process_transport import ProcessTransport
+from tests.support.reply_events import open_card
 
 REFERENCE = Path(__file__).with_name("fixtures") / "short_turn_presenter_15548d5.json"
 
@@ -255,6 +258,55 @@ class ProcessDisplayDeliveryTest(unittest.IsolatedAsyncioTestCase):
         for kind, card in itertools.product(("ordinary", "side", "goal"), (False, True)):
             with self.subTest(kind=kind, card=card):
                 await self.trace(kind, card, True, shutdown=True)
+
+    async def test_shutdown_waits_for_inflight_notice_within_budget(self):
+        for side, stalled in ((False, False), (True, False), (False, True)):
+            with self.subTest(side=side, stalled=stalled):
+                async with channel_fixture() as fx, asyncio.timeout(2):
+                    origin = await fx.new()
+                    binding = fx.store.active_binding(fx.app._scope(origin).key)
+                    presenter = fx.app._progress_cards
+                    if side:
+                        activity = side_turn_activity_snapshot(side_id="side")
+                        fx.runtime.side_turn_activity_values[activity.side_id] = activity
+                        outcome = SideTurnOutcome(activity.side_id, binding.id, activity.thread_id, activity.turn_id,
+                            "ou_user", origin, fx.project, error=TerminalStateUnknown("stream lost"), execution_unknown=True)
+                    else:
+                        activity = turn_activity_snapshot(binding_id=binding.id)
+                        fx.runtime.turn_activity_values[binding.id] = activity
+                        outcome = TurnObservationUnavailableOutcome(binding.id, activity.thread_id, activity.turn_id,
+                            "ou_user", origin, TerminalStateUnknown("observation lost"))
+                    self.assertTrue(await open_card(presenter, fx.runtime, binding_id=binding.id,
+                        side_id=activity.side_id if side else None, thread_id=activity.thread_id,
+                        turn_id=activity.turn_id, origin=origin, progress_enabled=False))
+                    entered, release = asyncio.Event(), asyncio.Event()
+                    reply = fx.channel.reply
+
+                    async def blocked_reply(message, content):
+                        entered.set()
+                        await release.wait()
+                        return await reply(message, content)
+
+                    fx.channel.reply = blocked_reply
+                    owner = asyncio.create_task(fx.app.handle_completion(outcome))
+                    try:
+                        await entered.wait()
+                        if stalled:
+                            presenter._operation_timeout_seconds = 0.01
+                            with self.assertLogs("netizen_cli.channel.reply_presenter", level="WARNING"):
+                                await fx.app.close()
+                            self.assertFalse(owner.done())
+                            continue
+                        closing = asyncio.create_task(fx.app.close())
+                        done, _ = await asyncio.wait({closing}, timeout=0.05)
+                        release.set()
+                        await closing
+                    finally:
+                        owner.cancel()
+                        await asyncio.gather(owner, return_exceptions=True)
+                    self.assertFalse(done)
+                    self.assertEqual(len(fx.channel.replies), 1)
+                    self.assertIn("任务未完成" if side else "状态无法确认", fx.channel.replies[0][1])
 
     async def test_only_activity_differs_between_on_and_off(self):
         def content(value):

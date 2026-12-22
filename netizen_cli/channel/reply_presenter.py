@@ -86,6 +86,7 @@ class _TurnProgressCardSession:
     task: asyncio.Task[None] | None = None
     published: asyncio.Event = field(default_factory=asyncio.Event)
     result_received: bool = False
+    delivery_owner: asyncio.Task[object] | None = None
 
     shutdown_reason: ClassVar[Reason] = "timeout"
     shutdown_notice: ClassVar[str | None] = "服务正在停止，本次执行的结果未知。"
@@ -181,6 +182,7 @@ class _ReplyCardPresenter:
     def process_result(self, key: PresentationKey, reason: Reason, activity: Activity | None) -> None:
         if session := self._sessions.get(key):
             session.result_received = True
+            session.delivery_owner = asyncio.current_task()
         self._process_tombstones.discard(key)
         state = self._process.get(key)
         if state is None or state.closing in ("done", "error"):
@@ -202,6 +204,7 @@ class _ReplyCardPresenter:
     def tombstone_unknown_process(self, key: PresentationKey) -> None:
         if session := self._sessions.get(key):
             session.result_received = True
+            session.delivery_owner = asyncio.current_task()
         self._process_tombstones.add(key)
         if state := self._process.get(key):
             state.finish("timeout")
@@ -510,10 +513,14 @@ class _ReplyCardPresenter:
         writes: list[Awaitable[object]] = []
         for key, session in tuple(self._sessions.items()):
             if session.result_received:
-                # Its terminal or observation-loss handler already owns delivery.
+                # Runtime cleanup can cancel the handler next. Give its result or
+                # observation-loss notice the same budget without sending another.
                 session.stopped.set()
                 if session.task is not None:
                     writes.append(session.task)
+                owner = session.delivery_owner
+                if owner is not None and owner is not asyncio.current_task():
+                    writes.append(asyncio.wait({owner}))
                 continue
             self._sessions.pop(key)
             session.stopped.set()
