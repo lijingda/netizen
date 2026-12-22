@@ -2,9 +2,9 @@ PYTHON ?= .venv/bin/python
 
 .PHONY: check check-browser check-native test lint typecheck
 
-# Buffer passing tests while preserving output from failed tests.
+# Make exports command-line variables such as JOBS to the runner.
 test:
-	$(PYTHON) -m unittest discover -s tests -v -b
+	$(PYTHON) -m scripts.run_tests
 
 # Correctness lint rules are configured in pyproject.toml.
 lint:

@@ -1,5 +1,18 @@
 const assert = require("node:assert/strict");
 
+// Let Node exit with a pending status dismissal. Leave fixture clocks and
+// timers that drive the tests alone. setStatus assigns its handle on return.
+const nodeTimeout = require("node:timers").setTimeout;
+if (globalThis.setTimeout === nodeTimeout) {
+  globalThis.setTimeout = (...args) => {
+    const timer = nodeTimeout(...args);
+    queueMicrotask(() => {
+      if (typeof statusTimer !== "undefined" && timer === statusTimer) timer.unref();
+    });
+    return timer;
+  };
+}
+
 // Small DOM port: controller logic and static markup both come from shipped files.
 class Element {
   constructor(tag, attrs = {}) {

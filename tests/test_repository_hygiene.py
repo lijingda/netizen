@@ -168,18 +168,12 @@ class RepositoryHygieneTest(unittest.TestCase):
 
     def test_public_guidance_has_no_instance_execution_records(self) -> None:
         violations: list[str] = []
-        guidance = [
-            ROOT / "AGENTS.md",
-            ROOT / "CONTEXT.md",
-            ROOT / "README.md",
-            ROOT / "LOCAL_ENVIRONMENT.example.md",
-            *(ROOT / "docs").rglob("*.md"),
-        ]
-
-        for path in guidance:
-            relative = path.relative_to(ROOT)
+        guides = {"AGENTS.md", "CONTEXT.md", "README.md", "LOCAL_ENVIRONMENT.example.md"}
+        for relative in source_files():
+            if relative not in guides and not (relative.startswith("docs/") and relative.endswith(".md")):
+                continue
             for line_number, line in enumerate(
-                path.read_text(encoding="utf-8").splitlines(),
+                (ROOT / relative).read_text(encoding="utf-8").splitlines(),
                 start=1,
             ):
                 if INSTANCE_EXECUTION_RECORD.search(line):

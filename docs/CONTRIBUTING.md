@@ -42,8 +42,9 @@ Chrome 或 Chromium。测试从 PATH 和 macOS 标准 Chrome 应用目录查找�
 溢出以外的视觉布局仍需单独验收。
 
 `make check` 先执行 `make lint`（ruff：语法、pyflakes、无效表达式、异常链、未持有引用的 asyncio 任务和失效的 noqa）和
-`make typecheck`（mypy），再执行 unittest（含 wheel／sdist 构建与隔离资源加载）、Python 编译检查、
-依赖一致性检查与 SDK synthetic probes。打包测试要求开发环境安装上述固定构建后端；也可
+`make typecheck`（mypy），再执行 `make test`（含 wheel／sdist 构建与隔离资源加载）、Python 编译检查、
+依赖一致性检查与 SDK synthetic probes。全量测试按 unittest 的 TestCase 类并行运行，默认进程数为
+可用 CPU 数，可用 `make test JOBS=4` 指定进程数。打包测试要求开发环境安装上述固定构建后端；也可
 用 `NETIZEN_TEST_BUILD_PYTHON=/absolute/path/to/builder/python make check` 指定已准备好的
 独立构建 Python。测试不自动下载构建依赖，不静默跳过打包门禁。它
 不创建真实 Codex Thread，也不要求 Codex 登录。SDK 合同测试主要使用 fake App Server；
@@ -104,6 +105,7 @@ ruff 只检查正确性，不约束格式与风格。mypy 检查整个 `netizen_
 
 ### 局部回归与共享测试支持
 
+不同 TestCase 类可能同时运行，测试之间不得共享固定端口、固定路径或其他全机状态。
 局部回归使用与完整门禁相同的 discovery 根目录，通过文件名和用例名筛选：
 
 ```bash
@@ -120,6 +122,34 @@ ruff 只检查正确性，不约束格式与风格。mypy 检查整个 `netizen_
 `IsolatedAsyncioTestCase.enterAsyncContext()` 交给调用者管理生命周期；测试之间不手工
 调用其他 TestCase 的 `asyncSetUp/asyncTearDown`。特定场景的故障注入和断言留在对应测试，
 已有支持代码按实际复用需要逐步迁入，不为单个用例建立通用框架。
+
+### 真实模型评测
+
+修改运行环境提示、输入包装、内置 Skill 描述或工具文案前，先用真实模型评测。
+评测使用自己的原生账号并消耗额度。以下命令在仓库根目录、已激活的开发环境中执行。
+结果写入 `--out` 指定的 JSON 文件，包含输入、回答和调用记录，保存在仓库外。
+
+```bash
+python scripts/evals/eval_codex.py --root . --out /tmp/new.json --model gpt-6.2-sol --effort low --group mention
+python scripts/evals/eval_agy.py --out /tmp/agy.json --group image
+python scripts/evals/eval_items.py --out /tmp/items.json --model gpt-6.2-sol --effort low --skills skills --phrase b weak_record
+python scripts/evals/summarize.py /tmp/old.json /tmp/new.json
+```
+
+三个评测脚本都可用 `--list` 查看分组和场景。用 `--group` 选组或直接写场景名，
+`--repeats` 指定每个场景的次数，`--jobs` 限制并发。agy 默认使用原生模型和思考强度。
+Codex 需已用文件方式登录，评测使用临时配置，禁止命令联网和提权。两端都用离线
+`lark-cli`。agy 以 turbo 模式运行，临时 HOME 链接原有的 `~/.gemini`，仍会使用其中的
+设置，命令没有沙箱，请用独立测试账号。评测不覆盖飞书投递和展示。
+
+先写定验收标准，再用同一套脚本和场景分别指定新旧源码目录（`--root` 默认当前仓库）。
+例如把第一条命令的 `--root` 换成旧目录、`--out` 换成 `/tmp/old.json`，再对比两份结果。
+事项评测需要飞书输入包装时，`--skills` 也指向对应目录下的 `skills`。记录模型和思考强度，
+除了通过率，还要逐条看工具调用、参数和结果。配额、限流或容量错误不计成败，补跑后再比较。
+
+跑 3 至 5 次可能看不出问题，跑 20 次才会暴露。明文禁止一种误用有时反会诱发它，
+要保留未加这句话的对照。调优和验收使用不同问法。事项的 `a`、`b` 两套问法都已用过，
+下一轮调优需要另准备一套未用过的验收问法。
 
 ### 修改数据库结构与持久化语义
 
