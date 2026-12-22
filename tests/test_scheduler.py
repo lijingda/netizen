@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -631,17 +632,17 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_scan_crossing_minute_boundary_rechecks_newly_due_plans(self):
         self.plan(once=True)
-        due_plans = self.store.due_plans
+        due_plan_keys = self.store.due_plan_keys
 
         def scan(**kwargs):
-            plans = due_plans(**kwargs)
+            keys = due_plan_keys(**kwargs)
             if self.now == 179.75:
                 self.now = 180.25
-            return plans
+            return keys
 
         await self.start()
         self.now = 179.75
-        with patch.object(self.store, "due_plans", side_effect=scan):
+        with patch.object(self.store, "due_plan_keys", side_effect=scan):
             await self.until(lambda: bool(self.dispatched))
         self.assertEqual([claim.run.due_at for claim in self.dispatched], [180])
 
@@ -654,11 +655,88 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([claim.plan.id for claim in self.dispatched], [due])
         self.assertTrue(all(self.store.list_runs(plan_id)[0].error_code == "missed" for plan_id in missed))
 
+    async def test_timer_survives_a_store_failure_and_claims_at_the_next_scan(self):
+        plan_id = self.plan()
+        failures = [sqlite3.OperationalError("database or disk is full")]
+        due_plan_keys = self.store.due_plan_keys
+
+        def scan(**kwargs):
+            if self.now == 160 and failures:
+                raise failures.pop()
+            return due_plan_keys(**kwargs)
+
+        await self.start()
+        with patch.object(self.store, "due_plan_keys", side_effect=scan):
+            self.now = 160
+            with self.assertLogs("netizen_cli.schedules.scheduler", level="ERROR"):
+                self.scheduler.wake()
+                await self.until(lambda: not failures)
+                await asyncio.sleep(0)
+            self.assertEqual(self.dispatched, [])
+            self.scheduler.wake()
+            await self.until(lambda: bool(self.dispatched))
+        self.assertEqual([(claim.plan.id, claim.run.due_at) for claim in self.dispatched], [(plan_id, 160)])
+
+    async def test_one_failing_or_unreadable_plan_does_not_stop_the_others(self):
+        unreadable, failing, healthy = self.plan(), self.plan(), self.plan()
+        self.store._db.execute("UPDATE schedule_plans SET schedule_json=replace(schedule_json, 'UTC', 'Gone/Zone') "
+                               "WHERE plan_id=?", (unreadable,))
+        claim_due = self.store.claim_due
+
+        def claim(plan_id, **kwargs):
+            if plan_id == failing and self.now == 160:
+                raise sqlite3.OperationalError("database or disk is full")
+            return claim_due(plan_id, **kwargs)
+
+        with patch.object(self.store, "claim_due", side_effect=claim), self.assertLogs(
+            "netizen_cli.schedules.scheduler", level="WARNING",
+        ):
+            await self.start()
+            self.now = 160
+            self.assertEqual(await self.scheduler.tick(), 1)
+            await self.scheduler.drain(asyncio.get_running_loop().time() + 1)
+            self.assertEqual([claim.plan.id for claim in self.dispatched], [healthy])
+            # The healthy plan's first Turn is still running, so only the failed one is claimed.
+            self.now = 220
+            self.assertEqual(await self.scheduler.tick(), 1)
+            await self.scheduler.drain(asyncio.get_running_loop().time() + 1)
+        self.assertEqual([claim.plan.id for claim in self.dispatched], [healthy, failing])
+
+    async def test_unsaved_dispatch_state_blocks_only_that_run_until_its_next_occurrence(self):
+        async def dispatch(claim):
+            self.dispatched.append(claim)
+            if len(self.dispatched) <= 2:
+                raise RuntimeError("publication failed")
+            self.native(claim.run.id)
+
+        self.scheduler = self.make_scheduler(dispatch)
+        plan_id = self.plan()
+        once_id = self.plan(schedule=ScheduleRule("once", "UTC", at="1970-01-01T00:02+00:00"))
+        await self.start()
+        self.now = 160
+        with patch.object(self.store, "release", side_effect=sqlite3.OperationalError("database or disk is full")), (
+            self.assertLogs("netizen_cli.schedules.scheduler", level="ERROR")
+        ):
+            self.assertEqual(await self.scheduler.tick(), 2)
+            await self.scheduler.drain(asyncio.get_running_loop().time() + 1)
+            await self.until(lambda: not self.scheduler._dispatches)
+        stuck = self.store.pending_for_plan(plan_id)
+        self.assertEqual(stuck.barrier, "held")
+        # A plan with no later occurrence is settled by an explicit refresh instead.
+        self.assertIsNone(await self.scheduler.refresh(once_id))
+        self.assertIsNone(self.store.pending_for_plan(once_id))
+        self.now = 220
+        self.assertEqual(await self.scheduler.tick(), 1)
+        await self.scheduler.drain(asyncio.get_running_loop().time() + 1)
+        settled = self.store.get_run(stuck.id)
+        self.assertEqual((settled.barrier, settled.error_code), ("released", "dispatch_incomplete"))
+        self.assertEqual(self.dispatched[-1].run.due_at, 220)
+
     async def test_wake_runs_timer_and_close_stops_new_claims(self):
         self.plan()
         await self.start()
-        with patch.object(self.store, "due_plans", wraps=self.store.due_plans) as due_plans:
-            await self.until(lambda: due_plans.called)
+        with patch.object(self.store, "due_plan_keys", wraps=self.store.due_plan_keys) as due_plan_keys:
+            await self.until(lambda: due_plan_keys.called)
             self.now = 160
             self.scheduler.wake()
             await self.until(lambda: bool(self.dispatched))
