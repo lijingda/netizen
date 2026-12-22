@@ -76,12 +76,29 @@ class ModelCatalogTest(unittest.TestCase):
             catalog.resolve(model_id="alpha", effort_id="low", service_tier_id="unlisted text")
         self.assertNotIn("unlisted text", str(caught.exception))
 
-    def test_nonempty_efforts_still_require_unique_levels_and_supported_default(self):
-        for levels in ([effort(Effort.LOW)] * 2, [effort(Effort.ULTRA_FUTURE)]):
-            with self.assertRaises(ModelCatalogError):
-                ModelCatalog.from_response(SimpleNamespace(data=[
-                    model("alpha", default=True, efforts=levels, default_effort=Effort.LOW),
-                ]))
+    def test_unsupported_default_only_blocks_default_selection_for_that_model(self):
+        response = ModelListResponse.model_validate({"data": [
+            {"id": key, "model": key, "displayName": key.upper(), "description": "", "hidden": False,
+             "isDefault": key == "alpha", "defaultReasoningEffort": default,
+             "supportedReasoningEfforts": [{"reasoningEffort": level, "description": level} for level in ("low", "high")]}
+            for key, default in (("alpha", "none"), ("beta", "medium"), ("gamma", "high"))
+        ]})
+        catalog = ModelCatalog.from_response(response)
+        self.assertEqual([item.default_effort_id for item in catalog.models], [None, None, "high"])
+        selected = catalog.resolve(model_id="gamma", effort_id=DEFAULT_EFFORT_ID, service_tier_id="default")
+        self.assertIs(selected.effort, ReasoningEffort.high)
+        for key in ("alpha", "beta"):
+            selected = catalog.resolve(model_id=key, effort_id="low", service_tier_id="default")
+            self.assertIs(selected.effort, ReasoningEffort.low)
+            with self.assertRaises(ModelCatalogError) as caught:
+                catalog.resolve(model_id=key, effort_id=DEFAULT_EFFORT_ID, service_tier_id="default")
+            self.assertEqual(str(caught.exception), f"Model {key.upper()} 没有默认 Effort，可选：low、high。请重新选择。")
+
+    def test_nonempty_efforts_still_require_unique_levels(self):
+        with self.assertRaisesRegex(ModelCatalogError, "重复 Effort"):
+            ModelCatalog.from_response(SimpleNamespace(data=[
+                model("alpha", default=True, efforts=[effort(Effort.LOW)] * 2, default_effort=Effort.LOW),
+            ]))
 
     def test_native_display_metadata_does_not_change_model_resolution(self) -> None:
         response = ModelListResponse.model_validate({"data": [{

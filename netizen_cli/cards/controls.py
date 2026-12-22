@@ -710,8 +710,12 @@ def _add_effort_panel(builder: Any, form_view: SessionFormView, catalog: ModelCa
         return
     lines = []
     for model in catalog.models:
-        choices = ("仅默认" if model.default_effort_id == DEFAULT_EFFORT_ID else
-                   f"默认 {effort_label(model.default_effort_id)}，可选 {model.effort_choices}")
+        if model.default_effort_id is None:
+            choices = f"无默认，可选 {model.effort_choices}"
+        elif model.default_effort_id == DEFAULT_EFFORT_ID:
+            choices = "仅默认"
+        else:
+            choices = f"默认 {effort_label(model.default_effort_id)}，可选 {model.effort_choices}"
         lines.append(f"{model.display_name}：{choices}")
     builder.raw({
         "tag": "collapsible_panel", "expanded": False,
@@ -732,7 +736,7 @@ def _model_settings_form_elements(
 ) -> list[dict[str, Any]]:
     default = catalog.default_model
     model_id: str | None = (
-        None if inherit_initial_when_unset else default.id
+        None if inherit_initial_when_unset or default.default_effort_id is None else default.id
     )
     effort_id = DEFAULT_EFFORT_ID
     service_tier_id = default.default_service_tier_id

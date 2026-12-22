@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -269,6 +270,12 @@ class SessionDefaultsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.runtime.model_catalog.await_count, 1)
         options = await self.service.manage({"mode": "options"})
         self.assertEqual(options["session_settings"]["turn_settings"]["effort_id"], "high")
+
+    async def test_options_inherit_when_default_model_has_no_default_effort(self):
+        self.runtime.model_catalog.return_value = ModelCatalog((replace(self.catalog.default_model, default_effort_id=None),))
+        options = await self.service.manage({"mode": "options"})
+        self.assertIsNone(options["models"][0]["default_effort_id"])
+        self.assertIsNone(options["session_settings"]["turn_settings"])
 
     async def test_explicit_model_validates_on_save_and_use_inheritance_skips_catalog(self):
         explicit = SessionSettings(turn_settings=BindingTurnSettings("model", "high", "default"))

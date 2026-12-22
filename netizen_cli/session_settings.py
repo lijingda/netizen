@@ -152,6 +152,8 @@ class SessionSettings:
         if catalog is None:
             return cls()
         model = catalog.default_model
+        if model.default_effort_id is None:
+            return cls()
         return cls(turn_settings=BindingTurnSettings(
             model.id, model.default_effort_id, model.default_service_tier_id,
         ))

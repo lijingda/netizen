@@ -4,6 +4,7 @@ import asyncio
 import unittest
 import uuid
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -12,6 +13,7 @@ from mcp.types import CallToolRequestParams
 
 from netizen_cli.channel.reply_events import PresentationKey
 from netizen_cli.config_file import ConfigFileSnapshot
+from netizen_cli.model_settings import ModelCatalog
 from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule, SessionPolicyService
 from netizen_cli.runtime.codex.session_reads import CodexSessionReads
 from netizen_cli.sessions.service import SessionService
@@ -665,6 +667,15 @@ class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(failed.exception.code, "invalid_model")
         self.assertEqual(self.channel.send_calls, [])
         self.runtime.native_thread_model.assert_not_awaited()
+
+    async def test_create_thread_without_default_effort_rejects_before_topic_creation(self):
+        model = replace(self.runtime.catalog.default_model, id="other", model="other", default_effort_id=None)
+        self.runtime.catalog = ModelCatalog((model,))
+        result = await self.service.call("create_thread", {"prompt": "任务", "model": "other"}, "native-source")
+        self.assertEqual(result["error"]["message"], "Model GPT Future 没有默认 Effort，可选：low、ultra。请重新选择。")
+        self.assertFalse(result["netizen"]["accepted"])
+        self.assertEqual(self.channel.send_calls, [])
+        self.runtime.submit_external.assert_not_awaited()
 
     async def test_preparation_failure_is_known_not_delivered(self):
         self.runtime.native_thread_model.side_effect = RuntimeError("source metadata unavailable")

@@ -477,6 +477,15 @@ class ScheduleServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plan["session_settings"]["turn_settings"]["effort_id"], "high")
         self.assertEqual(self.store.schedules.get(plan["id"]).session_settings.turn_settings.effort_id, "high")
 
+    async def test_new_plan_and_options_inherit_when_default_model_has_no_default_effort(self):
+        model = replace(self.session_catalog().default_model, default_effort_id=None)
+        self.runtime.catalog = ModelCatalog((model,))
+        options = await self.service.options()
+        self.assertIsNone(options["models"][0]["default_effort_id"])
+        self.assertIsNone(options["session_settings"]["turn_settings"])
+        plan = await self.create(native_thread_id=None, chat_id="explicit-chat", project="p")
+        self.assertIsNone(plan["session_settings"]["turn_settings"])
+
     async def test_new_session_defaults_match_catalog_without_overriding_native_inheritance(self):
         catalog = self.session_catalog()
         inherited = await self.create()

@@ -117,6 +117,12 @@ class DefaultsCardsTest(unittest.TestCase):
                 self.assertIsNone(request["expected_revision"])
                 self.assertNotIn("删除默认配置", str(card.card))
 
+    def test_unconfigured_inherits_when_default_model_has_no_default_effort(self):
+        self.catalog = ModelCatalog((replace(self.catalog.default_model, default_effort_id=None),))
+        card = self.card(view={**self.view, "exact": None, "effective": None})
+        self.assertEqual(form_values(card)["defaults_session_model"], _new_model_reference(None))
+        self.assertEqual(form_values(self.card())["defaults_session_effort"], "high")
+
     def test_unavailable_catalog_retains_default_effort_id_with_display_label(self):
         settings = SessionSettings(BindingTurnSettings("plain", DEFAULT_EFFORT_ID, "default"))
         record = {**self.record, "session_settings": settings.to_dict()}
