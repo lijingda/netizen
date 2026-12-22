@@ -230,7 +230,7 @@ class WorktreeServiceTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_slow_git_changes_use_the_operation_budget_not_the_single_command_limit(self):
         # The delayed changes each need longer than the 0.3 s single-command limit.
-        self.service._git = SlowGit({"fetch", "reset", "remove"}, delay=0.6, timeout=0.3)
+        self.service._git = SlowGit({"fetch", "add", "reset", "remove"}, delay=0.6, timeout=0.3)
         self.service._settings = WorktreeSettingsService(WorktreeSettings(fetch_before_create=True),
                                                          default_root=self.root / "managed")
         resource = await self.resource()
@@ -240,18 +240,22 @@ class WorktreeServiceTest(unittest.IsolatedAsyncioTestCase):
         deleted = await self.service.delete(resource["id"], expected_fingerprint=preview["fingerprint"])
         self.assertTrue(deleted["deleted"], deleted)
         self.assertFalse(Path(resource["root"]).exists())
-        self.assertEqual(self.service._git.delayed, ["fetch", "reset", "remove"])
+        self.assertEqual(self.service._git.delayed, ["fetch", "add", "reset", "remove"])
 
-    async def test_fetch_that_exhausts_the_creation_budget_leaves_no_registration(self):
-        self.service._git = SlowGit({"fetch"}, delay=30)
-        self.service._settings = WorktreeSettingsService(WorktreeSettings(fetch_before_create=True),
-                                                         default_root=self.root / "managed")
-        with (patch("netizen_cli.worktrees.service._MUTATION_SECONDS", 3.0),
-              patch("netizen_cli.worktrees.service._GIT_SETTLE_SECONDS", 2.0),
-              self.assertRaises(WorktreeError) as raised):
-            await self.resource()
-        self.assertEqual(raised.exception.code, "unavailable")
-        self.assertEqual(self.store.worktrees.list_for_project("repo"), ())
+    async def test_budget_exhausted_before_checkout_leaves_no_registration(self):
+        # "config" is the last read before Git starts to add the worktree.
+        for command in ("fetch", "config"):
+            with self.subTest(command=command):
+                self.service._git = SlowGit({command}, delay=30)
+                self.service._settings = WorktreeSettingsService(WorktreeSettings(fetch_before_create=True),
+                                                                 default_root=self.root / "managed")
+                with (patch("netizen_cli.worktrees.service._MUTATION_SECONDS", 4.0),
+                      patch("netizen_cli.worktrees.service._GIT_SETTLE_SECONDS", 2.0),
+                      self.assertRaises(WorktreeError) as raised):
+                    await self.resource()
+                self.assertEqual(self.service._git.delayed, [command])
+                self.assertEqual(raised.exception.code, "unavailable")
+                self.assertEqual(self.store.worktrees.list_for_project("repo"), ())
 
     async def test_changed_reservation_is_retained_when_unstarted_cleanup_is_rejected(self):
         with patch.object(self.store.worktrees, "discard_unstarted", side_effect=WorktreeConflict("changed")):
