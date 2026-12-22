@@ -160,7 +160,10 @@ Admin `/worktrees` 进入、分页及手动刷新时查询当前页，列表仅�
 
 配置复用实例 `config.yaml` 的 `worktrees.root` 与 `fetchBeforeCreate`：默认根为
 `<instance-root>/worktrees`、fetch 关闭；改根只影响后续新建，开启 fetch 后失败则停止
-创建。实例卸载/purge 不删除 Worktree 成果，但 purge 清理数据库后受管登记也消失，
+创建。单条只读 Git 命令限时 15 秒；fetch、建立工作区、检出和移除使用所属操作的剩余预算
+（共享创建 120 秒，移除不超过调用方截止时间），大仓库不因单条命令超过 15 秒而失败。创建
+预算末尾留 5 秒终止 Git 并保存确切结果，使 fetch 超时仍按“未开始创建”撤销预留登记。
+实例卸载/purge 不删除 Worktree 成果，但 purge 清理数据库后受管登记也消失，
 保留目录不会被自动重建登记或收编。部署与真人验收状态见
 [Worktree 专项验收](deployment.md#受管-worktree-专项验收)，不能以文档存在视为已部署或 live 通过。
 

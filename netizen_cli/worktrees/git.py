@@ -172,6 +172,8 @@ def _token_parts(token: str) -> list[tuple[int, ...]]:
 
 
 class WorktreeGit:
+    """``timeout`` bounds one command; a mutation given a ``deadline`` runs until then."""
+
     def __init__(self, *, timeout: float = 15.0,
                  environment: dict[str, str] | None = None) -> None:
         if timeout <= 0:
@@ -187,6 +189,7 @@ class WorktreeGit:
         allowed: tuple[int, ...] = (0,),
         options: tuple[str, ...] = (),
         on_record: Callable[[str], bool] | None = None,
+        deadline: float | None = None,
     ) -> tuple[int, str]:
         process: asyncio.subprocess.Process | None = None
         spawning: asyncio.Task[asyncio.subprocess.Process] | None = None
@@ -251,7 +254,8 @@ class WorktreeGit:
                 pass
 
         try:
-            async with asyncio.timeout(self.timeout):
+            limit = asyncio.timeout(self.timeout) if deadline is None else asyncio.timeout_at(deadline)
+            async with limit:
                 spawning = asyncio.create_task(asyncio.create_subprocess_exec(
                     "git", *_ISOLATED_OPTIONS, *options, "-C", str(cwd), *args,
                     env={**_environment(), **self.environment}, stdin=asyncio.subprocess.DEVNULL,
@@ -392,6 +396,7 @@ class WorktreeGit:
         branch: str | None = None,
         fetch: bool = False,
         agent_default: bool = False,
+        deadline: float | None = None,
     ) -> CreatedWorktree:
         # This is operation-wide evidence, not the outcome of the last Git
         # subprocess: reset may fail to start after add already created files.
@@ -419,7 +424,7 @@ class WorktreeGit:
                 if code == 0:
                     raise GitError("create", "new branch already exists", outcome="not_started")
             if fetch:
-                await self._run(info.root, "fetch", "--all", "--no-recurse-submodules", mutating=True)
+                await self._run(info.root, "fetch", "--all", "--no-recurse-submodules", mutating=True, deadline=deadline)
             if mode == "existing":
                 if ref is not None:
                     raise GitError("create", "existing checkout uses the branch tip, not a separate base", outcome="not_started")
@@ -445,12 +450,13 @@ class WorktreeGit:
                 args.extend(("-b", str(branch)))
             args.extend(("--", str(target), str(branch) if mode == "existing" else commit))
             add_started = True
-            await self._run(info.root, *args, mutating=True, options=filters)
+            await self._run(info.root, *args, mutating=True, options=filters, deadline=deadline)
             # Never reset an existing branch to the previously-read tip: another Git
             # client may have advanced it before worktree add acquired the branch.
             # Conditional configuration can enable filters only in this checkout.
             filters = await self._filters(target)
-            await self._run(target, "reset", "--hard", "--no-recurse-submodules", "HEAD", mutating=True, options=filters)
+            await self._run(target, "reset", "--hard", "--no-recurse-submodules", "HEAD", mutating=True, options=filters,
+                            deadline=deadline)
             _, git_output = await self._run(target, "rev-parse", "--absolute-git-dir")
             git_dir = Path(git_output.strip()).resolve(strict=True)
             actual_cwd = target / info.relative_cwd
@@ -581,7 +587,7 @@ class WorktreeGit:
         except (OSError, GitError) as error:
             return DeleteCheck(WorktreeState("unknown", detail=str(error)), False, (str(error),))
 
-    async def remove(self, identity: WorktreeIdentity) -> None:
+    async def remove(self, identity: WorktreeIdentity, *, deadline: float | None = None) -> None:
         check = await self.preflight_delete(identity)
         if not check.safe:
             raise GitError("remove", "; ".join(check.reasons), outcome="not_started")
@@ -598,7 +604,7 @@ class WorktreeGit:
             filters += await self._filters(identity.root)
         await self._run(
             identity.common_dir, "worktree", "remove", "--", str(identity.root),
-            mutating=True, options=(f"--git-dir={identity.common_dir}", *filters),
+            mutating=True, options=(f"--git-dir={identity.common_dir}", *filters), deadline=deadline,
         )
         if identity.root.exists() or identity.git_dir.exists():
             raise GitError("remove", "Git returned success but resource remains", outcome="unknown")
