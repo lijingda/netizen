@@ -1198,6 +1198,12 @@ def _configure_logging() -> None:
 def main() -> None:
     try:
         _run_service()
+    except NativeConnectionLost:
+        # Interpreter shutdown can wait forever for SDK workers blocked after disconnect.
+        try:
+            logging.shutdown()
+        finally:
+            os._exit(1)
     except StartupRejected as error:
         if os.environ.get("NETIZEN_CLI_SERVICE") != "1":
             raise

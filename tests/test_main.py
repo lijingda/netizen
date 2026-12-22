@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import unittest
 from dataclasses import replace
@@ -539,6 +540,30 @@ class MainConfigurationTest(unittest.TestCase):
                 with self.assertRaises(type(error)) as failure:
                     main()
                 self.assertIs(failure.exception, error)
+
+    def test_native_connection_loss_flushes_logs_and_exits_with_blocked_worker(self) -> None:
+        script = textwrap.dedent("""
+            import logging
+            from concurrent.futures import ThreadPoolExecutor
+            from logging.handlers import MemoryHandler
+            from threading import Event
+            from netizen_cli import main
+
+            def run_service():
+                handler = MemoryHandler(10, flushLevel=logging.CRITICAL, target=logging.StreamHandler())
+                logging.basicConfig(handlers=[handler], force=True)
+                logging.error("connection lost before exit")
+                ThreadPoolExecutor(max_workers=1).submit(Event().wait)
+                raise main.NativeConnectionLost()
+
+            main._run_service = run_service
+            main.main()
+        """)
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("connection lost before exit", result.stderr)
 
     def test_main_rejects_cross_instance_configured_state_before_log_or_database(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
