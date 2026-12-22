@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
@@ -55,6 +56,17 @@ class SurfaceProbeTests(unittest.TestCase):
         value = {"groups": [{"name": "private"}, {"name": "other"}], "n": 2, "ok": False, "empty": None}
         self.assertEqual(probe.json_shape(value), {
             "groups": [{"name": "string"}], "n": "number", "ok": "boolean", "empty": "null"})
+
+    def test_help_is_read_from_stderr_and_must_not_be_empty(self):
+        with TemporaryDirectory() as temp:
+            program = Path(temp) / "agy"
+            program.write_text("#!/bin/sh\necho 'Usage of agy:' >&2\necho 1.0\n")
+            program.chmod(0o700)
+            self.assertEqual(asyncio.run(probe.cli(str(program), "--help", help_text=True)), "Usage of agy:\n1.0")
+            self.assertEqual(asyncio.run(probe.cli(str(program), "--version")), "1.0")
+            program.write_text("#!/bin/sh\n")
+            with self.assertRaises(RuntimeError):
+                asyncio.run(probe.cli(str(program), "--help", help_text=True))
 
     def test_normalizes_nested_ids_and_paths_longest_first(self):
         data = {"session-id": ["/fixture/bin/agy /fixture/tmp/work", "/fixture/session-id", 2]}

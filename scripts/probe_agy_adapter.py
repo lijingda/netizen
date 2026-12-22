@@ -385,7 +385,10 @@ class Probe:
         body = (builtin_skill_root() / "netizen-user-guide" / "SKILL.md").read_text()
         expected = body.split("\n# ", 1)[1].split("\n", 1)[1].lstrip().splitlines()[0]
         check(expected in (end.final_response or ""), "resumed-skill-content")
-        return {"explicit_close": True, "resumed_packaged_skill": True}
+        await self.prompt("Run the literal shell command `touch netizen-resume-cwd-probe` exactly once in the "
+                          "current directory. Do not use cd, an absolute path or a working directory override.")
+        check((self.cwd / "netizen-resume-cwd-probe").is_file(), "resumed-command-in-cwd")
+        return {"explicit_close": True, "resumed_packaged_skill": True, "resumed_command_in_cwd": True}
 
     async def model(self):
         provider = AgyStoredModels(self.runtime.process, self.cwd.parent / "model-catalog")

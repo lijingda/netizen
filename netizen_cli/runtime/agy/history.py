@@ -17,7 +17,12 @@ from typing import BinaryIO
 from ...bindings import ThreadBinding
 from ...management.blocking_io import BoundedBlockingIOExecutor
 from ...management_errors import ConversationReadError
-from ...prompt_projection import project_conversation_input
+from ...prompt_projection import (
+    ConversationInput,
+    project_conversation_image_label,
+    project_conversation_input,
+    project_conversation_parts,
+)
 from ..contracts import ActiveTurnSnapshot, NativeConversationPage, NativeConversationTurn
 from .catalog import native_timestamp
 from .process import AgyProcess, valid_session_id
@@ -45,6 +50,7 @@ class _Step:
     kind: str
     timestamp: int
     content: str
+    media_count: int
     has_tool_calls: bool
     canceled: bool
 
@@ -62,8 +68,10 @@ def _decode(line: bytes) -> _Step | None:
             or not isinstance(kind, str) or timestamp is None):
         return None
     content = row.get("content")
+    media = row.get("media")
     calls = row.get("tool_calls")
     return _Step(index, kind, timestamp, content if isinstance(content, str) else "",
+                 len(media) if isinstance(media, list) else 0,
                  isinstance(calls, list) and bool(calls), row.get("status") == "CANCELED")
 
 
@@ -78,6 +86,33 @@ def _request(content: str) -> str | None:
     if end is None:
         return None
     return tail[:end].removeprefix("\n").removesuffix("\n")
+
+
+def _project_inputs(body: str, media_count: int) -> tuple[ConversationInput, ...]:
+    # agy concatenates the text blocks from execution._blocks without separators.
+    # Look one label past the media count so a partial match never consumes a prefix.
+    if media_count:
+        decoder = json.JSONDecoder()
+        labels: list[str] = []
+        start = 0
+        while len(labels) <= media_count and body.startswith("{", start):
+            try:
+                _, end = decoder.raw_decode(body, start)
+            except (ValueError, RecursionError):
+                break
+            label = body[start:end]
+            if project_conversation_image_label(label) is None:
+                break
+            labels.append(label)
+            start = end
+        if len(labels) == media_count and not body[start:start + 1].isspace():
+            parts: list[tuple[str, object]] = []
+            for label in labels:
+                parts.extend((("text", label), ("image", None)))
+            if start < len(body):
+                parts.append(("text", body[start:]))
+            return tuple(value for value, _ in project_conversation_parts(parts))
+    return (project_conversation_input(body),)
 
 
 # Larger than a complete Admin response. Never skip an undecodable large record
@@ -126,7 +161,7 @@ def _read_page(home: Path, session_id: str, cursor: str | None, limit: int) -> N
                         cursor_found = True
                         break
                     body = _request(step.content)
-                    inputs = () if body is None else (project_conversation_input(body),)
+                    inputs = () if body is None else _project_inputs(body, step.media_count)
                     window.append(NativeConversationTurn(turn_id, None, inputs, started_at=step.timestamp))
                     turns_seen += 1
                     has_current_input = True

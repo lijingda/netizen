@@ -250,10 +250,12 @@ async def acp_facts(client, observed, work, extra):
     return facts
 
 
-async def cli(program, *args, clean=False):
+async def cli(program, *args, clean=False, help_text=False):
     null = asyncio.subprocess.DEVNULL
     async with asyncio.timeout(60):
-        child = await asyncio.create_subprocess_exec(program, *args, stdin=null, stderr=null,
+        # agy prints help to stderr; other output read here is on stdout.
+        child = await asyncio.create_subprocess_exec(program, *args, stdin=null,
+                                                     stderr=asyncio.subprocess.STDOUT if help_text else null,
                                                      stdout=null if clean else asyncio.subprocess.PIPE)
         try:
             output, _ = await child.communicate()
@@ -264,7 +266,7 @@ async def cli(program, *args, clean=False):
                 await child.wait()
         if clean:
             return child.returncode
-        if child.returncode:
+        if child.returncode or help_text and not output.strip():
             raise RuntimeError("agy command failed")
         return output.decode().strip()
 
@@ -313,7 +315,7 @@ async def capture(root: Path) -> dict[str, Any]:
     known = schema.SessionNotification.model_json_schema()["properties"]["update"]["discriminator"]["mapping"]
     facts["update_kinds"] = sorted(observed.kinds)
     facts["unknown_update_kinds"] = sorted(observed.kinds.difference(known))
-    facts["help"] = {args: await cli(program, *args.split()) for args in (
+    facts["help"] = {args: await cli(program, *args.split(), help_text=True) for args in (
         "--help", "help acp", "help conversations", "conversations clean --help", "help usage")}
     facts["usage_json_shape"] = json_shape(json.loads(await cli(program, "usage", "--json")))
     facts["cli_version_after"] = await cli(program, "--version")

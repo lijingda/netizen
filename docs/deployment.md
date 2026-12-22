@@ -298,7 +298,7 @@ container 两类 live probe。probe 要同时证明 lower/upper exact endpoint �
 agy 不固定版本，原生更新本身不触发逐版验收（[ADR 0116](adr/0116-integrate-antigravity-over-acp-v1-as-a-session-stream-backend.md) 第 5 条），实例在空闲时切换到新安装的版本（[ADR 0121](adr/0121-switch-the-agy-process-to-the-installed-version-when-idle.md)）。维护者要求审查新版本时，按本节进行。审查回答三件事：Netizen 是否要改；版本下限是否要提高；有移除条件的例外和关闭项能否移除。测试通过只证明已覆盖的行为，不能代替逐条审查。
 
 1. **确定基线。** 记录上次审查的版本（或当前下限）和目标版本。在隔离副本上运行 `agy update`，确认目标是否为最新稳定版。旧版本可取安装目录中 `agy update` 留下的 `agy.<纳秒>.old`，或上次审查保存的副本。
-2. **准备隔离环境。** 每个版本用一个一次性 HOME：复制服务账号的 agy 登录文件（`~/.gemini/antigravity-cli/antigravity-oauth-token` 和 `~/.config/antigravity/`，保持 0600），去掉 `XDG_*`，让 `PATH` 先找到该 HOME 中的副本；结束后删除复制的登录文件。不在真实 HOME 上运行旧版本。`agy usage` 等非 ACP 命令会启动原生后台更新，可能把旧副本换成新版本，所以每次采集前后核对 `agy --version`。
+2. **准备隔离环境。** 每个版本用一个一次性 HOME：复制服务账号的 agy 登录文件（`~/.gemini/antigravity-cli/antigravity-oauth-token` 和 `~/.config/antigravity/`，保持 0600），去掉 `XDG_*`，让 `PATH` 先找到该 HOME 中的副本；结束后删除复制的登录文件。不在真实 HOME 上运行旧版本。`agy usage` 等非 ACP 命令会启动原生后台更新，约一分钟后才把旧副本换成新版本，命令刚结束时核对版本发现不了。因此把副本所在目录设为只读（`chmod a-w`），更新程序会跳过不可写的安装目录。只改隔离 HOME 中的副本目录，不改服务账号的安装目录，后者照常自动更新；每次采集前仍核对 `agy --version`。
 3. **读完更新说明。** 用 `agy changelog` 列出区间内的全部条目，逐条判断是否触及下表的边界。触及的条目都要实测，不凭说明推断。
 4. **对比接口表面。** 在两个版本的隔离 HOME 中分别运行 `python -m scripts.probe_agy_surface --live --output <新文件>`，再用 `--compare <旧> <新>` 生成差异。[脚本](../scripts/probe_agy_surface.py)记录握手与能力、`session/new` 的配置和模式、命令列表、Netizen 读取的模型目录及其与新会话实测值是否一致、`session/list` 的行字段和特殊字符 cwd 的往返、裸 `/usage` 的应答形状、记录文件的步骤类型和字段、固定 SDK 不认识的更新类型，以及 CLI 帮助和 `usage --json` 的字段形状。它只产生原始材料：空差异不代表行为没有变化；脚本不适用于新版本时，在本次审查中修正它。
 5. **按边界核对。**

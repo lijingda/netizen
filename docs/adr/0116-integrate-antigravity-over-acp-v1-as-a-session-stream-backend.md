@@ -191,7 +191,7 @@ AGENTS.md 禁止解析 CLI 输出。本例外只看退出码，不读输出：
 `agy` 把每个会话的步骤逐行写入 `transcript.jsonl`。hooks 文档公开了它的位置（`<app_data_dir>/brain/<会话 ID>/.system_generated/logs/transcript.jsonl`），没有公开格式。Orca 的跨 agent 历史浏览也读这个文件。ACP v1 和 v2 草案都没有只读的历史查询接口：`session/load` 整段回放并附着会话，重新加载运行中的会话会以 `cancelled` 结束当前 prompt（1.5.1 更新说明）。ADR 0096 规定不解析原生文件，本条是 `agy` 的例外，Codex 不变。调研记录在本地研究目录 `docs/research/antigravity/AG-HISTORY.md`。
 
 - **读取**：只读这个文件。路径由 Netizen 启动 `agy` 时的 HOME 和默认应用目录 `antigravity-cli` 得出，会话 ID 先校验格式。不读会话数据库，不写文件，不建索引或缓存。在执行器中整份流式读取，忽略末尾未写完的行。实测约 2 ms/MiB，维护者最长的一个会话为 2.7 MiB，低于 ADR 0096 接受的 Codex legacy 读取成本。同目录的分块文件 `chunks/transcript/*.jsonl` 不读：在这个 28 个分块的会话上，分块按序拼接后与整份文件逐字节相同。
-- **分轮**：每个 `USER_INPUT` 步骤开启一轮，运行中追加的输入也各成一轮。输入取 `<USER_REQUEST>` 内的正文，再按 ADR 0096 识别 Netizen 外层结构。回答取到下一个 `USER_INPUT` 之前、最后一个有正文且不调用工具的 `PLANNER_RESPONSE`；之后又有调用工具的 `PLANNER_RESPONSE` 时，前面的正文算进展，这一轮没有回答，与飞书的实时展示一致。agent 自发段由 `SYSTEM_MESSAGE` 唤醒，不另起一轮，它的回答算作当前轮的最新回答。时间取步骤的 `created_at`。
+- **分轮**：每个 `USER_INPUT` 步骤开启一轮，运行中追加的输入也各成一轮。输入取 `<USER_REQUEST>` 内的正文。`agy` 将文本块直接拼接，不加分隔符。仅当开头连续的 Netizen 图片标签与该步骤的 `media` 列表一一对应且拼接格式吻合时，才还原标签、图片和剩余正文，按 ADR 0096 展示图片说明和请求。否则按原有规则识别整段正文。回答取到下一个 `USER_INPUT` 之前、最后一个有正文且不调用工具的 `PLANNER_RESPONSE`；之后又有调用工具的 `PLANNER_RESPONSE` 时，前面的正文算进展，这一轮没有回答，与飞书的实时展示一致。agent 自发段由 `SYSTEM_MESSAGE` 唤醒，不另起一轮，它的回答算作当前轮的最新回答。时间取步骤的 `created_at`。
 - **不展示**：`thinking`、工具调用、工具输出（`GENERIC`）、`SYSTEM_MESSAGE` 和错误详情。
 - **状态**：文件没有轮次状态，步骤状态也不可靠（后台任务的步骤完成后仍是 `RUNNING`）。只有最新一轮在该 Binding 有打开的段时显示运行中，其余轮不显示状态。2026-12-11 修订：一轮内出现状态为 `CANCELED` 的步骤时，该轮标为已中断；实测 `/stop` 打断的工具步骤记为 `CANCELED`。停止发生在 agent 等待后台任务期间时，记录里没有 `CANCELED` 步骤：该工具步骤仍是 `RUNNING`，取消只在下一轮开头以文字系统消息出现。适配器不解析这类文字，该轮不标状态。
 - **分页**：沿用 ADR 0096 的每页十轮、最新在下、加载更早和大页回退。游标是该轮首个步骤的 `step_index`，对不上时从最新页重新开始。
@@ -258,7 +258,7 @@ ADR 0111 第 5 节第 6 条改为：
    - 主 agent 和子 agent 的 MCP 身份；
    - 审批卡：经维护者同意临时添加 `ask` 规则实测，turbo 下该规则被自动批准，没有权限请求（2026-12-09），1.5.32 上该规则发起权限请求（2026-12-17，见第 4 条修订）；审批卡的卡片与回答由合成测试覆盖；
    - 表单提问；
-   - 恢复会话后 Skills 根仍然生效；
+   - 恢复会话后 Skills 根仍然生效，使用相对路径的命令在 Binding 的工作目录中执行；
    - fork 的子会话 cwd；
    - close，以及 CLI 删除的两种待确认情况：ID 不存在时退出码为 1，别的客户端打开时删除照常成功（2026-12-09）；
    - 进程重启后恢复会话时，`agy` 是否自行继续中断的工作；

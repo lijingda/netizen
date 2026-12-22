@@ -5,10 +5,14 @@ import os
 from unittest.mock import patch
 
 from netizen_cli.admin.answer_previews import render_conversation_page
+from netizen_cli.image_inputs import ImageReference, PreparedImage, compose_multimodal_input
 from netizen_cli.management_errors import ConversationReadError
-from netizen_cli.prompt_projection import CurrentMessageProjection, render_plain_prompt
+from netizen_cli.prompt_projection import CurrentMessageProjection, project_conversation_input, render_plain_prompt
+from netizen_cli.quoted_context import compose_quoted_prompt
+from netizen_cli.runtime.agy.execution import _blocks
 from netizen_cli.runtime.agy.history import AgyConversationRecords
 from tests.support.agy_channel import AgyChannelFixture
+from tests.support.channel_messages import quoted_inbound
 from tests.test_agy_execution import expect_prompt, response, text_update
 from tests.test_agy_process import FIXTURES, ScriptedAcpTest
 
@@ -117,6 +121,53 @@ class TranscriptTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertIn("5 malformed", " ".join(log.output))
         self.assertEqual([(p.text, p.source, p.display_name, p.raw) for p in page.turns[0].inputs],
                          [("example", "飞书消息", "Person", False)])
+
+    async def test_image_labels_require_matching_media_and_native_block_layout(self):
+        self.store.assign_native_thread_id(self.binding.id, self.session_id)
+        current = CurrentMessageProjection("m", "post", "full_multimodal", {"display_name": "Person"}, "request")
+        plain = render_plain_prompt(current)
+        quote = compose_quoted_prompt(quoted_inbound(content_text="private quote"), current)
+        self.assertIn("private quote", quote)
+        self.assertIn("netizen_runtime_guidance", quote)
+
+        def native_body(text, *sources):
+            images = tuple(PreparedImage(ImageReference(source, "m", str(i)), "image/png", 1, "data:image/png;base64,eA==")
+                           for i, source in enumerate(sources))
+            blocks = _blocks(compose_multimodal_input(text, images=images))
+            return ("".join(b.text for b in blocks if b.type == "text"), [{} for b in blocks if b.type == "image"])
+
+        image = "〔图片：当前消息/1；此处仅显示说明〕"
+        quoted_image = "〔图片：引用/1；此处仅显示说明〕"
+        for name, text, sources, expected in (
+            ("no image", quote, (), [("request", 1)]),
+            ("image", plain, ("current_message",), [(image, 0), ("request", 0)]),
+            ("image and quote", quote, ("current_message",), [(image, 0), ("request", 1)]),
+            ("mixed sources", quote, ("current_message", "quoted_message"),
+             [(quoted_image, 0), (image, 0), ("request", 1)]),
+            ("image only", "", ("current_message",), [(image, 0)]),
+        ):
+            with self.subTest(name=name):
+                body, media = native_body(text, *sources)
+                self.path.write_bytes(record(0, body, media=media))
+                inputs = (await self.read()).turns[0].inputs
+                self.assertEqual([(p.text, p.quoted_count) for p in inputs], expected)
+                self.assertFalse(any(p.raw for p in inputs))
+
+        label, media = native_body("", "current_message")
+        pair, two_media = native_body(quote, "current_message", "quoted_message")
+        for name, body, extra in (
+            ("typed label", label + quote, {}),
+            ("invalid media", label + quote, {"media": "image"}),
+            ("missing label", label + quote, {"media": two_media}),
+            ("extra label", pair, {"media": media}),
+            ("forged label", label.replace("current_message", "unknown") + quote, {"media": media}),
+            ("invalid JSON", label[:-1] + quote, {"media": media}),
+            ("separated labels", label + "\n" + label + quote, {"media": two_media}),
+            ("separated request", label + "\n" + quote, {"media": media}),
+        ):
+            with self.subTest(name=name):
+                self.path.write_bytes(record(0, body, **extra))
+                self.assertEqual((await self.read()).turns[0].inputs, (project_conversation_input(body),))
 
     async def test_malformed_input_breaks_answer_and_status_attribution_until_next_input(self):
         self.store.assign_native_thread_id(self.binding.id, self.session_id)
