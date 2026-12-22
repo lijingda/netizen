@@ -241,12 +241,8 @@ class GoalRuntime(TurnObservationRuntime):
             raise GoalStateUnknown(
                 "Codex Goal 已启动，但 generation 无法确认；服务已关闭 admission。"
             ) from error
-        if (
-            started is None
-            or started.thread_id != thread.id
-            or started.status is not GoalStatus.ACTIVE
-            or started.objective != objective
-        ):
+        # The stream may already have ended. This read identifies its generation.
+        if started is None or started.thread_id != thread.id or started.objective != objective:
             receipt_attempted.set()
             self.close_admission()
             active.state = GoalOperationState.UNKNOWN
@@ -423,7 +419,6 @@ class GoalRuntime(TurnObservationRuntime):
         if (
             resumed is None
             or resumed.thread_id != thread.id
-            or resumed.status is not GoalStatus.ACTIVE
             or not _same_goal_generation(active, resumed)
         ):
             receipt_attempted.set()

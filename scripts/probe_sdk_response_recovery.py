@@ -281,7 +281,6 @@ async def failure_containment_case(root: Path) -> dict[str, Any]:
                 store.open_side_topic(record.id, name)
                 return record.id
 
-            goal_gate = threading.Event()
             try:
                 seed = await say(parent, "seed")
                 peer = await say(other, "other")
@@ -296,10 +295,7 @@ async def failure_containment_case(root: Path) -> dict[str, Any]:
                 assert continued.thread_id == failed.thread_id and continued.final_response == "Side continued."
                 assert (await runtime.close_side(side)).state is SideTopicState.CLOSED
 
-                # Keep the Goal active until the start receipt has captured its generation.
-                provider.response_gates[len(provider.requests) + 1] = goal_gate
                 started = await runtime.start_goal(binding=parent, cwd=cwd, objective="probe", **owner)
-                goal_gate.set()
                 goal = await finish(started)
                 assert goal.final_turn_status == "failed" and goal.goal.status is GoalStatus.BLOCKED
                 assert goal.error is None and goal.native_failure_detail
@@ -342,7 +338,6 @@ async def failure_containment_case(root: Path) -> dict[str, Any]:
                     "model_request_count": len(provider.requests),
                 }
             finally:
-                goal_gate.set()
                 try:
                     await runtime.interrupt_all()
                 finally:

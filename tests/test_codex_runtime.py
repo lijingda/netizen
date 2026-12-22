@@ -9304,6 +9304,90 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(len(self.codex.handles), 1)
 
+    async def test_goal_ending_before_start_or_resume_confirmation(self) -> None:
+        class EarlyTerminalControl(FakeGoalControl):
+            async def get(self, thread_id):
+                if self.handles and not self.handles[0].is_finished():
+                    handle = self.handles[0]
+                    handle.finish(goal_status=status, turn_status=turn_status)
+                    if turn_status == "failed":
+                        handle.record.error = TurnError(message="immediate failure")
+                        handle.record.items = []
+                        self.codex.read_statuses.extend(["systemError", "systemError"])
+                return await super().get(thread_id)
+
+        binding = self.binding()
+        self.store.assign_native_thread_id(binding.id, "native-1")
+        binding = self.store.get(binding.id)
+        for operation in ("start", "resume"):
+            for status, turn_status in ((GoalStatus.BLOCKED, "failed"), (GoalStatus.COMPLETE, "completed")):
+                with self.subTest(operation=operation, status=status):
+                    codex = FakeCodex()
+                    control = EarlyTerminalControl(codex)
+                    delivered = AsyncMock()
+                    runtime = CodexRuntime(
+                        codex=codex, bindings=self.store, terminal_cleanup=self.cleanup,
+                        goal_control=control, on_completion=delivered, poll_interval_seconds=0,
+                    )
+                    self.addAsyncCleanup(runtime.cancel_tasks)
+                    if operation == "start":
+                        submission = await runtime.start_goal(
+                            binding=binding, objective="ship safely", owner_id="ou_user", origin=object(),
+                        )
+                    else:
+                        control.persisted = goal_snapshot(GoalStatus.PAUSED)
+                        submission = await runtime.resume_goal(binding=binding, owner_id="ou_user", origin=object())
+                    self.assertEqual(runtime.active_goal(binding.id).persisted.status, status)
+                    submission.release_receipt_attempt()
+                    self.assertTrue(await runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
+                    delivered.assert_awaited_once()
+                    outcome = delivered.await_args.args[0]
+                    self.assertIsInstance(outcome, GoalOutcome)
+                    self.assertIsNone(outcome.error)
+                    self.assertEqual((outcome.goal.status, outcome.final_turn_status), (status, turn_status))
+                    self.assertEqual(outcome.logical_turn_id, submission.logical_turn_id)
+                    self.assertEqual(outcome.final_physical_turn_id, control.handles[0].record.id)
+                    self.assertEqual(control.handles[0].wait_terminal_calls, 1)
+                    self.assertEqual(control.clear_calls, ["native-1"] if status is GoalStatus.COMPLETE else [])
+                    self.assertIsNone(runtime.active_goal(binding.id))
+                    self.assertTrue(runtime._accepting)
+
+    async def test_goal_confirmation_requires_matching_generation(self) -> None:
+        binding = self.binding()
+        self.store.assign_native_thread_id(binding.id, "native-1")
+        binding = self.store.get(binding.id)
+        for operation in ("start", "resume"):
+            confirmations = [
+                None,
+                goal_snapshot(GoalStatus.BLOCKED, thread_id="other"),
+                goal_snapshot(GoalStatus.BLOCKED, objective="other"),
+            ]
+            if operation == "resume":
+                confirmations.append(goal_snapshot(GoalStatus.BLOCKED, created_at=2))
+            for snapshot in confirmations:
+                with self.subTest(operation=operation, snapshot=snapshot):
+                    codex = FakeCodex()
+                    control = FakeGoalControl(codex)
+                    if operation == "resume":
+                        control.persisted = goal_snapshot(GoalStatus.PAUSED)
+                    control.get = AsyncMock(side_effect=[control.persisted, snapshot])
+                    delivered = AsyncMock()
+                    runtime = CodexRuntime(
+                        codex=codex, bindings=self.store, terminal_cleanup=self.cleanup,
+                        goal_control=control, on_completion=delivered, poll_interval_seconds=0,
+                    )
+                    self.addAsyncCleanup(runtime.cancel_tasks)
+                    with self.assertRaises(GoalStateUnknown):
+                        if operation == "start":
+                            await runtime.start_goal(
+                                binding=binding, objective="ship safely", owner_id="ou_user", origin=object(),
+                            )
+                        else:
+                            await runtime.resume_goal(binding=binding, owner_id="ou_user", origin=object())
+                    self.assertEqual(runtime.active_goal(binding.id).state, GoalOperationState.UNKNOWN)
+                    self.assertFalse(runtime._accepting)
+                    delivered.assert_not_awaited()
+
     async def test_goal_start_response_loss_retains_unknown_slot_and_closes_admission(
         self,
     ) -> None:
