@@ -23,6 +23,7 @@ dependencies = [
   "PyYAML==6.0.3",
   "qrcode==8.2",
   "truststore==0.10.4; sys_platform == 'darwin'",
+  "tzdata==2026.6",
   "uvicorn==0.52.4",
 ]
 
