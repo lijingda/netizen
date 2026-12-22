@@ -563,7 +563,7 @@ class GoalRuntime(TurnObservationRuntime):
                     thread = ordinary.thread
                 else:
                     thread = await self._open_goal_thread(binding=binding, creation_cwd=None)
-                    await self._validate_goal_thread_ready(thread)
+                    await self._validate_goal_thread_ready(thread, for_clear=True)
                 sentinel = _ActiveGoal(
                     binding_id=binding.id,
                     thread_id=thread.id,
@@ -644,7 +644,9 @@ class GoalRuntime(TurnObservationRuntime):
                 "Codex Thread 启动或恢复结果未确认；服务已关闭 admission。"
             ) from error
 
-    async def _validate_goal_thread_ready(self, thread: NativeThread) -> Path:
+    async def _validate_goal_thread_ready(
+        self, thread: NativeThread, *, for_clear: bool = False,
+    ) -> Path:
         try:
             response = await thread.read(include_turns=False)
         except InvalidRequestError as error:
@@ -658,9 +660,14 @@ class GoalRuntime(TurnObservationRuntime):
             raise GoalControlError("无法读取 Goal 对应的 Codex 会话。") from error
         native = getattr(response, "thread", None)
         status = _thread_status_type(native)
-        if status != "idle":
+        if not _thread_at_rest(status):
             raise ThreadRunningConfiguration(
                 f"Codex 会话状态为 {status!r}，不能修改 Goal。"
+            )
+        # The SDK requires literal idle to start a logical stream, including resume.
+        if not for_clear and status != "idle":
+            raise ThreadRunningConfiguration(
+                "上一轮任务出错，Codex 暂时无法启动或恢复 Goal。请先发送一条普通消息，成功后再重试。"
             )
         if getattr(native, "ephemeral", None) is not False:
             raise GoalNotMaterialized("Goal 只允许使用已持久化的 Codex 会话。")

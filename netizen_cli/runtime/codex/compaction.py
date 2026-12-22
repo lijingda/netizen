@@ -31,6 +31,7 @@ from .native_values import (
     _model_provider_rejection,
     _enum_value,
     _is_transient_thread_read_error,
+    _thread_at_rest,
     _thread_status_type,
     _turn_contains_item,
 )
@@ -61,7 +62,7 @@ class CompactionRuntime(TurnControlRuntime):
 
         The pinned public ``compact()`` method returns immediately.  Keep the
         Binding reserved until public ``thread.read(include_turns=True)``
-        exposes a new terminal Turn containing a ``contextCompaction`` item.
+        exposes a unique new terminal Turn attributable to this request.
         """
 
         if not self._accepting:
@@ -117,7 +118,7 @@ class CompactionRuntime(TurnControlRuntime):
                     "无法读取 Codex 会话，未开始压缩；请重试。"
                 ) from error
             status = _thread_status_type(baseline)
-            if status != "idle":
+            if not _thread_at_rest(status):
                 if status == "active":
                     raise ThreadRunningConfiguration(
                         "Codex 会话当前正在执行其他任务，不能压缩；"
@@ -270,12 +271,7 @@ class CompactionRuntime(TurnControlRuntime):
                 for turn in getattr(native_thread, "turns", ())
                 if getattr(turn, "id", None) not in active.before_turn_ids
             ]
-            candidates = [
-                turn
-                for turn in new_turns
-                if _turn_contains_item(turn, "contextCompaction")
-            ]
-            if len(new_turns) > 1 or len(candidates) > 1:
+            if len(new_turns) > 1:
                 # compact() returns no Turn ID. Concurrent writers on the same
                 # native Thread therefore make request attribution impossible
                 # through the pinned public facade; never select an arbitrary
@@ -283,7 +279,17 @@ class CompactionRuntime(TurnControlRuntime):
                 raise RuntimeError(
                     "multiple native Turns appeared after compaction baseline"
                 )
-            return candidates[0] if candidates else None
+            if not new_turns:
+                return None
+            turn = new_turns[0]
+            if _turn_contains_item(turn, "contextCompaction"):
+                return turn
+            if _enum_value(getattr(turn, "status", None)) != "failed":
+                return None
+            # A provider failure can end compaction before it emits any item.
+            if turn.items:
+                raise RuntimeError("failed Turn after baseline has unrelated items")
+            return turn
 
         failures = 0
         while True:
@@ -293,17 +299,13 @@ class CompactionRuntime(TurnControlRuntime):
                 failures=failures,
             )
             thread_status = _thread_status_type(native_thread)
-            if thread_status == "systemError":
-                raise RuntimeError(
-                    "native Thread entered systemError during compaction"
-                )
-            if thread_status not in {"notLoaded", "active", "idle"}:
+            if thread_status in {"notLoaded", "active"}:
+                await asyncio.sleep(self._poll_interval_seconds)
+                continue
+            if not _thread_at_rest(thread_status):
                 raise RuntimeError(
                     f"unexpected native Thread status: {thread_status!r}"
                 )
-            if thread_status != "idle":
-                await asyncio.sleep(self._poll_interval_seconds)
-                continue
 
             native_thread, failures = await self._read_compaction_thread(
                 active,
@@ -314,21 +316,15 @@ class CompactionRuntime(TurnControlRuntime):
             if thread_status in {"notLoaded", "active"}:
                 await asyncio.sleep(self._poll_interval_seconds)
                 continue
-            if thread_status == "systemError":
-                raise RuntimeError(
-                    "native Thread entered systemError during compaction"
-                )
-            if thread_status != "idle":
+            if not _thread_at_rest(thread_status):
                 raise RuntimeError(
                     f"unexpected native Thread status: {thread_status!r}"
                 )
 
             compact_turn = candidate(native_thread)
             if compact_turn is None:
-                # The start acknowledgement can race ahead of native status:
-                # the pinned live probe observes idle -> active -> idle.  An
-                # idle read without a new contextCompaction Turn is therefore
-                # not completion evidence.
+                # The ACK may precede any new Turn. Even systemError can
+                # still describe the last Turn in the baseline.
                 await asyncio.sleep(self._poll_interval_seconds * 4)
                 continue
             compact_turn_id = getattr(compact_turn, "id", None)
@@ -347,7 +343,7 @@ class CompactionRuntime(TurnControlRuntime):
                 thread_status = _thread_status_type(native_thread)
                 if thread_status in {"notLoaded", "active"}:
                     continue
-                if thread_status != "idle":
+                if not _thread_at_rest(thread_status):
                     raise RuntimeError(f"unexpected compaction confirmation status: {thread_status!r}")
                 compact_turn = confirmed
                 status = _enum_value(getattr(compact_turn, "status", None))

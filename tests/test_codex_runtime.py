@@ -2010,6 +2010,13 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         parent.release_receipt_attempt()
         self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
 
+    async def test_side_can_fork_a_parent_after_a_failed_turn(self) -> None:
+        self.codex.read_statuses.append("systemError")
+        binding, record, snapshot = await self.open_side()
+        self.assertEqual(snapshot.parent_binding_id, binding.id)
+        self.assertEqual(snapshot.state, SideSessionState.OPEN)
+        await self.runtime.close_side(record.id)
+
     async def test_external_active_parent_fails_closed_before_fork(self) -> None:
         binding = self.materialized_binding()
         record = self.store.create_side_topic(
@@ -3507,6 +3514,25 @@ class ThreadSubscriptionRuntimeTest(unittest.IsolatedAsyncioTestCase):
         await self._wait_for_calls(1)
         self.assertGreaterEqual(len(self.inspector.calls), 2)
         self.assertEqual(self.cleanup.calls, [])
+        self.assertEqual(self.subscription.calls, [binding.native_thread_id])
+
+    async def test_system_error_still_checks_background_work_before_release(self) -> None:
+        self.runtime = self._new_runtime(idle_seconds=10)
+        binding = await self._complete_turn(self.binding())
+        thread = FakeThread(binding.native_thread_id, self.codex)
+        with patch("netizen_cli.runtime.codex.state.AsyncThread", return_value=thread):
+            for running, expected in ((True, "active"), (False, "idle")):
+                with self.subTest(running=running):
+                    self.codex.read_statuses.append("systemError")
+                    self.inspector.results = [running]
+                    usage = await self.runtime.worktree_usage(binding.id)
+                    self.assertEqual(usage, {"cwd": str(self.cwd), "status": expected})
+        self.inspector.results = [True, False]
+        self.codex.read_statuses.extend(["systemError", "systemError"])
+        with self.assertRaises(ThreadBackgroundTerminalsActive):
+            await self.runtime.release_exact(binding.id)
+        self.assertEqual(self.subscription.calls, [])
+        self.assertEqual(await self.runtime.release_exact(binding.id), ReleaseDisposition.RELEASED)
         self.assertEqual(self.subscription.calls, [binding.native_thread_id])
 
     async def test_read_not_loaded_defers_without_claiming_release(self) -> None:
@@ -8295,6 +8321,35 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(control.clear_calls, [])
 
+    async def test_goal_after_failed_turn_rejects_start_and_resume_but_allows_clear(self) -> None:
+        binding = self.binding()
+        first = await self.submit(binding)
+        self.codex.handles[-1].fail("provider refused the request")
+        first.release_receipt_attempt()
+        self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
+        binding = self.store.get(binding.id)
+        control = FakeGoalControl(self.codex)
+        self.runtime._goal_control = control
+        for operation in ("start", "resume"):
+            with self.subTest(operation=operation):
+                self.codex.read_statuses.append("systemError")
+                with self.assertRaises(ThreadRunningConfiguration) as rejected:
+                    if operation == "start":
+                        await self.runtime.start_goal(
+                            binding=binding, cwd=self.cwd, objective="try", owner_id="ou_user", origin=object(),
+                        )
+                    else:
+                        control.persisted = goal_snapshot(GoalStatus.PAUSED)
+                        await self.runtime.resume_goal(binding=binding, owner_id="ou_user", origin=object())
+                self.assertNotIn("systemError", str(rejected.exception))
+                self.assertRegex(str(rejected.exception), "上一轮.*出错.*普通消息.*成功.*重试")
+        self.assertEqual((control.start_calls, control.resume_calls), ([], []))
+        self.codex.read_statuses.append("systemError")
+        self.assertTrue(await self.runtime.clear_goal(binding))
+        self.assertEqual(control.clear_calls, [first.thread_id])
+        submitted = await self.submit(binding, "continue")
+        await self.finish(self.codex.handles[-1], submitted)
+
     async def test_failed_goal_delivers_native_reason_and_releases_thread(self) -> None:
         from netizen_cli.runtime.codex.replies import codex_result
 
@@ -9917,6 +9972,68 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         compact.release_receipt_attempt()
         self.codex.finish_compaction()
         self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
+
+    async def test_failed_compaction_without_items_is_a_known_local_failure(self) -> None:
+        binding = self.binding()
+        first = await self.submit(binding)
+        await self.finish(self.codex.handles[-1], first)
+        self.codex.compact_item_visible = False
+        compact = await self.runtime.compact(
+            binding=self.store.get(binding.id), owner_id="ou_user", origin=object(),
+        )
+        compact.release_receipt_attempt()
+        self.codex.read_statuses.extend(["systemError", "systemError"])
+        self.codex.finish_compaction(status="failed", message="provider refused compression")
+        self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
+        outcome = self.outcomes[-1]
+        self.assertEqual((outcome.status, outcome.compact_turn_id), ("failed", "compact-1"))
+        self.assertIsInstance(outcome.error, CompactionFailed)
+        self.assertIn("provider refused compression", str(outcome.error))
+        self.assertFalse(self.runtime.is_compacting(binding.id))
+        following = await self.submit(self.store.get(binding.id), "after failure")
+        await self.finish(self.codex.handles[-1], following)
+
+    async def test_compact_after_failed_turn_waits_for_new_history_after_ack(self) -> None:
+        binding = self.binding()
+        first = await self.submit(binding)
+        self.codex.handles[-1].fail("previous failure")
+        first.release_receipt_attempt()
+        self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
+        self.codex.read_statuses.extend(["systemError"] * 3)
+        compact = await self.runtime.compact(
+            binding=self.store.get(binding.id), owner_id="ou_user", origin=object(),
+        )
+        pending = self.codex.compact_records.pop()
+        compact.release_receipt_attempt()
+        async with asyncio.timeout(EXPECTED_PROGRESS_TIMEOUT):
+            while self.codex.read_statuses:
+                await asyncio.sleep(0)
+        self.assertTrue(self.runtime.is_compacting(binding.id))
+        self.assertEqual(len(self.outcomes), 1)
+        self.codex.compact_records.append(pending)
+        self.codex.finish_compaction()
+        self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
+        self.assertEqual(self.outcomes[-1].status, "completed")
+        self.assertEqual(self.outcomes[-1].compact_turn_id, pending[1].id)
+
+    async def test_unrelated_failed_turn_is_not_a_compaction_failure(self) -> None:
+        binding = self.binding()
+        first = await self.submit(binding)
+        await self.finish(self.codex.handles[-1], first)
+        self.codex.compact_item_visible = False
+        compact = await self.runtime.compact(
+            binding=self.store.get(binding.id), owner_id="ou_user", origin=object(),
+        )
+        self.codex.finish_compaction(status="failed", message="another writer")
+        self.codex.compact_records[-1][1].items.append(SimpleNamespace(type="userMessage"))
+        compact.release_receipt_attempt()
+        with self.assertLogs("netizen_cli.codex_runtime", level="ERROR"):
+            self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
+        self.assertIsInstance(self.outcomes[-1].error, CompactionStateUnknown)
+        self.assertIsNone(self.outcomes[-1].compact_turn_id)
+        self.assertTrue(self.runtime.is_compacting(binding.id))
+        with self.assertRaises(RuntimeClosed):
+            await self.submit(self.store.get(binding.id))
 
     async def test_compact_terminal_failure_releases_binding(self) -> None:
         binding = self.binding()

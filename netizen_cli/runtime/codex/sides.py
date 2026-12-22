@@ -67,6 +67,7 @@ from .native_values import (
     _final_agent_response,
     _input_rejection,
     _native_cwd,
+    _thread_at_rest,
     _thread_status_type,
 )
 from .state import (
@@ -223,7 +224,7 @@ class SideRuntime(SubmissionRuntime):
                     if getattr(native_parent, "id", None) != current.native_thread_id:
                         raise RuntimeError("parent Thread read identity mismatch")
                     parent_status = _thread_status_type(native_parent)
-                    if parent_status != "idle":
+                    if not _thread_at_rest(parent_status):
                         if parent_status == "active":
                             raise ThreadRunningConfiguration(
                                 "父 Codex Thread 正由外部客户端执行未知 Turn，"

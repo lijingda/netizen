@@ -531,11 +531,12 @@ catch-up 自动创建以触发消息的真实 marker 初始化边界，这条消
 ### 原生压缩
 
 `/compact` 使用基于公开 `AsyncThread.compact()` 和 history read 的压缩 controller。
-它先在独立 5 秒、至多 3 次 read 预算内记录已有 Turn ID 并确认 idle；持续 Internal、
+它先在独立 5 秒、至多 3 次 read 预算内记录已有 Turn ID 并确认 [Thread 空闲](#普通-turn-终态与观测恢复)；持续 Internal、
 `notLoaded` 或悬挂 read 耗尽预算时，尚未启动压缩，安全失败并释放 Binding 锁，保持
 已有的全局 admission 状态。随后保留 Binding 的 `compacting` 槽位，直到
-`thread.read(include_turns=True)` 出现且仅出现一个新的 terminal
-`contextCompaction` Turn 且 Thread 回到 idle；首次 idle read 不能单独证明完成。压缩完成后
+`thread.read(include_turns=True)` 只出现一个新 Turn、该轮已结束且 Thread 空闲。
+该轮必须含 `contextCompaction`，或为没有任何 item 的 `failed`（压缩失败，报告原生原因）。
+ACK 后还没有新 Turn 就继续等待，上一轮的错误状态不证明压缩已结束。压缩完成后
 可在同一连接、同一 Thread 续聊，命令进入 `/help`。完整决定见 ADR 0013；已验证的版本
 和覆盖范围见[兼容性结论](deployment.md#已验证的兼容性结论)。
 
@@ -545,6 +546,8 @@ catch-up 自动创建以触发消息的真实 marker 初始化边界，这条消
 write-once 绑定零 Turn Thread，公开 read 确认 idle、非 ephemeral 和原生 path 后直接
 沿用创建返回的 handle；这些 metadata 不证明首 Turn 前可按 ID 冷恢复，相关限制见
 [兼容性结论](deployment.md#已验证的兼容性结论)。若无法确认上述状态，Goal 明确不可用。
+SDK 启动或恢复新 logical stream 要求原生状态为 `idle`。上一轮出错时在写入前拒绝，
+提示先发送一条普通消息，成功后重试；清除 Goal 无此限制。
 Adapter 返回一个 opaque logical handle，SDK 自己把自动
 continuation 的多个物理 Turn 合并为一个通知流。按
 [ADR 0084](adr/0084-separate-goal-controls-from-logical-turn-replies.md)，`/goal` 发送独立
@@ -629,7 +632,8 @@ Compaction、普通 `STOPPING`／`OBSERVATION_UNAVAILABLE` 和 Goal 的其他活
 ### 持久分支创建与交接
 
 Codex 的 `/fork` 按 [ADR 0078](adr/0078-fork-persistent-sessions-and-trust-native-lifecycle-results.md)
-从当前已物化、持久且确认空闲的普通 Binding 创建普通持久分支；运行中、停止中、压缩中
+从当前已物化、持久的普通 Binding 创建普通持久分支，来源 Thread 须[空闲](#普通-turn-终态与观测恢复)或为
+`notLoaded`；运行中、停止中、压缩中
 及 lifecycle/观测未知时拒绝，暂停且空闲的 Goal 可作为来源，但不接管来源 Goal。
 目标聊天默认当前聊天，也可选择机器人已加入的其他群或填写可访问的群/单聊 ID；落点按
 [ADR 0097](adr/0097-fork-into-chat-main-lines-with-replacement-confirmation.md) 选择新话题
@@ -745,7 +749,8 @@ revision，选项只保存目标 chat ID，名称、目标、落点和来源处�
 
 `/side [首轮问题]` 按 [ADR 0021](adr/0021-support-multi-turn-ephemeral-side-topics.md)
 从当前 exact active、materialized Parent Binding 创建
-`thread_fork(parent_id, ephemeral=True)`。Parent 普通 Turn 正在 running 时允许，
+`thread_fork(parent_id, ephemeral=True)`。Parent 普通 Turn 正在 running 时允许；没有本地 Turn 时，
+恢复 Parent 后须确认 [Thread 空闲](#普通-turn-终态与观测恢复)。
 stopping、Goal、compaction、lifecycle unknown、外部 active 或 Lazy Binding 拒绝。
 fork 后读取 exact ID/ephemeral/parent shape，并通过固定 Side Adapter 在继承历史之后、
 首轮用户问题之前一次性注入边界。固定模板保留继承历史仅供参考的隔离说明，并包含已
@@ -1201,7 +1206,7 @@ Goal 启动、恢复和释放也推进 revision；原生 rollover 不依赖 Runt
 
 普通持久 Thread 的连接订阅按 [ADR 0028](adr/0028-release-idle-persistent-thread-subscriptions.md)
 由 Runtime 保存瞬态记录。普通 start、resume 和持久 fork 都只登记各自返回的同一 handle，
-持久 fork 在完整 Binding 保存后交接，无需另一次 resume。当前 active Binding 每次原生操作精确回到 idle 后保留十五分钟
+持久 fork 在完整 Binding 保存后交接，无需另一次 resume。当前 active Binding 每次原生操作确认空闲后保留十五分钟
 warm window；切换 `/new`、`/resume`、archive/unarchive 或持久分支替换主线当前会话使某个 idle Binding 不再 active
 时立即尝试取消其订阅。策略没有 Thread 数量上限或 LRU，不扫描 SQLite，也不在进程重启
 时 resume Thread 或重建 timer；新进程从零条已知订阅开始。下一条消息仍用保存的 exact
@@ -1210,7 +1215,7 @@ native ID 公开 resume，因此 Binding、历史与 Turn Settings 都不变。
 释放 timer 不计入普通 `wait_idle()`，但与对应 Binding 的 start/resume、active pointer
 变化及终态在同一锁和 generation 下防止 ABA。pointer 已持久化变化后先保护新的 current，
 timer 也会复核它是否由 inactive 变成 current，过期的 inactive 策略不能释放新 current。
-到期后必须再次公开 read exact Thread，且只有 `idle`、没有普通 Turn/Goal/compaction/
+到期后必须再次公开 read exact Thread，且只有 [Thread 空闲](#普通-turn-终态与观测恢复)、没有普通 Turn/Goal/compaction/
 lifecycle 槽、没有 App Server 登记的后台 terminal 时才 unsubscribe。公开 read 返回
 `notLoaded` 不是 unsubscribe 成功证据。检查失败、external active、未知状态或存在
 terminal 都保留订阅并等待新的完整空闲窗口；unsubscribe unknown 在成功 exact resume 或
@@ -1222,7 +1227,7 @@ shutdown 先禁止新 timer，取消并排空已有 timer，再关闭 Codex tran
 `/release` 只显式释放当前 active 普通 Binding 的当前
 连接订阅；Lazy Binding 或本来未订阅是幂等成功，busy、后台 terminal 与状态未知都明确
 拒绝。`/status` 展示的也只是本 Netizen
-进程的瞬态订阅投影。`/status` 的后台工作一行显示已登记后台 terminal 的数量：公开 read 为 `notLoaded` 时为无，`idle` 或 `active` 时读取一页列表（超出显示“N 项以上”），其他状态或读取失败显示无法确认（ADR 0028 修订）。Worktree 删除前的占用判断同样把 `notLoaded` 视为没有登记 terminal，不调用列表。Turn 在后台 terminal 运行时照常完成，terminal 退出后原生不开始新 Turn，因此 Codex 结果不附后台工作说明。`unsubscribed`、`notSubscribed` 或 `notLoaded` 不表示 Thread 被删除，
+进程的瞬态订阅投影。`/status` 的后台工作一行显示已登记后台 terminal 的数量：公开 read 为 `notLoaded` 时为无，Thread 空闲或 `active` 时读取一页列表（超出显示“N 项以上”），其他状态或读取失败显示无法确认（ADR 0028 修订）。Worktree 删除前的占用判断同样把 `notLoaded` 视为没有登记 terminal，不调用列表；已加载的空闲 Thread 仍须检查后台 terminal。Turn 在后台 terminal 运行时照常完成，terminal 退出后原生不开始新 Turn，因此 Codex 结果不附后台工作说明。`unsubscribed`、`notSubscribed` 或 `notLoaded` 不表示 Thread 被删除，
 也不表示 writer 立即释放：最后一个订阅者离开后何时卸载，由 Codex 的
 `thread_unload_delay_secs` 决定（0.178.0 默认 60 秒）；Netizen 不设置该值。
 
@@ -1321,8 +1326,9 @@ compaction controller 进入 `compacting` 时，普通 Prompt、引用消息准�
 Turn，不声称能终止原生压缩；`/status` 和 `/sessions` 显示 `compacting`。压缩请求响应
 或终态未知时保留槽位并关闭进程级 admission；只有唯一 compaction candidate 的
 completed/failed/interrupted 才释放。`compact()` 的公开 ACK 不含 Turn ID，因此同一
-native Thread 在该生命周期内不支持外部 CLI/App Server 并发写；检测到多个 candidate
-必须 fail closed。轮询只在 Thread idle 时读取完整 history，并以 10 分钟为终态上限。
+native Thread 在该生命周期内不支持外部 CLI/App Server 并发写；出现多个新 Turn 或
+带有其他条目却无压缩条目的失败 Turn，均无法归属，按终态未知处理。轮询只在 Thread 空闲时
+读取完整 history，并以 10 分钟为终态上限。
 
 ### Goal 物理 Turn 与逻辑终态
 
@@ -1634,7 +1640,7 @@ read 恢复；其他 MethodNotFound 保持失败关闭，见 ADR 0049。
 结果处理。复查失败、身份不匹配或目标缺失不能用首次中断兜底，沿用既有观测失败与
 有界恢复；恢复内的等待和复查仍计入原 5 秒、3 次 I/O 预算。不依赖时间字段或此前
 是否已观察到运行中，也不增加后台重试循环。Scheduled 状态查询使用相同确认规则，
-压缩还保留唯一候选与 Thread idle 的原有条件；Side 与 Goal 的 stream 终态契约不变。
+压缩还要求[唯一候选](#原生压缩)与 Thread 空闲；Side 与 Goal 的 stream 终态契约不变。
 
 completed 状态还可能短暂先于 final agent message 可见；
 普通 Turn 最多再做 4 次 full-history 读取（默认约 2 秒），期间已标记 terminal 以避免
@@ -4217,7 +4223,7 @@ SDK/App Server 升级的检查集合、触发条件和顺序统一见
 | completion 请求窗口／read recovery | `handle.run()` 请求窗口通知保留与公开 read recovery 均有 synthetic 门禁 | 普通持久 Thread 用公开 read；Side 仅唯一 `handle.stream()`、不加持久 recovery；[证据](deployment.md#代码门禁与按需实时兼容性验证) | [普通终态](#普通-turn-终态与观测恢复)、[Side](#side-运行与关闭) |
 | ordinary/Side/Goal 一般 steer 错误 | 原执行/观察保持、本次追加未确认，不改变 Side/Goal 状态或其他 Binding 准入 | 不重试/登记成功；取消仍全局关闭、Side closing/Goal unknown；Goal receipt 畸形或 physical Turn 不符同样 unknown/关闭 | [共享 steer 规则](#普通-turn-停止与压缩)（ADR 0088） |
 | interrupt/cleanup 未确认 | 保持 stopping；cleanup 仅已登记后台 terminal | 按确认阶段重试；`/stop` 警告前台可能继续，空响应不证明退出；[Linux 探针](deployment.md#代码门禁与按需实时兼容性验证)分类且清理测试进程 | [停止](#普通-turn-停止与压缩) |
-| compact candidate/终态未知 | 保留 Binding reserved，关闭新 admission | ACK 不是终态；多 candidate、无法确认唯一 candidate 或 10 分钟无终态均不能视为 idle | [压缩](#普通-turn-停止与压缩) |
+| compact candidate/终态未知 | 保留 Binding reserved，关闭新 admission | ACK 不证明终态；唯一新增且无 item 的失败 Turn 可确认压缩失败，多个新 Turn、无法归属或 10 分钟无终态均按未知处理 | [压缩](#普通-turn-停止与压缩) |
 | Goal 流／四证的纯观察失败 | 只保留当前 Goal slot，其他 Binding 可用 | consumer handoff 后按需有界只读确认 Thread 空闲/Goal 非 active/无 inProgress 才释放；不自动 pause/clear 或补造回复 | [Goal](#goal-物理-turn-与逻辑终态) |
 | Goal mutation／complete-only clear 未确认 | 保留 slot；有副作用可能的 start/resume/clear 关闭进程级 admission | 不重试、不按纯观察恢复释放；paused/blocked/限额不自动 clear，仍显示权威结果；重启外部 active 只读隔离、不能安全重挂 | [Goal](#goal-物理-turn-与逻辑终态) |
 | Side 创建失败／close 未确认 | creating/failed route 防落入普通 Binding；关闭未知保持 closing、拒绝 Prompt | 重试仅未确认步骤；重启不恢复 ephemeral Thread，在 handler 注册前把遗留 creating/open 转 expired；已确认的 `failed` 只结束本轮，start/流终态未知按 Side 全局边界 | [创建](#side-创建与路由)、[关闭](#side-运行与关闭) |
