@@ -246,8 +246,23 @@ class AgyProcess:
             _check_handshake(await conn.initialize(protocol_version=1,
                 client_capabilities=schema.ClientCapabilities(elicitation=form)))
         current.ready.set_result(AgyConnection(current.number, conn))
-        # A disconnected ACP stream (or a failed request) cannot prove process death.
-        await child.wait()
+        assert child.stdout is not None
+        # Keep one wait for the lifetime of this child. Normal exits can close
+        # stdout first, so allow one more interval after observing EOF.
+        exited = asyncio.create_task(child.wait())
+        try:
+            while True:
+                eof = child.stdout.at_eof()
+                done, _ = await asyncio.wait((exited,), timeout=1.0)
+                if done:
+                    return
+                if eof:
+                    # Fence new acquisitions. Only confirmed exit releases occupancy.
+                    current.stop.set()
+                    return
+        finally:
+            exited.cancel()
+            await asyncio.gather(exited, return_exceptions=True)
 
     async def _run(self, current: _Generation) -> None:
         failure = AgyUnavailable("agy 未能完成启动。")
