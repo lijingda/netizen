@@ -93,7 +93,7 @@ class ScheduledProjectDeletionTest(unittest.IsolatedAsyncioTestCase):
         self.assert_tombstone(plan)
         fresh = self.plan()
         self.assertNotEqual(fresh.id, plan.id)
-        self.assertEqual(self.store.schedules.due_plans(app_id="cli_test", now=60), (fresh,))
+        self.assertEqual(self.store.schedules.due_plan_keys(app_id="cli_test", now=60), ((60.0, fresh.id),))
 
     async def test_running_scheduled_binding_uses_ordinary_exact_delete_without_prestop(self) -> None:
         plan = self.plan()

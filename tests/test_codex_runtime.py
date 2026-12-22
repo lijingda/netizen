@@ -80,7 +80,6 @@ from netizen_cli.runtime.codex.runtime import (
     ThreadBackgroundTerminalsActive,
     ThreadCatalogDeadlineExceeded,
     ThreadCatalogError,
-    ThreadCatalogLimitExceeded,
     ThreadLifecycleError,
     ThreadLifecycleState,
     ThreadLifecycleStateUnknown,
@@ -3562,6 +3561,28 @@ class ThreadSubscriptionRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.cleanup.calls, [])
         self.assertEqual(self.subscription.calls, [binding.native_thread_id])
 
+    async def test_disproven_archive_rearms_the_release_that_expired_during_it(self) -> None:
+        self.runtime = self._new_runtime(idle_seconds=10)
+        binding = await self._complete_turn(self.binding())
+        record = self.runtime._subscriptions[binding.id]
+
+        async def archive(_thread_id: str) -> None:
+            # Expire the timer exactly while the archive holds the lifecycle.
+            await self.runtime._release_subscription_after_delay(record, record.generation, 0, True)
+            self.assertEqual(record.state, ThreadSubscriptionState.SUBSCRIBED)
+            self.runtime._ordinary_thread_idle_seconds = 0.001
+            raise RuntimeError("lost response")
+
+        with (
+            patch.object(self.codex, "thread_archive", archive),
+            patch.object(self.runtime, "thread_catalog_state", return_value=NativeThreadCatalogState.ACTIVE),
+            self.assertRaises(ThreadLifecycleError),
+        ):
+            await self.runtime.archive_exact(binding.id)
+
+        await self._wait_for_calls(1)
+        self.assertEqual(self.subscription.calls, ["native-1"])
+
     async def test_unsubscribe_unknown_waits_a_full_window_then_converges(self) -> None:
         self.subscription.errors.append(
             ThreadUnsubscribeStateUnknown("response lost")
@@ -6230,129 +6251,6 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaisesRegex(RuntimeError, "pagination cursor"):
             await self.runtime.thread_metadata(("native-missing",))
-
-    async def test_complete_native_catalog_is_bounded_and_paginated(self) -> None:
-        self.codex.thread_list_pages = [
-            SimpleNamespace(
-                data=[SimpleNamespace(id="native-1", name="One", preview="first", updated_at=1_730_750_000)],
-                next_cursor="page-two",
-            ),
-            SimpleNamespace(
-                data=[SimpleNamespace(id="native-2", name=None, preview="second")],
-                next_cursor=None,
-            ),
-        ]
-
-        catalog = await self.runtime.thread_catalog(
-            archived=True,
-            deadline=asyncio.get_running_loop().time() + 1,
-        )
-
-        self.assertTrue(catalog.archived)
-        self.assertEqual(
-            tuple(thread.thread_id for thread in catalog.threads),
-            ("native-1", "native-2"),
-        )
-        self.assertEqual(catalog.by_id()["native-1"].name, "One")
-        self.assertEqual(catalog.by_id()["native-1"].updated_at, 1_730_750_000)
-        self.assertIsNone(catalog.by_id()["native-2"].updated_at)
-        self.assertEqual(self.codex.thread_list_calls, [
-            {"archived": True, "cursor": None, "limit": 100, "model_providers": []},
-            {"archived": True, "cursor": "page-two", "limit": 100, "model_providers": []},
-        ])
-
-    async def test_complete_native_catalog_passes_explicit_sort_on_every_page(self) -> None:
-        for sort_key in (None, "created_at", "updated_at"):
-            for sort_direction in (None, "asc", "desc"):
-                with self.subTest(sort_key=sort_key, sort_direction=sort_direction):
-                    self.codex.thread_list_calls.clear()
-                    self.codex.thread_list_pages = [
-                        SimpleNamespace(
-                            data=[SimpleNamespace(id="native-first", name=None, preview="first")],
-                            next_cursor="page-two",
-                        ),
-                        SimpleNamespace(
-                            data=[SimpleNamespace(id="native-second", name=None, preview="second")],
-                            next_cursor=None,
-                        ),
-                    ]
-
-                    catalog = await self.runtime.thread_catalog(
-                        archived=False,
-                        deadline=asyncio.get_running_loop().time() + 1,
-                        use_state_db_only=True,
-                        sort_key=sort_key,
-                        sort_direction=sort_direction,
-                    )
-
-                    expected = {
-                        "archived": False, "limit": 100, "model_providers": [],
-                        "use_state_db_only": True,
-                    }
-                    if sort_key is not None:
-                        expected["sort_key"] = sort_key
-                    if sort_direction is not None:
-                        expected["sort_direction"] = sort_direction
-                    self.assertEqual(self.codex.thread_list_calls, [
-                        {**expected, "cursor": None},
-                        {**expected, "cursor": "page-two"},
-                    ])
-                    self.assertEqual(
-                        tuple(thread.thread_id for thread in catalog.threads),
-                        ("native-first", "native-second"),
-                    )
-
-    async def test_complete_native_catalog_rejects_invalid_sort_without_requests(self) -> None:
-        for parameter, values in (
-            ("sort_key", ("", "updatedAt", "name", True, ["created_at"])),
-            ("sort_direction", ("", "descending", "ASC", False, ["asc"])),
-        ):
-            for value in values:
-                with self.subTest(parameter=parameter, value=value):
-                    with self.assertRaisesRegex(ValueError, parameter):
-                        await self.runtime.thread_catalog(
-                            archived=False,
-                            deadline=asyncio.get_running_loop().time() + 1,
-                            **{parameter: value},
-                        )
-        self.assertEqual(self.codex.thread_list_calls, [])
-
-    async def test_complete_native_catalog_fails_whole_read_at_limits(self) -> None:
-        with self.assertRaises(ThreadCatalogDeadlineExceeded):
-            await self.runtime.thread_catalog(
-                archived=False,
-                deadline=asyncio.get_running_loop().time(),
-            )
-        self.codex.thread_list_pages = [
-            SimpleNamespace(
-                data=[
-                    SimpleNamespace(id="native-1", name=None, preview="one"),
-                    SimpleNamespace(id="native-2", name=None, preview="two"),
-                ],
-                next_cursor=None,
-            )
-        ]
-        with self.assertRaises(ThreadCatalogLimitExceeded):
-            await self.runtime.thread_catalog(
-                archived=False,
-                deadline=asyncio.get_running_loop().time() + 1,
-                max_items=1,
-            )
-
-    async def test_complete_native_catalog_rejects_duplicate_ids_in_both_read_modes(self) -> None:
-        thread = SimpleNamespace(id="native-1", name=None, preview="one")
-        for mode in (None, True):
-            with self.subTest(use_state_db_only=mode):
-                self.codex.thread_list_pages = [
-                    SimpleNamespace(data=[thread], next_cursor="page-two"),
-                    SimpleNamespace(data=[thread], next_cursor=None),
-                ]
-                with self.assertRaisesRegex(ThreadCatalogError, "repeated a native Thread ID"):
-                    await self.runtime.thread_catalog(
-                        archived=True,
-                        deadline=asyncio.get_running_loop().time() + 1,
-                        use_state_db_only=mode,
-                    )
 
     async def submit(
         self,

@@ -26,6 +26,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 _READ_SECONDS = 15.0
 _MUTATION_SECONDS = 120.0
+# Stop Git this long before the creation budget ends, so its exact outcome is still recorded.
+_GIT_SETTLE_SECONDS = 5.0
 _SIDE_INVENTORY_LIMIT = 1000
 
 
@@ -292,8 +294,9 @@ class WorktreeService:
         assert task is not None
         self._mutations.add(task)
         record = None
+        deadline = asyncio.get_running_loop().time() + _MUTATION_SECONDS
         try:
-            async with asyncio.timeout(_MUTATION_SECONDS):
+            async with asyncio.timeout_at(deadline):
                 repository = await self._git.inspect_repository(source)
                 if source_cwd is not None:
                     original = await self._git.inspect_repository(Path(project.cwd))
@@ -315,7 +318,8 @@ class WorktreeService:
                     root=str(target), cwd=str(target / repository.relative_cwd), common_dir=str(repository.common_dir),
                     origin_binding_id=origin_binding_id, worktree_id=identifier, scheduled_run_id=scheduled_run_id)
                 created = await self._git.create(source, target, ref=ref, mode=mode, branch=branch,
-                    fetch=settings.fetch_before_create, agent_default=agent_default)
+                    fetch=settings.fetch_before_create, agent_default=agent_default,
+                    deadline=deadline - _GIT_SETTLE_SECONDS)
                 record = self._store.mark_ready(record.id, git_dir=str(created.identity.git_dir),
                                                 identity_token=created.identity.identity_token)
                 return self._view(record, WorktreeState("ready", created.head, created.branch))
@@ -489,7 +493,7 @@ class WorktreeService:
                         deleted_bindings += 1
                 # Fresh Git safety validation includes any writes during native shutdown.
                 if snapshot.record.git_dir and snapshot.record.identity_token:
-                    await self._git.remove(self._identity(snapshot.record))
+                    await self._git.remove(self._identity(snapshot.record), deadline=deadline)
                 elif (await self._state(snapshot.record)).status != "missing":
                     raise WorktreeError("inventory_changed", "目录重新出现，未清理登记。")
                 self._store.finish_delete(worktree_id, expected_fingerprint=snapshot.fingerprint)

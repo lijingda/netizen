@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import sqlite3
 import time
 from collections.abc import Awaitable, Callable
 
@@ -61,6 +62,8 @@ class Scheduler:
         self._recovered = False
         self._ticking = False
         self._dispatches: dict[str, tuple[str, asyncio.Task[None]]] = {}
+        # Runs whose dispatch ended here without its final state being saved.
+        self._unsaved: set[str] = set()
         # Only exact Turns observed running after restart/explicit refresh.
         # Fresh ordinary consumers are responsible for their own barriers.
         self._recovered_running: dict[str, str] = {}
@@ -80,19 +83,25 @@ class Scheduler:
         now = self._wall_clock()
         while len(selected) < DUE_BATCH_SIZE:
             limit = DUE_BATCH_SIZE - len(selected)
-            page = self._store.due_plans(app_id=self._app_id, now=now, limit=limit, after=after)
-            for plan in page:
+            page = self._store.due_plan_keys(app_id=self._app_id, now=now, limit=limit, after=after)
+            for _, plan_id in page:
                 try:
+                    plan = self._store.get(plan_id)
                     if self._validate_plan:
                         self._validate_plan(plan)
                 except BackendUnsupported:
                     continue
+                except sqlite3.Error:
+                    raise  # The Store failed, not this plan. Recovery must not skip it.
+                except Exception as error:
+                    # For example, a saved time zone this host no longer provides.
+                    logger.warning("Scheduled plan could not be read",
+                                   extra={"plan_id": plan_id, "error_type": type(error).__name__})
+                    continue
                 selected.append(plan)
             if len(page) < limit or len(selected) == DUE_BATCH_SIZE:
                 break
-            last = page[-1]
-            assert last.next_due_at is not None
-            after = (last.next_due_at, last.id)
+            after = page[-1]
             await asyncio.sleep(0)
         return selected
 
@@ -186,10 +195,9 @@ class Scheduler:
             except asyncio.CancelledError:
                 raise
             except Exception as error:
-                # A Store/controller failure must not keep creating work.
-                self.close_admission()
-                logger.error("Schedule timer stopped", extra={"error_type": type(error).__name__})
-                return
+                # Claims are transactional, so a failed scan leaves no half-created
+                # work. The next minute recomputes everything from stored state.
+                logger.error("Schedule scan failed", extra={"error_type": type(error).__name__})
             if self._admission:
                 try:
                     # Keep the minute boundary chosen before work, so a scan
@@ -209,20 +217,27 @@ class Scheduler:
         processed = 0
         try:
             deadline = loop.time() + RECOVERY_TIMEOUT_SECONDS
+            self._settle_unsaved()
             plans = await self._due_batch()
             for index, plan in enumerate(plans):
                 if not self._admission:
                     break
-                pending = self._store.pending_for_plan(plan.id)
-                if pending is None:
-                    self._recovered_running.pop(plan.id, None)
-                elif self._recovered_running.get(plan.id) == pending.id:
-                    await self._observe(pending, deadline=deadline)
-                if not self._admission:
-                    break
                 try:
+                    pending = self._store.pending_for_plan(plan.id)
+                    if pending is None:
+                        self._recovered_running.pop(plan.id, None)
+                    elif self._recovered_running.get(plan.id) == pending.id:
+                        await self._observe(pending, deadline=deadline)
+                    if not self._admission:
+                        break
                     claim = self._store.claim_due(plan.id, app_id=self._app_id, now=self._wall_clock(), validate=self._validate_plan)
                 except (BackendUnsupported, ProjectDeleting, ScheduleNotFound):
+                    continue
+                except Exception as error:
+                    # Only this plan misses this scan; it stays due for the next one.
+                    logger.error("Scheduled plan could not be claimed",
+                                 extra={"plan_id": plan.id, "error_type": type(error).__name__})
+                    await asyncio.sleep(0)
                     continue
                 processed += 1
                 if claim is not None:
@@ -257,8 +272,17 @@ class Scheduler:
     async def _observe(self, run: Run, *, deadline: float) -> str | None:
         if run.target_kind == "binding":
             return None
+        tracked = self._recovered_running.pop(run.plan_id, None)
+        try:
+            return await self._observe_initial_turn(run, deadline=deadline)
+        except Exception:
+            # The result could not be saved, so the next due scan reads the Turn again.
+            if tracked is not None:
+                self._recovered_running[run.plan_id] = tracked
+            raise
+
+    async def _observe_initial_turn(self, run: Run, *, deadline: float) -> str | None:
         loop = self._own_loop()
-        self._recovered_running.pop(run.plan_id, None)
         try:
             current = self._store.get_run(run.id)
         except ScheduleNotFound:
@@ -340,12 +364,7 @@ class Scheduler:
                 run = self._store.get_run(claim.run.id)
             except ScheduleNotFound:
                 return
-            if run.target_kind == "binding" and run.barrier != "released":
-                self._settle_dispatch(run.id, "dispatch_incomplete")
-            elif run.barrier == "held" and (
-                run.phase != "handed_off" or not run.binding_id or not run.initial_turn_id
-            ):
-                self._settle_dispatch(run.id, "dispatch_incomplete")
+            self._settle_unfinished(run)
 
     def _pre_native_failure(self, run: Run, reason: str) -> str:
         if run.phase != "publishing_topic":
@@ -361,6 +380,25 @@ class Scheduler:
                     else "workspace_creation_unknown")
         # Both Feishu receipts are confirmed, and no native call was attempted.
         return reason
+
+    def _settle_unfinished(self, run: Run) -> None:
+        """Settle a Run whose dispatch ended before its handoff completed."""
+        if run.target_kind == "binding" or (run.barrier == "held" and (
+            run.phase != "handed_off" or not run.binding_id or not run.initial_turn_id
+        )):
+            self._settle_dispatch(run.id, "dispatch_incomplete")
+
+    def _settle_unsaved(self) -> None:
+        for run_id in tuple(self._unsaved):
+            try:
+                self._settle_unfinished(self._store.get_run(run_id))
+            except ScheduleNotFound:
+                pass
+            except Exception as error:
+                logger.error("Scheduled dispatch state could not be saved",
+                             extra={"run_id": run_id, "error_type": type(error).__name__})
+                continue
+            self._unsaved.discard(run_id)
 
     def _settle_dispatch(self, run_id: str, reason: str) -> None:
         try:
@@ -386,7 +424,8 @@ class Scheduler:
     def _dispatch_done(self, run_id: str, task: asyncio.Task[None]) -> None:
         self._dispatches.pop(run_id, None)
         if not task.cancelled() and task.exception() is not None:
-            self.close_admission()
+            # Only this Run keeps its barrier, until a later scan can settle it.
+            self._unsaved.add(run_id)
             logger.error("Scheduled dispatch state could not be saved", extra={"run_id": run_id})
 
     async def drain(self, deadline: float) -> bool:

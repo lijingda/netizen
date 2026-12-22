@@ -179,12 +179,6 @@ class ThreadLifecycleRuntime(TurnActivityRuntime):
     def _reserve_delete_locked(self, binding: ThreadBinding) -> DeleteReservation:
         operation = self._begin_lifecycle_locked(binding, ThreadLifecycleState.DELETING)
 
-        def rejected() -> None:
-            if self._lifecycles.get(binding.id) is operation:
-                self._finish_lifecycle_locked(operation)
-                assert operation.thread_id is not None
-                self._schedule_known_subscription_locked(binding.id, operation.thread_id)
-
         def discard() -> Callable[[], Awaitable[None]]:
             assert operation.thread_id is not None
             discarded = self._discard_local_thread_activity_locked(binding.id, operation.thread_id)
@@ -192,7 +186,8 @@ class ThreadLifecycleRuntime(TurnActivityRuntime):
 
         return DeleteReservation(
             owns_target=lambda: self._lifecycles.get(binding.id) is operation,
-            finish=partial(self._finish_lifecycle_locked, operation), rejected=rejected,
+            finish=partial(self._finish_lifecycle_locked, operation),
+            rejected=partial(self._release_lifecycle_locked, operation),
             unknown=partial(self._retain_unknown_lifecycle, operation), discard=discard,
         )
 
@@ -398,8 +393,17 @@ class ThreadLifecycleRuntime(TurnActivityRuntime):
         operation: _ActiveThreadLifecycle,
     ) -> None:
         async with self._lock(operation.binding_id):
-            if self._lifecycles.get(operation.binding_id) is operation:
-                self._finish_lifecycle_locked(operation)
+            self._release_lifecycle_locked(operation)
+
+    def _release_lifecycle_locked(self, operation: _ActiveThreadLifecycle) -> None:
+        """Keep the session after a disproven archive or a rejected delete.
+
+        Its idle timer may have expired against this reservation, so re-arm it.
+        """
+        if self._lifecycles.get(operation.binding_id) is operation:
+            self._finish_lifecycle_locked(operation)
+            assert operation.thread_id is not None
+            self._schedule_known_subscription_locked(operation.binding_id, operation.thread_id)
 
     async def _mark_lifecycle_unknown(
         self,

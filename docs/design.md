@@ -160,7 +160,10 @@ Admin `/worktrees` 进入、分页及手动刷新时查询当前页，列表仅�
 
 配置复用实例 `config.yaml` 的 `worktrees.root` 与 `fetchBeforeCreate`：默认根为
 `<instance-root>/worktrees`、fetch 关闭；改根只影响后续新建，开启 fetch 后失败则停止
-创建。实例卸载/purge 不删除 Worktree 成果，但 purge 清理数据库后受管登记也消失，
+创建。单条只读 Git 命令限时 15 秒；fetch、建立工作区、检出和移除使用所属操作的剩余预算
+（共享创建 120 秒，移除不超过调用方截止时间），大仓库不因单条命令超过 15 秒而失败。创建
+预算末尾留 5 秒终止 Git 并保存确切结果，使开始建立工作区之前的超时仍按“未开始创建”撤销预留登记。
+实例卸载/purge 不删除 Worktree 成果，但 purge 清理数据库后受管登记也消失，
 保留目录不会被自动重建登记或收编。部署与真人验收状态见
 [Worktree 专项验收](deployment.md#受管-worktree-专项验收)，不能以文档存在视为已部署或 live 通过。
 
@@ -1578,7 +1581,8 @@ shutdown 是否发生。释放 intent 恢复仍存活 owner 的 Activity 观测�
 或脱离历史，也不扩大 Project 删除清单。
 
 archive 的原有规则不变：非取消响应异常只做一次有界只读对账，exact ID 只在 archived
-catalog 时提交本地成功，仍在 active 时保留 Binding、释放 intent 并恢复可用 Activity。
+catalog 时提交本地成功，仍在 active 时保留 Binding、释放 intent 并恢复可用 Activity，
+并与删除被拒一样补一次空闲订阅排期检查，避免归档途中到期的 timer 不再重建。
 对账冲突、失败、超时或调用取消保留 Binding-local unknown；取消不追加目录 I/O。
 
 ### 普通 Turn 终态与观测恢复
@@ -2471,6 +2475,13 @@ Scheduler 按整分钟查询到期计划，管理变更仍可主动唤醒并重�
 每次查询最多 100 条；查满且有处理进展时立即继续下一批，批间让出事件循环，
 不额外等待一分钟。100 只限制单批查询大小，不限制计划总数或并发执行数。
 
+调度失败只影响本次尝试，不关闭 Scheduler：整次扫描失败（如数据库暂时不可写）记录日志，
+下一分钟按已存状态重新计算；单个计划无法读取或认领失败时跳过它，其他计划照常执行。
+认领是单个事务，失败不会留下半成品；错过一分钟宽限的到期点仍按既有规则记为 missed。
+交接任务自身的状态保存失败时只有该次执行保留 barrier，由之后的每分钟扫描按已存阶段收尾为
+已释放或 unknown；重启后接管的 Turn 若结果未能保存，在该计划下次到期时重新核查。不为此增加
+重试定时器或失败计数。恢复阶段读取数据库失败仍使启动失败，不会跳过离线到期点。
+
 唯一 Scheduler 在短事务中检查 App、Project、计划 revision、到期点与未决交接 barrier，
 以 `(plan_id, due_at_utc)` 唯一认领并推进游标；revision 只标记快照，不进入去重键。
 新话题模式同计划首轮未结束时跳过并推进时间，不排队；unknown 阻塞该计划，不靠启停清除。
@@ -3096,7 +3107,8 @@ Runtime 之前以 closed admission 绑定；Feishu、Store、Runtime 和管理 a
 后，主 loop 才通过 `channel.schedule(...)` 在 background loop 打开它并打印 ready marker。
 HTTP 使用 exact-pin `h11` 的公开状态机和受限 `asyncio` transport：最多 32 条连接，header
 absolute deadline 5 秒、keep-alive 15 秒、request/header line 8 KiB、headers 32 KiB、body
-64 KiB，并拒绝 pipelining 和 upload。未认证内容仅有登录 HTML/JS/CSS、共享静态品牌图标、浏览器绑定的
+64 KiB，并拒绝 pipelining 和 upload。响应写入的 absolute deadline 为 15 秒加上按 128 KiB/s
+折算的响应大小，超时直接断开，停止读取的客户端不能长期占用连接名额。未认证内容仅有登录 HTML/JS/CSS、共享静态品牌图标、浏览器绑定的
 设备授权 start/state/cancel/二维码与无细节 readiness；未认证 GET 已知 Admin 页面路径
 只返回 303 到 `/login`，携带经校验的回跳地址。管理 HTML、JavaScript、API 和其他资源
 仍要求 session；API、受保护资源和未知路径未认证时返回 401，不改成登录 HTML。

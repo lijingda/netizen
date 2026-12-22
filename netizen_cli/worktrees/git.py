@@ -172,6 +172,8 @@ def _token_parts(token: str) -> list[tuple[int, ...]]:
 
 
 class WorktreeGit:
+    """``timeout`` bounds one command; a mutation given a ``deadline`` runs until then."""
+
     def __init__(self, *, timeout: float = 15.0,
                  environment: dict[str, str] | None = None) -> None:
         if timeout <= 0:
@@ -187,6 +189,7 @@ class WorktreeGit:
         allowed: tuple[int, ...] = (0,),
         options: tuple[str, ...] = (),
         on_record: Callable[[str], bool] | None = None,
+        deadline: float | None = None,
     ) -> tuple[int, str]:
         process: asyncio.subprocess.Process | None = None
         spawning: asyncio.Task[asyncio.subprocess.Process] | None = None
@@ -251,7 +254,8 @@ class WorktreeGit:
                 pass
 
         try:
-            async with asyncio.timeout(self.timeout):
+            limit = asyncio.timeout(self.timeout) if deadline is None else asyncio.timeout_at(deadline)
+            async with limit:
                 spawning = asyncio.create_task(asyncio.create_subprocess_exec(
                     "git", *_ISOLATED_OPTIONS, *options, "-C", str(cwd), *args,
                     env={**_environment(), **self.environment}, stdin=asyncio.subprocess.DEVNULL,
@@ -392,75 +396,80 @@ class WorktreeGit:
         branch: str | None = None,
         fetch: bool = False,
         agent_default: bool = False,
+        deadline: float | None = None,
     ) -> CreatedWorktree:
         # This is operation-wide evidence, not the outcome of the last Git
         # subprocess: reset may fail to start after add already created files.
         add_started = False
         try:
-            info = await self.inspect_repository(source_cwd)
-            _validate_text(str(target), "target directory")
-            target = target.absolute()
-            if target.exists() or target.is_symlink():
-                raise GitError("create", "target already exists", outcome="not_started")
-            if not target.parent.is_dir() or target.parent.resolve() != target.parent:
-                raise GitError("create", "target parent must be an existing canonical directory", outcome="not_started")
-            if mode not in {"detached", "existing", "new"}:
-                raise GitError("create", "unknown checkout mode", outcome="not_started")
-            if mode == "detached" and branch is not None:
-                raise GitError("create", "detached checkout does not accept a branch name", outcome="not_started")
-            if mode != "detached":
-                _validate_text(branch or "", "branch")
-                if branch is None or branch.startswith("-") or branch.startswith("refs/"):
-                    raise GitError("branch", "use a local branch name", outcome="not_started")
-                await self._run(info.root, "check-ref-format", f"refs/heads/{branch}")
-            if mode == "new":
-                code, _ = await self._run(info.root, "show-ref", "--verify", "--quiet",
-                                         f"refs/heads/{branch}", allowed=(0, 1))
-                if code == 0:
-                    raise GitError("create", "new branch already exists", outcome="not_started")
-            if fetch:
-                await self._run(info.root, "fetch", "--all", "--no-recurse-submodules", mutating=True)
-            if mode == "existing":
-                if ref is not None:
-                    raise GitError("create", "existing checkout uses the branch tip, not a separate base", outcome="not_started")
-                base = f"refs/heads/{branch}"
-                branches = await self.list_branches(info.root)
-                match = next((value for value in branches if value.ref == base), None)
-                if match is None or match.occupied_paths:
-                    raise GitError("create", "local branch is missing or already checked out", outcome="not_started")
-            else:
-                base = ref or (await self.default_base(info.root) if agent_default else "HEAD")
-            _validate_text(base, "ref")
-            _, commit_output = await self._run(info.root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}")
-            commit = commit_output.strip()
-            if info.relative_cwd != Path("."):
-                _, entry = await self._run(info.root, "ls-tree", "-z", commit, "--", str(info.relative_cwd))
-                if not entry.startswith("040000 tree "):
-                    raise GitError("create", "selected commit does not contain the source subdirectory", outcome="not_started")
-            filters = await self._filters(info.root)
-            args = ["worktree", "add", "--no-checkout"]
-            if mode == "detached":
-                args.append("--detach")
-            elif mode == "new":
-                args.extend(("-b", str(branch)))
-            args.extend(("--", str(target), str(branch) if mode == "existing" else commit))
-            add_started = True
-            await self._run(info.root, *args, mutating=True, options=filters)
-            # Never reset an existing branch to the previously-read tip: another Git
-            # client may have advanced it before worktree add acquired the branch.
-            # Conditional configuration can enable filters only in this checkout.
-            filters = await self._filters(target)
-            await self._run(target, "reset", "--hard", "--no-recurse-submodules", "HEAD", mutating=True, options=filters)
-            _, git_output = await self._run(target, "rev-parse", "--absolute-git-dir")
-            git_dir = Path(git_output.strip()).resolve(strict=True)
-            actual_cwd = target / info.relative_cwd
-            if not actual_cwd.is_dir() or actual_cwd.resolve() != actual_cwd:
-                raise GitError("create", "created checkout has no safe source subdirectory", outcome="unknown")
-            identity = WorktreeIdentity(target, actual_cwd, info.common_dir, git_dir, _identity_token(target, git_dir))
-            state = await self.inspect(identity)
-            if state.status != "ready" or state.head is None:
-                raise GitError("create", state.detail or "created identity could not be verified", outcome="unknown")
-            return CreatedWorktree(identity, state.head, state.branch)
+            async with asyncio.timeout_at(deadline):
+                info = await self.inspect_repository(source_cwd)
+                _validate_text(str(target), "target directory")
+                target = target.absolute()
+                if target.exists() or target.is_symlink():
+                    raise GitError("create", "target already exists", outcome="not_started")
+                if not target.parent.is_dir() or target.parent.resolve() != target.parent:
+                    raise GitError("create", "target parent must be an existing canonical directory", outcome="not_started")
+                if mode not in {"detached", "existing", "new"}:
+                    raise GitError("create", "unknown checkout mode", outcome="not_started")
+                if mode == "detached" and branch is not None:
+                    raise GitError("create", "detached checkout does not accept a branch name", outcome="not_started")
+                if mode != "detached":
+                    _validate_text(branch or "", "branch")
+                    if branch is None or branch.startswith("-") or branch.startswith("refs/"):
+                        raise GitError("branch", "use a local branch name", outcome="not_started")
+                    await self._run(info.root, "check-ref-format", f"refs/heads/{branch}")
+                if mode == "new":
+                    code, _ = await self._run(info.root, "show-ref", "--verify", "--quiet",
+                                             f"refs/heads/{branch}", allowed=(0, 1))
+                    if code == 0:
+                        raise GitError("create", "new branch already exists", outcome="not_started")
+                if fetch:
+                    await self._run(info.root, "fetch", "--all", "--no-recurse-submodules", mutating=True, deadline=deadline)
+                if mode == "existing":
+                    if ref is not None:
+                        raise GitError("create", "existing checkout uses the branch tip, not a separate base", outcome="not_started")
+                    base = f"refs/heads/{branch}"
+                    branches = await self.list_branches(info.root)
+                    match = next((value for value in branches if value.ref == base), None)
+                    if match is None or match.occupied_paths:
+                        raise GitError("create", "local branch is missing or already checked out", outcome="not_started")
+                else:
+                    base = ref or (await self.default_base(info.root) if agent_default else "HEAD")
+                _validate_text(base, "ref")
+                _, commit_output = await self._run(info.root, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}")
+                commit = commit_output.strip()
+                if info.relative_cwd != Path("."):
+                    _, entry = await self._run(info.root, "ls-tree", "-z", commit, "--", str(info.relative_cwd))
+                    if not entry.startswith("040000 tree "):
+                        raise GitError("create", "selected commit does not contain the source subdirectory", outcome="not_started")
+                filters = await self._filters(info.root)
+                args = ["worktree", "add", "--no-checkout"]
+                if mode == "detached":
+                    args.append("--detach")
+                elif mode == "new":
+                    args.extend(("-b", str(branch)))
+                args.extend(("--", str(target), str(branch) if mode == "existing" else commit))
+                add_started = True
+                await self._run(info.root, *args, mutating=True, options=filters, deadline=deadline)
+                # Never reset an existing branch to the previously-read tip: another Git
+                # client may have advanced it before worktree add acquired the branch.
+                # Conditional configuration can enable filters only in this checkout.
+                filters = await self._filters(target)
+                await self._run(target, "reset", "--hard", "--no-recurse-submodules", "HEAD", mutating=True, options=filters,
+                                deadline=deadline)
+                _, git_output = await self._run(target, "rev-parse", "--absolute-git-dir")
+                git_dir = Path(git_output.strip()).resolve(strict=True)
+                actual_cwd = target / info.relative_cwd
+                if not actual_cwd.is_dir() or actual_cwd.resolve() != actual_cwd:
+                    raise GitError("create", "created checkout has no safe source subdirectory", outcome="unknown")
+                identity = WorktreeIdentity(target, actual_cwd, info.common_dir, git_dir, _identity_token(target, git_dir))
+                state = await self.inspect(identity)
+                if state.status != "ready" or state.head is None:
+                    raise GitError("create", state.detail or "created identity could not be verified", outcome="unknown")
+                return CreatedWorktree(identity, state.head, state.branch)
+        except TimeoutError as error:
+            raise GitError("create", "Git timed out", outcome="unknown" if add_started else "not_started") from error
         except GitError as error:
             # Fetch can have updated refs; not_started only proves this call has
             # not attempted worktree add, never that all Git state is unchanged.
@@ -581,7 +590,7 @@ class WorktreeGit:
         except (OSError, GitError) as error:
             return DeleteCheck(WorktreeState("unknown", detail=str(error)), False, (str(error),))
 
-    async def remove(self, identity: WorktreeIdentity) -> None:
+    async def remove(self, identity: WorktreeIdentity, *, deadline: float | None = None) -> None:
         check = await self.preflight_delete(identity)
         if not check.safe:
             raise GitError("remove", "; ".join(check.reasons), outcome="not_started")
@@ -598,7 +607,7 @@ class WorktreeGit:
             filters += await self._filters(identity.root)
         await self._run(
             identity.common_dir, "worktree", "remove", "--", str(identity.root),
-            mutating=True, options=(f"--git-dir={identity.common_dir}", *filters),
+            mutating=True, options=(f"--git-dir={identity.common_dir}", *filters), deadline=deadline,
         )
         if identity.root.exists() or identity.git_dir.exists():
             raise GitError("remove", "Git returned success but resource remains", outcome="unknown")

@@ -233,7 +233,7 @@ class CatchUpContract:
             with self.assertRaisesRegex(ContextBoundaryCommitFailed, "上下文边界未能持久化"):
                 await self.submit(binding, context_commit=cursor)
             rejected = RuntimeClosed
-            active = self.port.runtime_snapshot_exact(binding.id).turn
+            active = self.snapshot(binding.id).turn
             self.assertIsNotNone(active)
             for target in (binding, self.binding):
                 with self.assertRaises(rejected):
@@ -374,7 +374,7 @@ class CodexOrdinaryPortContractTests(CatchUpContract, OrdinaryPortContract, unit
         self.addAsyncCleanup(self.runtime.cancel_tasks)
         self.addCleanup(self.runtime.close_admission)
 
-        self.snapshot = self.port.runtime_snapshot_exact
+        self.snapshot = self.runtime.binding_runtime_snapshot
 
     def complete(self, turn_id, answer="answer"):
         handle = next(handle for handle in self.codex.handles if handle.id == turn_id)
@@ -428,7 +428,7 @@ class CodexOrdinaryPortContractTests(CatchUpContract, OrdinaryPortContract, unit
     async def test_stop_exact_rejects_invalid_targets_before_interrupt(self):
         receipt = await self.submit(self.binding)
         binding_id = self.binding.id
-        revision = self.port.runtime_snapshot_exact(binding_id).activity_revision
+        revision = self.snapshot(binding_id).activity_revision
         start = StartedTurn(binding_id, receipt.thread_id, receipt.turn_id)
         with self.assertRaisesRegex(ValueError, "expected_turn_id requires expected_activity_revision"):
             await self.port.stop_exact(binding_id, expected_turn_id=receipt.turn_id)

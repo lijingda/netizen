@@ -330,11 +330,6 @@ class WorktreeStore:
                 raise WorktreeConflict("worktree 尚未完成创建或选择目录不匹配。")
             return record
 
-    def require_no_creation(self, alias: str, generation: int) -> None:
-        with self.owner._lock:
-            if any(item.id in self._creating for item in self.list_for_project(alias, generation=generation)):
-                raise WorktreeConflict("Project 仍有在途 worktree 创建，请完成后重试。")
-
     def preview_delete(self, worktree_id: str) -> WorktreeDeleteSnapshot:
         with self.owner._lock:
             self.require_not_deleting(worktree_id)

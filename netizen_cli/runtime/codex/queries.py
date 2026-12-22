@@ -43,7 +43,6 @@ from ..contracts import (
     ThreadCatalogLimitExceeded,
     NativeThreadMetadata,
     NativeThreadCatalogState,
-    NativeThreadCatalog,
     NativeThreadCatalogPage,
     ContextWindowUsage,
     ThreadLifecycleSnapshot,
@@ -625,118 +624,6 @@ class NativeQueryRuntime(ForkRuntime):
         ):
             raise ThreadCatalogError("thread_list returned an invalid pagination cursor")
         return NativeThreadCatalogPage(tuple(threads), next_cursor)
-
-    async def thread_catalog(
-        self,
-        *,
-        archived: bool,
-        deadline: float,
-        max_pages: int = limits.THREAD_CATALOG_MAX_PAGES,
-        max_items: int = limits.THREAD_CATALOG_MAX_ITEMS,
-        use_state_db_only: bool | None = None,
-        sort_key: Literal["created_at", "updated_at"] | None = None,
-        sort_direction: Literal["asc", "desc"] | None = None,
-    ) -> NativeThreadCatalog:
-        """Read one complete bounded native catalog for a request-scoped view."""
-
-        if not isinstance(archived, bool):
-            raise ValueError("archived must be boolean")
-        if max_pages < 1 or max_items < 1:
-            raise ValueError("native catalog limits must be positive")
-        if use_state_db_only is not None and not isinstance(use_state_db_only, bool):
-            raise ValueError("use_state_db_only must be boolean or None")
-        if sort_key is not None and sort_key not in ("created_at", "updated_at"):
-            raise ValueError("sort_key must be created_at, updated_at, or None")
-        if sort_direction is not None and sort_direction not in ("asc", "desc"):
-            raise ValueError("sort_direction must be asc, desc, or None")
-        loop = asyncio.get_running_loop()
-        if deadline <= loop.time():
-            raise ThreadCatalogDeadlineExceeded("native Thread catalog deadline elapsed")
-
-        cursor: str | None = None
-        seen_cursors: set[str] = set()
-        seen_ids: set[str] = set()
-        threads: list[NativeThreadMetadata] = []
-        page_count = 0
-        try:
-            async with asyncio.timeout_at(deadline):
-                while True:
-                    if page_count >= max_pages:
-                        raise ThreadCatalogLimitExceeded(
-                            "native Thread catalog exceeded the page limit"
-                        )
-                    list_kwargs: dict[str, object] = {
-                        "archived": archived,
-                        "cursor": cursor,
-                        "limit": limits.THREAD_LIST_PAGE_LIMIT,
-                        "model_providers": [],
-                    }
-                    if use_state_db_only is not None:
-                        list_kwargs["use_state_db_only"] = use_state_db_only
-                    if sort_key is not None:
-                        list_kwargs["sort_key"] = sort_key
-                    if sort_direction is not None:
-                        list_kwargs["sort_direction"] = sort_direction
-                    response = await self._codex.thread_list(**list_kwargs)
-                    page_count += 1
-                    data = getattr(response, "data", None)
-                    if not isinstance(data, list):
-                        raise ThreadCatalogError(
-                            "thread_list returned an invalid data page"
-                        )
-                    for thread in data:
-                        thread_id = getattr(thread, "id", None)
-                        name = getattr(thread, "name", None)
-                        preview = getattr(thread, "preview", None)
-                        if not isinstance(thread_id, str) or not thread_id:
-                            raise ThreadCatalogError(
-                                "thread_list returned an invalid Thread ID"
-                            )
-                        if thread_id in seen_ids:
-                            raise ThreadCatalogError(
-                                "thread_list repeated a native Thread ID"
-                            )
-                        if name is not None and not isinstance(name, str):
-                            raise ThreadCatalogError(
-                                "thread_list returned an invalid Thread name"
-                            )
-                        if not isinstance(preview, str):
-                            raise ThreadCatalogError(
-                                "thread_list returned an invalid Thread preview"
-                            )
-                        if len(threads) >= max_items:
-                            raise ThreadCatalogLimitExceeded(
-                                "native Thread catalog exceeded the item limit"
-                            )
-                        seen_ids.add(thread_id)
-                        threads.append(
-                            NativeThreadMetadata(
-                                thread_id=thread_id,
-                                name=name,
-                                preview=preview,
-                                updated_at=_thread_updated_at(thread),
-                                created_at=_thread_created_at(thread),
-                            )
-                        )
-
-                    next_cursor = getattr(response, "next_cursor", None)
-                    if next_cursor is None:
-                        break
-                    if (
-                        not isinstance(next_cursor, str)
-                        or not next_cursor
-                        or next_cursor in seen_cursors
-                    ):
-                        raise ThreadCatalogError(
-                            "thread_list returned an invalid pagination cursor"
-                        )
-                    seen_cursors.add(next_cursor)
-                    cursor = next_cursor
-        except TimeoutError as error:
-            raise ThreadCatalogDeadlineExceeded(
-                "native Thread catalog deadline elapsed"
-            ) from error
-        return NativeThreadCatalog(archived=archived, threads=tuple(threads))
 
     async def thread_catalog_state(
         self,

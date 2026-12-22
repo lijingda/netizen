@@ -561,13 +561,14 @@ class ScheduleStore:
 
         return await self.owner._submit_query(operation, deadline_seconds=deadline_seconds)
 
-    def due_plans(self, *, app_id: str, now: float | None = None, limit: int = 100,
-                  after: tuple[float, str] | None = None) -> tuple[Plan, ...]:
+    def due_plan_keys(self, *, app_id: str, now: float | None = None, limit: int = 100,
+                      after: tuple[float, str] | None = None) -> tuple[tuple[float, str], ...]:
+        """Page through due plans without decoding them, so one bad row cannot hide the rest."""
         seek = " AND (next_due_at, plan_id) > (?, ?)" if after else ""
         with self.owner._lock:
-            rows = self._db.execute("SELECT * FROM schedule_plans WHERE app_id=? AND deleted=0 AND enabled=1 AND next_due_at <= ?"
+            rows = self._db.execute("SELECT next_due_at, plan_id FROM schedule_plans WHERE app_id=? AND deleted=0 AND enabled=1 AND next_due_at <= ?"
                                     + seek + " ORDER BY next_due_at, plan_id LIMIT ?", (app_id, self._now(now), *(after or ()), limit)).fetchall()
-            return tuple(_plan(row) for row in rows)
+            return tuple((row["next_due_at"], row["plan_id"]) for row in rows)
 
     def get_run(self, run_id: str) -> Run:
         with self.owner._lock:

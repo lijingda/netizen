@@ -20,7 +20,7 @@ from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.management import InstanceManagementService, ScopeCoordinator
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.worktrees.errors import WorktreeError
-from netizen_cli.worktrees.git import GitError, WorktreeState
+from netizen_cli.worktrees.git import GitError, WorktreeGit, WorktreeState
 from netizen_cli.worktrees.models import WorktreeConflict
 from netizen_cli.worktrees.removal import IdleWorktreeRemoval
 from netizen_cli.worktrees.settings import WorktreeSettings, WorktreeSettingsService
@@ -65,6 +65,28 @@ class WorktreeRuntime:
         if binding.native_thread_id != expected_native_thread_id:
             raise RuntimeError("native identity changed")
         return self.store.delete_binding(binding_id)
+
+
+class SlowGit(WorktreeGit):
+    """Run real Git, first delaying the named subcommands inside the same process group."""
+
+    def __init__(self, slow, *, delay, timeout=15.0):
+        super().__init__(timeout=timeout)
+        self.slow, self.delay, self.delayed = slow, delay, []
+
+    async def _run(self, cwd, *args, **kwargs):
+        name = args[1] if args[0] == "worktree" else args[0]
+        if name not in self.slow:
+            # Undelayed commands keep the production limit, so a slow host cannot fail them.
+            return await super()._run(cwd, *args, **{**kwargs, "deadline": asyncio.get_running_loop().time() + 15})
+        self.delayed.append(name)
+        spawn = asyncio.create_subprocess_exec
+
+        async def delayed(*command, **options):
+            return await spawn("/bin/sh", "-c", 'sleep "$0"; exec "$@"', str(self.delay), *command, **options)
+
+        with patch("netizen_cli.worktrees.git.asyncio.create_subprocess_exec", delayed):
+            return await super()._run(cwd, *args, **kwargs)
 
 
 class WorktreeServiceTest(unittest.IsolatedAsyncioTestCase):
@@ -205,6 +227,35 @@ class WorktreeServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.code, "unavailable")
         self.assertEqual((await self.service.query())["items"], [])
         self.assertEqual(self.git("rev-parse", "refs/remotes/origin/main"), self.git("rev-parse", "HEAD"))
+
+    async def test_slow_git_changes_use_the_operation_budget_not_the_single_command_limit(self):
+        # The delayed changes each need longer than the 0.3 s single-command limit.
+        self.service._git = SlowGit({"fetch", "add", "reset", "remove"}, delay=0.6, timeout=0.3)
+        self.service._settings = WorktreeSettingsService(WorktreeSettings(fetch_before_create=True),
+                                                         default_root=self.root / "managed")
+        resource = await self.resource()
+        self.assertEqual((resource["creationState"], resource["state"]), ("ready", "ready"))
+        self.assertTrue((Path(resource["root"]) / "tracked.txt").is_file())
+        preview = await self.service.preview_delete(resource["id"])
+        deleted = await self.service.delete(resource["id"], expected_fingerprint=preview["fingerprint"])
+        self.assertTrue(deleted["deleted"], deleted)
+        self.assertFalse(Path(resource["root"]).exists())
+        self.assertEqual(self.service._git.delayed, ["fetch", "add", "reset", "remove"])
+
+    async def test_budget_exhausted_before_checkout_leaves_no_registration(self):
+        # "config" is the last read before Git starts to add the worktree.
+        for command in ("fetch", "config"):
+            with self.subTest(command=command):
+                self.service._git = SlowGit({command}, delay=30)
+                self.service._settings = WorktreeSettingsService(WorktreeSettings(fetch_before_create=True),
+                                                                 default_root=self.root / "managed")
+                with (patch("netizen_cli.worktrees.service._MUTATION_SECONDS", 4.0),
+                      patch("netizen_cli.worktrees.service._GIT_SETTLE_SECONDS", 2.0),
+                      self.assertRaises(WorktreeError) as raised):
+                    await self.resource()
+                self.assertEqual(self.service._git.delayed, [command])
+                self.assertEqual(raised.exception.code, "unavailable")
+                self.assertEqual(self.store.worktrees.list_for_project("repo"), ())
 
     async def test_changed_reservation_is_retained_when_unstarted_cleanup_is_rejected(self):
         with patch.object(self.store.worktrees, "discard_unstarted", side_effect=WorktreeConflict("changed")):
@@ -596,10 +647,10 @@ class WorktreeServiceTest(unittest.IsolatedAsyncioTestCase):
         preview = await self.management.preview_project_delete(alias="repo", expected_revision=1,
             delete_worktrees=True, deadline=asyncio.get_running_loop().time() + 10)
         original = self.service._git.remove
-        async def remove(identity):
+        async def remove(identity, **kwargs):
             if str(identity.root) == second.root:
                 raise GitError("remove", "private diagnostics", outcome="unknown")
-            await original(identity)
+            await original(identity, **kwargs)
         with patch.object(self.service._git, "remove", remove):
             result = await self.management.delete_project(alias="repo", expected_revision=1,
                 expected_inventory_fingerprint=preview.fingerprint, delete_worktrees=True)
