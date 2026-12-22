@@ -196,6 +196,26 @@ class SideBoundaryControl(Protocol):
     async def inject_boundary(self, thread_id: str, *, parent_thread_id: str) -> None: ...
 
 
+class AppServerConnectionWatch:
+    """Observe reader failure through the otherwise unused global queue (ADR 0124)."""
+
+    __slots__ = ("_client",)
+
+    def __init__(self, codex: AsyncCodex) -> None:
+        self._client = _initialized_client(codex, capability="connection")
+        read = getattr(self._client, "next_notification", None)
+        if not inspect.iscoroutinefunction(read) or inspect.signature(read).parameters:
+            raise SdkGapCapabilityUnavailable("connection SDK next_notification shape changed")
+
+    async def wait_closed(self) -> None:
+        try:
+            while True:
+                await self._client.next_notification()
+        except Exception:
+            # fail_all delivers the reader's exception here, separately from Turn and Goal routes.
+            return
+
+
 class AppServerSkillCatalog:
     """Fixed ``skills/list`` bridge for the installed SDK's generated schema."""
 
@@ -1097,6 +1117,7 @@ def facade_migration_requirements() -> tuple[str, ...]:
 
     requirements: list[str] = []
     candidates = {
+        "connection": ((AsyncCodex, "wait_closed"),),
         "skills": (
             (AsyncCodex, "skills"),
             (AsyncCodex, "skills_list"),

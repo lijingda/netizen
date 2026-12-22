@@ -1485,6 +1485,9 @@ SQL 提交前失败回滚事务，提交后失败保留新库。确定的配置�
 ### 升级、启停和卸载
 
 实例命令为 `netizen start|stop|restart|status|logs --root ...`，控制绑定的服务。
+Codex 实例检测到共享 App Server 连接丢失时，清理后失败退出，由 systemd 或 launchd
+按现有策略重启，不重放任务。主事件循环在清理结束前处理了 SIGTERM 或 SIGINT 则正常退出。
+
 程序更新使用独立终端中的 `netizen update`，按调用环境发现关联实例，拒绝 --root。
 先记录运行集合、停止且确认退出，再更新包并仅恢复原运行集合；pip／uv pip 预检无
 变化时可省略停启，uv tool 可能无变化也重启。阶段／状态／失败理由与后续建议分别报告，

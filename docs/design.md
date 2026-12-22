@@ -43,7 +43,7 @@ Codex 后端通过共享的官方 SDK/App Server 操作精确的 Thread 和 Turn
 | 场景 | Netizen 负责 | 交给 Codex 决定 |
 | --- | --- | --- |
 | 用户 `/stop` | 按目标现有生命周期请求停止；普通活动 Turn 先 exact interrupt，再请求对应 Thread 的 terminal cleanup，处理成功、失败及未知结果。 | 中断执行和回收已登记 terminal 的具体机制与时序。 |
-| 服务退出 | 关闭输入准入，按既有 Ordinary Turn、Goal、Side 生命周期请求停止本实例活动，在共同停服预算内等待结果，将仍打开的展示按结果未知收尾，再关闭 SDK、释放自身资源和锁，记录失败或预算耗尽。 | AppServer 收到请求和关闭连接后，如何结束原生执行及处置工具进程。 |
+| 服务退出 | 共享 App Server 连接丢失时也走此流程。关闭输入准入，按既有 Ordinary Turn、Goal、Side 生命周期请求停止本实例活动，在共同停服预算内等待结果，将仍打开的展示按结果未知收尾，再关闭 SDK、释放自身资源和锁，记录失败或预算耗尽。 | AppServer 收到请求和关闭连接后，如何结束原生执行及处置工具进程。 |
 | resume 与后续 Turn | 恢复原 Thread ID，按公开返回确认运行、完成、中断、失败或观测未知，维护本轮槽位及用户反馈。 | 原生上下文恢复、调度及 Turn 执行。 |
 
 请求成功只确认对应 SDK 操作的返回，不能扩张为“所有工具进程已经退出”，也不承诺
@@ -1411,6 +1411,7 @@ rename/archive/unarchive 使用公开高层 API；名称、归档状态、plan �
 | --- | --- | --- | --- |
 | 飞书过程消息（[0107](adr/0107-present-process-in-feishu-process-messages.md)） | 通用回复展示层在普通消息模式下调用 `ProcessMessages`，借用实例的 `lark-oapi` 客户端，通过公开 `BaseRequest` / `arequest` 仅创建、更新和完成 `message_cot`。 | 更新发送安全 Activity 条目及其成对事件。每项文字最多 300 字符，每个内层事件 JSON 最多 1,800 个 Unicode 字符，每次最多 50 个事件（飞书对更多事件以 99992402 拒绝整次更新），优先保留最早开始的运行中条目。创建只返回两个 ID，明确拒绝保留数值码，传输或回执未知由调用方处理。门禁包含形状测试、已安装客户端的回环测试和[飞书实测](deployment.md#代码门禁与按需实时兼容性验证)。 | 固定的 `lark-channel-sdk` 或 `lark-oapi` 提供 typed `message_cot` 接口并通过相同行为与实机门禁后切换，删除本适配层。 |
 | Terminal cleanup（[0009](adr/0009-use-version-gated-experimental-terminal-cleanup.md)） | `thread/backgroundTerminals/clean`，exact `threadId`，空 object 响应 | **精确 SDK 版本、整个源码包指纹、内部持有类型、initialized client、`experimentalApi`**；失败拒绝服务启动。只清理官方登记的 background terminal，空响应不证明 foreground 退出。同一边界下的 `thread/backgroundTerminals/list` 只投影是否非空或一页条数，用于订阅释放、Worktree 占用和 `/status`（ADR 0028）。 | 公开等价 cleanup 通过同一 fake contract 与 Linux marker/resume 探针后，删除适配、指纹及运行时例外。 |
+| 共享连接结束（[0124](adr/0124-restart-the-service-when-the-shared-app-server-is-lost.md)） | 同一个异步 client 的 `next_notification()` | 独立形状门禁，缺失时告警并停用观察。只丢弃全局通知，等待读取线程经 `fail_all` 传来的异常，不消费 Turn 或 Goal 路由。 | 公开等价连接结束通知通过正常关闭和意外断开验证。 |
 | `GoalControl`（[0014](adr/0014-use-removable-sdk-gap-adapters.md)） | 固定 `thread/goal/get`、`thread/goal/set`、`thread/goal/clear` 及 SDK 原有 route/start/logical stream 编排 | 能力门禁；保留唯一 `next_notification` 消费链的受限 Tap，Goal 不读普通 event store。 | 公开等价 Goal facade，独立迁移。 |
 | `SkillCatalog`（0014） | 固定 `skills/list`；实际输入仍用公开 typed Skill input | 能力门禁。 | 公开等价 Skills facade，独立于 Goal 迁移。 |
 | `AppServerSkillRoots.set_roots`（[0074](adr/0074-deploy-independent-instances-by-root.md)） | 固定 `skills/extraRoots/set`，只设当前 App Server 进程额外目录 | 能力门禁；不持久化用户配置，目录发现不证明模型执行加载。 | 公开等价 extra-roots facade，通过 parity 验证。 |
@@ -4215,6 +4216,7 @@ SDK/App Server 升级的检查集合、触发条件和顺序统一见
 
 | 操作／失败 | 输入与占用／隔离范围 | 允许的恢复与禁止事项 | 详细契约 |
 | --- | --- | --- | --- |
+| Codex 共享 App Server 退出或 SDK 读取线程终止 | 整个实例按停服流程收尾，仍打开的展示按结果未知处理 | 清理后失败退出，由服务管理器重启，不重放输入。主事件循环在清理结束前处理了 SIGTERM 或 SIGINT 则正常退出 | [ADR 0124](adr/0124-restart-the-service-when-the-shared-app-server-is-lost.md) |
 | Admin mutation response loss/cancellation | grant 已消费，只报告已知结果 | 不自动重试；native 操作按下列各自范围隔离 | [管理动作](#管理动作与确认) |
 | Project 删除部分失败/超时/取消 | 保留停用 Project 与完成/剩余项；未知限 exact Binding/Side | 不回滚已删对象、不在重启后续删，重新预览确认 | [Project 删除](#project-删除与交接) |
 | 引用回查或 sender 姓名不可解析 | 本条明确失败、不调用 Codex；回查非持久 | 不自动重试、不用“未知发送者”；群引用需 `im:message.group_msg`；roster 缺 `im:chat.members:read`、权限未随版本发布或仍缺名均拒绝，撤回/超时/身份变化按输入规则 | [引用](#引用读取与-sdk-内容适配)、[sender](#当前消息与来源投影) |

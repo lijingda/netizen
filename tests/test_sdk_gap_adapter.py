@@ -24,6 +24,7 @@ from openai_codex import (
 from openai_codex.errors import CodexError, InternalRpcError, InvalidRequestError
 
 from netizen_cli.progress_card_settings import ProgressCardSettings
+from netizen_cli.runtime.codex import sdk_gap_adapter
 from netizen_cli.runtime.codex.sdk_gap_adapter import (
     AppServerGoalControl,
     AppServerSideBoundaryControl,
@@ -429,6 +430,18 @@ def _close_probe_pipes(process: object) -> None:
 
 
 class SdkGapAdapterContractTest(unittest.IsolatedAsyncioTestCase):
+    async def test_connection_watch_observes_reader_failure_on_the_shared_client(self):
+        with tempfile.TemporaryDirectory() as raw:
+            async with AsyncCodex(_config(Path(raw) / "requests.jsonl")) as codex:
+                process = codex._client._sync._proc
+                self.addCleanup(_close_probe_pipes, process)
+                watch = sdk_gap_adapter.AppServerConnectionWatch(codex)
+                waiting = asyncio.create_task(watch.wait_closed())
+                await AppServerGoalControl(codex).clear("thread-goal")
+                self.assertFalse(waiting.done())
+                process.terminate()
+                await asyncio.wait_for(waiting, timeout=5)
+
     async def test_side_control_exposes_only_fixed_boundary_and_unsubscribe(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             log_path = Path(raw) / "requests.jsonl"
@@ -1231,6 +1244,10 @@ class SdkGapAdapterContractTest(unittest.IsolatedAsyncioTestCase):
             log_path = Path(raw) / "requests.jsonl"
             async with AsyncCodex(_config(log_path)) as codex:
                 process = codex._client._sync._proc
+                with patch.object(codex._client, "next_notification", None):
+                    with self.assertRaises(SdkGapCapabilityUnavailable):
+                        sdk_gap_adapter.AppServerConnectionWatch(codex)
+                    self.assertIsInstance(AppServerGoalControl(codex), AppServerGoalControl)
                 for model_name in ("SkillsExtraRootsSetParams", "SkillsExtraRootsSetResponse"):
                     with patch(f"netizen_cli.runtime.codex.sdk_gap_adapter._generated.{model_name}", None):
                         with self.assertRaises(SdkGapCapabilityUnavailable):
@@ -1330,6 +1347,8 @@ class SdkGapAdapterContractTest(unittest.IsolatedAsyncioTestCase):
 
     def test_public_facade_inventory_is_a_migration_sentinel(self) -> None:
         self.assertEqual(facade_migration_requirements(), ())
+        with patch.object(AsyncCodex, "wait_closed", object(), create=True):
+            self.assertEqual(facade_migration_requirements(), ("migration-required:connection:AsyncCodex.wait_closed",))
         with patch.object(AsyncCodex, "skills_extra_roots_set", object(), create=True):
             self.assertEqual(
                 facade_migration_requirements(),
