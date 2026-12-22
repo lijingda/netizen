@@ -42,8 +42,9 @@ Chrome 或 Chromium。测试从 PATH 和 macOS 标准 Chrome 应用目录查找�
 溢出以外的视觉布局仍需单独验收。
 
 `make check` 先执行 `make lint`（ruff：语法、pyflakes、无效表达式、异常链、未持有引用的 asyncio 任务和失效的 noqa）和
-`make typecheck`（mypy），再执行 unittest（含 wheel／sdist 构建与隔离资源加载）、Python 编译检查、
-依赖一致性检查与 SDK synthetic probes。打包测试要求开发环境安装上述固定构建后端；也可
+`make typecheck`（mypy），再执行 `make test`（含 wheel／sdist 构建与隔离资源加载）、Python 编译检查、
+依赖一致性检查与 SDK synthetic probes。全量测试按 unittest 的 TestCase 类并行运行，默认进程数为
+可用 CPU 数，可用 `make test JOBS=4` 指定进程数。打包测试要求开发环境安装上述固定构建后端；也可
 用 `NETIZEN_TEST_BUILD_PYTHON=/absolute/path/to/builder/python make check` 指定已准备好的
 独立构建 Python。测试不自动下载构建依赖，不静默跳过打包门禁。它
 不创建真实 Codex Thread，也不要求 Codex 登录。SDK 合同测试主要使用 fake App Server；
@@ -104,6 +105,7 @@ ruff 只检查正确性，不约束格式与风格。mypy 检查整个 `netizen_
 
 ### 局部回归与共享测试支持
 
+不同 TestCase 类可能同时运行，测试之间不得共享固定端口、固定路径或其他全机状态。
 局部回归使用与完整门禁相同的 discovery 根目录，通过文件名和用例名筛选：
 
 ```bash
