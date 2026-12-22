@@ -54,6 +54,7 @@ from netizen_cli.turn_activity import (
 
 _FAKE_SERVER = r'''
 import json
+import os
 import sys
 
 log_path = sys.argv[1]
@@ -61,6 +62,12 @@ mode = sys.argv[2]
 goal_status = "paused" if mode in {"resume", "resume-loss", "clear", "clear-loss", "wrong-goal-thread"} else None
 objective = "existing objective"
 active_turn_id = "turn-1"
+
+def disconnect():
+    # Reject further writes before stdout EOF wakes SDK cleanup. Otherwise a
+    # cleanup request can enter the pipe after the only reader has stopped.
+    os.close(0)
+    sys.exit(0)
 
 def send(payload):
     sys.stdout.write(json.dumps(payload) + "\n")
@@ -133,7 +140,7 @@ for line in sys.stdin:
         })
     elif method == "skills/extraRoots/set":
         if mode == "skill-roots-loss":
-            raise SystemExit(0)
+            disconnect()
         if mode == "skill-roots-timeout":
             continue
         if mode == "skill-roots-rejected":
@@ -178,7 +185,7 @@ for line in sys.stdin:
         goal_status = None
         notify("thread/goal/cleared", {"threadId": "thread-goal"})
         if mode == "clear-loss":
-            sys.exit(0)
+            disconnect()
         send({"id": request_id, "result": {"cleared": True}})
     elif method == "thread/goal/set":
         if params.get("objective") is not None:
@@ -234,7 +241,7 @@ for line in sys.stdin:
                     },
                 )
             if mode in {"start-loss", "resume-loss"}:
-                sys.exit(0)
+                disconnect()
             send({"id": request_id, "result": {"goal": goal("active")}})
             if mode == "resume":
                 notify(
@@ -306,7 +313,7 @@ for line in sys.stdin:
                 {"threadId": "thread-goal", "goal": goal(goal_status)},
             )
             if mode == "pause-loss":
-                sys.exit(0)
+                disconnect()
             send({"id": request_id, "result": {"goal": goal(goal_status)}})
     elif method == "turn/steer":
         if mode == "goal-manage":
@@ -316,7 +323,7 @@ for line in sys.stdin:
             })
             continue
         if mode == "goal-steer-loss":
-            sys.exit(0)
+            disconnect()
         if mode == "goal-steer-rpc-error":
             send({"id": request_id, "error": {
                 "code": -32603, "message": "turn/steer response must be a JSON object",
@@ -359,7 +366,7 @@ for line in sys.stdin:
         send({"id": request_id, "result": {"turnId": accepted_turn_id}})
     elif method == "turn/interrupt":
         if mode == "interrupt-loss":
-            sys.exit(0)
+            disconnect()
         send({"id": request_id, "result": {}})
         if mode == "pause":
             notify(
@@ -368,18 +375,18 @@ for line in sys.stdin:
             )
     elif method == "thread/delete":
         if mode == "delete-loss":
-            sys.exit(0)
+            disconnect()
         if mode == "delete-rejected":
             send({"id": request_id, "error": {"code": -32600, "message": "thread history is referenced by a fork"}})
         else:
             send({"id": request_id, "result": {}})
     elif method == "thread/inject_items":
         if mode == "side-inject-loss":
-            sys.exit(0)
+            disconnect()
         send({"id": request_id, "result": {}})
     elif method == "thread/unsubscribe":
         if mode == "side-unsubscribe-loss":
-            sys.exit(0)
+            disconnect()
         status = {
             "side-not-loaded": "notLoaded",
             "side-not-subscribed": "notSubscribed",

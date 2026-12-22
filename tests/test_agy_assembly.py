@@ -866,6 +866,10 @@ class AgyAssemblyTests(ScriptedAcpTest):
                 run = self.store.schedules.get_run(claim.run.id)
                 self.assertEqual((run.phase, run.barrier, run.initial_turn_id), ("starting_turn", "held", None))
                 self.assertEqual(len(budgets), 1)
+                # The peer can receive the prompt before the dispatcher pauses its budget.
+                async with asyncio.timeout(5):
+                    while budgets[0].when() is not None and not task.done():
+                        await asyncio.sleep(0)
                 self.assertIsNone(budgets[0].when())
                 self.assertFalse(task.done())
                 self.assertTrue(await scheduler.drain_project_creation("test", asyncio.get_running_loop().time()))
