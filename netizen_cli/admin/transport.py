@@ -887,6 +887,9 @@ async def _close_writer(writer: asyncio.StreamWriter) -> None:
             await _wait_writer_closed(writer)
     except TimeoutError:
         writer.transport.abort()  # Drop the unread tail with its socket.
+    except asyncio.CancelledError:
+        writer.transport.abort()  # Shutdown ended the wait; nothing else owns the socket.
+        raise
 
 
 async def _wait_writer_closed(writer: asyncio.StreamWriter) -> None:
