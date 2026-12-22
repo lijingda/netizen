@@ -3562,11 +3562,15 @@ class ThreadSubscriptionRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.subscription.calls, [binding.native_thread_id])
 
     async def test_disproven_archive_rearms_the_release_that_expired_during_it(self) -> None:
+        self.runtime = self._new_runtime(idle_seconds=10)
         binding = await self._complete_turn(self.binding())
-        idle_task = self.runtime._subscriptions[binding.id].idle_task
+        record = self.runtime._subscriptions[binding.id]
 
         async def archive(_thread_id: str) -> None:
-            await asyncio.wait_for(asyncio.shield(idle_task), EXPECTED_PROGRESS_TIMEOUT)
+            # Expire the timer exactly while the archive holds the lifecycle.
+            await self.runtime._release_subscription_after_delay(record, record.generation, 0, True)
+            self.assertEqual(record.state, ThreadSubscriptionState.SUBSCRIBED)
+            self.runtime._ordinary_thread_idle_seconds = 0.001
             raise RuntimeError("lost response")
 
         with (
