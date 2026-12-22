@@ -11,6 +11,8 @@ from openai_codex import (
     InvalidRequestError,
 )
 
+from ...error_messages import describe_error
+from .errors import native_turn_failure
 from ...bindings import (
     ThreadBinding,
 )
@@ -54,6 +56,7 @@ from .native_values import (
     _enum_value,
     _thread_creation_cwd,
     _native_cwd,
+    _thread_at_rest,
     _thread_status_type,
     _final_agent_response,
     _keeps_native_item_ids,
@@ -1000,6 +1003,7 @@ class GoalRuntime(TurnObservationRuntime):
                     else None
                 ),
                 final_turn_status=active.final_turn_status,
+                native_failure_detail=active.native_failure_detail,
                 final_items=active.final_items,
                 final_response=active.final_response,
                 turn_diff=(
@@ -1087,7 +1091,8 @@ class GoalRuntime(TurnObservationRuntime):
             if getattr(native, "id", None) != active.thread_id:
                 raise RuntimeError("Goal Thread identity mismatch")
             status = _thread_status_type(native)
-            if status not in {"idle", "active", "notLoaded"}:
+            at_rest = _thread_at_rest(status)
+            if not at_rest and status not in {"active", "notLoaded"}:
                 raise RuntimeError(f"unexpected Goal Thread status: {status!r}")
             if status == "notLoaded":
                 await asyncio.sleep(self._poll_interval_seconds)
@@ -1097,7 +1102,8 @@ class GoalRuntime(TurnObservationRuntime):
             if getattr(native, "id", None) != active.thread_id:
                 raise RuntimeError("Goal history Thread identity mismatch")
             history_status = _thread_status_type(native)
-            if history_status not in {"idle", "active", "notLoaded"}:
+            history_at_rest = _thread_at_rest(history_status)
+            if not history_at_rest and history_status not in {"active", "notLoaded"}:
                 raise RuntimeError(
                     f"unexpected Goal history Thread status: {history_status!r}"
                 )
@@ -1117,8 +1123,8 @@ class GoalRuntime(TurnObservationRuntime):
                 raise RuntimeError("Goal stream final Turn is not the latest history Turn")
             if (
                 (persisted is not None and persisted.status is GoalStatus.ACTIVE)
-                or status != "idle"
-                or history_status != "idle"
+                or not at_rest
+                or not history_at_rest
                 or any(_enum_value(getattr(turn, "status", None)) == "inProgress" for turn in turns)
             ):
                 await asyncio.sleep(self._poll_interval_seconds)
@@ -1153,6 +1159,10 @@ class GoalRuntime(TurnObservationRuntime):
                 response_materialization_retries -= 1
                 await asyncio.sleep(self._poll_interval_seconds)
                 continue
+            if turn_status == "failed":
+                active.native_failure_detail = describe_error(
+                    native_turn_failure(getattr(exact, "error", None))
+                )
             active.final_turn_status = turn_status
             active.final_items = items
             active.final_response = final_response

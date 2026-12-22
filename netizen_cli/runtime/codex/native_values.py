@@ -235,6 +235,15 @@ def _thread_status_type(native_thread: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _thread_at_rest(status: str | None) -> bool:
+    """A loaded Thread reports systemError instead of idle after a Turn error.
+
+    App Server 0.178.0 (thread_status.rs) clears running and pending requests
+    on error. The next Turn start clears the error. A running Turn reports active.
+    """
+    return status in {"idle", "systemError"}
+
+
 def _thread_updated_at(native_thread: object) -> int | None:
     value = getattr(native_thread, "updated_at", None)
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:

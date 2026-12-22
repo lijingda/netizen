@@ -31,6 +31,7 @@ from ...session_handoffs import require_release_idle
 from .. import limits
 from .native_values import (
     _enum_value,
+    _thread_at_rest,
     _thread_status_type,
 )
 from .state import (
@@ -145,7 +146,7 @@ class BindingOccupancyRuntime(ThreadSubscriptionRuntime):
                 native = getattr(response, "thread", None)
                 if (
                     getattr(native, "id", None) != active.thread_id
-                    or _thread_status_type(native) != "idle"
+                    or not _thread_at_rest(_thread_status_type(native))
                     or any(
                         _enum_value(getattr(turn, "status", None)) == "inProgress"
                         for turn in getattr(native, "turns", ())

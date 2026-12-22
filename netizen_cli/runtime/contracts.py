@@ -849,6 +849,7 @@ class GoalOutcome:
     patch_children: TaskPatchChildren = TaskPatchChildren()
     partial_answers: tuple[PartialAnswer, ...] = ()
     cwd: Path | None = None
+    native_failure_detail: str | None = None
 
     def __post_init__(self) -> None:
         if self.feedback_revision < 1:

@@ -186,6 +186,7 @@ class _ActiveGoal:
     generation_token_budget: int | None = None
     stream_terminal: GoalStreamTerminal | None = None
     final_turn_status: str | None = None
+    native_failure_detail: str | None = None
     final_items: tuple[object, ...] = ()
     final_response: str | None = None
     feedback_revision: int = 1

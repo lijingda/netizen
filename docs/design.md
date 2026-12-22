@@ -1338,13 +1338,14 @@ status 为 paused，当前物理 Turn 继续执行；`/goal clear` 可在执行�
 mutation 响应未知时槽位不释放，并按副作用范围 fail closed。一般 steer RPC 失败保持
 原 RUNNING 状态；取消等待、畸形或错误 physical-Turn receipt 仍保留 unknown 并关闭
 准入，详见[共享 steer 失败规则](#普通-turn-停止与压缩)。只有 SDK logical stream 正常终止、`goal/get` 为非 active、公开 Thread
-idle、完整 history 中 exact 最终物理 Turn terminal 四项同时成立，consumer 才冻结并
-投递一个逻辑终态；该 exact Turn 必须是完整 history 的最后一个物理 Turn。流已结束后，
+[空闲](#普通-turn-终态与观测恢复)、完整 history 中 exact 最终物理 Turn terminal 四项同时成立，consumer 才冻结并
+投递一个逻辑终态；该 exact Turn 必须是完整 history 的最后一个物理 Turn。
+该轮 `failed` 时按普通 Turn 规则展示原生失败原因，交付后释放槽位，保留原生 Goal。流已结束后，
 若公开历史显示其后还有新 Turn，即使 Goal/Thread 仍 active，也按观测失配保留 unknown
 且只占用当前 Goal，不关闭实例 admission，不能用较新的历史 ID 替换流的终态或重新接管通知。
 纯观察失败与 mutation 结果未知分开：前者在下次消息准入或 `/goal` 查看时，等待原
 consumer 的有界终态 handoff 结束，再用一次有界 `goal/get` 和完整 `thread.read()`
-确认 exact Thread 为 idle、没有 inProgress Turn、Goal 非 active（或已不存在），释放
+确认 exact Thread 空闲、没有 inProgress Turn、Goal 非 active（或已不存在），释放
 本地 Goal 槽并推进 admission revision。读取失败、notLoaded、仍 active 或身份不符均只
 保留该 Goal；不后台轮询、不自动 pause/clear、不补造遗漏的 Result/Files，也不重新
 打开已关闭的实例 admission。旧 Goal 的 steer admission 仍失效，不能变成新 Turn。
@@ -1589,6 +1590,10 @@ catalog 时提交本地成功，仍在 active 时保留 Binding、释放 intent 
 对账冲突、失败、超时或调用取消保留 Binding-local unknown；取消不追加目录 I/O。
 
 ### 普通 Turn 终态与观测恢复
+
+已加载的 Codex Thread 没有运行中的 Turn 时，上一轮出错会报告 `systemError`，其余报告
+`idle`；下一轮开始清除错误标记，运行中报告 `active`。判断 Thread 空闲接受前两种状态，
+不据此推断任何一轮的终态。
 
 普通持久 Binding 的终态不通过 pinned `handle.run()` 消费。运行时每 0.5 秒用
 `thread.read(include_turns=False)` 读取轻量 Thread status；普通稳态中，已曾确认 exact Turn
@@ -4213,7 +4218,7 @@ SDK/App Server 升级的检查集合、触发条件和顺序统一见
 | ordinary/Side/Goal 一般 steer 错误 | 原执行/观察保持、本次追加未确认，不改变 Side/Goal 状态或其他 Binding 准入 | 不重试/登记成功；取消仍全局关闭、Side closing/Goal unknown；Goal receipt 畸形或 physical Turn 不符同样 unknown/关闭 | [共享 steer 规则](#普通-turn-停止与压缩)（ADR 0088） |
 | interrupt/cleanup 未确认 | 保持 stopping；cleanup 仅已登记后台 terminal | 按确认阶段重试；`/stop` 警告前台可能继续，空响应不证明退出；[Linux 探针](deployment.md#代码门禁与按需实时兼容性验证)分类且清理测试进程 | [停止](#普通-turn-停止与压缩) |
 | compact candidate/终态未知 | 保留 Binding reserved，关闭新 admission | ACK 不是终态；多 candidate、无法确认唯一 candidate 或 10 分钟无终态均不能视为 idle | [压缩](#普通-turn-停止与压缩) |
-| Goal 流／四证的纯观察失败 | 只保留当前 Goal slot，其他 Binding 可用 | consumer handoff 后按需有界只读确认 idle/非 active/无 inProgress 才释放；不自动 pause/clear 或补造回复 | [Goal](#goal-物理-turn-与逻辑终态) |
+| Goal 流／四证的纯观察失败 | 只保留当前 Goal slot，其他 Binding 可用 | consumer handoff 后按需有界只读确认 Thread 空闲/Goal 非 active/无 inProgress 才释放；不自动 pause/clear 或补造回复 | [Goal](#goal-物理-turn-与逻辑终态) |
 | Goal mutation／complete-only clear 未确认 | 保留 slot；有副作用可能的 start/resume/clear 关闭进程级 admission | 不重试、不按纯观察恢复释放；paused/blocked/限额不自动 clear，仍显示权威结果；重启外部 active 只读隔离、不能安全重挂 | [Goal](#goal-物理-turn-与逻辑终态) |
 | Side 创建失败／close 未确认 | creating/failed route 防落入普通 Binding；关闭未知保持 closing、拒绝 Prompt | 重试仅未确认步骤；重启不恢复 ephemeral Thread，在 handler 注册前把遗留 creating/open 转 expired；已确认的 `failed` 只结束本轮，start/流终态未知按 Side 全局边界 | [创建](#side-创建与路由)、[关闭](#side-运行与关闭) |
 | rename mutation 未确认 | 保留目标 lifecycle slot | 不自动重写，后台自动命名沿用原生规则 | [生命周期](#普通会话生命周期) |

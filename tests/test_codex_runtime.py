@@ -8034,6 +8034,18 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         await self.finish(self.codex.handles[-1], submitted)
         self.assertIsNone(self.runtime.active_goal(binding.id))
 
+    async def test_goal_recovery_releases_after_failed_continuation_without_replaying(self) -> None:
+        binding, handle, _, _ = await self.assert_goal_stream_final_is_stale(
+            later_status="failed", goal_status=GoalStatus.BLOCKED,
+        )
+        self.codex.read_statuses.append("systemError")
+        submitted = await self.submit(binding, "fresh message")
+        self.assertIsNone(self.runtime.active_goal(binding.id))
+        self.assertEqual(submitted.thread_id, handle.thread_id)
+        self.assertEqual(handle.control.clear_calls, [])
+        self.assertEqual(len(self.outcomes), 1)
+        await self.finish(self.codex.handles[-1], submitted)
+
     async def test_goal_recovery_accepts_absent_goal_without_clearing_it(self) -> None:
         binding, handle, _, _ = await self.assert_goal_stream_final_is_stale(
             later_status="interrupted", goal_status=GoalStatus.BLOCKED,
@@ -8282,6 +8294,39 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             GoalFinalizationStatus.NOT_APPLICABLE,
         )
         self.assertEqual(control.clear_calls, [])
+
+    async def test_failed_goal_delivers_native_reason_and_releases_thread(self) -> None:
+        from netizen_cli.runtime.codex.replies import codex_result
+
+        control = FakeGoalControl(self.codex)
+        self.runtime._goal_control = control
+        binding = self.binding()
+        for status in (GoalStatus.BLOCKED, GoalStatus.USAGE_LIMITED):
+            with self.subTest(status=status):
+                submission = await self.runtime.start_goal(
+                    binding=self.store.get(binding.id), cwd=self.cwd, objective="try",
+                    owner_id="ou_user", origin=object(),
+                )
+                submission.release_receipt_attempt()
+                handle = control.handles[-1]
+                handle.record.error = TurnError(message="provider refused the request")
+                self.codex.read_statuses.extend(["systemError", "systemError"])
+                handle.finish(goal_status=status, turn_status="failed")
+                handle.record.items = []
+                self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
+                outcome = self.outcomes[-1]
+                self.assertEqual(outcome.final_turn_status, "failed")
+                self.assertIsNone(outcome.error)
+                self.assertEqual(outcome.goal.status, status)
+                self.assertEqual(outcome.final_physical_turn_id, handle.record.id)
+                event = codex_result(outcome)
+                self.assertEqual(event.content, "任务未完成：provider refused the request")
+                self.assertEqual((event.process_reason, event.mention_user_id), ("error", "ou_user"))
+                self.assertIsNone(self.runtime.active_goal(binding.id))
+                self.assertEqual(control.clear_calls, [])
+                submitted = await self.submit(self.store.get(binding.id), "next message")
+                self.assertEqual(submitted.thread_id, handle.thread_id)
+                await self.finish(self.codex.handles[-1], submitted)
 
     async def test_noncomplete_goal_terminal_never_auto_clears(self) -> None:
         control = FakeGoalControl(self.codex)
