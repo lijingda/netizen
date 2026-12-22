@@ -19,59 +19,28 @@ The usage guides are not implementation guides.
 
 ## Task navigation
 
-### Getting started
+[design.md](docs/design.md) specifies behavior and is long. Find a section by its heading
+(`grep -n '^##' docs/design.md`, narrowed by a keyword), then read that section and follow
+its links to other sections and ADRs. Headings by topic:
 
-- Start with: [README](README.md), [CONTRIBUTING](docs/CONTRIBUTING.md), [overview](docs/design.md#工程概览), [vocabulary](CONTEXT.md).
-- Usage: [user skill](skills/netizen-user-guide/SKILL.md) and [user guide](skills/netizen-user-guide/references/user-guide.md).
-- Decisions: [status/amendments](docs/adr/README.md), [ADR criteria](docs/adr/README.md#何时写-adr).
+- Runtime: 后端契约 (also how a capability module is added), Antigravity 适配器, 锁与输入准入,
+  普通 Turn 终态与观测恢复, Goal 物理 Turn 与逻辑终态, Side 运行与关闭, 普通会话订阅, SDK 适配边界, 失败语义.
+- Sessions: Scope、Binding 与会话配置, 聊天默认配置与自动创建, 普通会话生命周期, 原生归档与删除,
+  受管 Worktree 与实际目录, 普通会话协作, 与其他飞书机器人协作, 定时任务, 事项.
+- Inputs and replies: 消息输入准备, 输入文件附件, 原生问题卡片与回答, 回复与活动展示, 过程卡展示设置,
+  飞书命令与控制卡片, 运行环境提示与使用指南的边界.
+- Data and Admin: Channel 数据库与结构校验, 飞书应用凭据, 原生环境与能力配置, 管理查询与操作,
+  运行态投影与轮询, Project 文件查看, Project 未提交变更, Project 删除与交接.
 
-### Runtime and sessions
+Other sources:
 
-- [Backend contract](docs/design.md#后端契约): core native facts, capability modules and how a module is added (ADR 0111).
-  Codex lives in `netizen_cli/runtime/codex/`, agy in `netizen_cli/runtime/agy/`; `tests/test_backend_boundaries.py`
+- [CONTRIBUTING](docs/CONTRIBUTING.md): environment, [code map](docs/CONTRIBUTING.md#实现导航), tests.
+  [CONTEXT](CONTEXT.md): vocabulary. [ADR index](docs/adr/README.md): status, amendments and
+  [when to write one](docs/adr/README.md#何时写-adr).
+- [Deployment](docs/deployment.md): installation, upgrade reviews, gates and acceptance. [CLI](docs/cli.md): commands.
+- [README](README.md) and the [user guide](skills/netizen-user-guide/references/user-guide.md) describe usage.
+- Codex lives in `netizen_cli/runtime/codex/`, agy in `netizen_cli/runtime/agy/`; `tests/test_backend_boundaries.py`
   keeps their SDK imports apart and `runtime/`, `sessions/`, `work_items/` and `worktrees/` off the Feishu layer.
-  agy specifics: [Antigravity adapter](docs/design.md#antigravity-适配器).
-- [Identity](docs/design.md#scopebinding-与会话配置): Scope, Binding and Thread relationships, plus session configuration.
-- [Admission](docs/design.md#锁与输入准入): locks and which Turn may accept an input.
-- [Observation](docs/design.md#普通-turn-终态与观测恢复): ordinary Turn terminals and bounded observation recovery.
-- [Failures](docs/design.md#失败语义): rejected inputs, uncertain effects and operation-specific recovery.
-- [SDK adapters](docs/design.md#sdk-适配边界): approved adapters, compatibility gates and removal conditions.
-- [Goal](docs/design.md#goal-物理-turn-与逻辑终态): physical Turns, logical completion and rollover.
-- [Side](docs/design.md#side-运行与关闭): temporary-topic execution, admission and closure.
-- [Subscriptions](docs/design.md#普通会话订阅): ordinary Thread subscription retention and release.
-- [Lifecycle/forks](docs/design.md#普通会话生命周期): naming, activation, restoration and persistent forks.
-- [Archive/delete](docs/design.md#原生归档与删除): native results, failure handling and cleanup.
-- [Auto-creation](docs/design.md#聊天默认配置与自动创建): chat defaults and creation when no current Binding exists.
-- [Collaboration](docs/design.md#普通会话协作): native Thread identity, access ranges and ExternalMessage delivery.
-- [Other bots](docs/design.md#与其他飞书机器人协作): Feishu @ addressing, agent-decided mentions and human-only notifications.
-- [Directory/history](docs/design.md#工具与可访问目录): session discovery, read/wait tools and cursor pagination.
-- [Work items](docs/design.md#事项): items linked to sessions, relations, labels, tools and the instance switch.
-
-### Inputs and replies
-
-- [Input preparation](docs/design.md#消息输入准备): provenance, mention catch-up, quotes and images.
-- [Attachments](docs/design.md#输入文件附件): input file publication, exact ownership and manual deletion.
-- [Questions](docs/design.md#原生问题卡片与回答): native question cards, answer identity and Binding/Side admission.
-- [Presentation](docs/design.md#回复与活动展示): Activity, partial answers, Result and Files.
-- [Progress settings](docs/design.md#过程卡展示设置): bounded windows, segments, pagination and instance fallback settings.
-- [Commands/cards](docs/design.md#飞书命令与控制卡片): slash controls, configuration forms and callbacks.
-- [Runtime guidance](docs/design.md#运行环境提示与使用指南的边界): execution hints, user guidance separation and size budgets.
-
-### Management, data and operations
-
-- [SQLite](docs/design.md#channel-数据库与结构校验): what may be stored, and schema validation.
-- [Credentials](docs/design.md#飞书应用凭据): application credential source, App identity and repair.
-- [Native environment](docs/design.md#原生环境与能力配置): Codex configuration, capabilities and built-in Skill registration.
-- [Admin](docs/design.md#管理查询与操作): management operations and administrator identities.
-- [Runtime polling](docs/design.md#运行态投影与轮询): displayed runtime state and bounded status polling.
-- [Project browsing](docs/design.md#project-文件查看): current-directory file trees, bounded reads and previews; [HEAD diffs](docs/design.md#project-未提交变更).
-- [Project deletion](docs/design.md#project-删除与交接): inventory, tombstones and native lifecycle handoffs.
-- [Worktrees](docs/design.md#受管-worktree-与实际目录): resource ownership, actual working directories and optional deletion cascades.
-- [Schedules](docs/design.md#定时任务): plans, dispatch, ordinary topics, MCP and saved-plan manual runs.
-- [Existing-Binding inputs](docs/design.md#原会话目标): ordinary input delivery, Run receipts and lifecycle suspension.
-- Operations: [CLI](docs/cli.md) and [deployment](docs/deployment.md).
-- [Setup relay](docs/deployment.md#agent-驱动首次安装): Agent installation alternatives, verification URLs and troubleshooting.
-- [Multi-instance/Skills gates](docs/deployment.md#多实例与内置-skills-验收): platform acceptance and live Skills validation before rollout.
 
 ## Architecture
 
@@ -145,7 +114,7 @@ linked design section or ADR; read them before changing that boundary.
   only human initiators (ADR 0115).
 - Derive the caller of every Netizen MCP tool only from native call metadata. Work
   items describe work and never start, stop or authorize it (ADR 0114); evaluate tool
-  text changes with real models first.
+  text changes [with real models](docs/CONTRIBUTING.md#真实模型评测) first.
 - Admin Web is a management-only adapter over the shared application/runtime boundary
   (ADR 0031). It never creates ordinary Bindings or upgrades the program; the one-shot
   restart process is its sole deployment exception and never performs browser authorization. The sole in-process Scheduler uses
@@ -249,5 +218,4 @@ Boundaries and examples are in the [design principles](docs/CONTRIBUTING.md#设�
   isolated wheel/sdist validation. Triggered manual areas require recorded evidence
   or explicit risk acceptance.
 - Read the relevant acceptance gates before deployment changes. Before rollout, read
-  the multi-instance/Skills gates and report platform and live validation separately.
-- Review the final diff and report checks, results, and material verification gaps.
+  the [multi-instance/Skills gates](docs/deployment.md#多实例与内置-skills-验收) and report platform and live validation separately.
