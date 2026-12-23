@@ -413,6 +413,8 @@ printf 'logout-noise=ignored'
         self.assertEqual(environment["PYTHONUNBUFFERED"], "1")
 
     def test_launch_execs_bound_python_with_the_captured_environment(self) -> None:
+        # launch() closes this descriptor, so it must not be a number another object owns.
+        descriptor = os.open(os.devnull, os.O_RDONLY)
         account = SimpleNamespace(
             pw_dir="/home/service-user",
             pw_name="service-user",
@@ -440,7 +442,7 @@ printf 'logout-noise=ignored'
             ),
             patch.object(launcher.os, "execve") as execute,
             patch.object(launcher, "require_instance_root_marker") as check_root,
-            patch.object(launcher, "acquire_lifetime_lock", return_value=9),
+            patch.object(launcher, "acquire_lifetime_lock", return_value=descriptor),
             patch.object(launcher, "clear_ready_marker") as clear_ready,
             patch.object(launcher, "publish_service_identity", return_value=(1, 2)),
             patch.object(launcher, "clear_own_service_identity"),
@@ -462,13 +464,13 @@ printf 'logout-noise=ignored'
         self.assertEqual(environment["PYTHONOPTIMIZE"], "2")
         self.assertEqual(environment["CODEX_HOME"], managed["CODEX_HOME"])
         self.assertEqual(environment["NETIZEN_ROOT"], managed["NETIZEN_ROOT"])
-        self.assertEqual(environment["NETIZEN_LIFETIME_LOCK_FD"], "9")
+        self.assertEqual(environment["NETIZEN_LIFETIME_LOCK_FD"], str(descriptor))
         self.assertEqual(environment["NETIZEN_CLI_PREFIX"], launcher.sys.prefix)
         self.assertEqual(environment["NETIZEN_CLI_SERVICE"], "1")
         clear_ready.assert_called_once_with(Path(managed["NETIZEN_READY_FILE"]))
         self.assertEqual(
             [call.args for call in set_inheritable.call_args_list],
-            [(9, True), (9, False), (9, False)],
+            [(descriptor, True), (descriptor, False), (descriptor, False)],
         )
 
     def test_codex_home_defaults_to_shared_profile_then_account_home(self) -> None:
@@ -488,11 +490,13 @@ printf 'logout-noise=ignored'
                 self.assertEqual(environment["CODEX_HOME"], expected)
 
     def test_explicit_root_derives_paths_and_keeps_bound_codex_home(self) -> None:
+        # launch() closes this descriptor, so it must not be a number another object owns.
+        descriptor = os.open(os.devnull, os.O_RDONLY)
         root = Path("/tmp/instance-a").resolve()
         with (
             patch.dict(launcher.os.environ, {"CODEX_HOME": "/tmp/shared-codex"}, clear=True),
             patch.object(launcher, "require_instance_root_marker"),
-            patch.object(launcher, "acquire_lifetime_lock", return_value=9),
+            patch.object(launcher, "acquire_lifetime_lock", return_value=descriptor),
             patch.object(launcher, "clear_ready_marker"),
             patch.object(launcher, "publish_service_identity", return_value=(1, 2)),
             patch.object(launcher, "clear_own_service_identity"),
