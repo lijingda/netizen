@@ -3397,16 +3397,24 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.runtime.thread_metadata_values["native-one"] = NativeThreadMetadata("native-one", "Title", "task")
         self.runtime.available_capabilities = frozenset({NativeCapability.DELETE})
         entered = asyncio.Event()
+        budget = channel_constants.SESSION_QUERY_TIMEOUT_SECONDS
+        loop = asyncio.get_running_loop()
+        real_time = loop.time
+        elapsed = 0.0
 
         async def stalled_goal(_binding):
+            nonlocal elapsed
             entered.set()
+            # The reads before this one share the budget, so spend it only here.
+            elapsed = budget
             await asyncio.Event().wait()
 
         with (
             patch.object(self.runtime, "goal_snapshot", stalled_goal),
-            patch("netizen_cli.channel.constants.SESSION_QUERY_TIMEOUT_SECONDS", 0.05),
+            patch.object(loop, "time", side_effect=lambda: real_time() + elapsed),
+            patch.object(loop, "slow_callback_duration", 120.0),
         ):
-            card = await asyncio.wait_for(self.app._sessions_card(scope=scope), 0.5)
+            card = await asyncio.wait_for(self.app._sessions_card(scope=scope), 2 * budget)
         self.assertTrue(entered.is_set())
         self.assertIn("状态：暂不可用", str(card.card))
         self.assertNotIn("状态：idle", str(card.card))
