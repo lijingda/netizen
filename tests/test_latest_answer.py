@@ -257,6 +257,24 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(logs.records[0].error_type, type(error).__name__)
                     self.assertNotIn("PRIVATE", str(logs.output))
 
+    async def test_summary_opening_message_is_used_when_the_first_item_is_not_the_input(self):
+        # Legacy history cannot list items; pre-turn compaction can precede the message.
+        compaction = self.first_item_page({"type": "contextCompaction", "id": "compaction"})
+        for first in ({"side_effect": MethodNotFoundError(-32601, "PRIVATE")}, {"return_value": compaction}):
+            for changes, expected in (({}, ("session_agent", "request")),
+                                      ({"name": "handoff"}, ("external_unrecognized", "〔外部输入；格式未识别，此处不显示内容〕"))):
+                with self.subTest(first=first, changes=changes):
+                    turn = self.inputless_turn("turn")
+                    turn.items.insert(0, ThreadItem.model_validate({**self.delegation(), **changes}))
+                    history = SimpleNamespace(
+                        list_turns=AsyncMock(return_value=SimpleNamespace(data=[turn], next_cursor=None)),
+                        first_item=AsyncMock(**first),
+                    )
+                    with patch("netizen_cli.runtime.codex.queries.AppServerThreadHistory", return_value=history):
+                        page = await self.runtime.thread_conversation("thread")
+                    self.assertEqual([(part.kind, part.text) for part in page.turns[0].inputs], [expected])
+                    self.assertEqual(page.turns[0].answer, "final")
+
     async def test_first_item_deadline_is_checked_before_each_read(self):
         turns = [self.turn("steer"), self.inputless_turn("missing"), self.turn("user")]
         for start in (99, 100):

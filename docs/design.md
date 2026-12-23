@@ -446,7 +446,7 @@ provider 的热态、冷态分支证据；Side 与后台命名同样经原生 fo
 显式模型不在新默认 provider 的目录中时，每个新 Turn 都按选项下线在本地拒绝、不发给 Codex；
 `/config` 改为继承 Codex 后不再传模型，由原生按该 Thread 保存的 provider 与模型继续。
 持久分支复制来源的显式配置，同样按新默认 provider 的目录校验。
-按 0.172.0 源码（0.173.0、0.177.1、0.177.3 和 0.178.0 的目录刷新规则相同），App Server 默认模型目录只在账号变化或本进程处理配置写入请求后重新加载
+按 0.172.0 源码（0.173.0、0.177.1、0.177.3、0.178.0 和 0.180.0 的目录刷新规则相同），App Server 默认模型目录只在账号变化或本进程处理配置写入请求后重新加载
 （[`ModelCatalog::current`](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server/src/model_catalog.rs#L82)），
 外部修改共享 Codex 配置中的默认 provider 不会触发刷新；新 Thread 则立即使用新默认（0.169.0
 双 mock provider 探针已验证）。0.171.0 起的 `modelProvider/default/set` 写入用户配置，成功后只刷新
@@ -1238,7 +1238,7 @@ shutdown 先禁止新 timer，取消并排空已有 timer，再关闭 Codex tran
 拒绝。`/status` 展示的也只是本 Netizen
 进程的瞬态订阅投影。`/status` 的后台工作一行显示已登记后台 terminal 的数量：公开 read 为 `notLoaded` 时为无，Thread 空闲或 `active` 时读取一页列表（超出显示“N 项以上”），其他状态或读取失败显示无法确认（ADR 0028 修订）。Worktree 删除前的占用判断同样把 `notLoaded` 视为没有登记 terminal，不调用列表；已加载的空闲 Thread 仍须检查后台 terminal。Turn 在后台 terminal 运行时照常完成，terminal 退出后原生不开始新 Turn，因此 Codex 结果不附后台工作说明。`unsubscribed`、`notSubscribed` 或 `notLoaded` 不表示 Thread 被删除，
 也不表示 writer 立即释放：最后一个订阅者离开后何时卸载，由 Codex 的
-`thread_unload_delay_secs` 决定（0.178.0 默认 60 秒）；Netizen 不设置该值。
+`thread_unload_delay_secs` 决定（0.180.0 默认 60 秒）；Netizen 不设置该值。
 
 ### Side 运行与关闭
 
@@ -1396,7 +1396,7 @@ Turn。不把普通 Turn 的消费者改为 Goal route，不为竞争结果未�
 shutdown 不会对 `starting/unknown/external-active` 发起第二套 cleanup；
 最终 transport close 后才取消并关闭残留 consumer。
 
-SDK `0.178.0` 仍有自动 interrupted continuation 的观测缺口：例如 PreCompact hook
+SDK `0.180.0` 仍有自动 interrupted continuation 的观测缺口：例如 PreCompact hook
 中止一次自动压缩后，App Server 可以继续 Goal，但 Python logical stream 会在第一次
 interrupted 后注销 route。新版本在连续三次无活动的中断后可将原生 Goal 置为 blocked，
 这不恢复已丢失的通知。Netizen 做上述公开历史失配防护和按需空闲重检，不保证此路径
@@ -1430,7 +1430,7 @@ rename/archive/unarchive 使用公开高层 API；名称、归档状态、plan �
 | `ThreadSubscriptionControl.unsubscribe`（[0028](adr/0028-release-idle-persistent-thread-subscriptions.md)） | 固定 `thread/unsubscribe`，供普通 Binding/Side 复用 | 能力门禁，固定 request/response。 | 公开等价 unsubscribe，独立于 Side boundary。 |
 | `ThreadDeleteControl`（[0037](adr/0037-reconcile-native-thread-delete-with-a-thin-gap-adapter.md)、[0078](adr/0078-fork-persistent-sessions-and-trust-native-lifecycle-results.md)） | 固定 `thread/delete` | 生产构造须过独立 shape/synthetic，另需 disposable live；区分可信 RPC 拒绝与传输/响应未知，仅原生成功响应后删 Binding，无目录对账或自动重试。 | 公开等价 Delete facade。 |
 | `AppServerAccountRateLimits.read`（[0077](adr/0077-read-account-rate-limits-on-demand.md)） | 只读固定 `account/rateLimits/read` | 能力门禁；不消费通知、不维护账号状态。 | 公开等价额度读取 facade。 |
-| `AppServerThreadHistory`（[0083](adr/0083-page-native-session-history-through-a-narrow-read-adapter.md)、[0101](adr/0101-show-session-agent-inputs-that-start-admin-conversation-turns.md)） | 只读固定 `thread/turns/list`、`thread/items/list`，供协作 read/wait 与 Admin 对话记录分页。Admin 按页内顺序在期限内读取每轮首项（升序、`limit=1`、最多十轮），首项为 `functionCallOutput` 时替换 Summary 输入 | shape/synthetic 与原生 paginated/legacy 探针。首项读取失败按 [Admin 对话记录规则](#管理查询与操作) 降级，legacy `-32601` 不告警。运行终态与 Files 仍有各自的证据读取。 | 公开等价历史分页 facade。 |
+| `AppServerThreadHistory`（[0083](adr/0083-page-native-session-history-through-a-narrow-read-adapter.md)、[0101](adr/0101-show-session-agent-inputs-that-start-admin-conversation-turns.md)） | 只读固定 `thread/turns/list`、`thread/items/list`，供协作 read/wait 与 Admin 对话记录分页。Admin 按页内顺序在期限内读取每轮首项（升序、`limit=1`、最多十轮），首项为 `functionCallOutput` 时替换 Summary 输入，否则使用 Summary 的开启输入 | shape/synthetic 与原生 paginated/legacy 探针。首项读取失败按 [Admin 对话记录规则](#管理查询与操作) 降级，legacy `-32601` 不告警。运行终态与 Files 仍有各自的证据读取。 | 公开等价历史分页 facade。 |
 | `PinnedTurnActivityObserver`（[0020](adr/0020-observe-active-turn-plans-with-a-pinned-read-only-adapter.md)/[0052](adr/0052-project-safe-turn-activity-with-one-consumer.md)） | exact ordinary Turn 问题、ordinary/Side partial、`/status`、steer freshness 的 retained event-store 快照；在 router RLock 下复制绝对 cursor 后的通知引用 | **精确 SDK 版本、整包源码指纹、generated payload、内部持有类型与 event-store shape**；校验 exact Turn 保留区间/序号连续性。不调用 RPC、不注册/关闭订阅、不消费/裁剪事件或改订阅者游标、不新建 worker。失败仅降级展示，不能绕过独立 cleanup 启动门禁。 | 公开可多路复用、无每 Turn 常驻 worker 且不改变消费时机的 Activity/plan snapshot、callback 或异步通知面通过相同 synthetic/live 门禁后，删除 event-store reach-through、指纹及运行时例外。 |
 
 固定版 `lark-oapi` 在租户令牌过期或缓存为空时会同步刷新令牌，可能延迟服务事件循环中的其他操作。
@@ -1471,7 +1471,7 @@ worker 和取消补偿不符合当前维护成本目标，因此保留
 接口证据见固定版本的 [Goal helper](https://github.com/openai/codex/blob/rust-v0.161.0/sdk/python/src/openai_codex/client.py#L541)
 与 [App Server 处理器](https://github.com/openai/codex/blob/rust-v0.161.0/codex-rs/app-server/src/request_processors/thread_goal_processor.rs#L133)。
 0.170.0、0.172.0 与 0.173.0 复核均确认 SDK 的 `_goal.py` 和 `client.py` 与此前相同，Goal helper 仍不透传 `origin`。
-0.178.0 的 `_goal.py` 和 `client.py` 沿用同一实现，Goal helper 仍无法传入来源。
+0.180.0 的 `_goal.py` 和 `client.py` 沿用同一实现，Goal helper 仍无法传入来源。
 
 重新评估的触发条件是 SDK 原有 helper 可透传来源且保留现有生命周期，或公开高层 API
 提供等价能力。届时区分用户新建、恢复、暂停、清除与内部前置 clear、自动完成清理、
@@ -1485,7 +1485,7 @@ SDK patch 或另一套 Goal 编排。
 仅覆盖当前 App Server store，须完整分页，且不是原子的 cleanup 检查；不能替代
 ADR 0060 的 Project 精确清单或 ADR 0078 的原生 delete 成功证明，不为此新增私有 gateway。
 0.170.0、0.172.0 与 0.173.0 的公开 SDK 均无对应的附件归属查询能力，替换条件未变。
-0.178.0 的公开 SDK 仍未提供对应查询方法。
+0.180.0 的公开 SDK 仍未提供对应查询方法。
 
 **原生 Project（`project/*` 与 `Thread.projectId`）**
 
@@ -1512,7 +1512,7 @@ Netizen 的同名工具不继承；这一差异随本条一并复审。
 0.170.0、0.172.0 与 0.173.0 的 `project/*` 方法均只在 experimental，`Project.position` 自 0.171.0 起删除，
 公开 SDK 仍无 Project API，TUI 的 `create_thread` 仍
 [继承来源 Thread 的原生 Project](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/tui/src/dynamic_tools.rs#L539)。
-0.178.0 的 `project/*` 方法仍限于 experimental 协议，TUI 的 `create_thread` 继续继承来源 Project。
+0.180.0 的 `project/*` 方法仍限于 experimental 协议，TUI 的 `create_thread` 继续继承来源 Project。
 
 重新评估的触发条件是原生 Project 接口进入稳定协议或公开高层 SDK，或确有需要让本实例会话
 出现在共享同一 `$CODEX_HOME` 的客户端 Project 中。届时另立 ADR，优先评估在创建会话时映射
@@ -1534,7 +1534,7 @@ App Server 均保留条目，将审核字段收敛为 `moderated=true, display=n
 不按该字段隐藏、替换或标注。虽然原生审核决定只附在最终答案上，答案原文有多条交付或复用路径，
 包括回复卡 Result、阶段性答案、Goal 收尾、观测恢复、Admin 对话记录与列表预览、会话协作
 read/wait 摘要和后台命名。只改一个出口，其他出口仍会交付或使用原文。
-0.177.1 的审核协议仅新增 `promptWellbeingResults`，TUI 仍按原文展示答案；0.177.3 和 0.178.0 复核未变。
+0.177.1 的审核协议仅新增 `promptWellbeingResults`，TUI 仍按原文展示答案；0.177.3、0.178.0 和 0.180.0 复核未变。
 
 当官方 Codex 客户端开始按该字段改变展示、协议给出面向 Codex 客户端的语义，或维护者决定为
 群聊等共享场景增加审核展示策略时，再另立 ADR，在 exact item 投影处统一判定并覆盖全部出口。
@@ -1552,7 +1552,7 @@ Netizen 沿用原生默认压缩规则，长会话压缩后可能丢失委托原
 支持 `retain`，或出现压缩后丢失来信的具体问题时，以真实压缩、旧会话及访问范围重新验证。
 不为此新增私有适配器、补写 Prompt 或在本地保存来信。
 0.173.0 复核：TUI 仍设置 `retain: true`，公开 `ExternalMessage` 仍省略该字段，条件未变。
-0.178.0 的 TUI 继续设置 `retain: true`，SDK 的 `_inputs.py` 沿用省略该字段的实现。
+0.180.0 的 TUI 继续设置 `retain: true`，SDK 的 `_inputs.py` 沿用省略该字段的实现。
 
 **会话目录按 ID 过滤（`thread/list` 的 `includedThreadIds`）**
 
@@ -1564,11 +1564,11 @@ Netizen 沿用原生默认压缩规则，长会话压缩后可能丢失委托原
 共享 `$CODEX_HOME` 中的其他会话，但会改变读取语义，超过 100 个 ID 还需跨批次合并排序；目前没有
 可测的慢查询，不为此新增适配器。待公开 SDK 支持该参数且目录或 Admin 列表出现可测的性能问题时，
 再验证访问范围、排序和分页完整性。0.173.0 复核：协议上限与公开 `thread_list` 均未变，条件未变。
-0.178.0 的协议上限仍为 100 个 ID，公开 `thread_list` 仍未暴露 `includedThreadIds`。
+0.180.0 的协议上限仍为 100 个 ID，公开 `thread_list` 仍未暴露 `includedThreadIds`。
 
 **按 Thread 的 provider 查询额度（`GetAccountRateLimitsParams.threadId`）**
 
-0.177.1 起支持按 Thread 查询其 provider 的额度（0.177.3 和 0.178.0 复核未变）。按 ADR 0077，`/usage` 查询与会话无关的共享账号额度，不传 `threadId`。
+0.177.1 起支持按 Thread 查询其 provider 的额度（0.177.3、0.178.0 和 0.180.0 复核未变）。按 ADR 0077，`/usage` 查询与会话无关的共享账号额度，不传 `threadId`。
 当用户需要在飞书查看其会话所用自定义 provider 的消费时，再评估此能力。届时传入该 Binding 已物化的 Thread ID，
 并处理原生的 `usageUnavailable` 结果。
 
@@ -2789,7 +2789,7 @@ MCP 连接；来源只能是可信 `_meta.threadId` 映射的普通 Binding，Pr
 它只由事项状态和调用方是否已关联决定，并计入结果大小。
 
 工具说明不使用 developer 或 base instructions。instructions 第一行说明何时使用事项及何时使用其他系统，多个工具共同遵守的流程
-写在 instructions 中，只影响单个参数的规则和 agent 必须遵守的限制写在参数说明中。Codex 0.178.0 在 code mode 下可能先只显示
+写在 instructions 中，只影响单个参数的规则和 agent 必须遵守的限制写在参数说明中。Codex 0.180.0 在 code mode 下可能先只显示
 第一行（最多 250 字符），并在查看每个工具时重复完整 instructions；这不是后端契约。修改说明后按 ADR 0114 用真实模型评测。
 若 Codex 将 `omit_tool_namespace_descriptions` 改为默认开启，事项、定时与会话协作 MCP 的 instructions 首行将从延迟工具提示中消失，
 届时须按 ADR 0114 用真实模型重新评测这三组工具说明。
@@ -3500,18 +3500,21 @@ Project 行仅增加“查看会话”，以同一标准默认查询构造后覆
 后来追加的 steer。仅当正文具有固定 Side 前缀时，按来源 ID 查询本实例的普通 Binding，
 确认没有对应 Binding 才去除前缀并标注临时 Side。查到 Binding 或查询出错时按普通来源
 原样保留正文。其他 `functionCallOutput`（含旧 `netizen_sessions` JSON 信封）只显示
-“外部输入 · 格式未识别”及占位。其他首项类型和空列表均保留 Summary 的 userMessage
-投影，没有 userMessage 时留空。
+“外部输入 · 格式未识别”及占位。其他首项类型和空列表使用 Summary 投影：Summary 首项为
+`functionCallOutput` 时按同一规则识别，否则取 userMessage，两者都没有时留空。
+
+自 0.179.0 起，由来信开启的轮次，Summary 首项就是该来信，不再是后来的人工 steer。原生不
+回填此前写入的分页历史，未识别的外部输入也不进入 Summary，所以仍须逐轮读取首项。
 
 补读共享本页在途名额和十秒外层期限。每次开始读取前检查期限，到期或读到
 `CodexError`、SDK 响应模型的 `ValidationError`、适配器的 `ThreadHistoryUnavailable`
-时停止本页后续读取。已读轮保留投影，未读轮保留 Summary 用户输入，仅对无 userMessage
-的未读轮显示“〔未能读取本轮首条输入〕”。legacy 的 `MethodNotFoundError`（`-32601`）
+时停止本页后续读取。已读轮保留投影，未读轮使用上述 Summary 投影，仅对 Summary 没有开启
+输入的未读轮显示“〔未能读取本轮首条输入〕”。legacy 的 `MethodNotFoundError`（`-32601`）
 不记 warning，其他失败或到期每页只记一次 warning，字段限 Thread ID、Turn ID 和错误类型。
 取消与外层超时继续传播，已经开始的 SDK 读取持有名额直至 worker 结束。
 十轮回退单轮时复用同一 Turn ID 已取得的输入投影（包括无输入与不可用），不重复补读。
-轮中加入的来信与 steer 不会单独展示；首项不可读时 Summary 中的 userMessage 可能是
-该轮的首条人工 steer。无轮、无回答、失败 error.message、读取失败和身份变化
+轮中加入的来信与 steer 不会单独展示；首项不可读时，0.179.0 之前写入的分页历史在 Summary
+中的 userMessage 可能是该轮的首条人工 steer。无轮、无回答、失败 error.message、读取失败和身份变化
 分别表达，不展示推理、commentary、其他工具参数/输出或输出文件。
 
 归档只读，不 resume/unarchive；不交互、不缓存、不预取、不写 SQLite。刷新丢弃更早页，

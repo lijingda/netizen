@@ -7,6 +7,11 @@ related: 0081
 
 # Admin 对话记录显示开启本轮的会话协作来信
 
+> 2026-12-23 修订（SDK 0.180.0）：自 0.179.0 起，由来信开启的轮次，Summary 首项就是该来信，
+> 不再是后来的人工 steer。首项不可读，或首项不是输入（例如开轮前压缩）时，Admin 按同一识别规则
+> 使用 Summary 首项。补读保留：0.180.0 不回填旧版写入的分页历史，这些轮次的 Summary 仍是人工
+> steer，未识别的外部输入也不进入 Summary。下文“决定”中的 Summary 降级以本修订和 design.md 为准。
+
 ## 背景
 
 ADR 0096 用 Summary Turn 页展示每轮第一条用户输入。会话协作来信（ADR 0081）以
@@ -89,6 +94,6 @@ Full 十轮页使事件循环最多停顿约 16 ms（15.8 MB）或 39–55 ms（
 实施需通过 `make check`。synthetic 测试覆盖触发条件、各类首项、legacy 与失败降级、
 文本预算和单轮回退复用；`scripts/probe_admin_sessions.py` 的 paginated/legacy 原生探针
 覆盖 `create_thread` 开启首轮、运行中来信轮、人工追加后的来信轮、逐页读取次数及
-`-32601` 降级。原生 Summary 开始保留开启本轮的工具输入，
-或公开 facade 提供等价历史分页时，移除补读或按 ADR 0083 迁移；SDK 升级审查需复核
-Summary 是否仍缺该输入及首项读取的 shape。
+`-32601` 降级。原生 Summary 对旧版写入的历史也可靠返回开启本轮的输入，或能表明某轮的
+Summary 是否可靠时，移除补读；公开 facade 提供等价历史分页时，按 ADR 0083 迁移。SDK 升级审查需
+复核 Summary 与首项读取的 shape，以及旧历史是否已回填。

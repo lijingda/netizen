@@ -216,7 +216,7 @@ def _accepted_execution_cwd(cwd: Path | None) -> Path:
 
 def _native_cwd(native_thread: object, thread_id: str) -> Path:
     cwd = getattr(native_thread, "cwd", None)
-    # Public 0.178.0 Thread.cwd is AbsolutePathBuf(RootModel[str]).
+    # Public 0.180.0 Thread.cwd is AbsolutePathBuf(RootModel[str]).
     cwd = getattr(cwd, "root", cwd)
     if (
         getattr(native_thread, "id", None) != thread_id
@@ -238,7 +238,7 @@ def _thread_status_type(native_thread: object) -> str | None:
 def _thread_at_rest(status: str | None) -> bool:
     """A loaded Thread reports systemError instead of idle after a Turn error.
 
-    App Server 0.178.0 (thread_status.rs) clears running and pending requests
+    App Server 0.180.0 (thread_status.rs) clears running and pending requests
     on error. The next Turn start clears the error. A running Turn reports active.
     """
     return status in {"idle", "systemError"}
