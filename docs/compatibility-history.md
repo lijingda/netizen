@@ -7,6 +7,54 @@
 旧版本、mock provider、API ACK、浏览器 fixture 和真实客户端证据不可互相替代。
 不在这里记录私有主机坐标；原始私有证据继续留在忽略文件或运维系统。
 
+<a id="sdk-01800-20261223"></a>
+
+## 2026-12-23：SDK 0.180.0 升级
+
+`0.178.0` → `0.180.0` 跨两个次版本，完成精确 Python 包与 bundled App Server 源码复核，并经独立盲审交叉检查。
+两个 tag 在发布分支上分叉；0.179.0 的内容都包含在 0.180.0 中，不单独升级。按两个 tag 的树比较，共 1,971 个文件。
+
+Python SDK 的手写层、公开 API、通知注册表和错误类型不变，只有生成模型变化，整包源码指纹由
+`ac9b018e9a1e8cfe6b851794a2a5f8b42a9c6b0b014cb3f8b14e5ff32039f3a7` 变为
+`f6bcbfc8dfa21399ef1ef57be3e58634e419f5d9ace0da9db7cfaf80e4fde7dc`；cleanup 与 Activity 读取的私有结构逐文件相同。
+只改 pin 时 `make check` 通过，隔离回归 24 项中 `admin-sessions` 失败。原因是自 0.179.0 起，`thread/turns/list` 的 Summary 返回
+开启本轮的会话来信，不再返回后来的人工 steer（openai/codex#67995）：
+
+- Admin 原先只在 Summary 中查找 userMessage。legacy 历史不能逐轮读取首项，只改 pin 时，由来信开启的轮次会显示
+  “〔未能读取本轮首条输入〕”。现在按同一识别规则投影 Summary 首项，开轮前压缩排在来信之前时也适用。
+- 0.180.0 不回填旧版写入的分页历史，未识别的外部输入也不进入 Summary，所以保留逐轮首项读取（ADR 0101 修订）。
+
+其他行为变化无须适配：
+
+- 开轮前的自动压缩把本次输入长度计入判断（#68618），长输入可能更早触发压缩，压缩仍在同一 Turn 内。
+- 生成图片可由用户配置改存工作区（#68998），默认位置不变；Netizen 仍只使用原生给出的准确路径。
+- 沙箱重试改为单独审批（#67933），新增 MCP 任务进度通知（#68972）；Activity 不使用该通知。
+
+随附 `models.json` 与 0.178.0 逐字节相同，卸载延迟仍为 60 秒。没有新的执行前“未投递”证明，ADR 0093 的分类不扩大；没有可移除的
+adapter，各延期项的重新评估条件均未触发。App Server 丢失后迟到的请求仍会挂起（独立复核实测），ADR 0124 的退出处理保留。
+
+用两版随附 App Server 和回环 mock provider 对照：`gpt-5.4` 与仅 code mode 的 `gpt-6.3-astra` 的模型请求、冷恢复后增删 MCP 服务器的
+工具宣告，以及 Linux 沙箱结果都相同。0.178.0 写入的会话可由 0.180.0 读取并继续，再由 0.178.0 读取并继续。
+
+升级 PR 的 CI 通过，包括 Linux 3.11–3.14、wheel/sdist、Native isolated 与 Admin browser smoke。在 `f4aad1a` 上手动触发的
+完整 workflow 也通过，包括 macOS arm64。本机 `make check` 通过，执行 5,113 项测试（18 项条件跳过）。
+
+live 全集在干净提交 `f4aad1a` 上经 `run_upgrade_regression.py --live` 执行，环境为 Linux x86_64 源码 checkout、
+CPython 3.11，使用默认模型 `gpt-6.3-astra`。共 53 项（17 个原生 phase、12 个账号专项、24 个隔离探针），首轮全部
+通过，用时约 20 分钟，无残留告警，运行前后源码未变。
+
+- 账号目录默认为 `gpt-6.3-astra`（默认 Effort `medium`，提供 `persistent`），Netizen 投影 9 个可见模型。
+- `skill-execution` 七个阶段均通过；真实账号额度读取成功。
+- `turn-diff-root` 3 例、定时话题挂载 6 例、事项工具挂载 47 例通过。
+
+以下项目未验证：
+
+- 真实生成图片在默认位置、工作区和写入被拒时的路径；真实 MCP 服务器返回任务并持续上报进度。
+- 长输入提前压缩的真实时机；沙箱重试在真实自动审批下的表现。
+- 真实飞书投递、客户端显示，以及 Linux/macOS 服务部署/ready 验收。
+
+本次没有发布、更新或重启已有实例。
+
 <a id="sdk-01780-20261217"></a>
 
 ## 2026-12-17：SDK 0.178.0 升级

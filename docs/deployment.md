@@ -866,6 +866,7 @@ phase，以新结果为准。
 
 | 记录 / 版本 | 验证层级 | 未覆盖与复验入口 |
 | --- | --- | --- |
+| [2026-12-23](compatibility-history.md#sdk-01800-20261223)，`0.180.0` | bundled App Server 和 mock provider 通过 Agent 自评挂载完整矩阵 6 例（点号键隔离、冷暖恢复、归档恢复、重启、fork、子 agent 拒绝和不可达端点），用户配置保持原值；真实账号调度五阶段通过 | 升级或挂载变动须复验完整矩阵；真实模型自评时机和飞书展示另验 |
 | [2026-12-17](compatibility-history.md#sdk-01780-20261217)，`0.178.0` | bundled App Server 和 mock provider 通过 Agent 自评挂载完整矩阵 6 例（点号键隔离、冷暖恢复、归档恢复、重启、fork、子 agent 拒绝和不可达端点），用户配置保持原值；真实账号调度五阶段通过 | 升级或挂载变动须复验完整矩阵；真实模型自评时机和飞书展示另验 |
 | [2026-12-12](compatibility-history.md#sdk-01773-20261212)，`0.177.3` | bundled App Server 和 mock provider 通过 Agent 自评挂载完整矩阵 6 例（点号键隔离、冷暖恢复、归档恢复、重启、fork、子 agent 拒绝和不可达端点），用户配置保持原值；真实账号调度五阶段通过 | 升级或挂载变动须复验完整矩阵；真实模型自评时机和飞书展示另验 |
 | [2026-12-12](compatibility-history.md#sdk-01771-20261212)，`0.177.1` | bundled App Server 和 mock provider 通过 Agent 自评挂载完整矩阵 6 例（点号键隔离、冷暖恢复、归档恢复、重启、fork、子 agent 拒绝和不可达端点），用户配置保持原值；真实账号调度五阶段通过 | 升级或挂载变动须复验完整矩阵；真实模型自评时机和飞书展示另验 |
@@ -1297,6 +1298,7 @@ SDK 精确依赖以 [pyproject.toml](../pyproject.toml) 和
 
 | 能力 / 实际版本与环境 | 验证层级与记录 | 未覆盖 / 复验入口 |
 | --- | --- | --- |
+| SDK/Runtime；`0.180.0`，2026-12-23 Linux 源码 checkout | [17 个真实账号 phase、命名/fork/child Files/Skills 七阶段/调度五阶段/Project 删除及 mock 原生场景；53 项首轮全部通过，审查另以两版二进制对照模型请求、Admin 对话记录、沙箱与会话数据往返](compatibility-history.md#sdk-01800-20261223) | 真实生成图片路径、MCP 任务进度、长输入提前压缩、飞书/平台 ready 未覆盖；按受影响 phase 复验 |
 | SDK/Runtime；`0.178.0`，2026-12-17 Linux 源码 checkout | [17 个真实账号 phase、命名/fork/child Files/Skills 七阶段/调度五阶段/Project 删除及 mock 原生场景；52 项首轮全部通过，审查另以两版二进制验证 `--config` 严格校验](compatibility-history.md#sdk-01780-20261217) | 真实 `persistent` 长时间 Turn 的飞书展示、自定义网关消费上限、Vertex/Bedrock 真实部署、飞书/平台 ready 未覆盖；按受影响 phase 复验 |
 | SDK/Runtime；`0.177.3`，2026-12-12 Linux 源码 checkout | [17 个真实账号 phase、命名/fork/child Files/Skills 七阶段/调度五阶段/Project 删除及 mock 原生场景；52 项首轮全部通过，审查另以回环 Turn 验证 `persistent`](compatibility-history.md#sdk-01773-20261212) | 真实 `persistent` 长时间 Turn 的飞书展示、Vertex/Bedrock 真实部署、飞书/平台 ready 未覆盖；按受影响 phase 复验 |
 | SDK/Runtime；`0.177.1`，2026-12-12 Linux 源码 checkout | [17 个真实账号 phase、命名/fork/child Files/Skills 七阶段/调度五阶段/Project 删除及 mock 原生场景（含 `goals` 命名空间的 Goal 换轮）；52 项首轮全部通过](compatibility-history.md#sdk-01771-20261212) | 网关 provider 的美元月度额度（仅 mock）、托管 provider 白名单、远端目录延迟提问工具、飞书/平台 ready 未覆盖；按受影响 phase 复验 |
