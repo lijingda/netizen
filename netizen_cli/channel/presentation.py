@@ -214,10 +214,10 @@ class CompletionPresentationChannel(ChannelReplies):
         return await self._prepare_result_images(content, cwd=outcome.cwd)
 
     async def _prepare_result_images(
-        self, content: str, *, cwd: Path | None,
+        self, content: str, *, cwd: Path | None, uploaded: dict[str, str] | None = None,
     ) -> str:
         try:
-            return await prepare_result_images(self._channel, content, cwd=cwd)
+            return await prepare_result_images(self._channel, content, cwd=cwd, uploaded=uploaded)
         except asyncio.CancelledError:
             raise
         except Exception:

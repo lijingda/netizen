@@ -120,7 +120,7 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
         choice, required = elements(card.card, "select_static")
         self.assertEqual(choice["initial_option"], "free")
         self.assertNotIn("free", [option["value"] for option in required["options"]])
-        self.assertEqual(card.card["config"]["width_mode"], "compact")
+        self.assertEqual(card.card["config"]["width_mode"], "default")
         for bad in ({"choice0": "0"}, {"choice0": "0", "text0": "冲突", "choice1": "0"},
                     {"choice0": "42", "choice1": "0"}, {"choice1": "0", "forged": "value"}):
             await self.f.app.handle_card_action(self.event(mid, card, form=bad))
@@ -128,6 +128,7 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
         await self.f.app.handle_card_action(self.event(mid, card, form={"text0": "紫色", "choice1": "1"}))
         self.assertEqual(await task, Decision("accept", answers={"color_other": "紫色", "second": "blue"}))
         receipt = self.f.channel.updates[-1][1]
+        self.assertEqual(receipt["config"]["width_mode"], "default")
         self.assertEqual(elements(receipt, "form"), [])
         for text in ("Clicker", "紫色", "蓝色"):
             self.assertIn(text, str(receipt))

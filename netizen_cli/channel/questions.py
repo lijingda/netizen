@@ -104,20 +104,22 @@ class QuestionChannel(ScheduleChannel):
         raise CardActionError("问题的回答目标无效。")
 
     async def _prepare_question_display(self, question: UserQuestion, cwd: Path | None) -> QuestionDisplay:
-        async def prepare(text: str) -> str:
+        async def prepare(text: str, uploaded: dict[str, str]) -> str:
             content = feishu_answer_text(text)
             if "![" not in content:
                 return content
-            content = await self._prepare_result_images(content, cwd=cwd)
+            content = await self._prepare_result_images(content, cwd=cwd, uploaded=uploaded)
             return question_image_placeholders(content)
 
+        title_images: dict[str, str] = {}
         if not question.options:
-            return QuestionDisplay(await prepare(question.title), None)
+            return QuestionDisplay(await prepare(question.title, title_images), None, title_images)
+        option_images: dict[str, str] = {}
         title, suggestions = await asyncio.gather(
-            prepare(question.title),
-            prepare("\n".join(numbered_suggestions(question.options))),
+            prepare(question.title, title_images),
+            prepare("\n".join(numbered_suggestions(question.options)), option_images),
         )
-        return QuestionDisplay(title, suggestions)
+        return QuestionDisplay(title, suggestions, option_images | title_images)
 
     async def handle_questions(
         self, target: QuestionTarget, origin: object, request: QuestionRequest,

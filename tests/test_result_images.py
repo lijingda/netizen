@@ -13,7 +13,7 @@ from lark_channel import FeishuChannelError, FeishuChannelErrorCode
 
 from netizen_cli import result_images
 from netizen_cli.markdown_images import image_tokens, parse_markdown
-from netizen_cli.result_images import images_as_text, prepare_result_images
+from netizen_cli.result_images import image_placeholders, images_as_text, prepare_result_images
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"fixture"
@@ -91,6 +91,25 @@ class ResultImagesTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("relative", answer)
         self.assertIn("目录", answer)
         self.channel.upload_media.assert_awaited_once()
+
+    async def test_uploaded_keys_replay_only_successful_parsed_targets_in_both_renderers(self):
+        self.image("my chart.png")
+        for first in ("![图](<my chart.png>)", "![图][r]"):
+            with self.subTest(first=first):
+                self.channel.upload_media.reset_mock()
+                source = (f"{first} ![同图](my%20chart.png) ![别名](./my%20chart.png) "
+                          "![已有](img_old) ![缺失](missing.png) ![远程](https://example.org/a.png)")
+                if first.endswith("[r]"):
+                    source += "\n\n[r]: <my chart.png>"
+                uploaded = {}
+                prepared = await prepare_result_images(self.channel, source, cwd=self.root, uploaded=uploaded)
+                self.channel.upload_media.assert_awaited_once()
+                self.assertEqual(uploaded, {"my%20chart.png": "img_v3_preview", "./my%20chart.png": "img_v3_preview"})
+                expected = ("![图](img_v3_preview) ![同图](img_v3_preview) ![别名](img_v3_preview) "
+                            "![已有](img_old) 〔图片：缺失；略〕 〔图片：[远程](https://example.org/a.png)；略〕")
+                self.assertEqual(images_as_text(source, "略", keys=uploaded), expected)
+                self.assertEqual(image_placeholders(source, "略", keys=uploaded), expected)
+                self.assertEqual(prepared.count("img_v3_preview"), 3)
 
     async def test_existing_keys_and_code_are_not_read_or_rewritten(self) -> None:
         for text in (
