@@ -19,6 +19,7 @@ from openai_codex.types import (
 from ...activity_accumulator import ActivityAccumulator
 from ...bindings import (
     PROJECT_DELETE_LIMIT,
+    BindingTurnSettings,
     SideTopicConflict,
     SideTopicNotFound,
     SideTopicState,
@@ -57,6 +58,7 @@ from ..contracts import (
     SideLifecycleOutcome,
     StopAcknowledger,
 )
+from ...model_settings import ModelCatalog, ModelCatalogError, TurnModelSettings
 from ...turn_activity import SIDE_ACTIVITY_QUEUE_HIGH_WATER
 from .activity import project_question
 
@@ -80,6 +82,22 @@ from .submission import SubmissionRuntime
 
 
 logger = logging.getLogger(RUNTIME_LOGGER_NAME)
+PERSISTENT_EFFORT_ID = "persistent"
+
+
+def _side_turn_settings(catalog: ModelCatalog, configured: BindingTurnSettings) -> TurnModelSettings:
+    """Resolve the Parent's settings for a Side, which like Codex's own side chats never inherits ``persistent``."""
+    settings = catalog.resolve(
+        model_id=configured.model_id, effort_id=configured.effort_id, service_tier_id=configured.service_tier_id,
+    )
+    if settings.effort_id != PERSISTENT_EFFORT_ID:
+        return settings
+    model = next(item for item in catalog.models if item.id == settings.model_id)
+    choices = [option.id for option in model.efforts if option.id != PERSISTENT_EFFORT_ID]
+    if not choices:
+        raise ModelCatalogError(f"Model {model.display_name} 只支持 persistent Effort，不能创建 Side。")
+    effort_id = next((item for item in (model.default_effort_id, "medium") if item in choices), choices[0])
+    return catalog.resolve(model_id=model.id, effort_id=effort_id, service_tier_id=settings.service_tier_id)
 
 
 async def _read_side_result(handle: NativeTurnHandle) -> TurnResult:
@@ -154,11 +172,7 @@ class SideRuntime(SubmissionRuntime):
         configured = prepared.turn_settings
         resolved_settings = None
         if configured is not None:
-            resolved_settings = await self.resolve_model_settings(
-                model_id=configured.model_id,
-                effort_id=configured.effort_id,
-                service_tier_id=configured.service_tier_id,
-            )
+            resolved_settings = _side_turn_settings(await self.model_catalog(), configured)
 
         async with self._lock(binding.id):
             if not self._accepting:

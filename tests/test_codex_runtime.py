@@ -2245,6 +2245,57 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual([item.task_feedback for item in outcomes], [feedback, feedback])
 
+    async def test_side_replaces_persistent_effort_with_a_bounded_one(self) -> None:
+        cases = (
+            ("low", ("low", "medium", "persistent"), "persistent", "low"),
+            ("low", ("low", "medium", "persistent"), "medium", "medium"),
+            ("persistent", ("low", "medium", "persistent"), DEFAULT_EFFORT_ID, "medium"),
+            ("persistent", ("persistent", "high", "low"), "persistent", "high"),
+            ("none", ("low", "medium", "persistent"), "persistent", "medium"),
+            ("persistent", ("persistent",), "persistent", None),
+        )
+        for index, (default, supported, chosen, expected) in enumerate(cases):
+            with self.subTest(default=default, supported=supported, chosen=chosen):
+                self.install_model_catalog()
+                model = self.codex.model_response.data[0]
+                model.default_reasoning_effort = SimpleNamespace(value=default)
+                model.supported_reasoning_efforts = [
+                    SimpleNamespace(reasoning_effort=SimpleNamespace(value=item), description=item)
+                    for item in supported
+                ]
+                settings = BindingTurnSettings("catalog-model", chosen, "priority-v2")
+                binding = self.store.create_channel_binding(
+                    scope=self.scope, project_alias="test", creator_id="ou_owner", turn_settings=settings,
+                )
+                self.store.assign_native_thread_id(binding.id, f"native-parent-{index}")
+                binding = self.store.get(binding.id)
+                self.codex.fork_calls.clear()
+                self.codex.turn_calls.clear()
+                if expected is None:
+                    record = self.store.create_side_topic(
+                        app_id=self.scope.app_id, chat_id=self.scope.chat_id,
+                        source_message_id=f"om-side-persistent-{index}", parent_binding_id=binding.id,
+                        creator_id="ou_owner", requires_mention=False,
+                    )
+                    with self.assertRaisesRegex(ModelCatalogError, "只支持 persistent"):
+                        await self.runtime.create_side(
+                            side_id=record.id, binding=binding, cwd=self.cwd, creator_id="ou_owner",
+                        )
+                    self.assertEqual(self.codex.fork_calls, [])
+                    continue
+                _binding, record, _snapshot = await self.open_side_for_binding(binding)
+                submission = await self.runtime.submit_side(
+                    side_id=record.id, input="question", owner_id="ou_owner",
+                    origin=SimpleNamespace(message_id=f"om-question-{index}"),
+                )
+                await self.finish_side_turn(submission)
+                (_thread_id, _input, overrides), = self.codex.turn_calls
+                self.assertEqual(
+                    (overrides["model"], overrides["effort"].value, overrides["service_tier"]),
+                    ("wire-model", expected, "priority-v2"),
+                )
+                self.assertEqual(self.store.get(binding.id).turn_settings, settings)
+
     async def test_side_freezes_global_progress_defaults_at_creation(self) -> None:
         first_settings = ProgressCardSettings(organization="time", operation_limit=16)
         self.progress_card_defaults = first_settings
@@ -2299,10 +2350,10 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
             creator_id="ou_owner",
             requires_mention=False,
         )
-        resolve = self.runtime.resolve_model_settings
+        read_catalog = self.runtime.model_catalog
 
-        async def resolve_after_feedback_change(**kwargs):
-            resolved = await resolve(**kwargs)
+        async def catalog_before_feedback_change():
+            catalog = await read_catalog()
             current = self.store.get(binding.id)
             self.store.set_configuration(
                 binding_id=binding.id,
@@ -2314,9 +2365,9 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 message_context_mode=current.message_context_mode,
                 context_anchor=None,
             )
-            return resolved
+            return catalog
 
-        self.runtime.resolve_model_settings = resolve_after_feedback_change  # type: ignore[method-assign]
+        self.runtime.model_catalog = catalog_before_feedback_change  # type: ignore[method-assign]
 
         with self.assertRaisesRegex(SteerRace, "任务反馈配置已变化"):
             await self.runtime.create_side(

@@ -77,7 +77,9 @@ Side 适合在不打断 Parent 会话的情况下讨论一个临时分支。
 - Parent 和多个 Side 可以并发，但共享来源的实际工作目录，包括已选 worktree。
 - Side 在同一个临时 fork 上支持多轮：空闲时开始新 Turn，运行中继续 steer。
 - Side 创建时冻结 Parent 当时的 Model、Effort、Speed、Reaction Pulse、回复消息类型及其展示设置与结束时 @ 提醒；
-  Parent 后续 `/config` 不影响既有 Side。每轮 Side Turn 的表情、过程消息、回复卡和富文本
+  Parent 后续 `/config` 不影响既有 Side。Parent 选择 `persistent` Effort 时，Side 改用该模型的默认 Effort，
+  Parent 仍保持 `persistent`；会话未单独设置、由 Codex 配置文件指定的 `persistent` 不在此列。
+  每轮 Side Turn 的表情、过程消息、回复卡和富文本
   与普通 Turn 使用同一规则。
 - Side 内只支持普通 prompt、`//`、`/status`、`/usage`（能力可用时）、`/stop`、`/admin`、`/help`、`/` 和 `/side close`。
 - Side 内不支持 Goal；需要 Goal 时回到普通会话。
