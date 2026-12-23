@@ -265,6 +265,11 @@ class NativeQueryRuntime(ForkRuntime):
                 prompt = prompt.removeprefix(SIDE_SOURCE_NOTICE)
         return ConversationInput(prompt, kind="session_agent", source_thread_id=source, source_is_side=is_side)
 
+    def _summary_input_projection(self, turn: Turn) -> tuple[ConversationInput, ...] | None:
+        """Project the Summary's opening item: a delivered agent message or the first user message."""
+        opening = self._first_input_projection(turn.items[0]) if turn.items else None
+        return (opening,) if opening is not None else _summary_inputs(turn)
+
     async def _conversation_inputs(
         self, history: AppServerThreadHistory, thread_id: str, turns: list[Turn],
         previous_page: NativeConversationPage | None, deadline: float | None,
@@ -285,7 +290,7 @@ class NativeQueryRuntime(ForkRuntime):
                 error_type = type(error)
                 break
             projected = self._first_input_projection(first.data[0].item) if first.data else None
-            inputs[turn.id] = (projected,) if projected is not None else (_summary_inputs(turn) or ())
+            inputs[turn.id] = (projected,) if projected is not None else (self._summary_input_projection(turn) or ())
         else:
             return inputs
 
@@ -296,7 +301,7 @@ class NativeQueryRuntime(ForkRuntime):
             )
         for unread in turns[index:]:
             if unread.id not in inputs:
-                summary = _summary_inputs(unread)
+                summary = self._summary_input_projection(unread)
                 inputs[unread.id] = summary if summary is not None else (
                     ConversationInput("〔未能读取本轮首条输入〕", kind="unavailable"),
                 )

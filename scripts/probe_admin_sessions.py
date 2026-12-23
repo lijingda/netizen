@@ -238,21 +238,22 @@ async def conversation_case(root: Path, mode: str) -> dict:
                     assert agent_running.turn_id == agent_turn.id and agent_running.status == "inProgress"
                     assert agent_running.answer is None and len(agent_running.inputs) == 1
                     agent_input = agent_running.inputs[0]
-                    if mode == "paginated":
-                        assert agent_input.kind == "session_agent" and agent_input.text == agent_prompt
-                        assert agent_input.source_thread_id == source_id and not agent_input.source_is_side
-                    else:
-                        assert agent_input.kind == "unavailable" and agent_input.text == "〔未能读取本轮首条输入〕"
+                    # Legacy history cannot list items; its Summary supplies the opening agent message.
+                    assert agent_input.kind == "session_agent" and agent_input.text == agent_prompt
+                    assert agent_input.source_thread_id == source_id and not agent_input.source_is_side
                     assert len(provider.requests) == requests_before_read, "running agent history read started model work"
                     await agent_turn.steer("HUMAN-STEER")
                     agent_gate.set()
                     assert (await agent_turn.run()).status.value == "completed"
                     history = AppServerThreadHistory(codex)
                     post_steer = (await history.list_turns(thread.id, items_view="summary")).data[0]
-                    steer_texts = [part.root.text for item in post_steer.items if item.root.type == "userMessage"
-                                   for part in item.root.content if part.root.type == "text"]
+                    post_steer_types = [item.root.type for item in post_steer.items]
                     assert post_steer.id == agent_turn.id
-                    assert steer_texts == ["HUMAN-STEER"]
+                    assert post_steer_types == ["functionCallOutput", "agentMessage"]
+                    # The Summary opens with the agent message; the later steer stays in the full Turn.
+                    post_steer_full = (await history.list_turns(thread.id, limit=1, items_view="full")).data[0]
+                    assert [part.root.text for item in post_steer_full.items if item.root.type == "userMessage"
+                            for part in item.root.content if part.root.type == "text"] == ["HUMAN-STEER"]
                     turn = await thread.turn("STEER-FIRST")
                     turn_ids.append(turn.id)
                     await asyncio.wait_for(gate.arrived.wait(), 10)
@@ -312,10 +313,7 @@ async def conversation_case(root: Path, mode: str) -> dict:
                     assert all_turns[1].status == "failed" and all_turns[1].error
                     assert [part.text for part in all_turns[2].inputs] == ["STEER-FIRST"]
                     assert all_turns[3].turn_id == agent_turn.id
-                    if mode == "paginated":
-                        assert all_turns[3].inputs == agent_running.inputs
-                    else:
-                        assert [part.text for part in all_turns[3].inputs] == steer_texts
+                    assert all_turns[3].inputs == agent_running.inputs
                     assert all_turns[3].answer == "SESSION-AGENT-ANSWER"
                     invalid = None
                     try:
@@ -357,12 +355,11 @@ async def conversation_case(root: Path, mode: str) -> dict:
                             "running_summary_first_input": True, "running_projected_first_input": True,
                             "session_agent_input_kind": agent_input.kind,
                             "create_thread_first_turn": creation,
-                            "delegated_then_steered": {"summary_texts": steer_texts,
+                            "delegated_then_steered": {"summary_item_types": post_steer_types,
                                                       "admin_input_kind": all_turns[3].inputs[0].kind},
                             "running_agent_model_requests_during_read": 0,
                             "session_agent_running_and_completed": True,
-                            "session_agent_source_and_full_prompt": mode == "paginated",
-                            "legacy_first_input_unavailable": mode == "legacy",
+                            "session_agent_source_and_full_prompt": True,
                             "failed_error": all_turns[1].error, "interrupted_without_final": True,
                             "invalid_cursor": invalid, "connection_reused_after_error": True,
                             "archived_read_without_resume": True, "model_requests_during_reads": 0,
