@@ -763,7 +763,11 @@ fork 后读取 exact ID/ephemeral/parent shape，并通过固定 Side Adapter �
 说明；不要求自动汇报，不开放任意上下文注入。Parent ID 固定为创建时身份。
 Parent active pointer 或配置后续变化不传播到已创建 Side；Side 保存创建
 时解析出的 Binding Turn Settings 快照，在同一个 ephemeral Thread 上重复用于后续新
-Turn。Parent 和多个 Side 可并发，共享来源实际 cwd 而不增加 Project 锁。
+Turn。Side 用于临时插问，快照不沿用 `persistent` Effort，与官方 TUI 的侧边对话一致
+（openai/codex#67983）：改用该模型的目录默认值；默认值缺失或本身是 `persistent` 时先取 `medium`，
+再取目录中第一个其他强度，都没有则拒绝创建。Parent 的设置不变。Binding 没有保存设置时仍不传
+Effort，由 Codex 按自身配置决定；用户在 `config.toml` 中直接配置的 `persistent` 因此仍会作用于 Side。
+Parent 和多个 Side 可并发，共享来源实际 cwd 而不增加 Project 锁。
 
 创建请求先按 `(app_id, source_message_id)` 原子写 `creating` route，再向 underlying
 chat fresh send 根卡片。从已有话题触发也不能 reply 当前消息，因此结果是同级 sibling。
