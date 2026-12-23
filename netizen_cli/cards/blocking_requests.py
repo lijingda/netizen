@@ -86,7 +86,6 @@ def request_card(item: PendingRequest, *, mention: str | None, repost: bool) -> 
         elements.append(dict(submit, name="submit_answers", form_action_type="submit"))
         builder.raw({"tag": "form", "name": KIND, "elements": elements})
         card = builder.to_dict()
-        card["config"]["width_mode"] = "compact"
     return OutboundCard(card=card) if _fits(card) and card_element_count(card) <= 200 else None
 
 
@@ -112,9 +111,7 @@ def submitted_card(request: Approval | RequestForm, decision: Decision, actor_na
     builder = _builder("已提交", f"提交人：{clip(actor_name, 128)}" if actor_name else "", template="green")
     builder.raw(_plain(clip("\n".join(rows), 1600)))
     builder.raw(_plain("后续进展请查看会话消息。"))
-    card = builder.to_dict()
-    card["config"]["width_mode"] = "compact"
-    return OutboundCard(card=card)
+    return OutboundCard(card=builder.to_dict())
 
 
 def read_decision(request: Approval | RequestForm, value: dict[str, Any], form: Any) -> Decision:

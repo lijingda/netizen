@@ -93,6 +93,7 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         def markdown_questions(trace):
             receipt = trace[3][1][1]["card"]
             submission = trace[5][1][1]
+            submission["config"]["width_mode"] = "default"
             for card in (receipt, submission):
                 card["body"]["elements"][0] = {"tag": "markdown", "content": "问题\n\nShould we use $unselected?"}
 
@@ -382,6 +383,8 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_display_sends_each_question_using_binding_scope(self):
         def markdown_questions(trace):
+            for _, args, _ in trace:
+                args[1]["card"]["config"]["width_mode"] = "default"
             first, second = (args[1]["card"]["body"]["elements"] for _, args, _ in trace)
             first[0] = {"tag": "markdown", "content": "Should we use $unselected?"}
             first[1]["elements"][:2] = [{"tag": "markdown", "content": "1. Yes\n2. No"}]
@@ -434,7 +437,9 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("〔图片：missing.png；预览暂不可用", suggestions["content"])
         self.assertNotIn("![远程]", suggestions["content"])
         self.assertEqual(elements(next_card.card, "markdown")[0]["content"], "![下题](img_next)")
+        self.assertEqual(callback(next_card, "提交回答")["images"], {"next.png": "img_next"})
         value = callback(card, "提交回答")
+        self.assertEqual(value["images"], {"title.png": "img_title", "option.png": "img_option"})
         self.assertEqual(value["title"], first.title)
         self.assertEqual(value["options"], list(first.options))
         self.assertEqual(self.channel.upload_media.await_count, 3)
@@ -442,14 +447,18 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         self.channel.upload_media = AsyncMock(return_value="img_unexpected")
         await self.app.handle_card_action(self.event(card=card, text=""))
         retry = self.updated_card()
-        self.assertIn("〔图片：选项；此卡片不显示图片〕", elements(retry.card, "markdown")[1]["content"])
-        self.assertIn("〔图片：[远程](https://example.com/chart.png)；此卡片不显示图片〕",
-                      elements(retry.card, "markdown")[1]["content"])
+        suggestions = elements(retry.card, "markdown")[1]["content"]
+        self.assertIn("1. ![选项](img_option)", suggestions)
+        self.assertIn("〔图片：[远程](https://example.com/chart.png)；此卡片不显示图片〕", suggestions)
+        self.assertIn("〔图片：missing.png；此卡片不显示图片〕", suggestions)
         self.queue_anchor()
         await self.app.handle_card_action(self.event(card=retry))
         self.assert_submission_summary(accepted=True)
         for result in (retry, self.channel.send_calls[-1][1], self.updated_card()):
-            self.assertIn("〔图片：题图；此卡片不显示图片〕", elements(result.card, "markdown")[0]["content"])
+            self.assertIn("![题图](img_title)", elements(result.card, "markdown")[0]["content"])
+        submit, = self.runtime.submit_calls
+        self.assertEqual(json.loads(submit["input"].splitlines()[1])[0]["question"], first.title)
+        self.assertNotIn("img_title", submit["input"])
         self.channel.upload_media.assert_not_called()
 
     async def test_question_preview_failure_uses_placeholders_and_cancellation_stops_delivery(self):

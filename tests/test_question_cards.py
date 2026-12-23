@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from netizen_cli.cards.callbacks import CardActionError
 from netizen_cli.cards.questions import (
+    QuestionDisplay,
     decode_question_answer,
     decode_question_context,
     is_question_card_action,
@@ -47,6 +48,8 @@ class QuestionCardsTest(unittest.TestCase):
             )
             context = decode_question_context(callback(card, "提交回答"))
             redraw = render_question_context_card(context, notice="请重试")
+            self.assertEqual(card.card["config"]["width_mode"], "default")
+            self.assertEqual(redraw.card["config"]["width_mode"], "default")
             self.assertNotIn("<at ", json.dumps(redraw.card))
             answer = decode_question_answer(callback(card, "提交回答"), {
                 **form_values(card), "netizen_question_text": "Answer",
@@ -56,6 +59,7 @@ class QuestionCardsTest(unittest.TestCase):
                 render_question_submission_card(answer, sender_name="Answerer", accepted=True),
                 render_question_submission_card(answer, sender_name="Answerer", accepted=False),
             ):
+                self.assertEqual(followup.card["config"]["width_mode"], "default")
                 self.assertNotIn("<at ", json.dumps(followup.card))
         for invalid in (None, "all", "ou_user></at><at id=all", "scheduled:plan"):
             card = render_question_card(self.target, self.request, 0, mention_user_id=invalid)
@@ -246,6 +250,7 @@ class QuestionCardsTest(unittest.TestCase):
         self.assertEqual(question["content"], f"使用 {placeholder}？")
         self.assertEqual(suggestions["content"], f"1. 保留 {placeholder}")
         value = callback(card, "提交回答")
+        self.assertNotIn("images", value)
         self.assertEqual(value["title"], title)
         self.assertEqual(value["options"], [option])
         answer = decode_question_answer(value, {"netizen_question_choice": "0"})
@@ -259,6 +264,45 @@ class QuestionCardsTest(unittest.TestCase):
             question, = elements(result.card, "markdown")
             self.assertEqual(question["content"], f"问题\n\n使用 {placeholder}？")
             self.assertIn(f"Answerer 的回答\n{option}", [item["content"] for item in elements(result.card, "plain_text")])
+
+    def test_image_keys_survive_two_retries_without_changing_the_answer(self):
+        question = UserQuestion("![图](a.png)", ("![建议](b.png)",))
+        images = {"a.png": "img_a", "b.png": "img_b"}
+        display = QuestionDisplay("![图](img_a)", "1. ![建议](img_b)", images)
+        card = render_question_card(self.target, QuestionRequest("item", (question,)), 0, display=display)
+        value = callback(card, "提交回答")
+        self.assertEqual(value["v"], 2)
+        self.assertEqual(value["images"], images)
+        context = decode_question_context(value)
+        for _ in range(2):
+            card = render_question_context_card(context, notice="请重试")
+            self.assertEqual([m["content"] for m in elements(card.card, "markdown")],
+                             [display.title, display.suggestions])
+            self.assertNotIn("img_", str(elements(card.card, "select_static")))
+            value = callback(card, "提交回答")
+            self.assertEqual(value["images"], images)
+            context = decode_question_answer(value, {"netizen_question_choice": "0"})
+            self.assertEqual(context.question, question)
+            self.assertEqual(context.answer, question.options[0])
+            self.assertNotIn("img_", context.prompt)
+
+    def test_overflow_drops_only_callback_images_even_when_caused_by_mention(self):
+        request = QuestionRequest("item", (UserQuestion("![图](a.png) ![图](b.png)"),))
+        display = QuestionDisplay("![图](img_a) ![图](img_b)", None, {"a.png": "img_a", "b.png": "img_b"})
+        for mention in (None, "ou_owner"):
+            with self.subTest(mention=mention):
+                full = render_question_card(self.target, request, 0, display=display, mention_user_id=mention)
+                limit = len(json.dumps(full.card, ensure_ascii=False).encode()) - 1
+                with patch("netizen_cli.cards.questions.QUESTION_CARD_JSON_LIMIT_BYTES", limit):
+                    if mention:
+                        unmentioned = render_question_card(self.target, request, 0, display=display)
+                        self.assertEqual(callback(unmentioned, "提交回答")["images"], display.images)
+                    card = render_question_card(self.target, request, 0, display=display, mention_user_id=mention)
+                self.assertEqual(elements(card.card, "markdown"), elements(full.card, "markdown"))
+                value = callback(card, "提交回答")
+                self.assertNotIn("images", value)
+                retry = render_question_context_card(decode_question_context(value), notice="请重试")
+                self.assertEqual(elements(retry.card, "markdown")[0]["content"].count("此卡片不显示图片"), 2)
 
     def test_image_rewrite_failure_keeps_rendered_citations(self):
         title = f"{CITATION} ![图](a.png)"
@@ -274,6 +318,10 @@ class QuestionCardsTest(unittest.TestCase):
         card = self.card()
         values = form_values(card)
         value = callback(card, "提交回答")
+        for images in (None, [], {}, {"": "img_valid"}, {1: "img_valid"}, {"a": 1},
+                       {"a": "img_"}, {"a": "img_good", "b": "img_bad)"}, {"a": "img_" + "a" * 257}):
+            with self.subTest(images=images), self.assertRaises(CardActionError):
+                decode_question_context({**value, "images": images})
         for changes in (
             {"target": {"kind": "binding", "id": "bad/identity"}},
             {"binding_id": "binding-ambiguous"}, {"item_id": ""}, {"question_index": True},
@@ -349,6 +397,7 @@ class LegacyQuestionCardsTest(unittest.TestCase):
 
     def test_legacy_card_requires_only_exact_binding_identity(self):
         for changes in (
+            {"images": {"a.png": "img_valid"}},
             {"target": {"kind": "side", "id": "side-one"}},
             {"side_id": "side-one"}, {"binding_id": "bad/identity"},
             {"binding_id": None}, {"binding_id": ""}, {"binding_id": "x" * 129},

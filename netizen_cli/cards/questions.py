@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
@@ -20,7 +20,7 @@ from ..user_questions import (
     question_target_payload,
 )
 from ..completion_mention import valid_completion_mention_user_id
-from ..result_images import image_placeholders
+from ..result_images import IMAGE_KEY, image_placeholders
 from .callbacks import CardActionError, _builder, _notice, _plain, _plain_text
 from .reply import TURN_FILE_CARD_JSON_LIMIT_BYTES, feishu_answer_text
 
@@ -37,6 +37,7 @@ QUESTION_CARD_JSON_LIMIT_BYTES = TURN_FILE_CARD_JSON_LIMIT_BYTES
 class QuestionDisplay:
     title: str
     suggestions: str | None
+    images: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +46,7 @@ class QuestionCardContext:
     item_id: str
     question_index: int
     question: UserQuestion
+    images: Mapping[str, str] = field(default_factory=dict, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +108,15 @@ def _decoded(payload: Any) -> dict[str, Any]:
         raise CardActionError("问题卡片版本无效，请在会话中直接回答。")
     fields = {"kind", "v", "item_id", "question_index", "title", "options"}
     fields.add("binding_id" if version == 1 else "target")
+    if version == _VERSION and "images" in payload:
+        images = payload["images"]
+        if not isinstance(images, dict) or not images or any(
+            not isinstance(target, str) or not target
+            or not isinstance(key, str) or not IMAGE_KEY.fullmatch(key)
+            for target, key in images.items()
+        ):
+            raise CardActionError("问题卡片图片标识无效，请在原会话直接发送回答。")
+        fields.add("images")
     if set(payload) != fields:
         raise CardActionError("问题卡片内容不完整，无法提交；请在原会话直接发送回答。")
     _target(payload)
@@ -127,7 +138,7 @@ def _decoded(payload: Any) -> dict[str, Any]:
     ):
         raise CardActionError("无法读取问题卡片中的题目或选项，请在原会话直接发送回答。")
     result = dict(payload)
-    if len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > QUESTION_CARD_JSON_LIMIT_BYTES:
+    if not _fits(result):
         raise CardActionError("问题内容较长，无法展示完整选择卡片；请在会话中直接回答。")
     return result
 
@@ -138,6 +149,7 @@ def _context(payload: Mapping[str, Any]) -> QuestionCardContext:
         item_id=payload["item_id"],
         question_index=payload["question_index"],
         question=UserQuestion(payload["title"], tuple(payload["options"])),
+        images=payload.get("images", {}),
     )
 
 
@@ -167,7 +179,7 @@ def decode_question_answer(value: Any, form_value: Any = None) -> QuestionAnswer
     context = _context(payload)
     return QuestionAnswer(
         context.target, context.item_id, context.question_index,
-        context.question, answer, choice,
+        context.question, answer, choice, images=context.images,
     )
 
 
@@ -182,17 +194,10 @@ def render_question_card(
 ) -> OutboundCard:
     if type(question_index) is not int or not 0 <= question_index < len(request.questions):
         raise CardActionError("问题序号无效。")
-    rendered = render_question_context_card(
+    return render_question_context_card(
         QuestionCardContext(target, request.item_id, question_index, request.questions[question_index]),
-        notice=notice, display=display,
+        notice=notice, display=display, mention_user_id=mention_user_id,
     )
-    user_id = valid_completion_mention_user_id(mention_user_id)
-    if user_id is not None and notice is None:
-        rendered.card["body"]["elements"].insert(0, {
-            "tag": "markdown", "content": f"<at id={user_id}></at>",
-        })
-        return _bounded_question_card(rendered.card)
-    return rendered
 
 
 def question_choices(labels: tuple[str, ...], *, free: bool) -> list[dict[str, Any]]:
@@ -206,12 +211,12 @@ def numbered_suggestions(labels: tuple[str, ...]) -> list[str]:
     return [f"{index + 1}. {option}" for index, option in enumerate(labels)]
 
 
-def question_image_placeholders(content: str) -> str:
-    return image_placeholders(content, "此卡片不显示图片")
+def question_image_placeholders(content: str, keys: Mapping[str, str] | None = None) -> str:
+    return image_placeholders(content, "此卡片不显示图片", keys=keys)
 
 
-def _question_markdown(text: str) -> str:
-    return question_image_placeholders(feishu_answer_text(text))
+def _question_markdown(text: str, images: Mapping[str, str]) -> str:
+    return question_image_placeholders(feishu_answer_text(text), images)
 
 
 def render_question_context_card(
@@ -219,9 +224,30 @@ def render_question_context_card(
     *,
     notice: str | None = None,
     display: QuestionDisplay | None = None,
+    mention_user_id: str | None = None,
 ) -> OutboundCard:
+    if display is None:
+        suggestions = numbered_suggestions(context.question.options)
+        display = QuestionDisplay(
+            _question_markdown(context.question.title, context.images),
+            _question_markdown("\n".join(suggestions), context.images) if suggestions else None,
+            context.images,
+        )
     payload = _payload(context)
+    if display.images:
+        payload["images"] = dict(display.images)
+    card = _question_form(context, display, payload, notice, mention_user_id)
+    if "images" in payload and not _fits(card):
+        del payload["images"]
+        card = _question_form(context, display, payload, notice, mention_user_id)
     _decoded(payload)
+    return _bounded_question_card(card)
+
+
+def _question_form(
+    context: QuestionCardContext, display: QuestionDisplay, payload: dict[str, Any],
+    notice: str | None, mention_user_id: str | None,
+) -> dict[str, Any]:
     builder = _builder(
         "回答提交失败" if notice else "Codex 提问",
         "回答尚未交给 Codex，请查看下方原因与处理办法" if notice else "选择建议或自行填写，再提交回答",
@@ -229,12 +255,8 @@ def render_question_context_card(
     )
     if notice:
         builder.raw(_notice(notice, error=True))
-    if display is None:
-        suggestions = numbered_suggestions(context.question.options)
-        display = QuestionDisplay(
-            _question_markdown(context.question.title),
-            _question_markdown("\n".join(suggestions)) if suggestions else None,
-        )
+    if notice is None and (user_id := valid_completion_mention_user_id(mention_user_id)):
+        builder.markdown(f"<at id={user_id}></at>")
     builder.markdown(display.title)
     options = question_choices(context.question.options, free=True)
     initial_choice = context.choice if isinstance(context, QuestionAnswer) else "free"
@@ -258,9 +280,7 @@ def render_question_context_card(
         ],
     })
     builder.raw(_plain("只有选择“自行填写”时，才会提交输入框中的内容。"))
-    card = builder.to_dict()
-    card["config"]["width_mode"] = "compact"
-    return _bounded_question_card(card)
+    return builder.to_dict()
 
 
 def render_question_receipt_card(
@@ -295,21 +315,23 @@ def render_question_submission_card(
         "本次卡片提交已结束。需要补充或重发时，请在原会话直接发送；"
         "接收结果未确认时，请先按聊天中的提示检查或恢复服务，不要重复提交。"
     ))
-    card = builder.to_dict()
-    card["config"]["width_mode"] = "compact"
-    return _bounded_question_card(card)
+    return _bounded_question_card(builder.to_dict())
 
 
 def _question_answer_content(
     builder: Any, answer: QuestionAnswer, *, sender_name: str, color: str,
 ) -> None:
-    builder.markdown("问题\n\n" + _question_markdown(answer.question.title))
+    builder.markdown("问题\n\n" + _question_markdown(answer.question.title, answer.images))
     block = _notice(f"{sender_name} 的回答\n{answer.answer}")
     block["background_style"] = f"{color}-50"
     builder.raw(block)
 
 
+def _fits(value: dict[str, Any]) -> bool:
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8")) <= QUESTION_CARD_JSON_LIMIT_BYTES
+
+
 def _bounded_question_card(card: dict[str, Any]) -> OutboundCard:
-    if len(json.dumps(card, ensure_ascii=False).encode("utf-8")) > QUESTION_CARD_JSON_LIMIT_BYTES:
+    if not _fits(card):
         raise CardActionError("问题内容较长，无法展示完整选择卡片；请在会话中直接回答。")
     return OutboundCard(card=card)

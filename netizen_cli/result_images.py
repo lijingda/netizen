@@ -7,17 +7,19 @@ import logging
 import os
 import re
 import stat
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 from urllib.parse import unquote, urlsplit
 
 import httpx
 from lark_channel import FeishuChannelError, FeishuChannelErrorCode, MediaSource, classify_error
+from markdown_it.token import Token
 
 from .external_calls import ExternalCallCancelled, external_call
 from .markdown_images import (
-    image_locations, image_sites, image_tokens, parse_markdown, render_markdown,
+    ImageSite, image_locations, image_sites, image_tokens, parse_markdown, render_markdown,
     replace_image_with_text, splice_images,
 )
 from .turn_files import is_supported_image_header
@@ -28,7 +30,7 @@ _MAX_IMAGE_BYTES = 10 * 1024 * 1024
 _CONCURRENT_IMAGES = 3
 _PREVIEW_TIMEOUT_SECONDS = 10.0
 _UPLOAD_TIMEOUT_SECONDS = 4.0
-_IMAGE_KEY = re.compile(r"img_[A-Za-z0-9_-]{1,256}\Z")
+IMAGE_KEY = re.compile(r"img_[A-Za-z0-9_-]{1,256}\Z")
 _INVALID_IMAGE_KEY = "飞书未返回有效的图片标识"
 logger = logging.getLogger(__name__)
 
@@ -51,31 +53,50 @@ class _Preview:
     reason: str = ""
 
 
-def image_placeholders(content: str, detail: str) -> str:
+def image_placeholders(content: str, detail: str, keys: Mapping[str, str] | None = None) -> str:
     """Keep the original Markdown if placeholder formatting fails."""
     try:
-        return images_as_text(content, detail)
+        return images_as_text(content, detail, keys=keys)
     except Exception:
         logger.exception("could not prepare image placeholders; preserving Markdown")
         return content
 
 
-def images_as_text(content: str, detail: str) -> str:
+def images_as_text(content: str, detail: str, keys: Mapping[str, str] | None = None) -> str:
     """Use text placeholders for images that lack Feishu keys."""
     if "![" not in content:
         return content
     tokens, env = parse_markdown(content)
-    sites = image_sites(content, tokens)
+
+    def resolve(target: str) -> tuple[str | None, str]:
+        return (keys.get(target) if keys else None, detail)
+
+    return _render_images(content, tokens, env, image_sites(content, tokens), resolve)
+
+
+def _render_images(
+    content: str, tokens: list[Token], env: dict[str, Any], sites: tuple[ImageSite, ...] | None,
+    resolve: Callable[[str], tuple[str | None, str]],
+) -> str:
     if sites is not None:
-        return splice_images(content, [
-            (site, site.placeholder(detail)) for site in sites if not _IMAGE_KEY.fullmatch(site.src)
-        ])
+        replacements = []
+        for site in sites:
+            if IMAGE_KEY.fullmatch(site.src):
+                continue
+            key, detail = resolve(site.src)
+            replacement = f"![{site.label}]({key})" if key is not None else site.placeholder(detail)
+            replacements.append((site, replacement))
+        return splice_images(content, replacements)
     changed = False
     for token, position in image_locations(tokens):
         target = token.attrGet("src") or ""
-        if _IMAGE_KEY.fullmatch(target):
+        if IMAGE_KEY.fullmatch(target):
             continue
-        replace_image_with_text(token, detail, link_position=position)
+        key, detail = resolve(target)
+        if key is not None:
+            token.attrSet("src", key)
+        else:
+            replace_image_with_text(token, detail, link_position=position)
         changed = True
     return render_markdown(tokens, env) if changed else content
 
@@ -85,6 +106,7 @@ async def prepare_result_images(
     content: str,
     *,
     cwd: Path | None,
+    uploaded: dict[str, str] | None = None,
 ) -> str:
     """Upload each admitted path once, then render results in original Markdown order."""
     if "![" not in content:
@@ -99,7 +121,7 @@ async def prepare_result_images(
     by_target: dict[str, _Preview] = {}
     local = []
     for target in dict.fromkeys(targets):
-        if _IMAGE_KEY.fullmatch(target):
+        if IMAGE_KEY.fullmatch(target):
             continue
         parts = urlsplit(target)
         if (parts.scheme not in {"", "file"} or parts.netloc
@@ -113,24 +135,14 @@ async def prepare_result_images(
     if not by_target:
         return content
 
-    if sites is not None:
-        replacements = []
-        for site in sites:
-            if preview := by_target.get(site.src):
-                replacement = (
-                    f"![{site.label}]({preview.key})" if preview.key is not None
-                    else site.placeholder(f"预览暂不可用：{preview.reason}")
-                )
-                replacements.append((site, replacement))
-        return splice_images(content, replacements)
+    if uploaded is not None:
+        uploaded.update((target, preview.key) for target, preview in by_target.items() if preview.key is not None)
 
-    for token, position in image_locations(tokens):
-        if preview := by_target.get(token.attrGet("src") or ""):
-            if preview.key is not None:
-                token.attrSet("src", preview.key)
-            else:
-                replace_image_with_text(token, f"预览暂不可用：{preview.reason}", link_position=position)
-    return render_markdown(tokens, env)
+    def resolve(target: str) -> tuple[str | None, str]:
+        preview = by_target[target]
+        return preview.key, f"预览暂不可用：{preview.reason}"
+
+    return _render_images(content, tokens, env, sites, resolve)
 
 
 async def _prepare_local_images(
@@ -229,7 +241,7 @@ async def _prepare_one(
             preview.reason = _batch_timeout("尚未收到此图的上传结果")
 
             key = await external_call(channel.upload_media(MediaSource(kind="buffer", buffer=body), kind="image"))
-            if not isinstance(key, str) or not _IMAGE_KEY.fullmatch(key):
+            if not isinstance(key, str) or not IMAGE_KEY.fullmatch(key):
                 raise _ImageProblem(_INVALID_IMAGE_KEY)
             preview.key = key
 
