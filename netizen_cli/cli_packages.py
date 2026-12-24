@@ -154,6 +154,8 @@ def _canonical_name(value: str) -> str:
 
 def _check_environment_options(backend: str, env: Mapping[str, str]) -> None:
     if backend == "pip":
+        if env.get("PIP_CONFIG_FILE") and not Path(env["PIP_CONFIG_FILE"]).is_absolute():
+            raise PackageUpdateError("PIP_CONFIG_FILE must be an absolute path for package updates.")
         denied_values = (
             "PIP_TARGET", "PIP_PREFIX", "PIP_ROOT", "PIP_PYTHON",
             "PIP_REQUIREMENT", "PIP_EDITABLE", "PIP_REPORT",
@@ -267,7 +269,7 @@ def _reject_uv_cache_environment(prefix: Path, cache_root: Path | None = None) -
 def _uv_context(uv: str, env: Mapping[str, str], cwd: Path) -> tuple[Path, Path]:
     # These affect ownership discovery even when pip was explicitly selected
     # for a distribution originally installed with uv.
-    for key in ("UV_TOOL_DIR", "UV_CACHE_DIR"):
+    for key in ("UV_TOOL_DIR", "UV_CACHE_DIR", "UV_CONFIG_FILE"):
         if env.get(key) and not Path(env[key]).is_absolute():
             raise PackageUpdateError(f"{key} must be absolute for an unambiguous update target.")
     return _uv_directory(uv, "tool", env, cwd), _uv_directory(uv, "cache", env, cwd)

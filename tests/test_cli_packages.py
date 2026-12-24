@@ -475,6 +475,24 @@ class PackagePreflightTest(unittest.TestCase):
         self.assertNotIn("secret", json.dumps(plan))
         self.assertEqual(self.environments[-1]["PIP_INDEX_URL"], "https://user:secret@example.test/simple")
 
+    def test_relative_config_file_is_rejected_only_for_invoked_tools(self) -> None:
+        for backend, installer, key in (("pip", "pip", "PIP_CONFIG_FILE"),
+                                        ("uv-pip", "pip", "UV_CONFIG_FILE"),
+                                        ("pip", "uv", "UV_CONFIG_FILE"),
+                                        ("uv-tool", "uv", "UV_CONFIG_FILE")):
+            with self.subTest(backend=backend, installer=installer), patch.dict(os.environ, {key: "local config"}):
+                self.calls.clear()
+                self.work = Path(tempfile.mkdtemp(dir=self.directory))
+                self.info["installer"] = installer
+                with self.assertRaisesRegex(packages.PackageUpdateError, f"{key}.*absolute"):
+                    self.prepare(backend=backend)
+                self.assertFalse(any(call[0] == str(self.uv) or "--report" in call for call in self.calls))
+
+    def test_relative_config_for_unused_tool_is_ignored(self) -> None:
+        for backend, key in (("pip", "UV_CONFIG_FILE"), ("uv-pip", "PIP_CONFIG_FILE")):
+            with self.subTest(backend=backend), patch.dict(os.environ, {key: "local config"}):
+                self.assertEqual(self.prepare(backend=backend)["backend"], backend)
+
     def test_pip_config_is_inherited_without_disabling_or_saving_it(self) -> None:
         config = self.directory / "pip.conf"
         config.write_text("[global]\nindex-url = https://user:secret@private.test/simple\n")
