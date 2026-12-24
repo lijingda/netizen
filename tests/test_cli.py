@@ -25,6 +25,14 @@ class CliTest(unittest.TestCase):
             code = cli.main(arguments)
         return code, output.getvalue(), errors.getvalue()
 
+    def test_private_serve_failure_goes_to_stderr(self):
+        with tempfile.TemporaryDirectory() as root, patch(
+            "netizen_cli.service_launcher.launch", side_effect=RuntimeError("launcher failed")
+        ):
+            code, output, errors = self.invoke(["_serve", "--root", root])
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("launcher failed", errors)
+
     def test_help_and_version_do_not_import_runtime(self):
         command = "import sys; from netizen_cli.cli import main; main([]); assert 'netizen_cli.main' not in sys.modules; assert 'codex' not in sys.modules"
         result = subprocess.run([sys.executable, "-c", command], capture_output=True, text=True)

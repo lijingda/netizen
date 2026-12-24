@@ -5,6 +5,7 @@ import html
 import json
 import os
 import plistlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -236,6 +237,42 @@ class LinuxServicesTest(unittest.TestCase):
                     manager.remove(binding.root)
                 self.assertEqual(native.calls, [])
                 self.assertTrue(manager.service_file(binding.root).exists())
+
+    def test_systemd_error_includes_bounded_bus_diagnostic(self) -> None:
+        if self.platform != "linux":
+            self.skipTest("systemd queries")
+        manager, native, binding = self.managed
+        for command in ("show", "list-units", "list-unit-files"):
+            def run(args, **kwargs):
+                if args[2] == command:
+                    return subprocess.CompletedProcess(args, 1, "", "x" * 6000 + "Failed to connect to bus")
+                return native(args, **kwargs)
+
+            with self.subTest(command=command), patch.object(manager, "_runner", run):
+                with self.assertRaisesRegex(ServiceError, "Failed to connect to bus") as error:
+                    if command == "show":
+                        manager.inspect(binding.root)
+                    else:
+                        manager.list_instances()
+                self.assertLess(len(str(error.exception)), 4500)
+
+    def test_systemd_start_stops_waiting_only_after_confirmed_exit(self) -> None:
+        if self.platform != "linux":
+            self.skipTest("systemd states")
+        manager, native, binding = self.managed
+        manager.register(binding)
+        for state in ("inactive", "failed", "activating"):
+            native.overrides.clear()
+            def start(name):
+                native.overrides[name] = {"ActiveState": state}
+
+            with self.subTest(state=state), patch.object(native, "start", start):
+                with self.assertRaises(ServiceError) as error:
+                    manager.start(binding.root, timeout=0)
+                if state == "activating":
+                    self.assertIn("did not become ready", str(error.exception))
+                else:
+                    self.assertIn(f"netizen logs --root {shlex.quote(str(binding.root))}", str(error.exception))
 
     def test_systemd_empty_list_unit_files_exit_one_is_valid_inventory(self) -> None:
         manager, native, _ = self.managed

@@ -189,6 +189,11 @@ def _lock_available(root: Path, uid: int) -> bool:
         os.close(fd)
 
 
+def _systemd_diagnostic(result: subprocess.CompletedProcess[str]) -> str:
+    tail = result.stderr.strip()[-2048:]
+    return f": {tail}" if tail else ""
+
+
 def _tail_log(path: Path, *, uid: int, lines: int) -> str | None:
     """Read a bounded tail without following a log file replaced by a symlink."""
     try:
@@ -320,16 +325,17 @@ class ServiceManager:
         # A failed query is never interpreted as an absent service.
         result = self._systemctl("show", self.service_name(root),
                                  "--property=" + ",".join(_SYSTEMD_PROPERTIES), check=False)
+        diagnostic = _systemd_diagnostic(result)
         props: dict[str, str] = {}
         for line in result.stdout.splitlines():
             key, sep, value = line.partition("=")
             if not sep or key not in _SYSTEMD_PROPERTIES or key in props:
-                raise ServiceError("unrecognized systemctl show property response")
+                raise ServiceError("unrecognized systemctl show property response" + diagnostic)
             props[key] = value
         if set(props) != set(_SYSTEMD_PROPERTIES):
-            raise ServiceError("systemd state unavailable or incomplete; no service action performed")
+            raise ServiceError("systemd state unavailable or incomplete; no service action performed" + diagnostic)
         if result.returncode and props.get("LoadState") != "not-found":
-            raise ServiceError(f"systemd service query failed ({result.returncode})")
+            raise ServiceError(f"systemd service query failed ({result.returncode})" + diagnostic)
         return props
 
     def _launchd_jobs(self) -> dict[str, int | None]:
@@ -471,8 +477,9 @@ class ServiceManager:
                 args = [command, "netizen*.service", "--output=json", "--no-pager"]
                 if command == "list-units":
                     args.append("--all")
+                result = self._systemctl(*args, check=False)
+                diagnostic = _systemd_diagnostic(result)
                 try:
-                    result = self._systemctl(*args, check=False)
                     rows = json.loads(result.stdout)
                     if not isinstance(rows, list):
                         raise ValueError("expected service array")
@@ -482,7 +489,7 @@ class ServiceManager:
                     if result.returncode and not (command == "list-unit-files"
                                                   and result.returncode == 1 and not rows
                                                   and not result.stderr.strip()):
-                        raise ServiceError(f"systemd inventory query failed ({result.returncode})")
+                        raise ServiceError(f"systemd inventory query failed ({result.returncode})" + diagnostic)
                     for row in rows:
                         name = row[key]
                         if not isinstance(name, str) or Path(name).name != name:
@@ -490,7 +497,7 @@ class ServiceManager:
                         if self._instance_name(name):
                             candidates.add(self.service_dir / name)
                 except (ValueError, TypeError, KeyError) as exc:
-                    raise ServiceError("unsupported systemd service inventory response") from exc
+                    raise ServiceError("unsupported systemd service inventory response" + diagnostic) from exc
         else:
             for name in self._launchd_jobs():
                 if self._instance_name(name):
@@ -578,6 +585,8 @@ class ServiceManager:
                 raise ServiceError("service was removed while starting")
             if current.ready:
                 return current
+            if self.platform == "linux" and not status.running and not current.running:
+                raise ServiceError(f"service exited before becoming ready. Run netizen logs --root {shlex.quote(str(root))}")
             if time.monotonic() >= deadline:
                 raise ServiceError(f"service did not become ready within {timeout:g}s; "
                                    "inspect status/logs; startup failure does not imply it is stopped")

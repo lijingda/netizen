@@ -114,6 +114,26 @@ class UpdateOrchestrationTest(unittest.TestCase):
             )
         return code, json.loads(self.stdout.getvalue())
 
+    def test_package_diagnostic_is_a_redacted_stderr_tail_only(self) -> None:
+        from netizen_cli.cli_packages import PackageUpdateError
+
+        def prepare(**kwargs):
+            raise PackageUpdateError("resolution failed", diagnostic=(
+                "early\n" * 30 + "长" * 5000 + "\nhttps://private:secret@example.test/simple late diagnostic"
+            ))
+
+        code, report = self.invoke(prepare=prepare)
+        self.assertEqual(code, 1)
+        stderr = self.stderr.getvalue()
+        self.assertIn("example.test/simple late diagnostic", stderr)
+        self.assertNotIn("private", stderr)
+        self.assertNotIn("secret", stderr)
+        self.assertNotIn("early", stderr)
+        self.assertLessEqual(len(stderr.encode()), 4608)
+        self.assertNotIn("late diagnostic", self.stdout.getvalue())
+        self.assertEqual(report, json.loads(Path(report["report_path"]).read_text()))
+        self.assertFalse(Path(report["report_path"]).with_name("plan.json").exists())
+
     def test_preflight_noop_does_not_stop_or_launch_anything(self) -> None:
         def prepare(**kwargs):
             return {**self.package(**kwargs), "changes_required": False}

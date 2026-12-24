@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import pwd
+import re
 import shlex
 import stat
 import sys
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from . import cli_update_worker
+from .cli_packages import PackageUpdateError
 
 
 logger = logging.getLogger(__name__)
@@ -318,6 +320,11 @@ def run_update(*, json_output: bool = False, backend: str | None = None,
             executor(base_python, [base_python, "-I", "-B", str(worker), str(plan_file)])
             raise UpdateError("Update helper handoff unexpectedly returned")
     except (Exception, KeyboardInterrupt) as error:
+        if isinstance(error, PackageUpdateError) and error.diagnostic:
+            # Redact before truncation so the cut cannot expose part of a credential.
+            safe = re.sub(r"://[^/\s?#]+@", "://***@", error.diagnostic)
+            tail = "\n".join(safe.splitlines()[-20:])
+            cli_update_worker.progress(tail.encode("utf-8", "replace")[-4096:].decode("utf-8", "ignore"))
         report.update(status="failed", reason=f"{type(error).__name__}: {error}", recommendation=(
             "Resolve the reported problem and retry. Package replacement has not started. "
             "Any instances already stopped remain stopped; start them explicitly if needed. "

@@ -81,12 +81,14 @@ def _lines(value: str) -> int:
     return number
 
 
-def _emit(value: dict, *, json_output: bool) -> None:
+def _emit(value: dict, *, json_output: bool, stderr: bool = False) -> None:
+    stream = sys.stderr if stderr else sys.stdout
     if json_output:
-        print(json.dumps(value, ensure_ascii=False, default=str))
+        print(json.dumps(value, ensure_ascii=False, default=str), file=stream)
     else:
         for key, item in value.items():
-            print(f"{key}: {json.dumps(item, ensure_ascii=False, default=str) if isinstance(item, (dict, list)) else item}")
+            print(f"{key}: {json.dumps(item, ensure_ascii=False, default=str) if isinstance(item, (dict, list)) else item}",
+                  file=stream)
 
 
 def _status_value(status: object | None, root: Path) -> dict:
@@ -351,11 +353,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         _emit({**report, "status": "interrupted",
                "reason": "operation interrupted; completed steps are not automatically rolled back",
-               "recommendation": "Inspect service and data state before retrying."}, json_output=json_output)
+               "recommendation": "Inspect service and data state before retrying."},
+              json_output=json_output, stderr=args.command == "_serve")
         return 130
     except (OSError, ValueError, RuntimeError) as error:
         _emit({**report, "status": "failed", "reason": str(error),
                "deleted": [str(path) for path in getattr(error, "deleted", ())],
                "recommendation": "Inspect status and logs; fix the reported problem before retrying. "
-               "No automatic rollback is performed."}, json_output=json_output)
+               "No automatic rollback is performed."},
+              json_output=json_output, stderr=args.command == "_serve")
         return 1
