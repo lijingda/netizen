@@ -134,6 +134,26 @@ class UpdateOrchestrationTest(unittest.TestCase):
         self.assertEqual(report, json.loads(Path(report["report_path"]).read_text()))
         self.assertFalse(Path(report["report_path"]).with_name("plan.json").exists())
 
+    def test_parent_final_report_failure_keeps_noop_result(self) -> None:
+        def noop(**kwargs):
+            return {**self.package(**kwargs), "changes_required": False}
+
+        with patch.object(cli_update_worker, "persist_report", side_effect=OSError("disk full")):
+            code, report = self.invoke(prepare=noop)
+        self.assertEqual(code, 1)
+        self.assertEqual(report["package"]["state"], "unchanged")
+        self.assertIn("saved report may be stale", report["warning"])
+        self.assertIn("saved report may be stale", self.stderr.getvalue())
+        self.assertEqual(self.manager.actions, [])
+
+    def test_parent_checkpoint_failure_stops_before_first_stop(self) -> None:
+        with patch.object(cli_update_worker, "persist_report", side_effect=OSError("disk full")):
+            code, report = self.invoke()
+        self.assertEqual(code, 1)
+        self.assertEqual(report["status"], "failed")
+        self.assertIn("disk full", report["reason"])
+        self.assertEqual(self.manager.actions, [])
+
     def test_preflight_noop_does_not_stop_or_launch_anything(self) -> None:
         def prepare(**kwargs):
             return {**self.package(**kwargs), "changes_required": False}
@@ -488,6 +508,44 @@ class UpdateWorkerTest(unittest.TestCase):
     def runner(self, argv, **kwargs):
         self.calls.append((argv, kwargs))
         return subprocess.CompletedProcess(argv, 0, stdout='{"version": "2.0"}', stderr="")
+
+    def test_worker_final_report_failure_keeps_verified_result_and_exits_nonzero(self) -> None:
+        original = cli_update_worker.execute
+        def save(path, report):
+            if report["phase"] == "complete":
+                raise OSError("disk full")
+
+        plan_path = self.directory / "plan.json"
+        plan_path.write_text(json.dumps(self.plan))
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            patch.object(sys, "argv", ["worker", str(plan_path)]),
+            patch.object(signal, "signal"),
+            patch.object(cli_update_worker, "persist_report", side_effect=save),
+            patch.object(cli_update_worker, "execute", side_effect=lambda plan: original(plan, runner=self.runner)),
+            contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr),
+        ):
+            code = cli_update_worker.main()
+        self.assertEqual(code, 1)
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(report["package"]["state"], "verified")
+        self.assertEqual(report["progress"]["ready"], 2)
+        self.assertIn("saved report may be stale", report["warning"])
+        self.assertIn("saved report may be stale", stderr.getvalue())
+
+    def test_worker_checkpoint_failure_stops_further_mutation(self) -> None:
+        for fail_at, calls in ((1, 0), (2, 0), (3, 1), (4, 2), (5, 2), (6, 3)):
+            self.calls.clear()
+            def save(path, report):
+                if persist.call_count >= fail_at:
+                    raise OSError("disk full")
+
+            with self.subTest(fail_at=fail_at), patch.object(cli_update_worker, "persist_report", side_effect=save) as persist:
+                report = cli_update_worker.execute(copy.deepcopy(self.plan), runner=self.runner)
+                self.assertEqual(report["status"], "failed")
+                self.assertIn("disk full", report["reason"])
+                self.assertEqual(len(self.calls), calls)
+                self.assertIn("saved report may be stale", report["warning"])
 
     def test_update_validate_then_start_only_original_running_set(self) -> None:
         report = cli_update_worker.execute(self.plan, runner=self.runner)

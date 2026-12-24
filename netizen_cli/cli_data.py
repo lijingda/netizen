@@ -539,6 +539,13 @@ def purge_inventory(root: Path, *, protected_codex_home: Path | None = None) -> 
     )))
 
 
+class InstancePurgeInterrupted(KeyboardInterrupt):
+    def __init__(self, deleted: tuple[Path, ...], uncertain: Path | None) -> None:
+        super().__init__("instance purge interrupted")
+        self.deleted = deleted
+        self.uncertain = uncertain
+
+
 class InstancePurgeError(InstanceDataError):
     def __init__(self, message: str, deleted: tuple[Path, ...]) -> None:
         super().__init__(message)
@@ -558,13 +565,19 @@ def purge_instance_data(
         raise InstanceDataError("purge inventory changed since confirmation; inspect and confirm again")
     _atomic_write(root / INSTANCE_DATA_MARKER, _DATA_STATES["purging"])
     deleted: list[Path] = []
+    deleting: Path | None = None
     try:
         for path in inventory:
             _file(path)
+            deleting = path
             path.unlink()
             deleted.append(path)
+            deleting = None
             _sync(path.parent)
         _atomic_write(root / INSTANCE_DATA_MARKER, _DATA_STATES["purged"])
+    except KeyboardInterrupt as error:
+        uncertain = deleting if deleting not in deleted else None
+        raise InstancePurgeInterrupted(tuple(deleted), uncertain) from error
     except (OSError, InstanceDataError) as error:
         raise InstancePurgeError(f"instance purge stopped after {len(deleted)} files: {error}", tuple(deleted)) from error
     return tuple(deleted)

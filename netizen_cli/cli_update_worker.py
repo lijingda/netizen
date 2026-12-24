@@ -151,6 +151,15 @@ def progress(message: str) -> None:
         pass
 
 
+def save_final_report(report: dict[str, Any]) -> None:
+    """Only the final write may fail without aborting the operation."""
+    try:
+        persist_report(Path(report["report_path"]), report)
+    except (OSError, ValueError, KeyboardInterrupt) as error:
+        report["warning"] = f"Could not save final report ({error}). The saved report may be stale."
+        progress(f"Warning: {report['warning']}")
+
+
 def print_report(report: dict[str, Any], *, json_output: bool = False) -> None:
     if json_output:
         print(json.dumps(report, ensure_ascii=False))
@@ -276,8 +285,8 @@ def execute(plan: dict[str, Any], *, runner: Any = _run_owned) -> dict[str, Any]
     environment = dict(os.environ)
     environment.update(package.get("command_env", {}))
     report["phase"] = "updating"
-    persist_report(report_path, report)
     try:
+        persist_report(report_path, report)
         progress("Rechecking installation before package replacement...")
         _validate_root_locks(plan)
         for name, expected in package.get("revalidation_files", {}).items():
@@ -388,7 +397,7 @@ def execute(plan: dict[str, Any], *, runner: Any = _run_owned) -> dict[str, Any]
             "No rollback or automatic compensation was performed.",
         )
     finally:
-        persist_report(report_path, report)
+        save_final_report(report)
 
 
 def main() -> int:
@@ -406,7 +415,7 @@ def main() -> int:
         signal.signal(signum, _request_interruption)
     report = execute(plan)
     print_report(report, json_output=plan.get("json_output", False))
-    return 0 if report["status"] == "succeeded" else 1
+    return 0 if report["status"] == "succeeded" and not report.get("warning") else 1
 
 
 if __name__ == "__main__":

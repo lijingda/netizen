@@ -172,7 +172,7 @@ def _instance_command(args: argparse.Namespace, root: Path, *, json_output: bool
         _emit(value, json_output=json_output)
         return 0
 
-    from .cli_data import (begin_instance_setup, ensure_instance_root, initialize_instance_data,
+    from .cli_data import (InstancePurgeInterrupted, begin_instance_setup, ensure_instance_root, initialize_instance_data,
                            instance_lifetime_lock, purge_instance_data, purge_inventory,
                            root_maintenance_lock, validate_prepared_instance)
     from .deployment.restart_worker import assert_no_pending_restart
@@ -306,9 +306,14 @@ def _instance_command(args: argparse.Namespace, root: Path, *, json_output: bool
                 if manager.inspect(root, lifetime_descriptor=descriptor) is not None:
                     raise RuntimeError("service binding still exists; no data was deleted")
                 if args.purge:
-                    inventory = purge_instance_data(root, expected_inventory=inventory,
-                                                    lifetime_descriptor=descriptor,
-                                                    protected_codex_home=protected_codex_home)
+                    try:
+                        inventory = purge_instance_data(root, expected_inventory=inventory,
+                                                        lifetime_descriptor=descriptor,
+                                                        protected_codex_home=protected_codex_home)
+                    except InstancePurgeInterrupted as error:
+                        report.update(deleted=[str(path) for path in error.deleted],
+                                      uncertain=[str(error.uncertain)] if error.uncertain else [])
+                        raise
             _emit({"phase": "remove", "status": "removed", "root": str(root),
                    "deleted": [str(path) for path in inventory],
                    "data": "purged owned files" if args.purge else "preserved",

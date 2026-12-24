@@ -335,6 +335,6 @@ def run_update(*, json_output: bool = False, backend: str | None = None,
         if descriptor is not None:
             os.close(descriptor)
     if report.get("report_path"):
-        cli_update_worker.persist_report(Path(report["report_path"]), report)
+        cli_update_worker.save_final_report(report)
     cli_update_worker.print_report(report, json_output=json_output)
-    return 0 if report["status"] == "succeeded" else 1
+    return 0 if report["status"] == "succeeded" and not report.get("warning") else 1

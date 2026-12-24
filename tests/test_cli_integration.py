@@ -23,7 +23,7 @@ import yaml
 from netizen_cli import cli
 
 from netizen_cli.admin.users import AdminUsers
-from netizen_cli.cli_data import prepare_instance
+from netizen_cli.cli_data import prepare_instance, purge_inventory
 from netizen_cli.cli_services import ServiceBinding, ServiceManager, _service_environment
 from netizen_cli.cli_setup import prepare_configuration
 from tests.test_cli_services import ManagerDouble
@@ -326,6 +326,24 @@ class LinuxCliIntegrationTest(unittest.TestCase):
         code, report, _ = self.invoke("start")
         self.assertEqual(code, 0, report)
         self.assertEqual(self.manager.inspect(self.root).binding, self.environments[1])
+
+    def test_interrupted_purge_reports_confirmed_and_uncertain_files(self) -> None:
+        self.setup_instance()
+        targets = purge_inventory(self.root)
+        original_unlink = Path.unlink
+
+        def interrupt(path, *args, **kwargs):
+            original_unlink(path, *args, **kwargs)
+            if path == targets[1]:
+                raise KeyboardInterrupt
+
+        with patch.object(Path, "unlink", interrupt):
+            code, report, _ = self.invoke("remove", "--purge", "-y")
+        self.assertEqual(code, 130)
+        self.assertEqual(report["status"], "interrupted")
+        self.assertEqual(report["deleted"], [str(targets[0])])
+        self.assertEqual(report["uncertain"], [str(targets[1])])
+        self.assertTrue(all(path.exists() for path in targets[2:]))
 
     def test_yes_purge_discloses_exact_files_preserves_foreign_content(self) -> None:
         self.setup_instance()
