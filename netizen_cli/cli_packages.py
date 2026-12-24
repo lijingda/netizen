@@ -2,9 +2,9 @@
 
 This module never installs packages. It produces a private, serializable plan for
 the external update worker. Native pip report v1 and uv exit statuses are used;
-installer diagnostics are never parsed. Private uv-tool receipt identity and
-cache-layout refusal rules are tested against uv 0.12.20; ordinary uv-pip uses
-the documented public commands and non-mutating capability checks.
+installer diagnostics are never parsed. A uv tool is accepted when its receipt
+and command link prove this environment, whatever the uv version; ordinary uv-pip
+uses the documented public commands and non-mutating capability checks.
 """
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ from .cli_update_worker import read_uv_tool_receipt
 
 
 DISTRIBUTION = "netizen-cli"
-SUPPORTED_UV_TOOL_VERSIONS = frozenset({"0.12.20"})
 
 
 class PackageUpdateError(RuntimeError):
@@ -265,29 +264,13 @@ def _reject_uv_cache_environment(prefix: Path, cache_root: Path | None = None) -
         )
 
 
-def _uv_context(uv: str, env: Mapping[str, str], cwd: Path) -> tuple[str, Path, Path]:
+def _uv_context(uv: str, env: Mapping[str, str], cwd: Path) -> tuple[Path, Path]:
     # These affect ownership discovery even when pip was explicitly selected
     # for a distribution originally installed with uv.
     for key in ("UV_TOOL_DIR", "UV_CACHE_DIR"):
         if env.get(key) and not Path(env[key]).is_absolute():
             raise PackageUpdateError(f"{key} must be absolute for an unambiguous update target.")
-    result = _run([uv, "self", "version", "--output-format", "json"], env=env, cwd=cwd)
-    _require_success(result, "uv version query")
-    version = _object(result.stdout, "uv version query").get("version")
-    if not isinstance(version, str) or not version.strip():
-        raise PackageUpdateError("uv version query returned an invalid version.")
-    return (version, _uv_directory(uv, "tool", env, cwd),
-            _uv_directory(uv, "cache", env, cwd))
-
-
-def _require_uv_tool_version(version: str) -> None:
-    # Reading private receipts is version-gated independently of ordinary pip
-    # maintenance, which proves its public capabilities during preflight.
-    if version not in SUPPORTED_UV_TOOL_VERSIONS:
-        raise PackageUpdateError(
-            f"uv {version!r} is outside the tested uv-tool layout adapter versions "
-            f"({', '.join(sorted(SUPPORTED_UV_TOOL_VERSIONS))}); use uv manually. Normal Netizen operation is unaffected."
-        )
+    return _uv_directory(uv, "tool", env, cwd), _uv_directory(uv, "cache", env, cwd)
 
 
 def _tool_receipt(prefix: Path, info: dict[str, Any], env: Mapping[str, str]) -> tuple[Path, Path]:
@@ -400,12 +383,11 @@ def prepare_update(
     paths = {str(prefix): _identity(prefix), executable: _identity(Path(executable)),
              str(Path(executable).parent): _identity(Path(executable).parent)}
     uv: str | None = None
-    uv_version: str | None = None
     tool_root: Path | None = None
     receipt_exists = (prefix / "uv-receipt.toml").exists()
     if info["installer"] == "uv" or receipt_exists or backend in ("uv-pip", "uv-tool"):
         uv = _uv_executable(env)
-        uv_version, tool_root, cache_root = _uv_context(uv, env, cwd)
+        tool_root, cache_root = _uv_context(uv, env, cwd)
         _reject_uv_cache_environment(prefix, cache_root)
     tool_matches = tool_root is not None and (tool_root / DISTRIBUTION).resolve() == prefix
     if (not tool_matches and not receipt_exists and info["installer"] == "uv"
@@ -418,8 +400,6 @@ def prepare_update(
             raise PackageUpdateError("This environment belongs to uv tool; another backend cannot take it over.")
         if (tool_root / DISTRIBUTION).is_symlink():
             raise PackageUpdateError("A symlinked whole uv tool environment is not a tested update layout; use uv manually.")
-        assert uv_version is not None
-        _require_uv_tool_version(uv_version)
         receipt, bin_dir = _tool_receipt(prefix, info, env)
         evidence.append(receipt)
         evidence.append(Path(info["scripts_dir"]) / "netizen")
@@ -468,7 +448,6 @@ def prepare_update(
         "revalidation_paths": paths,
         "revalidation_command": [executable, "-I", "-c", _PROBE, json.dumps(before_expected), "import"],
         "validation_command": [executable, "-I", "-c", _PROBE, json.dumps(expected), "validate"],
-        "uv_version": uv_version,
         "notice": ("uv tool has no equivalent dry-run; originally running instances may restart even without a package change."
                    if selected == "uv-tool" else "Preflight does not reserve candidates against external package/index changes."),
     }
