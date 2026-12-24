@@ -26,7 +26,7 @@ user manager，macOS 14+ 使用当前 GUI 用户的 LaunchAgent，不提供 Laun
 ## 选择部署目标
 
 仓库不定义默认服务器、SSH alias、账号或远端 checkout。选择满足本文前置条件的 Linux
-主机，或由实际桌面用户登录的 macOS 14+ 主机（Apple Silicon 或 Intel）。执行同步、远端
+主机，或由实际桌面用户登录的 macOS 14+ 主机（仅支持 Apple Silicon）。执行同步、远端
 调试、候选门禁、安装、升级或运行验收时显式使用同一个 `<deployment-host>`；它可以是本机
 SSH config 中的 alias，也可以是 `<user>@<hostname>`。LaunchAgent 的首次 bootstrap 还要求
 该用户的 `gui/<uid>` launchd domain 已存在；只有 SSH 登录、没有 GUI 登录会明确失败且

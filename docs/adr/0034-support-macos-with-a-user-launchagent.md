@@ -11,6 +11,10 @@ related: 0022, 0023, 0032, 0033
 > 只有一个用户服务”增加显式手动 Admin 升级的窄例外：临时同用户 LaunchAgent 只运行一次
 > 共享安装器，不成为长期服务，也不在下次登录重放。
 
+> 2026-12-24 修订：不再支持 Intel Mac，仅支持 Apple Silicon。间接依赖 `cryptography` 自 49.0.0 起
+> 不再发布 macOS x86_64 wheel，当前锁定版本在 Intel Mac 上只能从源码编译；CI 也只验证 macOS arm64。
+> 实现仍不按 CPU 架构分叉，也不增加架构检查。
+
 ## 背景
 
 Netizen 的源码开发已可在 macOS 进行，但正式安装事务只认识 Linux systemd user manager。

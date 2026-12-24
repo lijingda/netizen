@@ -81,7 +81,7 @@ Projection = Callable[[str, str], object]
 CI_COVERAGE = (
     "make check (Linux CPython matrix and macOS arm64), make check-native "
     "(Linux and macOS arm64), make check-browser (Linux Admin smoke), and clean "
-    "wheel/sdist installs (Linux 3.11/3.14 and macOS arm64 3.14)"
+    "wheel/sdist installs (Linux 3.11/3.15 and macOS arm64 3.14)"
 )
 MACOS_CI_JOB = "macOS arm64 (Python 3.14)"
 MACOS_CI_STEPS = {
