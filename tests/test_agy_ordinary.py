@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import sqlite3
 from contextlib import ExitStack
 from itertools import permutations
@@ -21,7 +22,7 @@ from tests.support.channel_messages import PNG
 from tests.support.channel_results import sent_result
 from tests.test_agy_catalog import page
 from tests.test_agy_execution import DAEMON, ERROR, UNFINISHED_NOTE, USAGE, expect_prompt, response, text_update, update_batch
-from tests.test_agy_process import INITIALIZE, ScriptedAcpTest, handshake
+from tests.test_agy_process import FILE_STORAGE, INITIALIZE, LOGIN_ERROR, ScriptedAcpTest, handshake
 from tests.test_agy_session_resources import configs
 
 
@@ -70,14 +71,15 @@ class ScheduledOpeningTests(AgyChannelFixture, ScriptedAcpTest):
         await self.check_registered_failure(self.runtime.run_handoff, "register")
 
     async def test_shutdown_during_initialize_releases_the_run_before_creation(self):
-        self.steps(INITIALIZE, {"barrier": "initialized"}, {"reply": "initialize", "result": handshake()}, *page())
+        self.steps(INITIALIZE, {"barrier": "initialized"}, {"reply": "initialize", "result": handshake()},
+                   *self.login(), *page())
         owner = asyncio.create_task(self.submit_initial())
         await self.at_barrier()
         self.runtime.close_admission()
         (self.directory / "initialized").touch()
         with self.assertRaises(RuntimeClosed):
             await owner
-        # The peer expects list as the first request after initialization.
+        # The peer expects list after the login check, without creating a Binding session.
         await (await self.runtime.process.acquire()).client.list_sessions()
         run = self.store.schedules.get_run(self.run_id)
         self.assertEqual((run.barrier, run.error_code), ("released", "input_rejected"))
@@ -95,6 +97,44 @@ class ScheduledOpeningTests(AgyChannelFixture, ScriptedAcpTest):
 
 
 class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
+    async def test_new_session_login_rejection_marks_process_and_does_not_retry_input(self):
+        await self.channel()
+        self.script({"expect": "session/new"}, {"reply": "session/new", "error": LOGIN_ERROR})
+        await self.message("denied")
+        self.assertIn("没有读到有效的 agy 登录", str(self.transport.replies))
+        self.assertEqual(self.runtime.process.generation_to_replace(), 1)
+        self.assertIsNone(self.store.get(self.binding.id).native_thread_id)
+        self.assertEqual(self.modes(), [None])
+
+    async def test_file_fallback_notice_only_on_first_completed_input_across_generations(self):
+        await self.channel()
+        self.script(*self.new_session(), expect_prompt("cancel"), response("cancel", "cancelled"),
+                    expect_prompt("one"), text_update("first"), response("one"),
+                    expect_prompt("two"), text_update("second"), response("two"), fallback=True)
+        for anchor in ("cancel", "one", "two"):
+            await self.message(anchor)
+            self.assertTrue(await self.runtime.wait_idle(5))
+        note = "> 服务环境中没有读到 agy 登录，已改用凭据文件中的登录。请确认账号无误，说明见部署文档“Antigravity 登录态”。"
+        self.assertEqual(self.transport.replies, [
+            ("cancel", "任务已中断。"), ("one", "first\n\n" + note), ("two", "second")])
+        self.replace_executable()
+        self.script(*page({"sessionId": "s", "cwd": str(self.directory)}),
+                    {"expect": "session/resume"}, {"reply": "session/resume", "result": {}},
+                    expect_prompt("three"), text_update("third"), response("three"), fallback=True)
+        await self.message("three")
+        self.assertTrue(await self.runtime.wait_idle(5))
+        self.assertEqual(self.transport.replies[-1], ("three", "third"))
+        self.assertEqual(self.modes(), [None, "1", None, "1"])
+
+    async def test_user_selected_file_storage_has_one_start_and_no_notice(self):
+        with patch.dict(os.environ, {FILE_STORAGE: "1"}):
+            await self.channel()
+        self.script(*self.new_session(), expect_prompt("one"), text_update("done"), response("one"))
+        await self.message("one")
+        self.assertTrue(await self.runtime.wait_idle(5))
+        self.assertEqual(self.transport.replies, [("one", "done")])
+        self.assertEqual(self.modes(), ["1"])
+
     async def rejected_opener(self, cards):
         await self.channel(cards=cards)
         self.script(*self.new_session(), expect_prompt("one"), {"barrier": "release"}, {"reply": "one", "error": ERROR})

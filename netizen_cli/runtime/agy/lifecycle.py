@@ -280,8 +280,10 @@ class AgyLifecycle(ForkPublications):
                 raise
             except RequestError as error:
                 self._release_claim(claim_key)
-                raise ThreadLifecycleError(LOGIN_REQUIRED if login_required(error)
-                                           else "agy 未接受创建分支的请求。") from None
+                if login_required(error):
+                    self.sessions.process.reject_login(handle.generation)
+                    raise ThreadLifecycleError(LOGIN_REQUIRED) from None
+                raise ThreadLifecycleError("agy 未接受创建分支的请求。") from None
             except Exception:
                 raise ThreadLifecycleError("无法确认分支是否已经创建，请先核查会话。") from None
         child = response.session_id

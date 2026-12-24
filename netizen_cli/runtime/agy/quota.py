@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
@@ -72,7 +73,7 @@ async def _bounded_output(reader: socket.socket) -> bytearray:
 
 
 class AgyQuota:
-    def __init__(self, executable: str, environment: dict[str, str], root: Path) -> None:
+    def __init__(self, executable: str, environment: Callable[[], dict[str, str]], root: Path) -> None:
         self._executable = executable
         self._environment = environment
         self._root = root
@@ -88,7 +89,7 @@ class AgyQuota:
                 with reader, writer:
                     reader.setblocking(False)
                     child = await asyncio.create_subprocess_exec(self._executable, "usage", "--json",
-                        env=self._environment, cwd=self._root, stdin=null, stderr=null, stdout=writer.fileno())
+                        env=self._environment(), cwd=self._root, stdin=null, stderr=null, stdout=writer.fileno())
                     writer.close()
                     data = await _bounded_output(reader)
                     if await child.wait() != 0:

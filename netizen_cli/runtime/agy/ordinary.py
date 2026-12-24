@@ -32,7 +32,7 @@ from .delivery import AgyDelivery, AgyReplyChannel
 from .catalog import exact_workspace_row
 from .execution import SessionStream
 from .lifecycle import AgyLifecycle
-from .process import AgyUnavailable
+from .process import AgyUnavailable, login_required
 from .models import ModelField, NativeModelOptions, apply_opening_settings, require_opening_settings
 from .session_resources import AgySessionResources
 from .sessions import AgySessions
@@ -45,13 +45,14 @@ class AgyOrdinarySessions(AgySessions):
     def __init__(
         self, bindings: BindingStore, *, defaults: Callable[[], ProgressCardSettings],
         resources: AgySessionResources, blocked_by_lifecycle: Callable[[str], bool] = lambda _: False,
+        login_cwd: Path | None = None,
     ) -> None:
         self._delivery = AgyDelivery()
         self.run_handoff = DeferredRunHandoff(bindings)
         admission = OrdinaryAdmission(bindings, self.close_admission, "agy", handoff=self.run_handoff)
         super().__init__(bindings, admission, HostedExecutions(admission, self._delivery.host_gone, handoff=self.run_handoff),
                          self._delivery, defaults, resources,
-                         lambda bid: self.lifecycle.blocked(bid) or blocked_by_lifecycle(bid))
+                         lambda bid: self.lifecycle.blocked(bid) or blocked_by_lifecycle(bid), login_cwd=login_cwd)
         self.lifecycle = AgyLifecycle(self)
         self._starting: dict[str, TurnStartAttempt] = {}
         self._feeds: set[asyncio.Task[None]] = set()
@@ -158,6 +159,8 @@ class AgyOrdinarySessions(AgySessions):
             else:
                 error = CompactionFailed(f"agy 以 {result.stop_reason} 结束。")
         except RequestError as rejected:
+            if login_required(rejected):
+                self.process.reject_login(stream.connection.generation)
             error = CompactionFailed(sanitize_activity_text(str(rejected)) or "agy 未接受压缩请求。")
         except (ConnectionError, EOFError):
             await self.process.wait_for_exit(stream.connection.generation)

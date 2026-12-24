@@ -27,7 +27,7 @@ from ..execution_host import HostedExecution, HostedExecutions
 from ..turn_start import StartedTurn
 from .activity import ExecutionUpdate, SegmentActivity
 from .models import NativeModelOptions, model_options
-from .process import AgyConnection, AgyProcess
+from .process import AgyConnection, AgyProcess, login_required
 
 
 BACKGROUND_IDLE_GRACE_SECONDS = 3.0
@@ -258,6 +258,8 @@ class SessionStream:
         try:
             reply = await self.connection.client.prompt(session_id=self.session_id, prompt=[*blocks])
         except RequestError as error:
+            if login_required(error):
+                self._process.reject_login(self.connection.generation)
             detail: str | None = sanitize_activity_text(str(error)) or "agy 未接受这条消息。"
             rejection = (InputRejectedWithResult if opening and execution.writes == {write}
                          and segment.state is not ActiveState.OBSERVATION_UNAVAILABLE else InputRejected)
@@ -329,7 +331,10 @@ class SessionStream:
                 self._background_tools.update(segment.activity.running_tools)
             if self._background_tools:
                 note = _background_note(self.background_work)
-        answer = "\n\n".join(part for part in (segment.activity.answer, suffix, note) if part) or None
+        login_note = None
+        if status == "completed" and execution.origin is not None:
+            login_note = self._process.take_login_notice(self.connection.generation)
+        answer = "\n\n".join(part for part in (segment.activity.answer, suffix, note, login_note) if part) or None
         segment.activity.close(answer_as_result=status == "completed")
         conclusion = OrdinaryConclusion(self.binding_id, self.session_id, execution.target.turn_id,
                                         segment.owner_id, execution.origin, status, answer, error_detail=detail,

@@ -204,23 +204,22 @@ container 两类 live probe。probe 要同时证明 lower/upper exact endpoint �
 
 ### Antigravity 登录态
 
-agy 把登录保存在系统密钥环或 `~/.gemini/antigravity-cli/` 下的文件里，并按运行环境选择位置。终端中有任一 `SSH_CONNECTION`、`SSH_CLIENT` 或 `SSH_TTY` 时，Linux 上的 agy 只用文件；Netizen 服务没有这些变量，会先读密钥环。macOS 上通过 SSH 登录时，钥匙串已解锁就用钥匙串，未解锁才写文件（依据 agy 1.5.16 更新说明，未实测）。1.6.1 和 1.6.4 从密钥环回退到文件时，找不到 SSH 登录写入的会话标记，因此**通过 SSH 登录 agy 后，终端可用而服务显示未登录**。这是上游缺陷，见 [antigravity-cli#2802](https://github.com/google-antigravity/antigravity-cli/issues/2802)。
+agy 把登录保存在系统密钥环或 `~/.gemini/antigravity-cli/` 下的文件里，并按运行环境选择位置；CLI、Antigravity App 和 IDE 插件共用一份登录。终端中有任一 `SSH_CONNECTION`、`SSH_CLIENT` 或 `SSH_TTY` 时，Linux 上的 agy 只用文件；Netizen 服务没有这些变量，会先读密钥环。macOS 上通过 SSH 登录时，钥匙串已解锁就用钥匙串，未解锁才写文件（依据 agy 1.5.16 更新说明，未实测）。
 
-飞书提示服务没有读到 agy 登录时，用服务账号按服务的方式检查：
+agy 1.6.1 和 1.6.4 从密钥环回退到文件时，找不到 SSH 登录写入的会话标记，服务因此显示未登录，这是上游缺陷 [antigravity-cli#2802](https://github.com/google-antigravity/antigravity-cli/issues/2802)。Netizen 自动处理：原生启动报告未登录时，加上 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 再启动一次，成功后在下一个结果末尾说明一次。**通过 SSH 登录后不需要额外配置。**
+
+飞书仍提示没有读到登录时，用服务账号按服务的两种方式检查：
 
 ```bash
 env -u SSH_CONNECTION -u SSH_CLIENT -u SSH_TTY agy models
+AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy models
 ```
 
-如果提示 `Please sign in`，而直接运行 `agy models` 正常，在服务账号的登录 shell 配置（如 `~/.profile`）中加入下面一行，再运行 `netizen restart`：
-
-```bash
-export AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
-```
-
-- **只在上述情况设置。** 它让 agy 只读文件。登录保存在密钥环里时（例如在桌面终端或 Antigravity App 中登录），设置后反而显示未登录。上游修复后删除这一行。
-- **检查旧账号。** 密钥环或旧文件 `antigravity-oauth-token` 中留有其他账号的有效登录时，服务会直接使用那个账号，不报错。更换账号后发一条消息，再用 `grep -h "authenticated successfully as" ~/.gemini/antigravity-cli/log/acp-server-*.log | tail -1` 核对服务实际使用的账号。
-- **不支持只用 API key。** 仅设置 `GEMINI_API_KEY` 时，agy 要求 ACP 客户端另行选择认证方式，Netizen 不发送该请求。
+- **两条都不能列出模型**：服务账号没有登录，或登录已过期且当前无法联网刷新。检查网络和代理，再用服务账号运行 `agy` 登录，然后重新发送消息，不需要重启。
+- **任一条能列出模型**：重新发送消息。仍然失败时，检查服务是否使用同一账号和 HOME，以及登录 shell 中的代理设置。
+- **账号不对**：密钥环或旧文件 `antigravity-oauth-token` 中留有其他账号的有效登录时，服务会直接使用那个账号，不报错。发一条消息，再用 `grep -h "authenticated successfully as" ~/.gemini/antigravity-cli/log/acp-server-*.log | tail -1` 核对服务实际使用的账号。
+- **固定使用文件登录**：在服务账号的登录 shell 配置中设置上述变量并运行 `netizen restart`。这会使保存在密钥环中的登录对 agy 不可见，只在需要排除密钥环中的旧账号时使用。
+- **只有 API key**：仅设置 `GEMINI_API_KEY` 时，agy 要求 ACP 客户端另行选择认证方式，Netizen 不支持。
 
 ### Codex SDK 升级审查
 

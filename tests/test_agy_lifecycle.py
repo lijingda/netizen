@@ -96,8 +96,10 @@ class AgyLifecycleTests(AgyChannelFixture, ScriptedAcpTest):
         (self.directory / "cancelled").touch()
         with self.assertRaisesRegex(ThreadLifecycleError, "未接受"):
             await copy()
+        self.assertIsNone(self.runtime.process.generation_to_replace())
         with self.assertRaisesRegex(ThreadLifecycleError, "没有读到有效的 agy 登录"):
             await copy()
+        self.assertEqual(self.runtime.process.generation_to_replace(), 1)
         self.assertEqual(self.runtime.unadopted, {})
         self.assertTrue(self.life.unbound_usage(self.directory))
         self.assertFalse(self.life.unbound_usage(self.directory.with_suffix(".other")))

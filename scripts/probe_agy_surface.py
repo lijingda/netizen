@@ -153,10 +153,13 @@ class CatalogProcess(AgyProcess):
     """Borrow the probe's connection so even a version below the production floor can be compared."""
 
     def __init__(self, client: ClientSideConnection):
-        self.connection = AgyConnection(1, client)
+        self.connection = AgyConnection(1, client, opened=None)
 
     async def acquire(self) -> AgyConnection:
         return self.connection
+
+    def reject_login(self, generation: int) -> None:
+        pass  # This probe has no replacement process.
 
 
 def session_shape(opened, legacy_models):

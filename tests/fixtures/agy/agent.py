@@ -65,6 +65,9 @@ def ordinary_contract():
 def main():
     directory = Path(os.environ["SCRIPTED_ACP_DIR"])
     assert os.environ["SCRIPTED_LOGIN_VALUE"] == "from-launcher"
+    file_mode = os.environ.get("AGY_CLI_FORCE_FILE_TOKEN_STORAGE")
+    with (directory / "environments").open("a") as log:
+        print(json.dumps([sys.argv[1], file_mode]), file=log)
     if sys.argv[1:] == ["usage", "--json"]:
         assert Path.cwd() == directory
         assert sys.stdin.read() == ""
@@ -91,6 +94,8 @@ def main():
         sys.exit(0 if mode == "ok" else 5)
     assert sys.argv[1:] == ["acp", "--dangerously-skip-permissions"]
     steps = json.loads((directory / "steps.json").read_text())
+    if isinstance(steps, dict):
+        steps = steps["file" if file_mode else "native"]
     with (directory / "starts").open("a") as starts:
         print(os.getpid(), file=starts)
     ids = {}

@@ -68,6 +68,7 @@ from .schedules.port import SchedulingPort
 from .runtime.agy.delivery import AgyReplyChannel
 from .runtime.agy.models import AgyStoredModels
 from .runtime.agy.ordinary import AgyOrdinarySessions
+from .runtime.agy.process import AgyLoginRequired
 from .runtime.agy.history import AgyConversationRecords
 from .runtime.agy.session_resources import AgySessionResources
 from .bindings import BindingStore, SideTopicRecord
@@ -369,10 +370,14 @@ class ServiceCore:
         resources = AgySessionResources(tuple(r.endpoint for r in (schedule, session, items)
                                               if r is not None and r.endpoint.tool_names),
             outcome=(self._settings.app_id, outcome.endpoint) if outcome is not None else None)
-        runtime = AgyOrdinarySessions(self._store, defaults=lambda: progress_card_config.current, resources=resources)
+        runtime = AgyOrdinarySessions(self._store, defaults=lambda: progress_card_config.current, resources=resources,
+                                     login_cwd=self._instance_root / "model-catalog")
         self._runtime = runtime
         await prepare_builtin_skills(resources)
-        await runtime.acquire_generation()
+        try:
+            await runtime.acquire_generation()
+        except AgyLoginRequired as error:
+            logger.warning("%s", error)
         backend = agy_backend(runtime, self._instance_root)
 
         def attach(application: ChannelApplication, management: InstanceManagementService) -> None:
