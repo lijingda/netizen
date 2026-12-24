@@ -323,8 +323,8 @@ agy 不固定版本，原生更新本身不触发逐版验收（[ADR 0116](adr/0
 ### 代码门禁与按需实时兼容性验证
 
 所有面向 `main` 的代码先通过 `make check`。PR 和 main push 的 GitHub CI 都在 Linux x64
-标准 CPython 3.11-3.14 执行这一个统一本地门禁，这 4 个 job 是 `Protect main` ruleset 的
-required status checks。Linux 另在 3.11 和 3.14 上分别隔离安装 wheel 和 sdist。
+标准 CPython 3.11-3.15 执行这一个统一本地门禁，这 5 个 job 是 `Protect main` ruleset 的
+required status checks。Linux 另在 3.11 和 3.15 上分别隔离安装 wheel 和 sdist。
 main push 和手动触发的 `macOS arm64 (Python 3.14)` job 在同一台运行机上依次执行
 `make check`、原生隔离回归及 wheel／sdist 隔离安装。macOS 只验收 3.14，3.11 的隔离安装由 Linux 覆盖。
 

@@ -19,7 +19,7 @@ class DeploymentAssetsTest(unittest.TestCase):
         project = tomllib.loads(
             (ROOT / "pyproject.toml").read_text(encoding="utf-8")
         )
-        self.assertEqual(project["project"]["requires-python"], ">=3.11,<3.15")
+        self.assertEqual(project["project"]["requires-python"], ">=3.11,<3.16")
 
     def test_admin_static_assets_are_packaged_with_admin_module(self) -> None:
         project = tomllib.loads(
@@ -118,7 +118,7 @@ class DeploymentAssetsTest(unittest.TestCase):
         self.assertEqual(upload["with"]["path"], native["env"]["NATIVE_EVIDENCE_DIR"])
         self.assertIn("--smoke-installs", installs["run"])
         linux_installs = jobs["artifact-installs"]
-        self.assertEqual(linux_installs["strategy"]["matrix"]["python"], ["3.11", "3.14"])
+        self.assertEqual(linux_installs["strategy"]["matrix"]["python"], ["3.11", "3.15"])
         self.assertIn(installs["run"], [s.get("run") for s in linux_installs["steps"]])
 
     def test_main_ci_runs_repository_gate_for_supported_python_versions(self) -> None:
@@ -131,7 +131,7 @@ class DeploymentAssetsTest(unittest.TestCase):
         self.assertEqual(workflow["permissions"]["contents"], "read")
 
         self.assertEqual(workflow["jobs"]["check"]["strategy"]["matrix"]["python"],
-                         ["3.11", "3.12", "3.13", "3.14"])
+                         ["3.11", "3.12", "3.13", "3.14", "3.15"])
         for job_name, runner, python_version in (
             ("check", "ubuntu-latest", "${{ matrix.python }}"),
             ("macos-arm64-check", "macos-15", "3.14"),
