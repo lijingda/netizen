@@ -154,6 +154,8 @@ def _canonical_name(value: str) -> str:
 
 def _check_environment_options(backend: str, env: Mapping[str, str]) -> None:
     if backend == "pip":
+        if env.get("PIP_CONFIG_FILE") and not Path(env["PIP_CONFIG_FILE"]).is_absolute():
+            raise PackageUpdateError("PIP_CONFIG_FILE must be an absolute path for package updates.")
         denied_values = (
             "PIP_TARGET", "PIP_PREFIX", "PIP_ROOT", "PIP_PYTHON",
             "PIP_REQUIREMENT", "PIP_EDITABLE", "PIP_REPORT",
@@ -250,13 +252,17 @@ def _uv_directory(uv: str, kind: str, env: Mapping[str, str], cwd: Path) -> Path
     return Path(raw).resolve()
 
 
-def _reject_uv_cache_environment(prefix: Path, cache_root: Path | None = None) -> None:
+def is_uv_cache_environment(prefix: Path, cache_root: Path | None = None) -> bool:
     # The public cache directory covers current and future buckets. The one
     # observed archive bucket is also refused when UV_CACHE_DIR changed, the
     # original configuration is lost, or `uvx --no-cache` uses a temporary root.
     # This is a refusal rule, never permission to write any cache layout.
-    if ((cache_root is not None and prefix.is_relative_to(cache_root))
-            or prefix.parent.name == "archive-v0"):
+    return ((cache_root is not None and prefix.is_relative_to(cache_root))
+            or prefix.parent.name == "archive-v0")
+
+
+def _reject_uv_cache_environment(prefix: Path, cache_root: Path | None = None) -> None:
+    if is_uv_cache_environment(prefix, cache_root):
         raise PackageUpdateError(
             "This Python belongs to a disposable uv cache/tool-run environment; "
             "install netizen-cli in a persistent environment before updating. "
@@ -267,7 +273,7 @@ def _reject_uv_cache_environment(prefix: Path, cache_root: Path | None = None) -
 def _uv_context(uv: str, env: Mapping[str, str], cwd: Path) -> tuple[Path, Path]:
     # These affect ownership discovery even when pip was explicitly selected
     # for a distribution originally installed with uv.
-    for key in ("UV_TOOL_DIR", "UV_CACHE_DIR"):
+    for key in ("UV_TOOL_DIR", "UV_CACHE_DIR", "UV_CONFIG_FILE"):
         if env.get(key) and not Path(env[key]).is_absolute():
             raise PackageUpdateError(f"{key} must be absolute for an unambiguous update target.")
     return _uv_directory(uv, "tool", env, cwd), _uv_directory(uv, "cache", env, cwd)
@@ -299,11 +305,10 @@ def _tool_receipt(prefix: Path, info: dict[str, Any], env: Mapping[str, str]) ->
     return receipt, destination.parent.resolve()
 
 
-def _pip_changes(command: list[str], env: Mapping[str, str], cwd: Path) -> bool:
-    report = cwd / "pip-preflight-report.json"
+def _pip_report(command: list[str], env: Mapping[str, str], report: Path) -> list[str]:
     if report.exists():
         raise PackageUpdateError(f"Preflight report already exists at {report}; retry with a fresh work directory.")
-    result = _run([*command, "--dry-run", "--report", str(report)], env=env, cwd=cwd)
+    result = _run([*command, "--report", str(report)], env=env, cwd=report.parent)
     _require_success(result, "pip dependency preflight")
     try:
         data = _object(report.read_text(), "pip installation report")
@@ -316,7 +321,23 @@ def _pip_changes(command: list[str], env: Mapping[str, str], cwd: Path) -> bool:
                 or not isinstance(item["metadata"].get("name"), str)
                 or not isinstance(item["metadata"].get("version"), str)):
             raise PackageUpdateError("pip returned an incomplete installation plan; update manually.")
-    return bool(data["install"])
+    return [re.sub(r"[-_.]+", "-", item["metadata"]["name"]).lower() for item in data["install"]]
+
+
+def _pip_changes(command: list[str], env: Mapping[str, str], cwd: Path) -> bool:
+    dry_run = [*command, "--dry-run"]
+    if _pip_report(dry_run, env, cwd / "pip-preflight-report.json"):
+        return True
+    # An installed copy can satisfy pip even when the index is unreachable.
+    message = "The available version of netizen-cli could not be confirmed. Check the pip index."
+    try:
+        names = _pip_report([*dry_run, "--ignore-installed", "--no-deps"], env,
+                            cwd / "pip-availability-report.json")
+    except PackageUpdateError as exc:
+        raise PackageUpdateError(message, diagnostic=exc.diagnostic) from exc
+    if DISTRIBUTION not in names:
+        raise PackageUpdateError(message)
+    return False
 
 
 def _uv_pip_changes(command: list[str], env: Mapping[str, str], cwd: Path) -> bool:

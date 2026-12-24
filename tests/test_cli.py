@@ -25,6 +25,14 @@ class CliTest(unittest.TestCase):
             code = cli.main(arguments)
         return code, output.getvalue(), errors.getvalue()
 
+    def test_private_serve_failure_goes_to_stderr(self):
+        with tempfile.TemporaryDirectory() as root, patch(
+            "netizen_cli.service_launcher.launch", side_effect=RuntimeError("launcher failed")
+        ):
+            code, output, errors = self.invoke(["_serve", "--root", root])
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("launcher failed", errors)
+
     def test_help_and_version_do_not_import_runtime(self):
         command = "import sys; from netizen_cli.cli import main; main([]); assert 'netizen_cli.main' not in sys.modules; assert 'codex' not in sys.modules"
         result = subprocess.run([sys.executable, "-c", command], capture_output=True, text=True)
@@ -57,6 +65,48 @@ class CliTest(unittest.TestCase):
         manager.register.assert_not_called()
         validate.assert_not_called()
         self.assertEqual(json.loads(output)["instance"]["binding"]["python"], "/env-a/bin/python")
+
+    def test_uvx_cannot_register_a_disposable_interpreter_before_any_write(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(sys, "prefix", str(Path(temp) / "archive-v0/env")):
+            root = Path(temp) / "instance"
+            manager = Mock()
+            manager.inspect.return_value = None
+            for command in ("setup", "start"):
+                with (
+                    self.subTest(command=command),
+                    patch("netizen_cli.cli_services.ServiceManager", return_value=manager),
+                    patch("netizen_cli.cli_setup.require_codex_login", side_effect=RuntimeError("login")) as login,
+                    patch("netizen_cli.cli_data.root_maintenance_lock", side_effect=RuntimeError("write")) as lock,
+                    patch("netizen_cli.cli_packages._run") as run,
+                ):
+                    code, output, _ = self.invoke([command, "--root", str(root), "--json"])
+                    self.assertEqual(code, 1)
+                    self.assertIn("uv tool install netizen-cli", json.loads(output)["reason"])
+                    login.assert_not_called()
+                    lock.assert_not_called()
+                    run.assert_not_called()
+                    manager.register.assert_not_called()
+                    self.assertFalse(root.exists())
+
+    def test_uvx_can_start_only_a_still_bound_instance(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(sys, "prefix", str(Path(temp) / "archive-v0/env")):
+            root = Path(temp).resolve()
+            status = ServiceStatus(ServiceBinding(root, Path("/env/bin/python"), Path("/env")), True, True, True)
+            for observed in (status, None):
+                manager = Mock()
+                manager.inspect.side_effect = [status, observed]
+                manager.start.return_value = status
+                with (
+                    self.subTest(bound=observed is not None),
+                    patch("netizen_cli.cli_services.ServiceManager", return_value=manager),
+                    patch("netizen_cli.cli_data.root_maintenance_lock", return_value=contextlib.nullcontext()),
+                    patch("netizen_cli.cli_data.instance_lifetime_lock", side_effect=RuntimeError("write")),
+                ):
+                    code, output, _ = self.invoke(["start", "--root", str(root), "--json"])
+                    self.assertEqual(code, 0 if observed else 1)
+                    if not observed:
+                        self.assertIn("uv tool install netizen-cli", json.loads(output)["reason"])
+                    manager.register.assert_not_called()
 
     def test_retained_unbound_start_registers_current_environment(self):
         temporary = tempfile.TemporaryDirectory()
@@ -122,6 +172,22 @@ class CliTest(unittest.TestCase):
         self.assertIn(str(root / "config.yaml"), errors)
         manager.remove.assert_not_called()
         purge.assert_not_called()
+
+    def test_setup_rejects_unsafe_service_directory_before_onboarding(self):
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch("netizen_cli.cli_services.ServiceManager") as factory,
+            patch("netizen_cli.cli_setup.require_codex_login") as login,
+            patch("netizen_cli.cli_setup.prepare_configuration") as configure,
+        ):
+            manager = factory.return_value
+            manager.inspect.return_value = None
+            manager.check_service_directory.side_effect = RuntimeError("unsafe service directory")
+            code, output, _ = self.invoke(["setup", "--root", str(Path(temporary) / "instance"), "--json"])
+            self.assertEqual(code, 1)
+            self.assertIn("unsafe service directory", json.loads(output)["reason"])
+            login.assert_not_called()
+            configure.assert_not_called()
 
     def test_new_codex_root_checks_login_before_creating_files(self):
         with tempfile.TemporaryDirectory() as temporary:

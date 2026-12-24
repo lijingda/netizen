@@ -32,6 +32,8 @@ class PackagePreflightTest(unittest.TestCase):
         self.calls: list[list[str]] = []
         self.environments: list[dict[str, str]] = []
         self.report: object = {"version": "1", "install": []}
+        self.available = [{"metadata": {"name": "netizen_cli", "version": "0.9"}}]
+        self.available_exit = 0
         self.pip_exit = 0
         self.check_exit = 0
         self.dry_run_exit = 0
@@ -73,9 +75,12 @@ class PackagePreflightTest(unittest.TestCase):
         if argv[-2:] == ["cache", "dir"]:
             return subprocess.CompletedProcess(argv, 0, str(self.cache) + "\n", "")
         if "--report" in argv:
-            if self.pip_exit == 0:
-                Path(argv[argv.index("--report") + 1]).write_text(json.dumps(self.report))
-            return subprocess.CompletedProcess(argv, self.pip_exit, "irrelevant log wording", "diagnostic")
+            probe = "--ignore-installed" in argv
+            code = self.available_exit if probe else self.pip_exit
+            if code == 0:
+                report = {"version": "1", "install": self.available} if probe else self.report
+                Path(argv[argv.index("--report") + 1]).write_text(json.dumps(report))
+            return subprocess.CompletedProcess(argv, code, "irrelevant log wording", "diagnostic")
         if "--check" in argv:
             return subprocess.CompletedProcess(argv, self.check_exit, "logs are not a protocol", "diagnostic")
         if "--dry-run" in argv:
@@ -109,9 +114,25 @@ class PackagePreflightTest(unittest.TestCase):
         self.assertNotIn("PIP_CONFIG_FILE", plan["command_env"])
         self.assertEqual(json.loads(json.dumps(plan)), plan)
 
+        first, second = [call for call in self.calls if "--report" in call]
+        self.assertEqual(second[:-2], [*plan["command"], "--dry-run", "--ignore-installed", "--no-deps"])
+        self.assertNotEqual(first[-1], second[-1])
+        self.assertEqual(self.environments[self.calls.index(first)], self.environments[self.calls.index(second)])
+
+    def test_pip_empty_plan_requires_available_distribution(self) -> None:
+        for code, entries in ((1, []), (0, []), (0, [{"metadata": {"name": "other", "version": "1"}}])):
+            with self.subTest(code=code, entries=entries):
+                self.work = Path(tempfile.mkdtemp(dir=self.directory))
+                self.available_exit, self.available = code, entries
+                with self.assertRaisesRegex(packages.PackageUpdateError, "available version") as error:
+                    self.prepare()
+                if code:
+                    self.assertEqual(error.exception.diagnostic, "diagnostic")
+
     def test_dependency_only_change_still_requires_update(self) -> None:
         self.report = {"version": "1", "install": [{"metadata": {"name": "dependency", "version": "2"}}]}
         self.assertTrue(self.prepare()["changes_required"])
+        self.assertFalse(any("--ignore-installed" in call for call in self.calls))
 
     def test_tool_receipt_rejects_malformed_primary_extras(self):
         receipt = self.tool_layout()
@@ -124,7 +145,7 @@ class PackagePreflightTest(unittest.TestCase):
                        {"version": "1", "install": [{}]}, []):
             with self.subTest(report=report):
                 self.report = report
-                (self.work / "pip-preflight-report.json").unlink(missing_ok=True)
+                self.work = Path(tempfile.mkdtemp(dir=self.directory))
                 with self.assertRaises(packages.PackageUpdateError):
                     self.prepare()
 
@@ -334,7 +355,7 @@ class PackagePreflightTest(unittest.TestCase):
         other = str(self.directory / "another project environment")
         for backend in (None, "pip"):
             with self.subTest(backend=backend), patch.dict(os.environ, {"UV_PROJECT_ENVIRONMENT": other}):
-                (self.work / "pip-preflight-report.json").unlink(missing_ok=True)
+                self.work = Path(tempfile.mkdtemp(dir=self.directory))
                 plan = self.prepare(backend=backend)
                 self.assertEqual(plan["backend"], "pip")
                 self.assertEqual(self.environments[-1]["UV_PROJECT_ENVIRONMENT"], other)
@@ -376,7 +397,7 @@ class PackagePreflightTest(unittest.TestCase):
             with self.subTest(backend=backend), patch.dict(
                 os.environ, {"UV_PROJECT_ENVIRONMENT": relative},
             ):
-                (self.work / "pip-preflight-report.json").unlink(missing_ok=True)
+                self.work = Path(tempfile.mkdtemp(dir=self.directory))
                 self.assertEqual(self.prepare(backend=backend)["backend"], "pip")
         self.assertFalse(any(call[0] == str(self.uv) for call in self.calls))
 
@@ -453,6 +474,24 @@ class PackagePreflightTest(unittest.TestCase):
             plan = self.prepare()
         self.assertNotIn("secret", json.dumps(plan))
         self.assertEqual(self.environments[-1]["PIP_INDEX_URL"], "https://user:secret@example.test/simple")
+
+    def test_relative_config_file_is_rejected_only_for_invoked_tools(self) -> None:
+        for backend, installer, key in (("pip", "pip", "PIP_CONFIG_FILE"),
+                                        ("uv-pip", "pip", "UV_CONFIG_FILE"),
+                                        ("pip", "uv", "UV_CONFIG_FILE"),
+                                        ("uv-tool", "uv", "UV_CONFIG_FILE")):
+            with self.subTest(backend=backend, installer=installer), patch.dict(os.environ, {key: "local config"}):
+                self.calls.clear()
+                self.work = Path(tempfile.mkdtemp(dir=self.directory))
+                self.info["installer"] = installer
+                with self.assertRaisesRegex(packages.PackageUpdateError, f"{key}.*absolute"):
+                    self.prepare(backend=backend)
+                self.assertFalse(any(call[0] == str(self.uv) or "--report" in call for call in self.calls))
+
+    def test_relative_config_for_unused_tool_is_ignored(self) -> None:
+        for backend, key in (("pip", "UV_CONFIG_FILE"), ("uv-pip", "PIP_CONFIG_FILE")):
+            with self.subTest(backend=backend), patch.dict(os.environ, {key: "local config"}):
+                self.assertEqual(self.prepare(backend=backend)["backend"], backend)
 
     def test_pip_config_is_inherited_without_disabling_or_saving_it(self) -> None:
         config = self.directory / "pip.conf"
@@ -693,6 +732,12 @@ class NativePipPreflightTest(unittest.TestCase):
                 work.mkdir()
                 no_op = packages.prepare_update(work_dir=work, python=str(python))
                 self.assertFalse(no_op["changes_required"])
+                empty = root / "empty"
+                empty.mkdir()
+                config.write_text(f"[global]\nno-index = true\nfind-links = {empty}\n")
+                with self.assertRaisesRegex(packages.PackageUpdateError, "available version"):
+                    packages.prepare_update(work_dir=empty, python=str(python))
+                config.write_text(f"[global]\nno-index = true\nfind-links = {self.wheels}\n")
                 NativeUvPreflightTest._wheel(self, "2.0")
                 work = root / "update"
                 work.mkdir()

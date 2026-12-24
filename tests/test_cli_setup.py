@@ -78,12 +78,34 @@ class CodexSetupLoginTests(unittest.TestCase):
                 self.assertNotIn("__PYVENV_LAUNCHER__", environment)
                 self.assertEqual(runner.call_args.kwargs["cwd"], "/home/user")
                 self.assertEqual(runner.call_args.kwargs["timeout"], 30)
+                self.assertEqual(runner.call_args.kwargs["stdin"], subprocess.DEVNULL)
+                self.assertEqual(runner.call_args.kwargs["stdout"], subprocess.DEVNULL)
+                self.assertEqual(runner.call_args.kwargs["stderr"], subprocess.DEVNULL)
+
+    def test_probe_accepts_signed_in_or_provider_without_openai_auth(self) -> None:
+        from netizen_cli.runtime.codex import setup_account
+
+        for account, required, expected in ((object(), True, 0), (None, False, 0), (None, True, os.EX_NOPERM)):
+            with self.subTest(required=required, account=account), patch.object(setup_account, "Codex") as client:
+                client.return_value.__enter__.return_value.account.return_value = SimpleNamespace(
+                    account=account, requires_openai_auth=required)
+                self.assertEqual(setup_account.main(), expected)
+                client.return_value.__exit__.assert_called_once()
+
+    def test_login_required_is_distinct_from_probe_failure(self) -> None:
+        runner = Mock(return_value=SimpleNamespace(returncode=os.EX_NOPERM))
+        with self.assertRaisesRegex(setup.SetupError, "sign in"):
+            setup.require_codex_login(runner=runner)
+        runner.side_effect = subprocess.TimeoutExpired("probe", 30)
+        with self.assertRaisesRegex(setup.SetupError, "could not check"):
+            setup.require_codex_login(runner=runner)
 
     def test_login_failure_never_repeats_captured_output(self) -> None:
         runner = Mock(return_value=SimpleNamespace(returncode=1, stdout="secret", stderr="secret"))
         with self.assertRaises(setup.SetupError) as caught:
             setup.require_codex_login(runner=runner)
         self.assertNotIn("secret", str(caught.exception))
+        self.assertIn("could not check", str(caught.exception))
 
 
 class ConfigurationSetupTests(unittest.TestCase):

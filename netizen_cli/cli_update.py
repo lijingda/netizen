@@ -14,6 +14,8 @@ import hashlib
 import json
 import os
 import pwd
+import re
+import shlex
 import stat
 import sys
 import tempfile
@@ -21,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from . import cli_update_worker
+from .cli_packages import PackageUpdateError
 
 
 logger = logging.getLogger(__name__)
@@ -58,9 +61,11 @@ def maintenance_directory(prefix: Path, *, home: Path | None = None) -> Path:
         parent = parent / component
         parent.mkdir(mode=0o700, exist_ok=True)
         info = parent.lstat()
-        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
-                or stat.S_IMODE(info.st_mode) & 0o022):
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
             raise UpdateError(f"Unsafe update maintenance parent: {parent}")
+        if info.st_mode & 0o022:
+            raise UpdateError(f"Unsafe update maintenance parent: {parent}. "
+                              f"Run chmod go-w {shlex.quote(str(parent))}")
     path = parent / digest
     _private_directory(path)
     if path.resolve().is_relative_to(prefix.resolve()):
@@ -315,6 +320,11 @@ def run_update(*, json_output: bool = False, backend: str | None = None,
             executor(base_python, [base_python, "-I", "-B", str(worker), str(plan_file)])
             raise UpdateError("Update helper handoff unexpectedly returned")
     except (Exception, KeyboardInterrupt) as error:
+        if isinstance(error, PackageUpdateError) and error.diagnostic:
+            # Redact before truncation so the cut cannot expose part of a credential.
+            safe = re.sub(r"://[^/\s?#]+@", "://***@", error.diagnostic)
+            tail = "\n".join(safe.splitlines()[-20:])
+            cli_update_worker.progress(tail.encode("utf-8", "replace")[-4096:].decode("utf-8", "ignore"))
         report.update(status="failed", reason=f"{type(error).__name__}: {error}", recommendation=(
             "Resolve the reported problem and retry. Package replacement has not started. "
             "Any instances already stopped remain stopped; start them explicitly if needed. "
@@ -325,6 +335,6 @@ def run_update(*, json_output: bool = False, backend: str | None = None,
         if descriptor is not None:
             os.close(descriptor)
     if report.get("report_path"):
-        cli_update_worker.persist_report(Path(report["report_path"]), report)
+        cli_update_worker.save_final_report(report)
     cli_update_worker.print_report(report, json_output=json_output)
-    return 0 if report["status"] == "succeeded" else 1
+    return 0 if report["status"] == "succeeded" and not report.get("warning") else 1

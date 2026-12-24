@@ -81,12 +81,14 @@ def _lines(value: str) -> int:
     return number
 
 
-def _emit(value: dict, *, json_output: bool) -> None:
+def _emit(value: dict, *, json_output: bool, stderr: bool = False) -> None:
+    stream = sys.stderr if stderr else sys.stdout
     if json_output:
-        print(json.dumps(value, ensure_ascii=False, default=str))
+        print(json.dumps(value, ensure_ascii=False, default=str), file=stream)
     else:
         for key, item in value.items():
-            print(f"{key}: {json.dumps(item, ensure_ascii=False, default=str) if isinstance(item, (dict, list)) else item}")
+            print(f"{key}: {json.dumps(item, ensure_ascii=False, default=str) if isinstance(item, (dict, list)) else item}",
+                  file=stream)
 
 
 def _status_value(status: object | None, root: Path) -> dict:
@@ -170,10 +172,18 @@ def _instance_command(args: argparse.Namespace, root: Path, *, json_output: bool
         _emit(value, json_output=json_output)
         return 0
 
-    from .cli_data import (begin_instance_setup, ensure_instance_root, initialize_instance_data,
+    from .cli_data import (InstancePurgeInterrupted, begin_instance_setup, ensure_instance_root, initialize_instance_data,
                            instance_lifetime_lock, purge_instance_data, purge_inventory,
                            root_maintenance_lock, validate_prepared_instance)
     from .deployment.restart_worker import assert_no_pending_restart
+    from .cli_packages import is_uv_cache_environment
+
+    cached = command in {"setup", "start"} and is_uv_cache_environment(Path(sys.prefix).resolve())
+    cache_error = "Cannot register a service in a disposable uv cache. Run uv tool install netizen-cli."
+    # The maintenance lock itself can create a file. Only a bound start can
+    # proceed from uvx, and the binding must still exist under the lock.
+    if cached and (command == "setup" or manager.inspect(root) is None):
+        raise RuntimeError(cache_error)
 
     if command == "setup":
         from .cli_setup import (AGY_OWNER_NOTICE, admin_binding_ready, prepare_configuration, require_agy_available, require_codex_login,
@@ -200,6 +210,7 @@ def _instance_command(args: argparse.Namespace, root: Path, *, json_output: bool
                 f"administrator configuration is missing; stop this instance with netizen stop --root {root}, "
                 "then rerun setup to authorize or supply --admin-open-id"
             )
+        manager.check_service_directory(allow_missing=True)
         backend = resolve_setup_backend(root, args.backend)
         if backend == "agy":
             print(AGY_OWNER_NOTICE, file=sys.stderr)
@@ -243,6 +254,8 @@ def _instance_command(args: argparse.Namespace, root: Path, *, json_output: bool
             resolve_setup_backend(root, None, already_registered=True)
         if command == "start":
             if status is None:
+                if cached:
+                    raise RuntimeError(cache_error)
                 report["phase"] = "register"
                 with instance_lifetime_lock(root) as descriptor:
                     validate_prepared_instance(root)
@@ -293,9 +306,14 @@ def _instance_command(args: argparse.Namespace, root: Path, *, json_output: bool
                 if manager.inspect(root, lifetime_descriptor=descriptor) is not None:
                     raise RuntimeError("service binding still exists; no data was deleted")
                 if args.purge:
-                    inventory = purge_instance_data(root, expected_inventory=inventory,
-                                                    lifetime_descriptor=descriptor,
-                                                    protected_codex_home=protected_codex_home)
+                    try:
+                        inventory = purge_instance_data(root, expected_inventory=inventory,
+                                                        lifetime_descriptor=descriptor,
+                                                        protected_codex_home=protected_codex_home)
+                    except InstancePurgeInterrupted as error:
+                        report.update(deleted=[str(path) for path in error.deleted],
+                                      uncertain=[str(error.uncertain)] if error.uncertain else [])
+                        raise
             _emit({"phase": "remove", "status": "removed", "root": str(root),
                    "deleted": [str(path) for path in inventory],
                    "data": "purged owned files" if args.purge else "preserved",
@@ -350,11 +368,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         _emit({**report, "status": "interrupted",
                "reason": "operation interrupted; completed steps are not automatically rolled back",
-               "recommendation": "Inspect service and data state before retrying."}, json_output=json_output)
+               "recommendation": "Inspect service and data state before retrying."},
+              json_output=json_output, stderr=args.command == "_serve")
         return 130
     except (OSError, ValueError, RuntimeError) as error:
         _emit({**report, "status": "failed", "reason": str(error),
                "deleted": [str(path) for path in getattr(error, "deleted", ())],
                "recommendation": "Inspect status and logs; fix the reported problem before retrying. "
-               "No automatic rollback is performed."}, json_output=json_output)
+               "No automatic rollback is performed."},
+              json_output=json_output, stderr=args.command == "_serve")
         return 1

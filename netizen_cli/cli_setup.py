@@ -116,16 +116,16 @@ def require_codex_login(*, runner: Callable = subprocess.run) -> None:
         environment.pop(name, None)
     try:
         result = runner(
-            [os.path.abspath(sys.executable), "-E", "-P", "-c",
-             "import os; from codex_cli_bin import bundled_codex_path; "
-             "p = os.fspath(bundled_codex_path()); os.execv(p, [p, 'login', 'status'])"],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False,
+            [os.path.abspath(sys.executable), "-E", "-P", "-m", "netizen_cli.runtime.codex.setup_account"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
             timeout=30, env=environment, cwd=account.pw_dir,
         )
     except (OSError, subprocess.SubprocessError):
         raise SetupError("could not check the bundled Codex login") from None
-    if result.returncode != 0:
+    if result.returncode == os.EX_NOPERM:
         raise SetupError("sign in to Codex for this account, then rerun netizen setup")
+    if result.returncode != 0:
+        raise SetupError("could not check the bundled Codex login")
 
 
 def _register(root: Path, app_id: str | None, *, backend: str = DEFAULT_BACKEND, runner: Callable) -> None:

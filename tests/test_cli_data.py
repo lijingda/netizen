@@ -276,6 +276,22 @@ class CliDataTest(unittest.TestCase):
             with instance_lifetime_lock(self.root):
                 pass
 
+    def test_setup_refuses_permissive_private_directories_before_claiming_root(self) -> None:
+        for name in ("state", "credentials", "lark-app"):
+            for marked, mode in ((False, 0o755), (True, 0o702)):
+                with self.subTest(name=name, marked=marked):
+                    root = self.parent / f"{name}-{marked}"
+                    if marked:
+                        ensure_instance_root(root)
+                    directory = root / name
+                    directory.mkdir(parents=True, exist_ok=True)
+                    directory.chmod(mode)
+                    with self.assertRaises(InstanceDataError) as error:
+                        ensure_instance_root(root)
+                    self.assertIn(f"chmod 700 {directory}", str(error.exception))
+                    self.assertEqual(directory.stat().st_mode & 0o777, mode)
+                    self.assertEqual((root / INSTANCE_ROOT_MARKER).exists(), marked)
+
     def test_root_creation_preserves_foreign_files_but_refuses_unowned_state(self) -> None:
         for managed in (False, True):
             root = self.parent / str(managed)

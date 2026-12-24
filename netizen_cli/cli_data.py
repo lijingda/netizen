@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import shlex
 import sqlite3
 import stat
 import tempfile
@@ -68,10 +69,13 @@ class StartupRejected(InstanceDataError):
     """
 
 
-def _directory(path: Path) -> None:
+def _directory(path: Path, *, private: bool = False) -> None:
     info = path.lstat()
-    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
-            or stat.S_IMODE(info.st_mode) & 0o022):
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+        raise InstanceDataError(f"unsafe instance directory: {path}")
+    if private and info.st_mode & 0o077:
+        raise InstanceDataError(f"instance directory must be private: {path}. Run chmod 700 {shlex.quote(str(path))}")
+    if info.st_mode & 0o022:
         raise InstanceDataError(f"unsafe instance directory: {path}")
 
 
@@ -138,7 +142,7 @@ def ensure_instance_root(root: Path) -> None:
         for name in _DIRECTORIES:
             directory = root / name
             if directory.exists() or directory.is_symlink():
-                _directory(directory)
+                _directory(directory, private=True)
                 allowed = {"credentials": {"admin-web-secret"}, "lark-app": {"config.json"}}.get(name, set())
                 for child in directory.iterdir():
                     if child.name not in allowed:
@@ -172,7 +176,7 @@ def ensure_instance_root(root: Path) -> None:
     for name in _DIRECTORIES:
         directory = root / name
         directory.mkdir(mode=0o700, exist_ok=True)
-        _directory(directory)
+        _directory(directory, private=True)
 
 
 def acquire_lifetime_lock(root: Path) -> int:
@@ -535,6 +539,13 @@ def purge_inventory(root: Path, *, protected_codex_home: Path | None = None) -> 
     )))
 
 
+class InstancePurgeInterrupted(KeyboardInterrupt):
+    def __init__(self, deleted: tuple[Path, ...], uncertain: Path | None) -> None:
+        super().__init__("instance purge interrupted")
+        self.deleted = deleted
+        self.uncertain = uncertain
+
+
 class InstancePurgeError(InstanceDataError):
     def __init__(self, message: str, deleted: tuple[Path, ...]) -> None:
         super().__init__(message)
@@ -554,13 +565,19 @@ def purge_instance_data(
         raise InstanceDataError("purge inventory changed since confirmation; inspect and confirm again")
     _atomic_write(root / INSTANCE_DATA_MARKER, _DATA_STATES["purging"])
     deleted: list[Path] = []
+    deleting: Path | None = None
     try:
         for path in inventory:
             _file(path)
+            deleting = path
             path.unlink()
             deleted.append(path)
+            deleting = None
             _sync(path.parent)
         _atomic_write(root / INSTANCE_DATA_MARKER, _DATA_STATES["purged"])
+    except KeyboardInterrupt as error:
+        uncertain = deleting if deleting not in deleted else None
+        raise InstancePurgeInterrupted(tuple(deleted), uncertain) from error
     except (OSError, InstanceDataError) as error:
         raise InstancePurgeError(f"instance purge stopped after {len(deleted)} files: {error}", tuple(deleted)) from error
     return tuple(deleted)
