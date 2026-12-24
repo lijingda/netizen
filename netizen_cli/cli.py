@@ -176,6 +176,14 @@ def _instance_command(args: argparse.Namespace, root: Path, *, json_output: bool
                            instance_lifetime_lock, purge_instance_data, purge_inventory,
                            root_maintenance_lock, validate_prepared_instance)
     from .deployment.restart_worker import assert_no_pending_restart
+    from .cli_packages import is_uv_cache_environment
+
+    cached = command in {"setup", "start"} and is_uv_cache_environment(Path(sys.prefix).resolve())
+    cache_error = "Cannot register a service in a disposable uv cache. Run uv tool install netizen-cli."
+    # The maintenance lock itself can create a file. Only a bound start can
+    # proceed from uvx, and the binding must still exist under the lock.
+    if cached and (command == "setup" or manager.inspect(root) is None):
+        raise RuntimeError(cache_error)
 
     if command == "setup":
         from .cli_setup import (AGY_OWNER_NOTICE, admin_binding_ready, prepare_configuration, require_agy_available, require_codex_login,
@@ -246,6 +254,8 @@ def _instance_command(args: argparse.Namespace, root: Path, *, json_output: bool
             resolve_setup_backend(root, None, already_registered=True)
         if command == "start":
             if status is None:
+                if cached:
+                    raise RuntimeError(cache_error)
                 report["phase"] = "register"
                 with instance_lifetime_lock(root) as descriptor:
                     validate_prepared_instance(root)

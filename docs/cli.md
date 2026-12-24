@@ -138,7 +138,8 @@ NETIZEN_ROOT 也不缩小范围。普通 pip、uv pip 与 uv tool 采用经过�
 自动更新的可靠支持范围内，应使用对应包工具手工维护。
 包工具在私有维护目录执行，目录级配置按该目录原生发现。显式指定配置文件时，
 实际调用工具的 `PIP_CONFIG_FILE`／`UV_CONFIG_FILE` 必须是绝对路径，含 uv 归属查询。
-uvx／uv tool run 的缓存环境不支持自更新。
+uvx／uv tool run 的缓存环境不支持自更新。setup 和无绑定实例的 start 也会拒绝用这种
+临时环境注册服务，请先运行 `uv tool install netizen-cli`。已有绑定的 start 仍使用原环境。
 update 不限定 uv 版本。uv tool 按安装记录、工具目录和命令链接核对归属，对不上时在停服前
 拒绝；普通 uv pip 按公开查询和预检能力检查。不承诺所有 uv 版本均可用。
 INSTALLER 只提供默认方式线索；已确认自主管理的普通环境可以显式选择

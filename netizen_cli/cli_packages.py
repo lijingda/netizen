@@ -252,13 +252,17 @@ def _uv_directory(uv: str, kind: str, env: Mapping[str, str], cwd: Path) -> Path
     return Path(raw).resolve()
 
 
-def _reject_uv_cache_environment(prefix: Path, cache_root: Path | None = None) -> None:
+def is_uv_cache_environment(prefix: Path, cache_root: Path | None = None) -> bool:
     # The public cache directory covers current and future buckets. The one
     # observed archive bucket is also refused when UV_CACHE_DIR changed, the
     # original configuration is lost, or `uvx --no-cache` uses a temporary root.
     # This is a refusal rule, never permission to write any cache layout.
-    if ((cache_root is not None and prefix.is_relative_to(cache_root))
-            or prefix.parent.name == "archive-v0"):
+    return ((cache_root is not None and prefix.is_relative_to(cache_root))
+            or prefix.parent.name == "archive-v0")
+
+
+def _reject_uv_cache_environment(prefix: Path, cache_root: Path | None = None) -> None:
+    if is_uv_cache_environment(prefix, cache_root):
         raise PackageUpdateError(
             "This Python belongs to a disposable uv cache/tool-run environment; "
             "install netizen-cli in a persistent environment before updating. "
