@@ -299,11 +299,10 @@ def _tool_receipt(prefix: Path, info: dict[str, Any], env: Mapping[str, str]) ->
     return receipt, destination.parent.resolve()
 
 
-def _pip_changes(command: list[str], env: Mapping[str, str], cwd: Path) -> bool:
-    report = cwd / "pip-preflight-report.json"
+def _pip_report(command: list[str], env: Mapping[str, str], report: Path) -> list[str]:
     if report.exists():
         raise PackageUpdateError(f"Preflight report already exists at {report}; retry with a fresh work directory.")
-    result = _run([*command, "--dry-run", "--report", str(report)], env=env, cwd=cwd)
+    result = _run([*command, "--report", str(report)], env=env, cwd=report.parent)
     _require_success(result, "pip dependency preflight")
     try:
         data = _object(report.read_text(), "pip installation report")
@@ -316,7 +315,23 @@ def _pip_changes(command: list[str], env: Mapping[str, str], cwd: Path) -> bool:
                 or not isinstance(item["metadata"].get("name"), str)
                 or not isinstance(item["metadata"].get("version"), str)):
             raise PackageUpdateError("pip returned an incomplete installation plan; update manually.")
-    return bool(data["install"])
+    return [re.sub(r"[-_.]+", "-", item["metadata"]["name"]).lower() for item in data["install"]]
+
+
+def _pip_changes(command: list[str], env: Mapping[str, str], cwd: Path) -> bool:
+    dry_run = [*command, "--dry-run"]
+    if _pip_report(dry_run, env, cwd / "pip-preflight-report.json"):
+        return True
+    # An installed copy can satisfy pip even when the index is unreachable.
+    message = "The available version of netizen-cli could not be confirmed. Check the pip index."
+    try:
+        names = _pip_report([*dry_run, "--ignore-installed", "--no-deps"], env,
+                            cwd / "pip-availability-report.json")
+    except PackageUpdateError as exc:
+        raise PackageUpdateError(message, diagnostic=exc.diagnostic) from exc
+    if DISTRIBUTION not in names:
+        raise PackageUpdateError(message)
+    return False
 
 
 def _uv_pip_changes(command: list[str], env: Mapping[str, str], cwd: Path) -> bool:
