@@ -97,7 +97,7 @@ purge 删除 Channel 数据库后受管工作区登记也消失；磁盘目录�
 
 Antigravity 实例先在服务账号下安装并登录 agy 1.5.32 或更高版本，确保登录 shell 的 PATH 可找到 `agy`，再运行 `netizen setup --backend agy`。之后升级 agy（包括 agy 的自动更新）不需要重启实例：实例在下一条空闲时到达的输入切换到新安装的版本；安装位置改到 PATH 中的其他目录时才需重启。setup 核验 ACP 握手；登录由 agy 自己管理。该实例只供所有者使用：飞书应用可用范围只含本人，不在有其他成员的群聊中启用。turbo 使用服务账号的文件权限：需要在飞书中确认的操作配置 `ask`（显示审批卡），禁止的操作配置 `deny`。
 
-Codex 实例先在将运行 Netizen 的账户中，通过 Codex CLI 或 Codex App 完成登录。若选择 CLI，可以
+使用需要 OpenAI 认证的提供方时，先在将运行 Netizen 的账户中通过 Codex CLI 或 Codex App 完成登录。若选择 CLI，可以
 独立确认：
 
 ```bash
@@ -107,7 +107,8 @@ codex exec --skip-git-repo-check "Reply exactly: CLI-AUTH"
 ```
 
 CLI setup 不安装全局 Codex CLI/App、不代用户登录，也不要求 PATH 上存在 codex。
-它用当前安装所带的固定 bundled runtime 在当前账号环境执行 login status；显式
+它用随包 SDK 的 `Codex.account()` 查询当前账号。已有账号或提供方明确无需 OpenAI 认证即可通过；
+查询失败会单独报错。此检查不验证自定义提供方的密钥。显式
 CODEX_HOME 与后续绑定保持一致，未指定则使用账号默认。setup 不执行账号 profile，
 profile 只在受管服务启动边界内加载；若用户依赖 profile 导出的自定义 Codex home，
 应从正常账号环境执行 setup 或显式提供该路径。登录错误先独立修复，不把一次检查
