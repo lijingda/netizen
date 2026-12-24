@@ -97,6 +97,16 @@ class LinuxCliIntegrationTest(unittest.TestCase):
         self.assertEqual(report["status"], "prepared")
 
 
+    def test_setup_refuses_permissive_private_directory_before_authorization(self) -> None:
+        directory = self.root / "lark-app"
+        directory.mkdir(parents=True)
+        directory.chmod(0o755)
+        self.onboarding_error = AssertionError("authorization attempted")
+        code, report, _ = self.invoke("setup")
+        self.assertEqual(code, 1)
+        self.assertIn(f"chmod 700 {directory}", report["reason"])
+        self.assertFalse((directory / "config.json").exists())
+
     def test_setup_reports_fixed_backend_and_preserves_explicit_and_legacy_configs(self) -> None:
         code, report, _ = self.invoke("setup")
         self.assertEqual((code, report["status"], report["backend"]), (0, "prepared", "codex"))
