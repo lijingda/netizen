@@ -788,7 +788,8 @@ class UpdateWorkerTest(unittest.TestCase):
 class UpdateWorkerSignalTest(unittest.TestCase):
     def wait_for_file(self, path: Path, process: subprocess.Popen) -> None:
         deadline = time.monotonic() + 10
-        while not path.exists():
+        # write_text() creates the file before writing it, so wait for its content.
+        while not path.exists() or not path.stat().st_size:
             if process.poll() is not None:
                 stdout, stderr = process.communicate()
                 self.fail(f"Worker exited before {path.name}: {stdout}\n{stderr}")
