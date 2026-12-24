@@ -275,6 +275,24 @@ class LinuxServicesTest(unittest.TestCase):
                 with self.assertRaises(ServiceError):
                     manager.list_instances()
 
+    def test_register_creates_private_service_directory_under_shared_umask(self) -> None:
+        manager, _, binding = self.managed
+        previous = os.umask(0o002)
+        try:
+            manager.register(binding)
+        finally:
+            os.umask(previous)
+        self.assertEqual(manager.service_dir.stat().st_mode & 0o777, 0o700)
+
+    def test_register_refuses_writable_service_directory_without_chmod(self) -> None:
+        manager, _, binding = self.managed
+        manager.service_dir.mkdir(parents=True)
+        manager.service_dir.chmod(0o775)
+        with self.assertRaises(ServiceError) as error:
+            manager.register(binding)
+        self.assertIn(f"chmod go-w {manager.service_dir}", str(error.exception))
+        self.assertEqual(manager.service_dir.stat().st_mode & 0o777, 0o775)
+
     def test_register_retains_environment_python_and_does_not_start(self) -> None:
         manager, native, binding = self.managed
         manager.register(binding)

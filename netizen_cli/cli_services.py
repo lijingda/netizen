@@ -16,6 +16,7 @@ import json
 import os
 import plistlib
 import pwd
+import shlex
 import stat
 import subprocess
 import sys
@@ -505,6 +506,19 @@ class ServiceManager:
             statuses.append(status)
         return statuses
 
+    def check_service_directory(self, *, allow_missing: bool = False) -> None:
+        try:
+            metadata = self.service_dir.lstat()
+        except FileNotFoundError:
+            if allow_missing:
+                return
+            raise
+        if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != self.uid:
+            raise ServiceError(f"expected a real service directory owned by this user: {self.service_dir}")
+        if metadata.st_mode & 0o022:
+            raise ServiceError(f"service directory is group/world writable: {self.service_dir}. "
+                               f"Run chmod go-w {shlex.quote(str(self.service_dir))}")
+
     def register(self, binding: ServiceBinding, *, enabled: bool = True,
                  lifetime_descriptor: int | None = None) -> None:
         self._root(binding.root)
@@ -519,12 +533,8 @@ class ServiceManager:
             return
         if not binding.python.is_file() or not binding.prefix.is_dir():
             raise ServiceError("bound Python environment is missing; select an installed environment")
-        self.service_dir.mkdir(parents=True, exist_ok=True)
-        if self.service_dir.is_symlink():
-            raise ServiceError("service directory must not be a symlink")
-        metadata = self.service_dir.stat()
-        if metadata.st_uid != self.uid or stat.S_IMODE(metadata.st_mode) & 0o022:
-            raise ServiceError("service directory must be owned by the current user and not group/world writable")
+        self.service_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.check_service_directory()
         path = self.service_file(binding.root)
         try:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)

@@ -357,6 +357,15 @@ class UpdateOrchestrationTest(unittest.TestCase):
         rows = cli_update._snapshot(self.manager, Path(sys.prefix), Path(sys.executable))
         self.assertEqual(rows, [])
 
+    def test_writable_maintenance_parent_needs_manual_repair(self) -> None:
+        cache = self.home / ".cache"
+        cache.mkdir()
+        cache.chmod(0o777)
+        code, report = self.invoke()
+        self.assertEqual(code, 1)
+        self.assertIn(f"chmod go-w {cache}", report["reason"])
+        self.assertEqual(cache.stat().st_mode & 0o777, 0o777)
+
     def test_symlinked_maintenance_parent_is_rejected(self) -> None:
         destination = self.home / "foreign-cache"
         destination.mkdir()

@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import pwd
+import shlex
 import stat
 import sys
 import tempfile
@@ -58,9 +59,11 @@ def maintenance_directory(prefix: Path, *, home: Path | None = None) -> Path:
         parent = parent / component
         parent.mkdir(mode=0o700, exist_ok=True)
         info = parent.lstat()
-        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
-                or stat.S_IMODE(info.st_mode) & 0o022):
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
             raise UpdateError(f"Unsafe update maintenance parent: {parent}")
+        if info.st_mode & 0o022:
+            raise UpdateError(f"Unsafe update maintenance parent: {parent}. "
+                              f"Run chmod go-w {shlex.quote(str(parent))}")
     path = parent / digest
     _private_directory(path)
     if path.resolve().is_relative_to(prefix.resolve()):

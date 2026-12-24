@@ -123,6 +123,22 @@ class CliTest(unittest.TestCase):
         manager.remove.assert_not_called()
         purge.assert_not_called()
 
+    def test_setup_rejects_unsafe_service_directory_before_onboarding(self):
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch("netizen_cli.cli_services.ServiceManager") as factory,
+            patch("netizen_cli.cli_setup.require_codex_login") as login,
+            patch("netizen_cli.cli_setup.prepare_configuration") as configure,
+        ):
+            manager = factory.return_value
+            manager.inspect.return_value = None
+            manager.check_service_directory.side_effect = RuntimeError("unsafe service directory")
+            code, output, _ = self.invoke(["setup", "--root", str(Path(temporary) / "instance"), "--json"])
+            self.assertEqual(code, 1)
+            self.assertIn("unsafe service directory", json.loads(output)["reason"])
+            login.assert_not_called()
+            configure.assert_not_called()
+
     def test_new_codex_root_checks_login_before_creating_files(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "instance"

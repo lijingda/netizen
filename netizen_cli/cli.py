@@ -200,6 +200,7 @@ def _instance_command(args: argparse.Namespace, root: Path, *, json_output: bool
                 f"administrator configuration is missing; stop this instance with netizen stop --root {root}, "
                 "then rerun setup to authorize or supply --admin-open-id"
             )
+        manager.check_service_directory(allow_missing=True)
         backend = resolve_setup_backend(root, args.backend)
         if backend == "agy":
             print(AGY_OWNER_NOTICE, file=sys.stderr)
