@@ -31,7 +31,6 @@ class PackagePreflightTest(unittest.TestCase):
         self.uv.write_text("synthetic uv")
         self.calls: list[list[str]] = []
         self.environments: list[dict[str, str]] = []
-        self.uv_version = "0.12.20"
         self.report: object = {"version": "1", "install": []}
         self.pip_exit = 0
         self.check_exit = 0
@@ -69,8 +68,6 @@ class PackagePreflightTest(unittest.TestCase):
         self.environments.append(dict(env))
         if "-c" in argv:
             return subprocess.CompletedProcess(argv, 0, json.dumps(self.info), "")
-        if "self" in argv:
-            return subprocess.CompletedProcess(argv, 0, json.dumps({"version": self.uv_version}), "")
         if argv[-2:] == ["tool", "dir"]:
             return subprocess.CompletedProcess(argv, 0, str(self.tools) + "\n", "")
         if argv[-2:] == ["cache", "dir"]:
@@ -219,7 +216,11 @@ class PackagePreflightTest(unittest.TestCase):
 
     def test_missing_and_invalid_tool_receipts_fail_before_stop(self) -> None:
         receipt = self.tool_layout()
-        for value in (None, "not = valid = toml", '[tool]\nrequirements=[{name="other"}]\n'):
+        entry = '[tool]\nrequirements=[{name="netizen-cli"}]\nentrypoints=[{name="netizen", %s}]\n'
+        for value in (None, "not = valid = toml", '[tool]\nrequirements=[{name="other"}]\n',
+                      # Layouts a future uv might write.
+                      '[tool]\nrequirements=[{name="netizen-cli"}]\n', 'requirements=[{name="netizen-cli"}]\n',
+                      entry % f'path={json.dumps(str(self.bin_dir / "netizen"))}', entry % 'install-path="netizen"'):
             with self.subTest(value=value):
                 if value is None:
                     receipt.unlink()
@@ -227,6 +228,7 @@ class PackagePreflightTest(unittest.TestCase):
                     receipt.write_text(value)
                 with self.assertRaisesRegex(packages.PackageUpdateError, "uv tool identity"):
                     self.prepare()
+        self.assertFalse(any("upgrade" in call for call in self.calls))
 
     def test_tool_command_link_must_point_into_this_environment(self) -> None:
         self.tool_layout()
@@ -236,22 +238,14 @@ class PackagePreflightTest(unittest.TestCase):
         with self.assertRaisesRegex(packages.PackageUpdateError, "uv tool identity"):
             self.prepare()
 
-    def test_uv_pip_compatibility_uses_public_capabilities_not_tool_receipt_version(self) -> None:
+    def test_uv_pip_compatibility_uses_public_capabilities(self) -> None:
         self.info["installer"] = "uv"
-        self.uv_version = "99.0.0"
         self.assertEqual(self.prepare()["backend"], "uv-pip")
         self.check_exit = 1
         self.assertTrue(self.prepare()["changes_required"])
         self.check_exit = 2
         with self.assertRaisesRegex(packages.PackageUpdateError, "no-change preflight failed"):
             self.prepare()
-
-    def test_uv_tool_unknown_version_fails_before_using_private_receipt(self) -> None:
-        self.tool_layout()
-        self.uv_version = "99.0.0"
-        with self.assertRaisesRegex(packages.PackageUpdateError, "outside the tested"):
-            self.prepare()
-        self.assertFalse(any("upgrade" in call for call in self.calls))
 
     def test_installer_is_a_default_not_ownership_of_an_ordinary_environment(self) -> None:
         self.assertEqual(self.prepare(backend="uv-pip")["backend"], "uv-pip")
@@ -547,7 +541,7 @@ class InstalledIdentityProbeTest(unittest.TestCase):
             self.assertIn("require manual maintenance", json.loads(rejected.stdout)["error"])
 
 
-@unittest.skipUnless(os.environ.get("NETIZEN_TEST_UV"), "set NETIZEN_TEST_UV to a tested uv binary for isolated native probes")
+@unittest.skipUnless(os.environ.get("NETIZEN_TEST_UV"), "set NETIZEN_TEST_UV to a uv binary for isolated native probes")
 class NativeUvPreflightTest(unittest.TestCase):
     """No network, real application installs or system service operations."""
 

@@ -134,8 +134,8 @@ NETIZEN_ROOT 也不缩小范围。普通 pip、uv pip 与 uv tool 采用经过�
 包工具在私有维护目录执行，目录级配置按该目录原生发现；需要指定配置文件时，可用
 绝对路径的 `PIP_CONFIG_FILE`／`UV_CONFIG_FILE`。
 uvx／uv tool run 的缓存环境不支持自更新。
-仅 uv tool 的私有 receipt／布局适配限定已验收的 0.12.20；普通 uv pip 按公开查询和
-预检能力检查，不一概锁定 uv 版本，也不承诺所有版本均可用。
+update 不限定 uv 版本。uv tool 按安装记录、工具目录和命令链接核对归属，对不上时在停服前
+拒绝；普通 uv pip 按公开查询和预检能力检查。不承诺所有 uv 版本均可用。
 INSTALLER 只提供默认方式线索；已确认自主管理的普通环境可以显式选择
 `--via pip|uv-pip`（pip 必须已存在），不要求永远使用最初的工具。
 `--via uv-tool` 同样必须证明工具归属，任何 override 都不能绕过环境归属检查。

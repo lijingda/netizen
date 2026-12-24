@@ -1223,7 +1223,7 @@ start 等待 ready、stop 确认退出、remove 保留数据、--purge／-y 精�
 stale ready／runtime identity 和异常 manager 查询必须失败关闭，不能误接管。
 
 环境更新分别验证普通 pip、uv pip、uv tool 的有限安装识别；自定义目录、symlink、
-同名多份安装、缺损元数据、无 pip 环境及不支持工具版本需要明确分类。pip／uv pip
+同名多份安装、缺损元数据、无 pip 环境及无法识别的 uv tool 布局需要明确分类。pip／uv pip
 可靠无变化不停止实例，uv tool 允许无变化重启；停服失败不补偿、包失败不盲启、部分
 恢复失败不全局回滚。更新期间外部启动／外部包写入不在强互斥保证内，报告不得伪造状态。
 
