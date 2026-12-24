@@ -2,7 +2,7 @@
 
 This file is an update protocol participant, not a second package installer. It
 waits for the selected package manager, validates with a new interpreter, and
-restores only the recorded running services using the newly installed CLI.
+restores only the recorded running services using the verified installation.
 """
 
 from __future__ import annotations
@@ -168,8 +168,11 @@ def print_report(report: dict[str, Any], *, json_output: bool = False) -> None:
     counts = report["progress"]
     succeeded = report["status"] == "succeeded"
     noop = succeeded and not package["replacement_started"]
+    unchanged = package["replacement_started"] and package["state"] == "unchanged"
     if noop:
         print("No package changes required under the current package-manager configuration.")
+    elif unchanged:
+        print("Update failed: the package manager failed, but the installation is unchanged.")
     elif succeeded:
         print("Update complete.")
     elif package["state"] == "verified":
@@ -183,9 +186,12 @@ def print_report(report: dict[str, Any], *, json_output: bool = False) -> None:
         print(f"Environment: {report['environment']}")
     if report.get("backend"):
         print(f"Package manager: {report['backend']}")
-    if noop:
+    if noop or unchanged:
         print(f"Package: netizen-cli {package['before_version']} (unchanged).")
-        print("No instances were stopped or restarted.")
+        if unchanged:
+            print(f"Instances: {counts['ready']}/{counts['start_total']} restored and ready.")
+        else:
+            print("No instances were stopped or restarted.")
     elif package["state"] == "verified":
         before, after = package["before_version"], package["after_version"]
         version = f"{after} (version unchanged)" if before == after else f"{before} -> {after}"
@@ -277,6 +283,116 @@ def _validate_root_locks(plan: dict[str, Any]) -> None:
         os.set_inheritable(descriptor, False)
 
 
+def _fingerprint(prefix: str | None) -> bytes | None:
+    """Return evidence only for a completely readable virtual environment."""
+    if not prefix:
+        return None
+    _check_interrupted()
+    progress("Checking virtual environment contents...")
+    digest = hashlib.sha256()
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+    def record(path: str, mode: int, value: str = "") -> None:
+        # JSON escapes newlines and preserves undecodable filesystem names.
+        digest.update(json.dumps([path, mode, value], ensure_ascii=True).encode("ascii") + b"\n")
+
+    def visit(directory: int, relative: str) -> None:
+        _check_interrupted()
+        record(relative, os.fstat(directory).st_mode)
+        for name in sorted(os.listdir(directory)):
+            _check_interrupted()
+            path = os.path.join(relative, name)
+            mode = os.stat(name, dir_fd=directory, follow_symlinks=False).st_mode
+            if stat.S_ISDIR(mode):
+                if name == "__pycache__":
+                    continue
+                child = os.open(name, directory_flags, dir_fd=directory)
+                try:
+                    visit(child, path)
+                finally:
+                    os.close(child)
+            elif stat.S_ISLNK(mode):
+                record(path, mode, os.readlink(name, dir_fd=directory))
+            elif stat.S_ISREG(mode):
+                if name.endswith(".pyc") or path == ".lock":
+                    continue
+                content = hashlib.sha256()
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+                with os.fdopen(fd, "rb") as source:
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        raise ValueError("file type changed during inspection")
+                    while chunk := source.read(1024 * 1024):
+                        _check_interrupted()
+                        content.update(chunk)
+                record(path, mode, content.hexdigest())
+            else:
+                raise ValueError("unsupported file type in virtual environment")
+
+    try:
+        root = os.open(prefix, directory_flags)
+        try:
+            if not stat.S_ISREG(os.stat("pyvenv.cfg", dir_fd=root, follow_symlinks=False).st_mode):
+                return None
+            visit(root, "")
+        finally:
+            os.close(root)
+    except (OSError, ValueError, RecursionError):
+        # An unavailable fingerprint only rules out recovery after failure.
+        return None
+    return digest.digest()
+
+
+def _check_original(package: dict[str, Any], environment: dict[str, str], runner: Any) -> None:
+    checked = runner(
+        package["revalidation_command"], cwd=package["command_cwd"], env=environment,
+        stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        close_fds=True, check=False, timeout=60,
+    )
+    if checked.returncode != 0:
+        raise _validation_error(checked, "Fresh-process installation identity revalidation failed")
+
+
+def _restore_instances(plan: dict[str, Any], environment: dict[str, str], runner: Any) -> None:
+    report = plan["report"]
+    report_path = Path(report["report_path"])
+    package = plan["package_plan"]
+    report["phase"] = "restoring"
+    report["unexecuted"] = [f"start:{item['root']}" for item in report["instances"] if item["was_running"]]
+    persist_report(report_path, report)
+    for item in report["instances"]:
+        if not item["was_running"]:
+            continue
+        _check_interrupted()
+        item.update(state="starting", action="start")
+        report["unexecuted"].remove(f"start:{item['root']}")
+        persist_report(report_path, report)
+        progress(f"Restoring {item['root']}; waiting for readiness...")
+        try:
+            restored = runner(
+                [package["environment_python"], "-I", "-m", "netizen_cli.cli_update_restore",
+                 "--lock-fd", str(plan["root_locks"][item["root"]]),
+                 "--expected-prefix", item["prefix"], "--expected-python", item["python"],
+                 "--root", item["root"]],
+                cwd=package["command_cwd"], env=environment,
+                stdin=subprocess.DEVNULL, stdout=sys.stderr, stderr=sys.stderr,
+                close_fds=True, pass_fds=(plan["root_locks"][item["root"]],),
+                check=False, timeout=180,
+            )
+            if restored.returncode == 0:
+                item["state"] = "ready"
+                report["progress"]["ready"] += 1
+            else:
+                item.update(state="unknown", reason=f"Start failed (exit {restored.returncode}); "
+                            "the service may have started but not reached readiness.")
+        except (OSError, subprocess.TimeoutExpired) as error:
+            item.update(state="unknown", reason=f"Start result could not be confirmed: {type(error).__name__}")
+        persist_report(report_path, report)
+        if item["state"] == "ready":
+            progress(f"Ready: {item['root']}.")
+        else:
+            progress(f"Readiness unconfirmed: {item['root']} (may be running).")
+
+
 def execute(plan: dict[str, Any], *, runner: Any = _run_owned) -> dict[str, Any]:
     """Run the irreversible half. All instances were stopped by the caller."""
     report = plan["report"]
@@ -298,13 +414,9 @@ def execute(plan: dict[str, Any], *, runner: Any = _run_owned) -> dict[str, Any]
             if [metadata.st_dev, metadata.st_ino] != list(expected):
                 raise ValueError(f"Installation target changed during preflight: {name}")
         if package.get("revalidation_command"):
-            checked = runner(
-                package["revalidation_command"], cwd=package["command_cwd"], env=environment,
-                stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                close_fds=True, check=False, timeout=60,
-            )
-            if checked.returncode != 0:
-                raise _validation_error(checked, "Fresh-process installation identity revalidation failed")
+            _check_original(package, environment, runner)
+        before = _fingerprint(package.get("prefix"))
+        _check_interrupted()
         report["package"].update(state="mutation_started", replacement_started=True)
         report["unexecuted"] = ["validation", "restore"]
         persist_report(report_path, report)
@@ -315,65 +427,48 @@ def execute(plan: dict[str, Any], *, runner: Any = _run_owned) -> dict[str, Any]
             env=environment, stdin=subprocess.DEVNULL,
             stdout=sys.stderr, stderr=sys.stderr, close_fds=True, check=False,
         )
+        _check_interrupted()
         if result.returncode != 0:
-            report["package"]["state"] = "unknown"
-            return _error(
-                report, f"Package manager failed (exit {result.returncode}); no instance was restarted.",
-                "Repair this Python installation with its package manager, then explicitly start "
-                "the stopped instances. No automatic rollback or backend fallback was attempted.",
-            )
-        report["phase"] = "validating"
-        report["package"]["state"] = "unverified"
-        persist_report(report_path, report)
-        progress("Verifying the installed package...")
-        validation = runner(
-            package["validation_command"], cwd=package["command_cwd"],
-            env=environment, stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, close_fds=True, check=False, timeout=60,
-        )
-        if validation.returncode != 0:
-            raise _validation_error(validation, "Fresh-process installation validation failed")
-        installed = json.loads(validation.stdout)
-        if not isinstance(installed, dict) or not isinstance(installed.get("version"), str):
-            raise ValueError("Fresh-process installation validation returned an invalid result")
-        if package.get("backend") == "uv-tool":
-            read_uv_tool_receipt(Path(package["prefix"]) / "uv-receipt.toml")
-        report["package"].update(state="verified", after_version=installed["version"])
-        report["phase"] = "restoring"
-        report["unexecuted"] = [f"start:{item['root']}" for item in report["instances"] if item["was_running"]]
-        persist_report(report_path, report)
-        progress(f"Verified netizen-cli {installed['version']}.")
-        for item in report["instances"]:
-            if not item["was_running"]:
-                continue
-            item.update(state="starting", action="start")
-            report["unexecuted"].remove(f"start:{item['root']}")
-            persist_report(report_path, report)
-            progress(f"Restoring {item['root']}; waiting for readiness...")
-            try:
-                restored = runner(
-                    [package["environment_python"], "-I", "-m", "netizen_cli.cli_update_restore",
-                     "--lock-fd", str(plan["root_locks"][item["root"]]),
-                     "--expected-prefix", item["prefix"], "--expected-python", item["python"],
-                     "--root", item["root"]],
-                    cwd=package["command_cwd"], env=environment,
-                    stdin=subprocess.DEVNULL, stdout=sys.stderr, stderr=sys.stderr,
-                    close_fds=True, pass_fds=(plan["root_locks"][item["root"]],),
-                    check=False, timeout=180,
+            if (result.returncode < 0 or before is None or not package.get("revalidation_command")
+                    or _fingerprint(package["prefix"]) != before):
+                report["package"]["state"] = "unknown"
+                return _error(
+                    report, f"Package manager failed (exit {result.returncode}); no instance was restarted.",
+                    "Repair this Python installation with its package manager, then explicitly start "
+                    "the stopped instances. No automatic rollback or backend fallback was attempted.",
                 )
-                if restored.returncode == 0:
-                    item["state"] = "ready"
-                    report["progress"]["ready"] += 1
-                else:
-                    item.update(state="unknown", reason=f"Start failed (exit {restored.returncode}); "
-                                "the service may have started but not reached readiness.")
-            except (OSError, subprocess.TimeoutExpired) as error:
-                item.update(state="unknown", reason=f"Start result could not be confirmed: {type(error).__name__}")
+            _check_original(package, environment, runner)
+            _check_interrupted()
+            report["package"].update(state="unchanged", after_version=report["package"]["before_version"])
+            progress("Package manager failed, but the installation is unchanged.")
+        else:
+            report["phase"] = "validating"
+            report["package"]["state"] = "unverified"
             persist_report(report_path, report)
-            if item["state"] == "ready":
-                progress(f"Ready: {item['root']}.")
-            else:
-                progress(f"Readiness unconfirmed: {item['root']} (may be running).")
+            progress("Verifying the installed package...")
+            validation = runner(
+                package["validation_command"], cwd=package["command_cwd"],
+                env=environment, stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, close_fds=True, check=False, timeout=60,
+            )
+            if validation.returncode != 0:
+                raise _validation_error(validation, "Fresh-process installation validation failed")
+            installed = json.loads(validation.stdout)
+            if not isinstance(installed, dict) or not isinstance(installed.get("version"), str):
+                raise ValueError("Fresh-process installation validation returned an invalid result")
+            if package.get("backend") == "uv-tool":
+                read_uv_tool_receipt(Path(package["prefix"]) / "uv-receipt.toml")
+            report["package"].update(state="verified", after_version=installed["version"])
+            progress(f"Verified netizen-cli {installed['version']}.")
+        _restore_instances(plan, environment, runner)
+        if result.returncode != 0:
+            counts = report["progress"]
+            return _error(
+                report, f"Package manager failed (exit {result.returncode}), but the installation is unchanged. "
+                f"{counts['ready']}/{counts['start_total']} restored and ready.",
+                "Check the package manager error before retrying. Inspect status/logs for any instance "
+                "that did not confirm readiness.",
+            )
         if report["progress"]["ready"] != report["progress"]["start_total"]:
             return _error(
                 report, "Program update was verified, but some instances did not confirm readiness.",
@@ -388,7 +483,7 @@ def execute(plan: dict[str, Any], *, runner: Any = _run_owned) -> dict[str, Any]
         for item in report["instances"]:
             if item["state"] == "starting":
                 item.update(state="unknown", reason="Start observation was interrupted; readiness is unknown.")
-        if report["package"]["replacement_started"] and report["package"]["state"] != "verified":
+        if report["package"]["replacement_started"] and report["package"]["state"] not in {"verified", "unchanged"}:
             report["package"]["state"] = "unknown"
         return _error(
             report, f"Update interrupted or could not be verified: {type(error).__name__}: {error}",

@@ -639,6 +639,157 @@ class UpdateWorkerTest(unittest.TestCase):
         self.assertEqual(output.getvalue(), "Checking installation...\n")
         flush.assert_called_once_with()
 
+    def virtual_environment(self) -> Path:
+        prefix = Path(tempfile.mkdtemp(dir=self.directory))
+        (prefix / "pyvenv.cfg").write_text("include-system-site-packages = false")
+        (prefix / "lib").mkdir()
+        (prefix / "lib/module.py").write_bytes(b"old")
+        (prefix / "link").symlink_to("missing-target")
+        self.plan["package_plan"].update(prefix=str(prefix), revalidation_command=["original-identity"])
+        return prefix
+
+    def failed_package(self, argv, **kwargs):
+        result = self.runner(argv, **kwargs)
+        if argv == ["package-tool"]:
+            result.returncode = 2
+        elif argv == ["original-identity"]:
+            result.stdout = '{"version":"1.0"}'
+        return result
+
+    def test_unchanged_failure_restores_running_set_and_still_exits_nonzero(self) -> None:
+        prefix = self.virtual_environment()
+        original = cli_update_worker.execute
+
+        def runner(argv, **kwargs):
+            if argv == ["package-tool"]:
+                (prefix / ".lock").touch()
+                (prefix / "lib/noise.pyc").touch()
+                (prefix / "lib/__pycache__").mkdir(exist_ok=True)
+                (prefix / "lib/__pycache__/noise").write_text(backend)
+            return self.failed_package(argv, **kwargs)
+
+        for backend in ("pip", "uv-pip", "uv-tool"):
+            self.calls.clear()
+            self.plan["package_plan"]["backend"] = self.plan["report"]["backend"] = backend
+            plan_path = self.directory / "plan.json"
+            plan_path.write_text(json.dumps(self.plan))
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (
+                self.subTest(backend=backend), patch.object(sys, "argv", ["worker", str(plan_path)]),
+                patch.object(signal, "signal"),
+                patch.object(cli_update_worker, "execute", side_effect=lambda plan: original(plan, runner=runner)),
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr),
+            ):
+                self.assertEqual(cli_update_worker.main(), 1)
+                report = json.loads(stdout.getvalue())
+                self.assertEqual(report, json.loads(Path(report["report_path"]).read_text()))
+                self.assertEqual(report["status"], "failed")
+                self.assertEqual(report["package"], {"state": "unchanged", "before_version": "1.0",
+                                                    "after_version": "1.0", "replacement_started": True})
+                self.assertEqual([row["state"] for row in report["instances"]], ["ready", "ready", "stopped"])
+                self.assertEqual([argv for argv, _ in self.calls[:3]],
+                                 [["original-identity"], ["package-tool"], ["original-identity"]])
+                self.assertEqual([argv[-1] for argv, _ in self.calls[3:]],
+                                 [str(self.directory / "a"), str(self.directory / "b")])
+                self.assertEqual(report["unexecuted"], [])
+                output = human_report(report)
+                for message in ("Package manager failed", "installation is unchanged", "2/2 restored and ready"):
+                    self.assertIn(message, report["reason"])
+                    self.assertIn(message, output)
+                self.assertNotIn("Package state is unknown", output)
+                self.assertNotIn("Package replacement did not start", output)
+                self.assertNotIn("fingerprint", stdout.getvalue().lower())
+
+    def test_unchanged_failure_reports_partial_restore(self) -> None:
+        self.virtual_environment()
+        def runner(argv, **kwargs):
+            result = self.failed_package(argv, **kwargs)
+            if argv[-1] == str(self.directory / "a"):
+                result.returncode = 1
+            return result
+
+        report = cli_update_worker.execute(self.plan, runner=runner)
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["package"]["state"], "unchanged")
+        self.assertEqual([row["state"] for row in report["instances"]], ["unknown", "ready", "stopped"])
+        self.assertIn("1/2 restored and ready", report["reason"])
+        self.assertIn(f"netizen logs --root {self.directory / 'a'}", human_report(report))
+
+    def assert_unproven(self, runner) -> None:
+        self.calls.clear()
+        report = cli_update_worker.execute(copy.deepcopy(self.plan), runner=runner)
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["package"]["state"], "unknown")
+        self.assertTrue(report["package"]["replacement_started"])
+        self.assertEqual(report["progress"]["ready"], 0)
+        self.assertFalse(any("--root" in argv for argv, _ in self.calls))
+
+    def test_changed_tree_never_restores_after_failure(self) -> None:
+        def replace_content(path):
+            metadata = path.stat()
+            path.write_bytes(b"new")
+            os.utime(path, ns=(metadata.st_atime_ns, metadata.st_mtime_ns))
+
+        def redirect(path):
+            path.unlink()
+            path.symlink_to("different-target")
+
+        for relative, change in (
+            ("lib/module.py", replace_content),
+            ("lib/module.py", lambda path: path.chmod(path.stat().st_mode ^ 0o100)),
+            ("lib/module.py", Path.unlink),
+            ("lib/new", Path.touch),
+            ("lib/.lock", Path.touch),
+            ("link", redirect),
+            ("empty", Path.mkdir),
+        ):
+            with self.subTest(relative=relative, change=change):
+                prefix = self.virtual_environment()
+
+                def runner(argv, **kwargs):
+                    if argv == ["package-tool"]:
+                        change(prefix / relative)
+                    return self.failed_package(argv, **kwargs)
+
+                self.assert_unproven(runner)
+
+    def test_unproven_failure_never_restores(self) -> None:
+        for case in ("missing cfg", "missing probe", "failed probe", "signal", "child signal",
+                     "launch", "fifo", "read error"):
+            with self.subTest(case=case), patch.object(cli_update_worker, "_interrupted_signal", None):
+                prefix = self.virtual_environment()
+                if case == "missing cfg":
+                    (prefix / "pyvenv.cfg").unlink()
+                if case == "missing probe":
+                    del self.plan["package_plan"]["revalidation_command"]
+                if case == "fifo":
+                    os.mkfifo(prefix / "pipe")
+
+                def runner(argv, **kwargs):
+                    result = self.failed_package(argv, **kwargs)
+                    if argv == ["package-tool"]:
+                        if case == "signal":
+                            cli_update_worker._request_interruption(signal.SIGINT, None)
+                        elif case == "child signal":
+                            result.returncode = -signal.SIGTERM
+                        elif case == "launch":
+                            raise FileNotFoundError("cannot launch")
+                        elif case == "read error":
+                            reads.side_effect = PermissionError("unreadable")
+                    elif argv == ["original-identity"] and len(self.calls) > 1 and case == "failed probe":
+                        result.returncode = 1
+                    return result
+
+                with patch.object(os, "listdir", wraps=os.listdir) as reads:
+                    self.assert_unproven(runner)
+
+    def test_fingerprint_error_allows_successful_update(self) -> None:
+        self.virtual_environment()
+        with patch.object(os, "listdir", side_effect=PermissionError("cannot scan")):
+            report = cli_update_worker.execute(self.plan, runner=self.runner)
+        self.assertEqual(report["status"], "succeeded")
+        self.assertEqual(report["progress"]["ready"], 2)
+
     def test_package_failure_is_unknown_not_rollback_and_never_starts(self) -> None:
         def runner(argv, **kwargs):
             self.calls.append(argv)
@@ -741,13 +892,18 @@ class UpdateWorkerTest(unittest.TestCase):
         self.assertNotIn("No package changes required", output)
 
     def test_interruption_after_all_ready_does_not_claim_recovery_failure(self) -> None:
-        with patch.object(cli_update_worker, "_check_interrupted", side_effect=KeyboardInterrupt()):
-            report = cli_update_worker.execute(self.plan, runner=self.runner)
+        def runner(argv, **kwargs):
+            if argv[-1] == str(self.directory / "b"):
+                cli_update_worker._request_interruption(signal.SIGTERM, None)
+            return self.runner(argv, **kwargs)
+
+        with patch.object(cli_update_worker, "_interrupted_signal", None):
+            report = cli_update_worker.execute(self.plan, runner=runner)
         self.assertEqual(report["status"], "failed")
         output = human_report(report)
         self.assertIn("Update incomplete", output)
         self.assertIn("2/2 restored and ready", output)
-        self.assertIn("KeyboardInterrupt", output)
+        self.assertIn("SIGTERM", output)
         self.assertNotIn("readiness unconfirmed", output)
 
     def test_rendering_preserves_json_report_and_quotes_recovery_commands(self) -> None:

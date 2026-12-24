@@ -212,7 +212,7 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 | [0050](0050-agent-executed-release-chain.md) | 由脚本在维护者指令后执行发布全链 | 功能契约 | 有效 | 被 [0076](0076-separate-cli-installations-from-instance-data.md)、[0103](0103-classify-release-verification-by-changed-area.md) 修订 |
 | [0062](0062-decouple-initial-app-onboarding-from-terminal-input.md) | 将首次飞书应用初始化与终端输入解耦 | 功能契约 | 有效 | 被 [0066](0066-share-lark-app-credentials-with-optional-cli.md)、[0076](0076-separate-cli-installations-from-instance-data.md)、[0080](0080-authenticate-admins-with-feishu-identities.md)、[0104](0104-host-native-agent-backends-per-instance.md) 修订 |
 | [0074](0074-deploy-independent-instances-by-root.md) | 按根目录部署独立实例，继续共享 Codex 用户状态 | 架构决策 | 有效 | 被 [0076](0076-separate-cli-installations-from-instance-data.md)、[0080](0080-authenticate-admins-with-feishu-identities.md)、[0104](0104-host-native-agent-backends-per-instance.md) 修订 |
-| [0076](0076-separate-cli-installations-from-instance-data.md) | 用普通 Python CLI 分发程序，以实例启动负责数据准入 | 架构决策 | 有效 | 被 [0080](0080-authenticate-admins-with-feishu-identities.md)、[0104](0104-host-native-agent-backends-per-instance.md) 修订。2026-12-24 取消 uv tool 的版本门禁 |
+| [0076](0076-separate-cli-installations-from-instance-data.md) | 用普通 Python CLI 分发程序，以实例启动负责数据准入 | 架构决策 | 有效 | 被 [0080](0080-authenticate-admins-with-feishu-identities.md)、[0104](0104-host-native-agent-backends-per-instance.md) 修订。2026-12-24 取消 uv tool 的版本门禁。2026-12-24 包管理器失败后，确认虚拟环境未变且仍是原版本时恢复原运行实例 |
 | [0103](0103-classify-release-verification-by-changed-area.md) | 按发布范围内的变更确定验收要求 | 架构决策 | 有效 | 修订 [0050](0050-agent-executed-release-chain.md) |
 
 ## 统计
