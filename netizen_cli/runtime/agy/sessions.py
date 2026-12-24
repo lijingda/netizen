@@ -226,7 +226,6 @@ class AgySessions:
                 options = resumed.config_options
         except RequestError as error:
             if login_required(error):
-                self.process.reject_login(handle.generation)
                 raise InputRejected(LOGIN_REQUIRED + "本条消息未发送。") from None
             raise InputRejected("agy 未接受创建或恢复会话的请求。") from None
         except (Exception, asyncio.CancelledError) as error:

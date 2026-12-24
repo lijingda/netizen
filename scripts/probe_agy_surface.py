@@ -158,9 +158,6 @@ class CatalogProcess(AgyProcess):
     async def acquire(self) -> AgyConnection:
         return self.connection
 
-    def reject_login(self, generation: int) -> None:
-        pass  # This probe has no replacement process.
-
 
 def session_shape(opened, legacy_models):
     modes = opened.modes

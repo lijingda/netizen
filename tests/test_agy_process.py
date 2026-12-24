@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import patch
 
 from netizen_cli.runtime.agy.session_resources import AgySessionResources
-from acp import spawn_agent_process
+from acp import RequestError, spawn_agent_process
+from acp.connection import StreamDirection, StreamEvent
 from acp.schema import InitializeResponse
 
 from netizen_cli.runtime.agy.process import AgyLoginRequired, AgyProcess, AgyUnavailable, _check_handshake
@@ -141,6 +142,7 @@ class AgyProcessTests(ScriptedAcpTest):
             self.assertEqual(await self.next_exit(), 1)
             pid, = self.starts()
             self.assert_exited(pid)
+            retired = owner._current
             self.assertFalse(any(c.done() for c in callers))
             callers.append(group.create_task(owner.acquire()))
             release.set()
@@ -148,7 +150,24 @@ class AgyProcessTests(ScriptedAcpTest):
         self.assertTrue(all(c.result() is handle for c in callers))
         self.assertEqual((handle.generation, handle.opened.session_id), (2, "catalog"))
         self.assertEqual(self.modes(), [None, "1"])
-        owner.reject_login(1)
+        retired.observe_login(StreamEvent(StreamDirection.INCOMING, {"error": LOGIN_ERROR}))
+        self.assertIsNone(owner.generation_to_replace())
+
+    async def test_outgoing_login_error_and_malformed_errors_do_not_mark_the_process(self):
+        async def refuse(**kwargs):
+            raise RequestError.auth_required()
+
+        request = {"id": 70, "request": "session/request_permission",
+                   "params": {"sessionId": "s", "toolCall": {"toolCallId": "t"}, "options": []}}
+        self.script({"expect": "session/list"}, request,
+                    {"receive": [{"id": 70, "error": RequestError.auth_required().to_error_obj()}]},
+                    {"reply": "session/list", "result": {"sessions": []}})
+        owner = self.owner()
+        with patch.object(Client, "request_permission", staticmethod(refuse), create=True):
+            handle = await owner.acquire()
+            await asyncio.wait_for(handle.client.list_sessions(), 5)
+        for error in (None, "invalid", [], {}, {"code": "-32000"}):
+            owner._current.observe_login(StreamEvent(StreamDirection.INCOMING, {"error": error}))
         self.assertIsNone(owner.generation_to_replace())
 
     async def test_joined_native_rejection_still_shares_the_file_fallback(self):

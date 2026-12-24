@@ -7,14 +7,14 @@ from datetime import datetime
 from itertools import islice
 from pathlib import Path
 
-from acp import schema
+from acp import RequestError, schema
 from acp.client import ClientSideConnection
 
 from ...session_providers import DirectoryPage, SessionDirectory
 from ...session_views import SessionQuery
 from .. import limits
 from ..contracts import InputRejected, NativeThreadCatalogPage, NativeThreadMetadata, ThreadCatalogError
-from .process import AgyProcess
+from .process import LOGIN_REQUIRED, AgyProcess, login_required
 
 
 def native_timestamp(value: object) -> int | None:
@@ -75,6 +75,7 @@ async def exact_workspace_row(client: ClientSideConnection, session_id: str) -> 
         row = await find_session_row(client, session_id)
         if row is not None and Path(row.cwd).is_absolute():
             return row
-    except Exception:
-        raise InputRejected("无法核实工作目录。") from None
+    except Exception as error:
+        if isinstance(error, RequestError) and login_required(error):
+            raise InputRejected(LOGIN_REQUIRED + "本条消息未发送。") from None
     raise InputRejected("无法核实工作目录。")

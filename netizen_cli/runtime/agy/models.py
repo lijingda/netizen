@@ -68,19 +68,21 @@ class AgyStoredModels:
             self._creation.add_done_callback(lambda task: None if task.cancelled() else task.exception())
         try:
             return await asyncio.shield(self._creation)
-        except RequestError as error:
+        except RequestError:
             self._creation = None
-            if login_required(error):
-                self._process.reject_login(conn.generation)
-                raise ModelCatalogLoginRequired(LOGIN_REQUIRED) from None
             raise
 
     async def model_catalog(self) -> ModelCatalog:
-        async with asyncio.timeout(_CATALOG_READ_SECONDS), self._lock:
-            try:
-                conn = await self._process.acquire()
-            except AgyLoginRequired:
+        try:
+            return await self._read_catalog()
+        except (AgyLoginRequired, RequestError) as error:
+            if isinstance(error, AgyLoginRequired) or login_required(error):
                 raise ModelCatalogLoginRequired(LOGIN_REQUIRED) from None
+            raise
+
+    async def _read_catalog(self) -> ModelCatalog:
+        async with asyncio.timeout(_CATALOG_READ_SECONDS), self._lock:
+            conn = await self._process.acquire()
             opened = await self._open(conn)
 
             async def write(key: str, value: str) -> NativeModelOptions:
@@ -144,6 +146,8 @@ async def apply_opening_settings(stream: SessionStream, settings: BindingTurnSet
             async with asyncio.timeout(5):
                 result = await stream.connection.client.set_config_option(session_id=stream.session_id, config_id=key, value=value)
         except RequestError as error:
+            if login_required(error):
+                raise InputRejected(LOGIN_REQUIRED + "本条消息未发送。") from None
             detail = safe_error_text(str(error), limit=240)
             raise InputRejected(f"原生会话拒绝了模型设置：{detail}。请通过 /config 修改设置。") from None
         except asyncio.CancelledError:

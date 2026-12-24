@@ -6,7 +6,7 @@ from acp.client import ClientSideConnection
 from netizen_cli.bindings import BindingNotFound
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.prompt_inputs import PreparedPrompt
-from netizen_cli.runtime.agy.process import AgyUnavailable
+from netizen_cli.runtime.agy.process import LOGIN_REQUIRED, AgyUnavailable
 from netizen_cli.runtime.contracts import InputRejected, ReleaseDisposition, StopDisposition, SubmitDisposition, ThreadLifecycleError
 from tests.support.agy_channel import AgyChannelFixture
 from tests.support.channel_messages import FakeMessage
@@ -86,6 +86,19 @@ class AgySwitchTests(AgyChannelFixture, ScriptedAcpTest):
         self.script(*self.resume(), *prompt())
         await self.submit(admission, 2)
         self.assertIsNone(process.generation_to_replace())
+        self.assertEqual(self.modes(), [None, None])
+
+    async def test_cold_workspace_login_rejection_waits_for_next_input_to_resume(self):
+        await self.channel()
+        self.store.assign_native_thread_id(self.binding.id, "s")
+        self.script({"expect": "session/list"}, {"reply": "session/list", "error": LOGIN_ERROR}, *page())
+        await self.message("denied")
+        self.assertEqual(self.transport.replies, [("denied", LOGIN_REQUIRED + "本条消息未发送。")])
+        self.assertEqual(self.runtime.process.generation_to_replace(), 1)
+        await (await self.runtime.process.acquire()).client.list_sessions()
+        self.assertEqual(self.modes(), [None])
+        self.script(*self.resume(), *prompt())
+        await self.submit(await self.runtime.capture_submission_admission(self.binding.id), 2)
         self.assertEqual(self.modes(), [None, None])
 
     async def test_prompt_login_rejection_defers_replacement_while_another_binding_is_busy(self):

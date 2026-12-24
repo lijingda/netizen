@@ -217,7 +217,7 @@ AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy models
 
 - **两条都不能列出模型**：服务账号没有登录，或登录已过期且当前无法联网刷新。检查网络和代理，再用服务账号运行 `agy` 登录，然后重新发送消息，不需要重启。
 - **任一条能列出模型**：重新发送消息。仍然失败时，检查服务是否使用同一账号和 HOME，以及登录 shell 中的代理设置。
-- **账号不对**：密钥环或旧文件 `antigravity-oauth-token` 中留有其他账号的有效登录时，服务会直接使用那个账号，不报错。发一条消息，再用 `grep -h "authenticated successfully as" ~/.gemini/antigravity-cli/log/acp-server-*.log | tail -1` 核对服务实际使用的账号。
+- **账号不对**：密钥环或旧文件 `antigravity-oauth-token` 中留有其他账号的有效登录时，服务会直接使用那个账号，不报错。发一条消息，再用 `grep -h "authenticated successfully as" ~/.gemini/antigravity-cli/log/acp-server-*.log | tail -1` 核对最近一次登录使用的账号。日志由该系统账号下的所有 agy ACP 进程共用；运行多个 agy 实例时，这条命令不能区分实例。
 - **固定使用文件登录**：在服务账号的登录 shell 配置中设置上述变量并运行 `netizen restart`。这会使保存在密钥环中的登录对 agy 不可见，只在需要排除密钥环中的旧账号时使用。
 - **只有 API key**：仅设置 `GEMINI_API_KEY` 时，agy 要求 ACP 客户端另行选择认证方式，Netizen 不支持。
 

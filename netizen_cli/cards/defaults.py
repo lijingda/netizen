@@ -86,6 +86,7 @@ def defaults_card(
     notice_is_error: bool = False,
     *,
     form_view: SessionFormView,
+    catalog_error: str | None = None,
     workspace_options: Mapping[str, Any] | None = None,
     workspace_error: str | None = None,
     allow_workspace_selection: bool = False,
@@ -160,7 +161,7 @@ def defaults_card(
         project_select["initial_option"] = selected_value
     settings_elements = session_settings_form_elements(
         form_view=form_view,
-        prefix=_SESSION_PREFIX, settings=settings, catalog=catalog,
+        prefix=_SESSION_PREFIX, settings=settings, catalog=catalog, catalog_error=catalog_error,
         allow_context_mode=state["chat_kind"] == "group",
         grouped=True,
         settings_draft=draft["settings_draft"] if draft is not None else None,

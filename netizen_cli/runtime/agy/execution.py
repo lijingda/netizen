@@ -27,7 +27,7 @@ from ..execution_host import HostedExecution, HostedExecutions
 from ..turn_start import StartedTurn
 from .activity import ExecutionUpdate, SegmentActivity
 from .models import NativeModelOptions, model_options
-from .process import AgyConnection, AgyProcess, login_required
+from .process import AgyConnection, AgyProcess
 
 
 BACKGROUND_IDLE_GRACE_SECONDS = 3.0
@@ -258,8 +258,6 @@ class SessionStream:
         try:
             reply = await self.connection.client.prompt(session_id=self.session_id, prompt=[*blocks])
         except RequestError as error:
-            if login_required(error):
-                self._process.reject_login(self.connection.generation)
             detail: str | None = sanitize_activity_text(str(error)) or "agy 未接受这条消息。"
             rejection = (InputRejectedWithResult if opening and execution.writes == {write}
                          and segment.state is not ActiveState.OBSERVATION_UNAVAILABLE else InputRejected)

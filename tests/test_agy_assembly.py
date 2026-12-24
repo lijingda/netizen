@@ -37,10 +37,20 @@ from tests.test_agy_stored_models import catalogue, write
 
 class AgyAssemblyTests(ScriptedAcpTest):
     async def test_setup_probes_executable_and_handshake_before_root_writes_and_explains_access(self):
+        # The peer records reaching a barrier even when it is already released.
+        (self.directory / "release").touch()
+        unexpected = ({"expect": "session/new"}, {"barrier": "release"}, {"reply": "session/new", "error": LOGIN_ERROR})
+
+        def check_probe(count):
+            pids = self.starts()
+            self.assertEqual(len(pids), count)
+            self.assert_exited(pids[-1])
+            self.assertFalse((self.directory / "waiting").exists(), "setup sent session/new")
+
         root = self.directory / "instance"
         version = handshake()
         version["agentInfo"]["version"] = "1.5.31"
-        self.script(result=version)
+        self.script(result=version, login=unexpected)
         output, errors = io.StringIO(), io.StringIO()
         with self.environment(), patch("netizen_cli.cli_services.ServiceManager") as manager:
             manager.return_value.inspect.return_value = None
@@ -51,13 +61,14 @@ class AgyAssemblyTests(ScriptedAcpTest):
             self.assertIn("仅所有者本人", errors.getvalue())
             self.assertIn("不要在有其他成员的群聊中启用", errors.getvalue())
             self.assertFalse(root.exists())
-            self.assert_exited(self.starts()[0])
-            self.script(login=self.login(LOGIN_ERROR))
+            check_probe(1)
+            self.script(login=unexpected)
             await asyncio.to_thread(require_agy_available)
-            self.assert_exited(self.starts()[1])
+            check_probe(2)
             self.executable.rename(self.directory / "missing")
             with self.assertRaisesRegex(SetupError, "找不到 agy"):
                 await asyncio.to_thread(require_agy_available)
+            self.assertEqual(len(self.starts()), 2)
             (self.directory / "missing").rename(self.executable)
             def helper(module, arguments, **kwargs):
                 if module.endswith("feishu_app_onboarding"):
@@ -74,7 +85,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
             self.assertEqual(code, 0, output.getvalue())
             self.assertEqual(json.loads(output.getvalue())["backend"], "agy")
             manager.return_value.register.assert_called_once()
-            self.assert_exited(self.starts()[2])
+            check_probe(3)
         self.assertEqual(resolve_setup_backend(root, None), "agy")
         with self.assertRaisesRegex(SetupError, "fixed at setup"):
             resolve_setup_backend(root, "codex")

@@ -32,7 +32,7 @@ from .delivery import AgyDelivery, AgyReplyChannel
 from .catalog import exact_workspace_row
 from .execution import SessionStream
 from .lifecycle import AgyLifecycle
-from .process import AgyUnavailable, login_required
+from .process import AgyUnavailable
 from .models import ModelField, NativeModelOptions, apply_opening_settings, require_opening_settings
 from .session_resources import AgySessionResources
 from .sessions import AgySessions
@@ -159,8 +159,6 @@ class AgyOrdinarySessions(AgySessions):
             else:
                 error = CompactionFailed(f"agy 以 {result.stop_reason} 结束。")
         except RequestError as rejected:
-            if login_required(rejected):
-                self.process.reject_login(stream.connection.generation)
             error = CompactionFailed(sanitize_activity_text(str(rejected)) or "agy 未接受压缩请求。")
         except (ConnectionError, EOFError):
             await self.process.wait_for_exit(stream.connection.generation)

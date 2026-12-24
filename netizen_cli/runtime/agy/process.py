@@ -128,6 +128,11 @@ class _Generation:
     child: asyncio.subprocess.Process | None = None
     owner: asyncio.Task[None] | None = None
 
+    def observe_login(self, event: StreamEvent) -> None:
+        error = event.message.get("error")
+        if event.direction == StreamDirection.INCOMING and isinstance(error, dict) and login_required(error):
+            self.login_rejected = True
+
 
 # ACP reserves this code for a request that needs a login first.
 _AUTH_REQUIRED_CODE = -32000
@@ -136,8 +141,8 @@ LOGIN_REQUIRED = ("服务进程没有读到有效的 agy 登录。请确认服�
 FILE_LOGIN_NOTE = "> 服务环境中没有读到 agy 登录，已改用凭据文件中的登录。请确认账号无误，说明见部署文档“Antigravity 登录态”。"
 
 
-def login_required(error: RequestError) -> bool:
-    return error.code == _AUTH_REQUIRED_CODE
+def login_required(error: RequestError | dict[str, object]) -> bool:
+    return (error.code if isinstance(error, RequestError) else error.get("code")) == _AUTH_REQUIRED_CODE
 
 
 class AgyProcess:
@@ -225,11 +230,6 @@ class AgyProcess:
             return None
         self._login_notified = True
         return FILE_LOGIN_NOTE
-
-    def reject_login(self, generation: int) -> None:
-        current = self._current
-        if current is not None and current.number == generation:
-            current.login_rejected = True
 
     def generation_to_replace(self) -> int | None:
         current = self._current
@@ -339,7 +339,7 @@ class AgyProcess:
             async with spawn_agent_process(
                 self._client(current.number), program, "acp", "--dangerously-skip-permissions",
                 env=environment,
-                use_unstable_protocol=True, observers=[self._diagnostics],
+                use_unstable_protocol=True, observers=[self._diagnostics, current.observe_login],
                 transport_kwargs={"stderr": asyncio.subprocess.DEVNULL, "shutdown_timeout": 0.5},
             ) as (conn, child):
                 current.child = child
