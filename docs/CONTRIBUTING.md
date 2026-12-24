@@ -7,7 +7,7 @@
 
 ## 准备开发环境
 
-源码开发需要 Python 3.11-3.14 和 `venv`。CI 使用标准 CPython 构建，未单独覆盖
+源码开发需要 Python 3.11-3.15 和 `venv`。CI 使用标准 CPython 构建，未单独覆盖
 free-threaded 变体。macOS 与 Linux 都可以运行源码、本地门禁及相同的安装/服务命令；
 正式服务分别使用 macOS LaunchAgent 与 Linux systemd user manager。生产实现只有
 Python 包，不存在 Node.js/TypeScript 运行时、前端构建或 fallback。
@@ -59,7 +59,7 @@ start/resume、Side/fork 或子 agent 的模型执行加载，相关 live 验收
 Code mode 的 V8 运行时会预留大量虚拟地址空间，请勿用 `ulimit -v` 或 `prlimit --as` 限制它，
 如需限制内存，可在 Linux 上使用 cgroup，例如 `systemd-run --user --scope -p MemoryMax=4G make check-native`。
 面向 main 的 PR、main push 和手动触发均在 Linux 运行这组回归。Linux 的 `make check`
-覆盖 CPython 3.11–3.14，wheel 和 sdist 的隔离安装覆盖 3.11 和 3.14。main push 和手动触发
+覆盖 CPython 3.11–3.15，wheel 和 sdist 的隔离安装覆盖 3.11 和 3.15。main push 和手动触发
 另使用一台 macOS arm64 运行机，在 CPython 3.14 上依次执行 `make check`、原生隔离回归和
 wheel／sdist 隔离安装。
 

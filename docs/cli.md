@@ -6,7 +6,7 @@ Python 包模型。`netizen-cli` 自 0.10.0 起通过 PyPI 发行；包安装、
 
 ## 安装与首次使用
 
-使用 Python 3.11–3.14；后台服务支持 Linux systemd user 和 macOS GUI LaunchAgent。
+使用 Python 3.11–3.15；后台服务支持 Linux systemd user 和 macOS GUI LaunchAgent。
 Netizen 不下载 Python、不创建隐藏 venv。选择一个长期使用的环境：
 
 ```sh
