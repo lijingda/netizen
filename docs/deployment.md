@@ -95,7 +95,7 @@ purge 删除 Channel 数据库后受管工作区登记也消失；磁盘目录�
 
 ## 前置门禁
 
-Antigravity 实例先在服务账号下安装并登录 agy 1.5.32 或更高版本，确保登录 shell 的 PATH 可找到 `agy`，再运行 `netizen setup --backend agy`。之后升级 agy（包括 agy 的自动更新）不需要重启实例：实例在下一条空闲时到达的输入切换到新安装的版本；安装位置改到 PATH 中的其他目录时才需重启。setup 核验 ACP 握手；登录由 agy 自己管理。该实例只供所有者使用：飞书应用可用范围只含本人，不在有其他成员的群聊中启用。turbo 使用服务账号的文件权限：需要在飞书中确认的操作配置 `ask`（显示审批卡），禁止的操作配置 `deny`。
+Antigravity 实例先在服务账号下安装并登录 agy 1.5.32 或更高版本，确保登录 shell 的 PATH 可找到 `agy`，再运行 `netizen setup --backend agy`。之后升级 agy（包括 agy 的自动更新）不需要重启实例：实例在下一条空闲时到达的输入切换到新安装的版本；安装位置改到 PATH 中的其他目录时才需重启。setup 核验 ACP 握手；setup 不检查登录，登录由 agy 自己管理，见[Antigravity 登录态](#antigravity-登录态)。该实例只供所有者使用：飞书应用可用范围只含本人，不在有其他成员的群聊中启用。turbo 使用服务账号的文件权限：需要在飞书中确认的操作配置 `ask`（显示审批卡），禁止的操作配置 `deny`。
 
 使用需要 OpenAI 认证的提供方时，先在将运行 Netizen 的账户中通过 Codex CLI 或 Codex App 完成登录。若选择 CLI，可以
 独立确认：
@@ -201,6 +201,26 @@ container 两类 live probe。probe 要同时证明 lower/upper exact endpoint �
 倒序分页、sender name、机器人加入前已创建/历史受限的话题，以及早于 upper 但首个快照
 暂不可见的消息能在一次有界重读中收敛或被明确标成不完整。若平台表现为静默遗漏，必须
 保持 catch-up unavailable，不能用 generated SDK shape 或本地 Fake 代替这个 rollout gate。
+
+### Antigravity 登录态
+
+agy 把登录保存在系统密钥环或 `~/.gemini/antigravity-cli/` 下的文件里，并按运行环境选择位置。终端中有任一 `SSH_CONNECTION`、`SSH_CLIENT` 或 `SSH_TTY` 时，Linux 上的 agy 只用文件；Netizen 服务没有这些变量，会先读密钥环。macOS 上通过 SSH 登录时，钥匙串已解锁就用钥匙串，未解锁才写文件（依据 agy 1.5.16 更新说明，未实测）。1.6.1 和 1.6.4 从密钥环回退到文件时，找不到 SSH 登录写入的会话标记，因此**通过 SSH 登录 agy 后，终端可用而服务显示未登录**。这是上游缺陷，见 [antigravity-cli#2802](https://github.com/google-antigravity/antigravity-cli/issues/2802)。
+
+飞书提示服务没有读到 agy 登录时，用服务账号按服务的方式检查：
+
+```bash
+env -u SSH_CONNECTION -u SSH_CLIENT -u SSH_TTY agy models
+```
+
+如果提示 `Please sign in`，而直接运行 `agy models` 正常，在服务账号的登录 shell 配置（如 `~/.profile`）中加入下面一行，再运行 `netizen restart`：
+
+```bash
+export AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
+```
+
+- **只在上述情况设置。** 它让 agy 只读文件。登录保存在密钥环里时（例如在桌面终端或 Antigravity App 中登录），设置后反而显示未登录。上游修复后删除这一行。
+- **检查旧账号。** 密钥环或旧文件 `antigravity-oauth-token` 中留有其他账号的有效登录时，服务会直接使用那个账号，不报错。更换账号后发一条消息，再用 `grep -h "authenticated successfully as" ~/.gemini/antigravity-cli/log/acp-server-*.log | tail -1` 核对服务实际使用的账号。
+- **不支持只用 API key。** 仅设置 `GEMINI_API_KEY` 时，agy 要求 ACP 客户端另行选择认证方式，Netizen 不发送该请求。
 
 ### Codex SDK 升级审查
 

@@ -2,13 +2,15 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 from netizen_cli.bindings import BindingTurnSettings
-from netizen_cli.model_settings import DEFAULT_EFFORT_ID, ModelCatalogError
+from netizen_cli.model_settings import DEFAULT_EFFORT_ID, ModelCatalogError, ModelCatalogLoginRequired
 from netizen_cli.runtime.agy.models import AgyStoredModels
 from tests.support.agy_channel import AgyChannelFixture
 from tests.support.channel_cards import direct_card_event, form_values
 from tests.test_agy_execution import ERROR, expect_prompt, response, text_update
 from tests.test_agy_process import ScriptedAcpTest
 from tests.test_agy_session_resources import configs
+
+LOGIN_ERROR = {"code": -32000, "message": "Authentication required"}
 
 
 def catalogue(cwd=None, *, extra=False):
@@ -111,6 +113,30 @@ class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
             await first
         (self.directory / "catalog-created").touch()
         self.assertEqual((await provider.model_catalog()).default_model.id, "a")
+
+    async def test_missing_login_is_named_and_the_next_read_recovers(self):
+        cwd = self.directory / "catalog-cwd"
+        provider = AgyStoredModels(self.owner(), cwd)
+        self.script({"expect": "session/new"}, {"reply": "session/new", "error": LOGIN_ERROR}, *catalogue(cwd))
+        with self.assertRaisesRegex(ModelCatalogLoginRequired, "没有读到有效的 agy 登录"):
+            await provider.model_catalog()
+        self.assertEqual((await provider.model_catalog()).default_model.id, "a")
+
+    async def test_cards_and_input_name_a_missing_login_but_not_other_rejections(self):
+        await self.channel()
+        login, other = "没有读到有效的 agy 登录", "暂不可用"
+        cases = [(command, error, shown, hidden)
+                 for error, shown, hidden in ((LOGIN_ERROR, login, other), (ERROR, other, login))
+                 for command in ("/new", "/config")]
+        cases += [("hello", LOGIN_ERROR, login, "未接受"), ("hello", ERROR, "未接受创建或恢复会话", login)]
+        self.script(*(step for _, error, _, _ in cases
+                      for step in ({"expect": "session/new"}, {"reply": "session/new", "error": error})))
+        for index, (text, error, shown, hidden) in enumerate(cases):
+            with self.subTest(text=text, code=error["code"]):
+                await self.message(f"m{index}", text)
+                reply = str(self.transport.replies[-1])
+                self.assertIn(shown, reply)
+                self.assertNotIn(hidden, reply)
 
     async def test_new_card_saves_a_validated_choice_without_speed(self):
         await self.channel()

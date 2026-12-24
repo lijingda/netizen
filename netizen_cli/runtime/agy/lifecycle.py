@@ -30,7 +30,9 @@ from ..contracts import (
 from .catalog import exact_workspace_row, find_session_row
 from .execution import SessionMetadata, SessionStream
 from .models import model_options
-from .process import AgyConnection, AgyUnavailable, CleanerNonzeroExit, valid_session_id
+from .process import (
+    LOGIN_REQUIRED, AgyConnection, AgyUnavailable, CleanerNonzeroExit, login_required, valid_session_id,
+)
 
 if TYPE_CHECKING:
     from .ordinary import AgyOrdinarySessions
@@ -276,9 +278,10 @@ class AgyLifecycle(ForkPublications):
             except BuiltinSkillError:
                 self._release_claim(claim_key)  # Session resource preparation precedes the native request.
                 raise
-            except RequestError:
+            except RequestError as error:
                 self._release_claim(claim_key)
-                raise ThreadLifecycleError("agy 未接受创建分支的请求。") from None
+                raise ThreadLifecycleError(LOGIN_REQUIRED if login_required(error)
+                                           else "agy 未接受创建分支的请求。") from None
             except Exception:
                 raise ThreadLifecycleError("无法确认分支是否已经创建，请先核查会话。") from None
         child = response.session_id

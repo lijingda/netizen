@@ -12,11 +12,11 @@ from acp import RequestError, schema
 from ...bindings import BindingTurnSettings
 from ...model_settings import (
     DEFAULT_EFFORT_ID, STANDARD_SERVICE_TIER_ID, EffortOption, ModelCatalog, ModelCatalogError,
-    ModelOption, TurnModelSettings, effort_label,
+    ModelCatalogLoginRequired, ModelOption, TurnModelSettings, effort_label,
 )
 from ...error_text import safe_error_text
 from ..contracts import InputRejected
-from .process import AgyProcess
+from .process import LOGIN_REQUIRED, AgyProcess, login_required
 
 if TYPE_CHECKING:
     from .execution import SessionStream
@@ -68,8 +68,10 @@ class AgyStoredModels:
                 self._creation.add_done_callback(lambda task: None if task.cancelled() else task.exception())
             try:
                 opened = await asyncio.shield(self._creation)
-            except RequestError:
+            except RequestError as error:
                 self._creation = None
+                if login_required(error):
+                    raise ModelCatalogLoginRequired(LOGIN_REQUIRED) from None
                 raise
 
             async def write(key: str, value: str) -> NativeModelOptions:

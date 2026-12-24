@@ -24,6 +24,14 @@ class ModelCatalogError(ValueError):
     pass
 
 
+class ModelCatalogLoginRequired(ModelCatalogError):
+    """The backend reported a missing login. The message is ready to show to the user."""
+
+
+def catalog_failure_text(error: Exception, fallback: str) -> str:
+    return str(error) if isinstance(error, ModelCatalogLoginRequired) else fallback
+
+
 @dataclass(frozen=True, slots=True)
 class EffortOption:
     id: str

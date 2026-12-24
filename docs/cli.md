@@ -40,7 +40,7 @@ netizen status --root /absolute/path/to/.netizen
 
 首次 setup 默认使用 Codex，也可运行 `netizen setup --backend agy` 选择 Antigravity。后端按 root 固定，重做 setup 沿用已有选择，历史配置缺少 `instance.backend` 时使用 Codex。
 
-选择 agy 前，用服务账号安装并登录 agy 1.5.32 或更高版本。setup 检查可执行文件、ACP 版本和所需能力。此实例只供所有者本人使用：飞书应用的可用范围只设本人，不在有其他成员的群聊中启用。
+选择 agy 前，用服务账号安装并登录 agy 1.5.32 或更高版本。setup 检查可执行文件、ACP 版本和所需能力，不检查登录；通过 SSH 登录 agy 时先看[Antigravity 登录态](deployment.md#antigravity-登录态)。此实例只供所有者本人使用：飞书应用的可用范围只设本人，不在有其他成员的群聊中启用。
 
 本机受信操作者也可手填当前应用下的 Open ID，支持人和 Agent 的非交互流程：
 

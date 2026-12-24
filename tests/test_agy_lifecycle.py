@@ -79,6 +79,8 @@ class AgyLifecycleTests(AgyChannelFixture, ScriptedAcpTest):
         self.script(*self.fork_steps()[:-1], {"barrier": "cancelled"}, {"expect": "$/cancel_request"},
                     {"reply": "session/fork", "result": {"sessionId": CHILD}},
                     *self.fork_steps()[:-1], {"reply": "session/fork", "error": ERROR},
+                    *self.fork_steps()[:-1], {"reply": "session/fork",
+                                              "error": {"code": -32000, "message": "Authentication required"}},
                     *page(self.row), {"barrier": "exit"}, "exit")
 
         async def copy():
@@ -93,6 +95,8 @@ class AgyLifecycleTests(AgyChannelFixture, ScriptedAcpTest):
             await fork
         (self.directory / "cancelled").touch()
         with self.assertRaisesRegex(ThreadLifecycleError, "未接受"):
+            await copy()
+        with self.assertRaisesRegex(ThreadLifecycleError, "没有读到有效的 agy 登录"):
             await copy()
         self.assertEqual(self.runtime.unadopted, {})
         self.assertTrue(self.life.unbound_usage(self.directory))

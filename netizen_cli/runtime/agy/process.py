@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from uuid import UUID, uuid4
 
-from acp import Client, schema, spawn_agent_process
+from acp import Client, RequestError, schema, spawn_agent_process
 from acp.client import ClientSideConnection
 from acp.connection import StreamDirection, StreamEvent
 from acp.schema import InitializeResponse, SessionNotification
@@ -118,6 +118,16 @@ class _Generation:
     stop: asyncio.Event = field(default_factory=asyncio.Event)
     child: asyncio.subprocess.Process | None = None
     owner: asyncio.Task[None] | None = None
+
+
+# ACP reserves this code for a request that needs a login first.
+_AUTH_REQUIRED_CODE = -32000
+LOGIN_REQUIRED = ("服务进程没有读到有效的 agy 登录。请用服务账号登录 agy；"
+                  "如果终端里已经登录，请按部署文档“Antigravity 登录态”处理。")
+
+
+def login_required(error: RequestError) -> bool:
+    return error.code == _AUTH_REQUIRED_CODE
 
 
 class AgyProcess:

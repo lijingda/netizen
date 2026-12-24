@@ -23,7 +23,7 @@ from .catalog import exact_workspace_row, session_directory
 from .models import NativeModelOptions, model_options
 from .session_resources import AgySessionResources, decode_caller
 from .execution import SegmentDisplay, SessionMetadata, SessionStream
-from .process import AgyConnection, AgyProcess
+from .process import LOGIN_REQUIRED, AgyConnection, AgyProcess, login_required
 
 
 class _Client:
@@ -222,7 +222,9 @@ class AgySessions:
                     if self.pending_metadata.get(session_id) is pending:
                         del self.pending_metadata[session_id]
                 options = resumed.config_options
-        except RequestError:
+        except RequestError as error:
+            if login_required(error):
+                raise InputRejected(LOGIN_REQUIRED + "本条消息未发送。") from None
             raise InputRejected("agy 未接受创建或恢复会话的请求。") from None
         except (Exception, asyncio.CancelledError) as error:
             self._uncertain[binding_id] = handle.generation if binding.native_thread_id else None
