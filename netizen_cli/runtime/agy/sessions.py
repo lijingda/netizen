@@ -23,7 +23,7 @@ from .catalog import exact_workspace_row, session_directory
 from .models import NativeModelOptions, model_options
 from .session_resources import AgySessionResources, decode_caller
 from .execution import SegmentDisplay, SessionMetadata, SessionStream
-from .process import AgyConnection, AgyProcess
+from .process import LOGIN_REQUIRED, AgyConnection, AgyProcess, login_required
 
 
 class _Client:
@@ -86,7 +86,7 @@ class AgySessions:
     def __init__(
         self, bindings: BindingStore, admission: OrdinaryAdmission, host: HostedExecutions, display: SegmentDisplay,
         defaults: Callable[[], ProgressCardSettings],
-        resources: AgySessionResources, blocked_by_lifecycle: Callable[[str], bool],
+        resources: AgySessionResources, blocked_by_lifecycle: Callable[[str], bool], *, login_cwd: Path | None,
     ) -> None:
         self.resources = resources
         self._blocked = blocked_by_lifecycle
@@ -110,7 +110,7 @@ class AgySessions:
         self._uncertain: dict[str, int | None] = {}
         # Client is the SDK's full protocol. Its public router supports partial clients,
         # returning method-not-found for omitted callbacks.
-        self.process = AgyProcess(lambda n: cast(Client, _Client(self, n)), self._exited)
+        self.process = AgyProcess(lambda n: cast(Client, _Client(self, n)), self._exited, login_cwd=login_cwd)
         self.directory = session_directory(self.process)
 
     def is_compacting(self, binding_id: str) -> bool:
@@ -182,8 +182,10 @@ class AgySessions:
     ) -> SessionStream:
         """Called under the Binding lock. A cold native ID must bring its own proven cwd."""
         binding = self._bindings.get(binding_id)
-        if self.number is not None and self.process.installed_changed() and self._idle_for_switch(binding_id):
-            handle = await self._switch(self.number)
+        # A catalog read can start a process before any session has joined its generation.
+        number = self.process.generation_to_replace()
+        if number is not None and self._idle_for_switch(binding_id):
+            handle = await self._switch(number)
         else:
             handle = await self.acquire_generation()
         if self.uncertain_attachment(binding_id):
@@ -222,7 +224,9 @@ class AgySessions:
                     if self.pending_metadata.get(session_id) is pending:
                         del self.pending_metadata[session_id]
                 options = resumed.config_options
-        except RequestError:
+        except RequestError as error:
+            if login_required(error):
+                raise InputRejected(LOGIN_REQUIRED + "本条消息未发送。") from None
             raise InputRejected("agy 未接受创建或恢复会话的请求。") from None
         except (Exception, asyncio.CancelledError) as error:
             self._uncertain[binding_id] = handle.generation if binding.native_thread_id else None

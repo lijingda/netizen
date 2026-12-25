@@ -11,7 +11,7 @@ from ..bindings import BindingQueryBusy, BindingQueryClosed, BindingQueryTimeout
 from ..channel.messages import public_chat_kind
 from ..chat_targets import ChatTargetError, ChatTargetValidator
 from ..domain import MentionContextMode
-from ..model_settings import ModelCatalogError, STANDARD_SERVICE_TIER_ID, StoredModelSettings
+from ..model_settings import ModelCatalogError, STANDARD_SERVICE_TIER_ID, StoredModelSettings, catalog_failure_text
 from ..projects import Project, ProjectError, ProjectRegistry
 from ..worktrees.policy import WorkspacePolicy, WorkspacePolicyError
 from ..session_settings import SessionFormView, SessionSettings, SessionSettingsError
@@ -279,8 +279,9 @@ class SessionDefaultsService:
                 if self._form.model_editable:
                     assert self._stored_models is not None
                     catalog = await self._stored_models.model_catalog()
-        except Exception:
-            error = f"{self._form.backend_name} 模型目录暂不可用；可以选择{self._form.inherited_source}，稍后再选择模型。"
+        except Exception as failure:
+            error = catalog_failure_text(
+                failure, f"{self._form.backend_name} 模型目录暂不可用；可以选择{self._form.inherited_source}，稍后再选择模型。")
         workspace_options = None
         workspace_error = None
         if project is not None:

@@ -12,11 +12,11 @@ from acp import RequestError, schema
 from ...bindings import BindingTurnSettings
 from ...model_settings import (
     DEFAULT_EFFORT_ID, STANDARD_SERVICE_TIER_ID, EffortOption, ModelCatalog, ModelCatalogError,
-    ModelOption, TurnModelSettings, effort_label,
+    ModelCatalogLoginRequired, ModelOption, TurnModelSettings, effort_label,
 )
 from ...error_text import safe_error_text
 from ..contracts import InputRejected
-from .process import AgyProcess
+from .process import LOGIN_REQUIRED, AgyConnection, AgyLoginRequired, AgyProcess, login_required
 
 if TYPE_CHECKING:
     from .execution import SessionStream
@@ -57,20 +57,33 @@ class AgyStoredModels:
         self._generation: int | None = None
         self._creation: asyncio.Task[schema.NewSessionResponse] | None = None
 
+    async def _open(self, conn: AgyConnection) -> schema.NewSessionResponse:
+        if conn.opened is not None:
+            return conn.opened
+        if self._creation is None or conn.generation != self._generation:
+            self._cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self._generation = conn.generation
+            # Reuse even a late response. Cancelling this caller cannot undo session/new.
+            self._creation = asyncio.create_task(conn.client.new_session(cwd=str(self._cwd), mcp_servers=[]))
+            self._creation.add_done_callback(lambda task: None if task.cancelled() else task.exception())
+        try:
+            return await asyncio.shield(self._creation)
+        except RequestError:
+            self._creation = None
+            raise
+
     async def model_catalog(self) -> ModelCatalog:
+        try:
+            return await self._read_catalog()
+        except (AgyLoginRequired, RequestError) as error:
+            if isinstance(error, AgyLoginRequired) or login_required(error):
+                raise ModelCatalogLoginRequired(LOGIN_REQUIRED) from None
+            raise
+
+    async def _read_catalog(self) -> ModelCatalog:
         async with asyncio.timeout(_CATALOG_READ_SECONDS), self._lock:
             conn = await self._process.acquire()
-            if self._creation is None or conn.generation != self._generation:
-                self._cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
-                self._generation = conn.generation
-                # Reuse even a late response. Cancelling this caller cannot undo session/new.
-                self._creation = asyncio.create_task(conn.client.new_session(cwd=str(self._cwd), mcp_servers=[]))
-                self._creation.add_done_callback(lambda task: None if task.cancelled() else task.exception())
-            try:
-                opened = await asyncio.shield(self._creation)
-            except RequestError:
-                self._creation = None
-                raise
+            opened = await self._open(conn)
 
             async def write(key: str, value: str) -> NativeModelOptions:
                 result = await conn.client.set_config_option(session_id=opened.session_id, config_id=key, value=value)
@@ -133,6 +146,8 @@ async def apply_opening_settings(stream: SessionStream, settings: BindingTurnSet
             async with asyncio.timeout(5):
                 result = await stream.connection.client.set_config_option(session_id=stream.session_id, config_id=key, value=value)
         except RequestError as error:
+            if login_required(error):
+                raise InputRejected(LOGIN_REQUIRED + "本条消息未发送。") from None
             detail = safe_error_text(str(error), limit=240)
             raise InputRejected(f"原生会话拒绝了模型设置：{detail}。请通过 /config 修改设置。") from None
         except asyncio.CancelledError:

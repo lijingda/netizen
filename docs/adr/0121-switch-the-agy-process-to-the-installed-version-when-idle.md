@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-12-17
 amends: 0116
+amended_by: 0125
 related: 0022, 0112, 0117
 ---
 

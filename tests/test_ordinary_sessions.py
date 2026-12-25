@@ -446,7 +446,8 @@ class AgyOrdinaryPortContractTests(OrdinaryPortContract, ScriptedAcpTest):
         await ScriptedAcpTest.asyncSetUp(self)
         self.script("ordinary-contract")
         with self.environment():
-            self.runtime = self.ordinary = AgyOrdinarySessions(self.store, defaults=ProgressCardSettings, resources=self.resources)
+            self.runtime = self.ordinary = AgyOrdinarySessions(self.store, defaults=ProgressCardSettings,
+                resources=self.resources, login_cwd=self.login_cwd)
         sink = Mock(blocking_requests=None, open_dispatched_turn=AsyncMock(), handle_ordinary_completion=self.outcomes.put)
         self.ordinary.attach_channel(sink)
         self.addAsyncCleanup(self.runtime.close)

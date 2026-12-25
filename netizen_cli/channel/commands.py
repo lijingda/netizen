@@ -53,6 +53,7 @@ from ..experience import (
     InvalidInteraction,
 )
 from ..external_calls import external_call
+from ..model_settings import catalog_failure_text
 from ..management import (
     CurrentBindingChanged,
     CurrentBindingTarget,
@@ -325,7 +326,7 @@ class CommandChannel(CardControlChannel):
                 "native model catalog unavailable for /config settings",
                 extra={"error_type": type(error).__name__},
             )
-            catalog_error = self._session_form.catalog_error
+            catalog_error = catalog_failure_text(error, self._session_form.catalog_error)
         await self._reply(
             message,
             config_card(

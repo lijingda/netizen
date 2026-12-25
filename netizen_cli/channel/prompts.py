@@ -45,7 +45,7 @@ from ..domain import (
     PromptInput,
 )
 from ..worktrees.errors import WorktreeError
-from ..model_settings import ModelCatalogError
+from ..model_settings import ModelCatalogError, catalog_failure_text
 from ..image_inputs import (
     ImageReference,
     normalized_message_type,
@@ -183,14 +183,15 @@ class PromptChannel(NativeReplyChannel):
         assert service is not None
         view = await service.manage({"mode": "view", "chat_id": scope.chat_id})
         catalog = None
+        catalog_error = None
         try:
             async with asyncio.timeout(5):
                 if self._session_form.model_editable:
                     catalog = await required(self._management.stored_models).model_catalog()
-        except Exception:
+        except Exception as error:
             # Existing defaults must remain inspectable/deletable even when
             # the native model catalog is unavailable.
-            pass
+            catalog_error = catalog_failure_text(error, "")
         effective = view["exact"] if view["exact"] is not None else view["effective"]
         project_alias = draft["project"] if draft is not None else effective["project"] if effective else None
         workspace_options = None
@@ -205,7 +206,7 @@ class PromptChannel(NativeReplyChannel):
             except WorktreeError as error:
                 workspace_error = str(error) + " 原 worktree 使用方式已保留，请重新加载或选择有效策略。"
         return defaults_card(
-            scope, view, self._projects.list(), catalog,
+            scope, view, self._projects.list(), catalog, catalog_error=catalog_error,
             notice=notice, notice_is_error=notice_is_error, form_view=self._session_form,
             workspace_options=workspace_options, workspace_error=workspace_error,
             allow_workspace_selection=worktrees is not None, draft=draft,

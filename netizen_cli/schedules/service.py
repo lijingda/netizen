@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from ..bindings import BindingNotFound, BindingQuery, BindingQueryBusy, BindingQueryClosed, BindingQueryTimeout, BindingStore, ProjectConflict, ProjectDeleting, ProjectDisabled, ProjectNotFound, ScopeNotFound
 from ..channel.messages import public_chat_kind
 from ..chat_targets import ChatTargetError, ChatTargetValidator
-from ..model_settings import ModelCatalog, ModelCatalogError, STANDARD_SERVICE_TIER_ID, StoredModelSettings
+from ..model_settings import ModelCatalog, ModelCatalogError, STANDARD_SERVICE_TIER_ID, StoredModelSettings, catalog_failure_text
 from ..backends import BackendPolicy, BackendUnsupported, CapabilityItem, OperationId
 from ..skill_references import InvalidSkillReference, parse_skill_references
 from ..session_settings import SessionSettings, SessionSettingsError
@@ -492,8 +492,9 @@ class ScheduleService:
             async with asyncio.timeout(5):
                 assert self._stored_models is not None
                 return await self._stored_models.model_catalog(), None
-        except Exception:
-            return None, {"code": "model_catalog_unavailable", "message": f"{self._policy.display_name} 模型目录暂不可用；可保留已有模型设置或选择{self._policy.inherited_model_label}，稍后再选择新模型。"}
+        except Exception as error:
+            return None, {"code": "model_catalog_unavailable", "message": catalog_failure_text(
+                error, f"{self._policy.display_name} 模型目录暂不可用；可保留已有模型设置或选择{self._policy.inherited_model_label}，稍后再选择新模型。")}
 
     async def _resolve_session_settings(self, request: Mapping[str, Any], *, binding: Any = None,
                                         previous: SessionSettings | None = None, chat_kind: str | None = None) -> SessionSettings:

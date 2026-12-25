@@ -113,7 +113,8 @@ class Probe:
         await self.start_process()
 
     async def start_process(self):
-        self.runtime = AgyOrdinarySessions(self.store, defaults=ProgressCardSettings, resources=self.resources)
+        self.runtime = AgyOrdinarySessions(self.store, defaults=ProgressCardSettings, resources=self.resources,
+                                           login_cwd=self.cwd.parent / "model-catalog")
         self.runtime.attach_channel(self)
         self.stack.push_async_callback(self.runtime.close)
         await self.runtime.acquire_generation()
@@ -457,7 +458,8 @@ class Probe:
             project_alias="probe", creator_id="probe")
         live = await self.prompt("Reply READY.")
         check(await self.runtime.lifecycle.release_exact(self.binding.id) is ReleaseDisposition.RELEASED, "local-close")
-        other = AgyOrdinarySessions(self.store, defaults=ProgressCardSettings, resources=self.resources)
+        other = AgyOrdinarySessions(self.store, defaults=ProgressCardSettings, resources=self.resources,
+                                    login_cwd=self.cwd.parent / "model-catalog")
         other.attach_channel(self)
         self.stack.push_async_callback(other.close)
         await other.activate_exact(self.binding.id)

@@ -92,7 +92,8 @@ linked design section or ADR; read them before changing that boundary.
 - The native agent controls model, tools, Skills, MCP, sandboxing, permissions and
   environment policy. Netizen's public overrides are only those documented for each
   backend: Codex in [Native environment](docs/design.md#原生环境与能力配置), agy (turbo
-  start and stored Model/Effort intent) in the [Antigravity adapter](docs/design.md#antigravity-适配器).
+  start, stored Model/Effort intent and the ADR 0125 file-login fallback) in the
+  [Antigravity adapter](docs/design.md#antigravity-适配器).
   They never write user configuration, replace user MCP entries, or override
   developer/base instructions.
 - Preserve native capabilities; users disable them in native settings. A per-session

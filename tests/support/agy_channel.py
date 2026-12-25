@@ -34,7 +34,7 @@ class AgyChannelFixture:
         progress = ProgressCardConfigService()
         with self.environment():
             self.runtime = AgyOrdinarySessions(self.store, defaults=lambda: progress.current,
-                blocked_by_lifecycle=self.blocked, resources=self.resources)
+                blocked_by_lifecycle=self.blocked, resources=self.resources, login_cwd=self.login_cwd)
         backend = agy_backend(self.runtime, self.directory)
         if policy is not None:
             backend = replace(backend, policy=policy)

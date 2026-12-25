@@ -6,7 +6,7 @@ from acp.client import ClientSideConnection
 from netizen_cli.bindings import BindingNotFound
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.prompt_inputs import PreparedPrompt
-from netizen_cli.runtime.agy.process import AgyUnavailable
+from netizen_cli.runtime.agy.process import LOGIN_REQUIRED, AgyUnavailable
 from netizen_cli.runtime.contracts import InputRejected, ReleaseDisposition, StopDisposition, SubmitDisposition, ThreadLifecycleError
 from tests.support.agy_channel import AgyChannelFixture
 from tests.support.channel_messages import FakeMessage
@@ -15,7 +15,7 @@ from tests.test_agy_blocking import PERMISSION
 from tests.test_agy_catalog import page
 from tests.test_agy_execution import DAEMON, expect_prompt, response, text_update, update_batch
 from tests.test_agy_lifecycle import CHILD, SOURCE, close
-from tests.test_agy_process import INITIALIZE, ScriptedAcpTest, handshake
+from tests.test_agy_process import INITIALIZE, LOGIN_ERROR, ScriptedAcpTest, handshake
 
 
 COMMANDS = {"session": SOURCE, "update": {"sessionUpdate": "available_commands_update",
@@ -72,6 +72,48 @@ class AgySwitchTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertEqual(len(self.starts()), 2)
         self.assert_exited(self.starts()[0])
 
+    async def test_resume_login_rejection_replaces_only_on_next_idle_input(self):
+        await self.channel()
+        self.store.assign_native_thread_id(self.binding.id, "s")
+        self.script(*self.resume()[:-1], {"reply": "session/resume", "error": LOGIN_ERROR}, *page())
+        admission = await self.runtime.capture_submission_admission(self.binding.id)
+        with self.assertRaisesRegex(InputRejected, "没有读到有效的 agy 登录"):
+            await self.submit(admission, 1)
+        process = self.runtime.process
+        self.assertEqual(process.generation_to_replace(), 1)
+        await (await process.acquire()).client.list_sessions()
+        self.assertEqual(self.modes(), [None])
+        self.script(*self.resume(), *prompt())
+        await self.submit(admission, 2)
+        self.assertIsNone(process.generation_to_replace())
+        self.assertEqual(self.modes(), [None, None])
+
+    async def test_cold_workspace_login_rejection_waits_for_next_input_to_resume(self):
+        await self.channel()
+        self.store.assign_native_thread_id(self.binding.id, "s")
+        self.script({"expect": "session/list"}, {"reply": "session/list", "error": LOGIN_ERROR}, *page())
+        await self.message("denied")
+        self.assertEqual(self.transport.replies, [("denied", LOGIN_REQUIRED + "本条消息未发送。")])
+        self.assertEqual(self.runtime.process.generation_to_replace(), 1)
+        await (await self.runtime.process.acquire()).client.list_sessions()
+        self.assertEqual(self.modes(), [None])
+        self.script(*self.resume(), *prompt())
+        await self.submit(await self.runtime.capture_submission_admission(self.binding.id), 2)
+        self.assertEqual(self.modes(), [None, None])
+
+    async def test_prompt_login_rejection_defers_replacement_while_another_binding_is_busy(self):
+        await self.attach_pair(expect_prompt("denied"), {"reply": "denied", "error": LOGIN_ERROR}, *prompt(SOURCE))
+        await self.message("denied")
+        self.assertTrue(await self.runtime.wait_idle(5))
+        self.assertIn("Authentication required", str(self.transport.replies))
+        self.assertEqual(self.process.generation_to_replace(), 1)
+        self.script(*self.resume(), *prompt())
+        async with self.runtime.lock(self.a.binding_id):
+            await self.submit(self.b, 1)
+        self.assertEqual(self.modes(), [None])
+        await self.submit(await self.runtime.capture_submission_admission(self.a.binding_id), 2)
+        self.assertEqual(self.modes(), [None, None])
+
     async def test_other_binding_submits_admission_captured_before_switch(self):
         await self.attach_pair()
         self.replace_executable()
@@ -85,7 +127,7 @@ class AgySwitchTests(AgyChannelFixture, ScriptedAcpTest):
         await self.attach_pair({"barrier": "exit"})
         await self.at_barrier()
         self.replace_executable()
-        self.steps(INITIALIZE, {"barrier": "ready"}, {"reply": "initialize", "result": handshake()}, *steps)
+        self.steps(INITIALIZE, {"barrier": "ready"}, {"reply": "initialize", "result": handshake()}, *self.login(), *steps)
         old = self.process._current
         started = asyncio.Event()
 
@@ -195,7 +237,7 @@ class AgySwitchTests(AgyChannelFixture, ScriptedAcpTest):
         self.script(*self.resume(), *prompt())
         await self.submit(self.a, 1)
         self.assertEqual(len(self.starts()), 1)
-        self.assertTrue(self.process.installed_changed())
+        self.assertEqual(self.process.generation_to_replace(), 1)
 
     async def test_other_binding_lock_defers_switch(self):
         await self.attach_pair(*prompt())

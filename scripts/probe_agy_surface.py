@@ -153,7 +153,7 @@ class CatalogProcess(AgyProcess):
     """Borrow the probe's connection so even a version below the production floor can be compared."""
 
     def __init__(self, client: ClientSideConnection):
-        self.connection = AgyConnection(1, client)
+        self.connection = AgyConnection(1, client, opened=None)
 
     async def acquire(self) -> AgyConnection:
         return self.connection

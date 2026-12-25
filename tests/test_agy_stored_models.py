@@ -2,12 +2,14 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 from netizen_cli.bindings import BindingTurnSettings
-from netizen_cli.model_settings import DEFAULT_EFFORT_ID, ModelCatalogError
+from netizen_cli.model_settings import DEFAULT_EFFORT_ID, ModelCatalogError, ModelCatalogLoginRequired
 from netizen_cli.runtime.agy.models import AgyStoredModels
+from netizen_cli.runtime.agy.process import LOGIN_REQUIRED
 from tests.support.agy_channel import AgyChannelFixture
 from tests.support.channel_cards import direct_card_event, form_values
+from tests.test_agy_catalog import page
 from tests.test_agy_execution import ERROR, expect_prompt, response, text_update
-from tests.test_agy_process import ScriptedAcpTest
+from tests.test_agy_process import LOGIN_ERROR, ScriptedAcpTest
 from tests.test_agy_session_resources import configs
 
 
@@ -39,7 +41,7 @@ def write(field, value, *, model="b", effort="small", error=None, session="s"):
 
 class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
     async def test_catalog_restores_carried_effort_before_each_switch_and_across_reads(self):
-        cwd = self.directory / "catalog-cwd"
+        cwd = self.login_cwd
         provider = AgyStoredModels(self.owner(), cwd)
         menu = [{"value": key, "name": key} for key in ("a", "none", "b", "large-only")]
 
@@ -62,29 +64,29 @@ class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
                  *switch("a", "small"), *switch("large-only", "large")]
         self.script({"expect": "session/new"},
                     {"reply": "session/new", "result": {"sessionId": "catalog", "configOptions": options("a", "small")}},
-                    *switch("a", "small"), *sweep, *switch("a", "large"), *restore, *sweep)
+                    *switch("a", "small"), *sweep, *switch("a", "large"), *restore, *sweep, login=())
         first = await provider.model_catalog()
         self.assertEqual([m.default_effort_id for m in first.models],
                          ["small", DEFAULT_EFFORT_ID, "small", "large"])
         self.assertEqual(await provider.model_catalog(), first)
 
     async def test_unconfirmed_restore_retries_on_same_catalog_session_on_next_read(self):
-        cwd = self.directory / "catalog-cwd"
+        cwd = self.login_cwd
         provider = AgyStoredModels(self.owner(), cwd)
         refresh = write("model", "a", model="a", effort="large", session="catalog")
         self.script(*catalogue(cwd)[:2], *refresh,
                     *write("thought_level", "small", model="a", effort="large", session="catalog"),
                     *refresh, *write("thought_level", "small", model="a", session="catalog"),
-                    *write("model", "b", session="catalog"))
+                    *write("model", "b", session="catalog"), login=())
         with self.assertRaisesRegex(ModelCatalogError, "模型目录暂不可用。"):
             await provider.model_catalog()
         self.assertEqual((await provider.model_catalog()).default_model.default_effort_id, "small")
 
     async def test_catalog_sweeps_models_per_read_and_initializes_once_per_generation(self):
-        cwd = self.directory / "catalog-cwd"
+        cwd = self.login_cwd
         owner = self.owner()
         provider = AgyStoredModels(owner, cwd)
-        self.script(*catalogue(cwd), *catalogue(extra=True), {"barrier": "finish"}, "exit")
+        self.script(*catalogue(cwd), *catalogue(extra=True), {"barrier": "finish"}, "exit", login=())
         first, second = await asyncio.gather(provider.model_catalog(), provider.model_catalog())
         self.assertEqual(second.models[:-1], first.models)
         self.assertEqual((second.models[-1].id, second.models[-1].display_name), ("d", "Delta"))
@@ -94,16 +96,16 @@ class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
                           (DEFAULT_EFFORT_ID, (DEFAULT_EFFORT_ID,), ())])
         self.assertIsNone(first.resolve(model_id="c", effort_id=DEFAULT_EFFORT_ID, service_tier_id="default").effort)
         await self.at_barrier()
-        self.script(*catalogue(cwd))
+        self.script(*catalogue(cwd), login=())
         (self.directory / "finish").touch()
         await self.next_exit()
         self.assertEqual(await provider.model_catalog(), first)
 
     async def test_cancelled_catalog_caller_reuses_the_late_creation_response(self):
-        cwd = self.directory / "catalog-cwd"
+        cwd = self.login_cwd
         provider = AgyStoredModels(self.owner(), cwd)
         initial, *remaining = catalogue(cwd)
-        self.script(initial, {"barrier": "catalog-created"}, *remaining)
+        self.script(initial, {"barrier": "catalog-created"}, *remaining, login=self.login(ERROR))
         first = asyncio.create_task(provider.model_catalog())
         await self.at_barrier()
         first.cancel()
@@ -112,9 +114,86 @@ class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
         (self.directory / "catalog-created").touch()
         self.assertEqual((await provider.model_catalog()).default_model.id, "a")
 
+    async def test_missing_login_is_named_and_the_next_read_recovers(self):
+        provider = AgyStoredModels(self.owner(), self.login_cwd)
+        self.script(login=self.login(LOGIN_ERROR))
+        with self.assertRaisesRegex(ModelCatalogLoginRequired, "没有读到有效的 agy 登录"):
+            await provider.model_catalog()
+        self.script(*catalogue(self.login_cwd), login=())
+        self.assertEqual((await provider.model_catalog()).default_model.id, "a")
+        self.assertEqual(self.modes(), [None, "1", None])
+
+    async def test_cancelled_catalog_reader_still_marks_late_login_rejection(self):
+        await self.channel()
+        provider = self.management.stored_models
+        request, rejected = self.login(LOGIN_ERROR)
+        self.script(request, {"barrier": "reject"}, rejected, *page(), login=self.login(ERROR))
+        async with asyncio.timeout(5):
+            reader = asyncio.create_task(provider.model_catalog())
+            await self.at_barrier()
+            reader.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await reader
+            process = self.runtime.process
+            self.assertIsNone(process.generation_to_replace())
+            (self.directory / "reject").touch()
+            await (await process.acquire()).client.list_sessions()
+            self.assertEqual(process.generation_to_replace(), 1)
+            self.script(*self.new_session(), expect_prompt("one"), text_update("done"), response("one"),
+                        *catalogue(self.login_cwd), login=self.login(ERROR))
+            await self.message("one")
+            self.assertTrue(await self.runtime.wait_idle(5))
+            self.assertEqual(self.transport.replies, [("one", "done")])
+            self.assertEqual((await provider.model_catalog()).default_model.id, "a")
+            self.assertIsNone(process.generation_to_replace())
+            self.assertEqual(self.modes(), [None, None])
+
+    async def test_late_catalog_login_rejection_defers_replacement_until_first_input(self):
+        await self.channel()
+        provider = self.management.stored_models
+        self.script(*self.login(LOGIN_ERROR), *catalogue(self.login_cwd), login=self.login(ERROR))
+        with self.assertRaises(ModelCatalogLoginRequired):
+            await provider.model_catalog()
+        self.assertEqual(self.runtime.process.generation_to_replace(), 1)
+        self.assertEqual((await provider.model_catalog()).default_model.id, "a")
+        self.assertEqual(self.modes(), [None])
+        self.script(*self.new_session(), expect_prompt("one"), text_update("done"), response("one"))
+        await self.message("one")
+        self.assertTrue(await self.runtime.wait_idle(5))
+        self.assertEqual(self.transport.replies, [("one", "done")])
+        self.assertEqual(self.modes(), [None, None])
+
+    async def test_cards_and_input_name_a_missing_login_but_not_other_rejections(self):
+        await self.channel()
+        login, other = "没有读到有效的 agy 登录", "暂不可用"
+        for error in (LOGIN_ERROR, ERROR):
+            self.script(*self.login(error), *self.login(error), {"expect": "session/new"},
+                        {"reply": "session/new", "error": error}, login=self.login(error))
+            for command in ("/new", "/config", "hello"):
+                with self.subTest(command=command, code=error["code"]):
+                    await self.message(f"{command}-{error['code']}", command)
+                    reply = str(self.transport.replies[-1])
+                    failure = "未接受创建或恢复会话" if command == "hello" else other
+                    self.assertIn(login if error == LOGIN_ERROR else failure, reply)
+                    self.assertNotIn(failure if error == LOGIN_ERROR else login, reply)
+
+    async def test_defaults_preserves_generic_fallback_and_names_catalog_write_login_rejection(self):
+        await self.channel()
+        self.transport.chat_types["oc_direct"] = "p2p"
+        self.script(*write("model", "a", session="catalog", error=ERROR),
+                    *write("model", "a", session="catalog", error=LOGIN_ERROR), login=catalogue(self.login_cwd)[:2])
+        fallback = "模型目录暂不可用；可以保留原配置或明确选择继承 Antigravity。"
+        for anchor, shown, hidden, marked in (("other", fallback, LOGIN_REQUIRED, None),
+                                              ("login", LOGIN_REQUIRED, fallback, 1)):
+            await self.message(anchor, "/defaults")
+            card = str(self.transport.replies[-1][1].card)
+            self.assertIn(shown, card)
+            self.assertNotIn(hidden, card)
+            self.assertEqual(self.runtime.process.generation_to_replace(), marked)
+
     async def test_new_card_saves_a_validated_choice_without_speed(self):
         await self.channel()
-        self.script(*catalogue(self.directory / "model-catalog"), *catalogue())
+        self.script(*catalogue(self.login_cwd), *catalogue(), login=())
         await self.message("new", "/new")
         card = self.transport.replies[-1][1]
         fields = form_values(card)
@@ -194,6 +273,26 @@ class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
         await self.save("a", "small")
         await self.message("retry")
         self.assertEqual(self.runtime.attached["s"].model_options.model.current, "a")
+
+    async def test_attached_model_login_rejection_waits_for_next_input_before_retry(self):
+        await self.channel()
+        self.script(*self.new_session(), *write("model", "b", error=LOGIN_ERROR), *page())
+        async with self.runtime.lock(self.binding.id):
+            stream = await self.runtime.attach_locked(self.binding.id, self.directory)
+        await self.save("b", "small")
+        await self.message("denied")
+        self.assertEqual(self.transport.replies, [("denied", LOGIN_REQUIRED + "本条消息未发送。")])
+        self.assertEqual(self.runtime.process.generation_to_replace(), 1)
+        await stream.connection.client.list_sessions()
+        self.assertEqual(self.modes(), [None])
+        row = {"sessionId": "s", "cwd": str(self.directory)}
+        self.script(*page(row), {"expect": "session/resume", "params": row}, {"reply": "session/resume", "result": {}},
+                    *write("model", "b"), expect_prompt("retry"), text_update("done"), response("retry"))
+        await self.message("retry")
+        self.assertTrue(await self.runtime.wait_idle(5))
+        self.assertEqual(self.transport.replies[-1], ("retry", "done"))
+        self.assertEqual(self.runtime.attached["s"].connection.generation, 2)
+        self.assertEqual(self.modes(), [None, None])
 
     async def test_settings_deadline_on_bound_session_invalidates_old_values_without_sending(self):
         await self.channel()

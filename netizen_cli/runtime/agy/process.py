@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from uuid import UUID, uuid4
 
-from acp import Client, schema, spawn_agent_process
+from acp import Client, RequestError, schema, spawn_agent_process
 from acp.client import ClientSideConnection
 from acp.connection import StreamDirection, StreamEvent
 from acp.schema import InitializeResponse, SessionNotification
@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 
 
 CLEAN_TIMEOUT_SECONDS = 30.0
+LOGIN_TIMEOUT_SECONDS = 15.0
+_FILE_TOKEN_STORAGE = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
 
 
 def valid_session_id(session_id: str) -> bool:
@@ -43,6 +45,10 @@ class CleanerNonzeroExit(ThreadDeleteRejected):
 
 class AgyUnavailable(RuntimeError):
     """Safe startup diagnostic suitable for display without ACP payloads."""
+
+
+class AgyLoginRequired(AgyUnavailable):
+    """The agent explicitly rejected the opening session for lack of login."""
 
 
 _NUMBER = r"(0|[1-9][0-9]*)"
@@ -100,6 +106,7 @@ class _UpdateDiagnostics:
 class AgyConnection:
     generation: int
     client: ClientSideConnection
+    opened: schema.NewSessionResponse | None
 
 
 def _file_identity(path: str) -> tuple[int, int, int, int] | None:
@@ -114,10 +121,27 @@ def _file_identity(path: str) -> tuple[int, int, int, int] | None:
 class _Generation:
     number: int
     ready: asyncio.Future[AgyConnection | AgyUnavailable]
+    file_fallback: bool
+    login_rejected: bool = False
     identity: tuple[int, int, int, int] | None = None
     stop: asyncio.Event = field(default_factory=asyncio.Event)
     child: asyncio.subprocess.Process | None = None
     owner: asyncio.Task[None] | None = None
+
+    def observe_login(self, event: StreamEvent) -> None:
+        error = event.message.get("error")
+        if event.direction == StreamDirection.INCOMING and isinstance(error, dict) and login_required(error):
+            self.login_rejected = True
+
+
+# ACP reserves this code for a request that needs a login first.
+_AUTH_REQUIRED_CODE = -32000
+LOGIN_REQUIRED = ("服务进程没有读到有效的 agy 登录。请确认服务账号已登录 agy 且网络正常；"
+                  "如果终端里可以正常使用，请按部署文档“Antigravity 登录态”处理。")
+
+
+def login_required(error: RequestError | dict[str, object]) -> bool:
+    return (error.code if isinstance(error, RequestError) else error.get("code")) == _AUTH_REQUIRED_CODE
 
 
 class AgyProcess:
@@ -126,10 +150,13 @@ class AgyProcess:
         client: Callable[[int], Client],
         on_exit: Callable[[int], Awaitable[None]],
         *,
+        login_cwd: Path | None = None,
         initialize_timeout: float = 30.0,
     ) -> None:
         # The service launcher has reloaded the login shell and reasserted NETIZEN_ROOT.
         self._environment = dict(os.environ)
+        self._published_environment = self._environment
+        self._login_cwd = login_cwd
         self._executable: str | None = None
         self._cleaners: set[asyncio.Task[None]] = set()
         self._client = client
@@ -155,7 +182,7 @@ class AgyProcess:
 
     def quota_reader(self, root: Path) -> AgyQuota:
         from .quota import AgyQuota
-        return AgyQuota(self._program(), self._environment, root)
+        return AgyQuota(self._program(), lambda: self._published_environment, root)
 
     async def clean(self, session_id: str) -> None:
         if self._closed or not valid_session_id(session_id):
@@ -176,7 +203,7 @@ class AgyProcess:
                     child = await asyncio.create_subprocess_exec(
                         # agy parses flags Go-style: flags must precede the positional ID.
                         self._program(), "conversations", "clean", "--yes", session_id,
-                        env=self._environment, stdin=null, stdout=null, stderr=null,
+                        env=self._published_environment, stdin=null, stdout=null, stderr=null,
                     )
                 except OSError:
                     raise ThreadDeleteRejected() from None
@@ -195,12 +222,14 @@ class AgyProcess:
         path = Path(self._environment.get("HOME", ""))
         return path if path.is_absolute() else None
 
-    def installed_changed(self) -> bool:
+    def generation_to_replace(self) -> int | None:
         current = self._current
         if (current is None or not current.ready.done() or current.stop.is_set()
                 or current.child is None or current.child.returncode is not None):
-            return False
-        return current.identity is None or _file_identity(self._program()) != current.identity
+            return None
+        if current.login_rejected or current.identity is None or _file_identity(self._program()) != current.identity:
+            return current.number
+        return None
 
     async def retire(self, generation: int) -> None:
         current = self._current
@@ -217,20 +246,25 @@ class AgyProcess:
 
     async def acquire(self) -> AgyConnection:
         """Start on demand. Concurrent callers share startup, never a request lock."""
+        file_fallback = False
         while not self._closed:
             current = self._current
             if current is None:
                 self._number += 1
-                current = _Generation(self._number, asyncio.get_running_loop().create_future())
+                current = _Generation(self._number, asyncio.get_running_loop().create_future(), file_fallback)
                 self._current = current
                 current.owner = asyncio.create_task(self._run(current))
-            elif current.child is not None and current.child.returncode is not None:
+            elif current.ready.done() and current.child is not None and current.child.returncode is not None:
                 # The exit handoff completes before another generation can be admitted.
                 await self.wait_for_exit(current.number)
                 continue
             result = await asyncio.shield(current.ready)
             if current.stop.is_set() and not self._closed:
                 await self.wait_for_exit(current.number)
+                continue
+            if (isinstance(result, AgyLoginRequired) and not current.file_fallback
+                    and not self._environment.get(_FILE_TOKEN_STORAGE)):
+                file_fallback = True
                 continue
             if isinstance(result, AgyUnavailable):
                 raise result
@@ -240,13 +274,27 @@ class AgyProcess:
         raise AgyUnavailable("agy 当前不可用。")
 
     async def _serve(self, current: _Generation, conn: ClientSideConnection,
-                     child: asyncio.subprocess.Process) -> None:
+                     child: asyncio.subprocess.Process, environment: dict[str, str]) -> None:
         async with asyncio.timeout(self._initialize_timeout):
             form = schema.ElicitationCapabilities(form=schema.ElicitationFormCapabilities())
             _check_handshake(await conn.initialize(protocol_version=1,
                 client_capabilities=schema.ClientCapabilities(elicitation=form)))
-        current.ready.set_result(AgyConnection(current.number, conn))
+        opened = None
+        if self._login_cwd is not None:
+            try:
+                async with asyncio.timeout(LOGIN_TIMEOUT_SECONDS):
+                    self._login_cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    opened = await conn.new_session(cwd=str(self._login_cwd), mcp_servers=[])
+            except RequestError as error:
+                if login_required(error):
+                    raise AgyLoginRequired(LOGIN_REQUIRED) from None
+            except Exception:
+                pass  # Only an explicit login rejection warrants switching credentials.
         assert child.stdout is not None
+        if child.returncode is not None or child.stdout.at_eof():
+            return
+        self._published_environment = environment
+        current.ready.set_result(AgyConnection(current.number, conn, opened))
         # Keep one wait for the lifetime of this child. Normal exits can close
         # stdout first, so allow one more interval after observing EOF.
         exited = asyncio.create_task(child.wait())
@@ -276,14 +324,17 @@ class AgyProcess:
         try:
             program = self._program()
             current.identity = _file_identity(program)
+            environment = self._environment
+            if current.file_fallback:
+                environment = {**environment, _FILE_TOKEN_STORAGE: "1"}
             async with spawn_agent_process(
                 self._client(current.number), program, "acp", "--dangerously-skip-permissions",
-                env=self._environment,
-                use_unstable_protocol=True, observers=[self._diagnostics],
+                env=environment,
+                use_unstable_protocol=True, observers=[self._diagnostics, current.observe_login],
                 transport_kwargs={"stderr": asyncio.subprocess.DEVNULL, "shutdown_timeout": 0.5},
             ) as (conn, child):
                 current.child = child
-                serving = asyncio.create_task(self._serve(current, conn, child))
+                serving = asyncio.create_task(self._serve(current, conn, child, environment))
                 stopping = asyncio.create_task(current.stop.wait())
                 try:
                     done, _ = await asyncio.wait((serving, stopping), return_when=asyncio.FIRST_COMPLETED)
@@ -298,7 +349,7 @@ class AgyProcess:
                     handed_off = True
                     await self._on_exit(current.number)
         except AgyUnavailable as exc:
-            failure = AgyUnavailable(str(exc))
+            failure = type(exc)(str(exc))
         except FileNotFoundError:
             failure = AgyUnavailable("找不到 agy 可执行文件。")
         except TimeoutError:

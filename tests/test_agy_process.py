@@ -10,12 +10,16 @@ import unittest
 from unittest.mock import patch
 
 from netizen_cli.runtime.agy.session_resources import AgySessionResources
+from acp import RequestError, spawn_agent_process
+from acp.connection import StreamDirection, StreamEvent
 from acp.schema import InitializeResponse
 
-from netizen_cli.runtime.agy.process import AgyProcess, AgyUnavailable, _check_handshake
+from netizen_cli.runtime.agy.process import AgyLoginRequired, AgyProcess, AgyUnavailable, _check_handshake
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "agy"
+FILE_STORAGE = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
+LOGIN_ERROR = {"code": -32000, "message": "Authentication required"}
 INITIALIZE = {"expect": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {}, "auth": {}, "elicitation": {"form": {}}}}}
 
 
@@ -36,6 +40,9 @@ class ScriptedAcpTest(unittest.IsolatedAsyncioTestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name).resolve()
+        self.login_cwd = self.directory / "model-catalog"
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop(FILE_STORAGE, None)
         self.executable = self.directory / "agy"
         self.executable.write_text(f"#!{sys.executable}\n" + (FIXTURES / "agent.py").read_text())
         self.executable.chmod(0o700)
@@ -56,7 +63,7 @@ class ScriptedAcpTest(unittest.IsolatedAsyncioTestCase):
 
         # Use only the fixture PATH. The SDK defaults drop the two login-shell values.
         with self.environment():
-            owner = AgyProcess(client, on_exit or self.exits.put, initialize_timeout=timeout)
+            owner = AgyProcess(client, on_exit or self.exits.put, login_cwd=self.login_cwd, initialize_timeout=timeout)
         self.addAsyncCleanup(owner.close)
         return owner
 
@@ -72,11 +79,26 @@ class ScriptedAcpTest(unittest.IsolatedAsyncioTestCase):
         os.utime(replacement, ns=(stamp, stamp))
         os.rename(replacement, self.executable)
 
-    def script(self, *steps, result=None):
-        self.steps(INITIALIZE, {"reply": "initialize", "result": result or handshake()}, *steps)
+    def login(self, error=None):
+        response = {"error": error} if error else {"result": {"sessionId": "catalog"}}
+        return ({"expect": "session/new", "params": {"cwd": str(self.login_cwd), "mcpServers": []}},
+                {"reply": "session/new", **response})
 
-    def steps(self, *steps):
-        (self.directory / "steps.json").write_text(json.dumps(steps))
+    def script(self, *steps, result=None, login=None, fallback=False):
+        init = (INITIALIZE, {"reply": "initialize", "result": result or handshake()})
+        script = (*init, *(self.login() if login is None else login), *steps)
+        if fallback:
+            self.steps(*init, *self.login(LOGIN_ERROR), file_steps=script)
+        else:
+            self.steps(*script)
+
+    def steps(self, *steps, file_steps=None):
+        script = steps if file_steps is None else {"native": steps, "file": file_steps}
+        (self.directory / "steps.json").write_text(json.dumps(script))
+
+    def modes(self, command="acp"):
+        records = (self.directory / "environments").read_text().splitlines()
+        return [value for name, value in map(json.loads, records) if name == command]
 
     def starts(self):
         record = self.directory / "starts"
@@ -97,21 +119,193 @@ class ScriptedAcpTest(unittest.IsolatedAsyncioTestCase):
 
 
 class AgyProcessTests(ScriptedAcpTest):
+    async def test_native_login_publishes_the_opened_session_without_a_second_start(self):
+        self.script()
+        owner = self.owner()
+        handle = await owner.acquire()
+        self.assertEqual(handle.opened.session_id, "catalog")
+        self.assertEqual(self.login_cwd.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.modes(), [None])
+
+    async def test_concurrent_callers_share_file_fallback_after_native_exit_handoff(self):
+        release = asyncio.Event()
+
+        async def handoff(number):
+            await self.exits.put(number)
+            await release.wait()
+
+        self.script(fallback=True)
+        owner = self.owner(on_exit=handoff)
+        self.addCleanup(release.set)
+        async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+            callers = [group.create_task(owner.acquire()) for _ in range(4)]
+            self.assertEqual(await self.next_exit(), 1)
+            pid, = self.starts()
+            self.assert_exited(pid)
+            retired = owner._current
+            self.assertFalse(any(c.done() for c in callers))
+            callers.append(group.create_task(owner.acquire()))
+            release.set()
+        handle = callers[0].result()
+        self.assertTrue(all(c.result() is handle for c in callers))
+        self.assertEqual((handle.generation, handle.opened.session_id), (2, "catalog"))
+        self.assertEqual(self.modes(), [None, "1"])
+        retired.observe_login(StreamEvent(StreamDirection.INCOMING, {"error": LOGIN_ERROR}))
+        self.assertIsNone(owner.generation_to_replace())
+
+    async def test_outgoing_login_error_and_malformed_errors_do_not_mark_the_process(self):
+        async def refuse(**kwargs):
+            raise RequestError.auth_required()
+
+        request = {"id": 70, "request": "session/request_permission",
+                   "params": {"sessionId": "s", "toolCall": {"toolCallId": "t"}, "options": []}}
+        self.script({"expect": "session/list"}, request,
+                    {"receive": [{"id": 70, "error": RequestError.auth_required().to_error_obj()}]},
+                    {"reply": "session/list", "result": {"sessions": []}})
+        owner = self.owner()
+        with patch.object(Client, "request_permission", staticmethod(refuse), create=True):
+            handle = await owner.acquire()
+            await asyncio.wait_for(handle.client.list_sessions(), 5)
+        for error in (None, "invalid", [], {}, {"code": "-32000"}):
+            owner._current.observe_login(StreamEvent(StreamDirection.INCOMING, {"error": error}))
+        self.assertIsNone(owner.generation_to_replace())
+
+    async def test_joined_native_rejection_still_shares_the_file_fallback(self):
+        late = []
+
+        async def handoff(number):
+            if number == 1:
+                # Queue the new caller before the original waiter resumes from ready.
+                late.append(asyncio.create_task(owner.acquire()))
+
+        def spawn(*args, **kwargs):
+            for pid in self.starts():
+                self.assert_exited(pid)
+            return spawn_agent_process(*args, **kwargs)
+
+        self.script(fallback=True)
+        owner = self.owner(on_exit=handoff)
+        with patch("netizen_cli.runtime.agy.process.spawn_agent_process", spawn):
+            async with asyncio.timeout(5):
+                first, = await asyncio.gather(owner.acquire(), return_exceptions=True)
+                second, = await asyncio.gather(*late)
+        self.assertEqual(self.modes(), [None, None, "1"])
+        self.assertEqual(second.generation, 3)
+        self.assertIs(first, second)
+
+    async def test_both_modes_rejected_including_caller_joining_file_start_then_native_recovers(self):
+        request, denied = self.login(LOGIN_ERROR)
+        self.script(login=(request, {"barrier": "reject"}, denied), fallback=True)
+        owner = self.owner()
+        async with asyncio.timeout(5):
+            first = asyncio.create_task(owner.acquire())
+            await self.at_barrier()
+            second = asyncio.create_task(owner.acquire())
+            (self.directory / "reject").touch()
+            results = await asyncio.gather(first, second, return_exceptions=True)
+        for result in results:
+            self.assertIsInstance(result, AgyLoginRequired)
+        self.assertEqual(self.modes(), [None, "1"])
+        for pid in self.starts():
+            self.assert_exited(pid)
+        self.script()
+        self.assertEqual((await owner.acquire()).generation, 3)
+        self.assertEqual(self.modes(), [None, "1", None])
+
+    async def test_user_storage_setting_does_not_retry_on_login_rejection(self):
+        self.script(login=self.login(LOGIN_ERROR))
+        with patch.dict(os.environ, {FILE_STORAGE: "custom"}):
+            owner = self.owner()
+        with self.assertRaises(AgyLoginRequired):
+            await owner.acquire()
+        self.assertEqual(self.modes(), ["custom"])
+
+    async def test_empty_storage_setting_allows_only_the_file_fallback_to_publish_after_rejection(self):
+        self.script(fallback=True)
+        with patch.dict(os.environ, {FILE_STORAGE: ""}):
+            owner = self.owner()
+        handle = await owner.acquire()
+        self.assertEqual(handle.generation, 2)
+        self.assertEqual(self.modes(), ["", "1"])
+
+    async def test_close_during_file_login_reaps_both_children(self):
+        self.script(login=(self.login()[0], {"barrier": "never"}), fallback=True)
+        owner = self.owner()
+        async with asyncio.timeout(5):
+            start = asyncio.create_task(owner.acquire())
+            await self.at_barrier()
+            await owner.close()
+            with self.assertRaises(AgyUnavailable):
+                await start
+        self.assertEqual(self.modes(), [None, "1"])
+        for pid in self.starts():
+            self.assert_exited(pid)
+
+    async def test_inconclusive_login_still_publishes_a_usable_connection(self):
+        owner = self.owner()
+        request, _ = self.login()
+        for login in (self.login({"code": -32603, "message": "unknown"}),
+                      (request, {"expect": "$/cancel_request"})):
+            with self.subTest(login=login), patch("netizen_cli.runtime.agy.process.LOGIN_TIMEOUT_SECONDS", 0.2):
+                self.script({"expect": "session/list"}, {"reply": "session/list", "result": {"sessions": []}},
+                            login=login)
+                async with asyncio.timeout(5):
+                    handle = await owner.acquire()
+                    self.assertIsNone(handle.opened)
+                    self.assertEqual((await handle.client.list_sessions()).sessions, [])
+                    await owner.retire(handle.generation)
+        self.assertEqual(self.modes(), [None, None])
+
+    async def test_exit_during_login_does_not_publish_or_retry(self):
+        self.script(login=(self.login()[0], "exit"))
+        owner = self.owner()
+        with self.assertRaises(AgyUnavailable):
+            await asyncio.wait_for(owner.acquire(), 5)
+        self.assertEqual(self.modes(), [None])
+        self.assert_exited(self.starts()[0])
+
+    async def test_usage_and_clean_follow_last_published_environment(self):
+        (self.directory / "usage-mode").write_text("ok")
+        (self.directory / "clean-mode").write_text("ok")
+        (self.directory / "usage-output").write_text(json.dumps({"command": {"data": {"groups": [
+            {"name": "group", "buckets": [{"window": "5h", "remaining_fraction": 0.8}]}]}}}))
+        owner = self.owner()
+        quota = owner.quota_reader(self.directory)
+
+        async def commands():
+            await quota.account_rate_limits()
+            await owner.clean("12345678-abcd-4000-8000-000000000001")
+
+        await commands()
+        self.script(fallback=True)
+        handle = await owner.acquire()
+        await commands()
+        await owner.retire(handle.generation)
+        self.script(login=self.login(LOGIN_ERROR))
+        with self.assertRaises(AgyLoginRequired):
+            await owner.acquire()
+        await commands()
+        self.script()
+        await owner.acquire()
+        await commands()
+        for command in ("usage", "conversations"):
+            self.assertEqual(self.modes(command), [None, "1", "1", None])
+
     async def test_installed_identity_tracks_the_spawned_file_at_the_cached_path(self):
         self.script()
         owner = self.owner()
-        self.assertFalse(owner.installed_changed())
+        self.assertIsNone(owner.generation_to_replace())
         await owner.acquire()
         with patch("shutil.which", side_effect=AssertionError("PATH must stay resolved")):
-            self.assertFalse(owner.installed_changed())
+            self.assertIsNone(owner.generation_to_replace())
             self.replace_executable()
-            self.assertTrue(owner.installed_changed())
+            self.assertEqual(owner.generation_to_replace(), 1)
             await owner.retire(1)
-            self.assertFalse(owner.installed_changed())
+            self.assertIsNone(owner.generation_to_replace())
             self.assertEqual((await owner.acquire()).generation, 2)
-            self.assertFalse(owner.installed_changed())
+            self.assertIsNone(owner.generation_to_replace())
             self.executable.rename(self.directory / "hidden")
-            self.assertTrue(owner.installed_changed())
+            self.assertEqual(owner.generation_to_replace(), 2)
 
     async def test_unknown_identity_at_spawn_counts_as_changed(self):
         self.script()
@@ -119,8 +313,8 @@ class AgyProcessTests(ScriptedAcpTest):
         with patch("netizen_cli.runtime.agy.process.os", wraps=os) as system:
             system.stat.side_effect = OSError()
             await owner.acquire()
-            self.assertTrue(owner.installed_changed())
-        self.assertTrue(owner.installed_changed())
+            self.assertEqual(owner.generation_to_replace(), 1)
+        self.assertEqual(owner.generation_to_replace(), 1)
 
     async def test_acquire_during_retirement_shares_one_replacement_after_exit(self):
         self.script()
@@ -138,7 +332,7 @@ class AgyProcessTests(ScriptedAcpTest):
             first = asyncio.create_task(switch())
             await stopping.wait()
             self.assertIsNone(owner._current.child.returncode)
-            self.assertFalse(owner.installed_changed())
+            self.assertIsNone(owner.generation_to_replace())
             second = await owner.acquire()
             self.assertIs(second, await first)
         self.assertEqual(second.generation, 2)
@@ -168,7 +362,7 @@ class AgyProcessTests(ScriptedAcpTest):
             await owner.acquire()
 
     async def test_concurrent_start_and_cancel_share_one_initialized_process(self):
-        self.steps(INITIALIZE, {"barrier": "release"}, {"reply": "initialize", "result": handshake()})
+        self.steps(INITIALIZE, {"barrier": "release"}, {"reply": "initialize", "result": handshake()}, *self.login())
         owner = self.owner()
         first = asyncio.create_task(owner.acquire())
         await self.at_barrier()

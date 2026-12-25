@@ -108,7 +108,7 @@ class ExecutionTests(ScriptedAcpTest):
     def runtime_start(self):
         with self.environment():
             runtime = AgySessions(self.store, self.admission, self.host, self, ProgressCardSettings,
-                                  self.resources, blocked_by_lifecycle=lambda _: False)
+                                  self.resources, blocked_by_lifecycle=lambda _: False, login_cwd=self.login_cwd)
         self.addAsyncCleanup(runtime.process.close)
         return runtime
 

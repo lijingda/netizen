@@ -17,6 +17,7 @@ from netizen_cli.domain import FeishuScope, ScheduledConversation, ScheduledOrig
 from netizen_cli.main import ServiceCore
 from netizen_cli.ordinary_sessions import PreparedPrompt
 from netizen_cli.projects import ProjectRegistry
+from netizen_cli.runtime.agy.process import AgyUnavailable
 from netizen_cli.runtime.contracts import ScheduledInitialStartConflict, ScheduledTurnReadError, ThreadCompacting, TurnStartFailed
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.session_settings import SessionSettings
@@ -29,17 +30,27 @@ from tests.support.channel_messages import FakeChannel, FakeMessage
 from tests.support.channel_results import sent_result
 from tests.test_agy_catalog import page
 from tests.test_agy_execution import expect_prompt, response, start_tool, text_update
-from tests.test_agy_process import ScriptedAcpTest, handshake
+from tests.test_agy_process import LOGIN_ERROR, ScriptedAcpTest, handshake
 from tests.test_agy_session_resources import configs
 from tests.test_agy_stored_models import catalogue, write
 
 
 class AgyAssemblyTests(ScriptedAcpTest):
     async def test_setup_probes_executable_and_handshake_before_root_writes_and_explains_access(self):
+        # The peer records reaching a barrier even when it is already released.
+        (self.directory / "release").touch()
+        unexpected = ({"expect": "session/new"}, {"barrier": "release"}, {"reply": "session/new", "error": LOGIN_ERROR})
+
+        def check_probe(count):
+            pids = self.starts()
+            self.assertEqual(len(pids), count)
+            self.assert_exited(pids[-1])
+            self.assertFalse((self.directory / "waiting").exists(), "setup sent session/new")
+
         root = self.directory / "instance"
         version = handshake()
         version["agentInfo"]["version"] = "1.5.31"
-        self.script(result=version)
+        self.script(result=version, login=unexpected)
         output, errors = io.StringIO(), io.StringIO()
         with self.environment(), patch("netizen_cli.cli_services.ServiceManager") as manager:
             manager.return_value.inspect.return_value = None
@@ -50,13 +61,14 @@ class AgyAssemblyTests(ScriptedAcpTest):
             self.assertIn("仅所有者本人", errors.getvalue())
             self.assertIn("不要在有其他成员的群聊中启用", errors.getvalue())
             self.assertFalse(root.exists())
-            self.assert_exited(self.starts()[0])
-            self.script()
+            check_probe(1)
+            self.script(login=unexpected)
             await asyncio.to_thread(require_agy_available)
-            self.assert_exited(self.starts()[1])
+            check_probe(2)
             self.executable.rename(self.directory / "missing")
             with self.assertRaisesRegex(SetupError, "找不到 agy"):
                 await asyncio.to_thread(require_agy_available)
+            self.assertEqual(len(self.starts()), 2)
             (self.directory / "missing").rename(self.executable)
             def helper(module, arguments, **kwargs):
                 if module.endswith("feishu_app_onboarding"):
@@ -73,7 +85,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
             self.assertEqual(code, 0, output.getvalue())
             self.assertEqual(json.loads(output.getvalue())["backend"], "agy")
             manager.return_value.register.assert_called_once()
-            self.assert_exited(self.starts()[2])
+            check_probe(3)
         self.assertEqual(resolve_setup_backend(root, None), "agy")
         with self.assertRaisesRegex(SetupError, "fixed at setup"):
             resolve_setup_backend(root, "codex")
@@ -92,8 +104,8 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertFalse(policy.supports(CapabilityItem.SUBSCRIPTION_STATUS))
         self.assertTrue(BackendPolicy("codex").supports(CapabilityItem.BACKGROUND_WORK))
 
-    async def assembled(self, *steps, session_tools=True):
-        self.script(*steps)
+    async def assembled(self, *steps, session_tools=True, **script_options):
+        self.script(*steps, **script_options)
         config = self.directory / "config.yaml"
         project = self.directory / "project"
         project.mkdir()
@@ -119,6 +131,28 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.core.open_admission()
         return self.core.application, self.core._backend.ordinary
 
+    async def test_missing_login_warns_at_startup_and_input_retries_from_native(self):
+        with self.assertLogs("netizen_cli.main", level="WARNING") as logs:
+            app, runtime = await self.assembled(login=self.login(LOGIN_ERROR))
+        self.assertIn("没有读到有效的 agy 登录", "".join(logs.output))
+        self.assertIsNone(runtime.number)
+        self.assertEqual(self.modes(), [None, "1"])
+        self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user", task_feedback=BindingTaskFeedback(completion_mention_enabled=False))
+        self.script({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+                    expect_prompt("work"), text_update("done"), response("work"), {"expect": "session/cancel"})
+        await app.handle_message(FakeMessage("work", message_id="work"))
+        self.assertTrue(await runtime.wait_idle(5))
+        self.assertEqual(self.channel.replies[-1], ("work", "done"))
+        self.assertEqual(self.modes(), [None, "1", None])
+
+    async def test_incompatible_handshake_still_fails_service_start(self):
+        invalid = handshake()
+        del invalid["agentCapabilities"]["sessionCapabilities"]["resume"]
+        with self.assertRaisesRegex(AgyUnavailable, "缺少所需的会话功能"):
+            await self.assembled(result=invalid)
+        self.assertEqual(self.modes(), [None])
+
     async def offered_servers(self, *, session_tools):
         _, runtime = await self.assembled(session_tools=session_tools)
         return {e.namespace.rsplit("_", 1)[0]: e.tool_names for e in runtime.resources._endpoints}
@@ -136,7 +170,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertIn("netizen_items", offered)
 
     async def test_feishu_commands_show_only_available_controls_and_native_effects(self):
-        app, _ = await self.assembled(*catalogue(self.directory / "model-catalog"), *page())
+        app, _ = await self.assembled(*catalogue(self.login_cwd), *page(), login=())
         declaration = self.core._management.policy.declaration
 
         async def command(text, **location):
@@ -175,7 +209,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertEqual(delete["header"]["template"], "red")
 
     async def test_group_form_options_keep_chat_kind_without_catch_up(self):
-        await self.assembled(*catalogue(self.directory / "model-catalog"), *catalogue())
+        await self.assembled(*catalogue(self.login_cwd), *catalogue(), login=())
         management = self.core._management
         self.channel.chat_types["oc_group"] = "topic"
         for service in (management.defaults, management.schedules):
@@ -332,6 +366,15 @@ class AgyAssemblyTests(ScriptedAcpTest):
         await runtime._delivery.drain()
         self.assertEqual(dict(self.channel.replies)["next"].markdown, "still running")
         self.assertEqual(len(self.starts()), 1)
+
+    async def test_compaction_login_rejection_marks_the_attached_process(self):
+        app, runtime, _ = await self.assembled_compaction(
+            expect_prompt("compact"), {"reply": "compact", "error": LOGIN_ERROR}, {"expect": "session/cancel"})
+        await app.handle_message(FakeMessage("/compact", message_id="compact"))
+        self.assertTrue(await runtime.wait_idle(5))
+        self.assertIn("Authentication required", self.channel.replies[-1][1])
+        self.assertEqual(runtime.process.generation_to_replace(), 1)
+        self.assertEqual(self.modes(), [None])
 
     async def test_lost_prompt_stream_ends_the_child_and_both_sessions_work_afterwards(self):
         app, runtime = await self.assembled(
