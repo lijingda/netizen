@@ -49,7 +49,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
 
         root = self.directory / "instance"
         version = handshake()
-        version["agentInfo"]["version"] = "1.5.31"
+        version["agentInfo"]["version"] = "1.6.3"
         self.script(result=version, login=unexpected)
         output, errors = io.StringIO(), io.StringIO()
         with self.environment(), patch("netizen_cli.cli_services.ServiceManager") as manager:
@@ -57,7 +57,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
                 code = await asyncio.to_thread(cli.main, ["setup", "--backend", "agy", "--root", str(root), "--json"])
             self.assertEqual(code, 1)
-            self.assertIn("1.5.32", json.loads(output.getvalue())["reason"])
+            self.assertIn("1.6.4", json.loads(output.getvalue())["reason"])
             self.assertIn("仅所有者本人", errors.getvalue())
             self.assertIn("不要在有其他成员的群聊中启用", errors.getvalue())
             self.assertFalse(root.exists())

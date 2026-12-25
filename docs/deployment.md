@@ -95,7 +95,7 @@ purge 删除 Channel 数据库后受管工作区登记也消失；磁盘目录�
 
 ## 前置门禁
 
-Antigravity 实例先在服务账号下安装并登录 agy 1.5.32 或更高版本，确保登录 shell 的 PATH 可找到 `agy`，再运行 `netizen setup --backend agy`。之后升级 agy（包括 agy 的自动更新）不需要重启实例：实例在下一条空闲时到达的输入切换到新安装的版本；安装位置改到 PATH 中的其他目录时才需重启。setup 核验 ACP 握手；setup 不检查登录，登录由 agy 自己管理，见[Antigravity 登录态](#antigravity-登录态)。该实例只供所有者使用：飞书应用可用范围只含本人，不在有其他成员的群聊中启用。turbo 使用服务账号的文件权限：需要在飞书中确认的操作配置 `ask`（显示审批卡），禁止的操作配置 `deny`。
+Antigravity 实例先在服务账号下安装并登录 agy 1.6.4 或更高版本，确保登录 shell 的 PATH 可找到 `agy`，再运行 `netizen setup --backend agy`。之后升级 agy（包括 agy 的自动更新）不需要重启实例：实例在下一条空闲时到达的输入切换到新安装的版本；安装位置改到 PATH 中的其他目录时才需重启。setup 核验 ACP 握手；setup 不检查登录，登录由 agy 自己管理，见[Antigravity 登录态](#antigravity-登录态)。该实例只供所有者使用：飞书应用可用范围只含本人，不在有其他成员的群聊中启用。turbo 使用服务账号的文件权限：需要在飞书中确认的操作配置 `ask`（显示审批卡），禁止的操作配置 `deny`。
 
 使用需要 OpenAI 认证的提供方时，先在将运行 Netizen 的账户中通过 Codex CLI 或 Codex App 完成登录。若选择 CLI，可以
 独立确认：
