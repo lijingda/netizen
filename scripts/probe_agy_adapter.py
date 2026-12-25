@@ -35,7 +35,6 @@ from netizen_cli.runtime.agy.models import AgyStoredModels
 from netizen_cli.runtime.agy.execution import BACKGROUND_IDLE_GRACE_SECONDS
 from netizen_cli.runtime.agy.history import AgyConversationRecords
 from netizen_cli.runtime.agy.ordinary import AgyOrdinarySessions
-from netizen_cli.runtime.agy.process import FILE_LOGIN_NOTE
 from netizen_cli.runtime.agy.session_resources import AgySessionResources
 from netizen_cli.runtime.contracts import InputRejected, InputResultUnknown, ReleaseDisposition, StopDisposition, SubmitDisposition, ThreadDeleteRejected
 from netizen_cli.work_items.mcp import WorkItemMcpRunner
@@ -299,7 +298,7 @@ class Probe:
             f"When {second} finishes and wakes you, reply exactly {marker2}.")
         await wait_for(lambda: all((self.cwd / name).exists() for name in ("daemon1.started", "daemon2.started")))
         check(all(marker not in (end.final_response or "") for marker in (marker1, marker2)), "wake-not-opening-answer")
-        check((end.final_response or "").removesuffix("\n\n" + FILE_LOGIN_NOTE).split("\n\n")[-1] == "> 后台还有 2 项工作在运行。",
+        check((end.final_response or "").split("\n\n")[-1] == "> 后台还有 2 项工作在运行。",
               "unfinished-daemon-note")
         page = await self.records()
         check(page.turns and all(marker not in (page.turns[0].answer or "") for marker in (marker1, marker2)),

@@ -138,7 +138,6 @@ class _Generation:
 _AUTH_REQUIRED_CODE = -32000
 LOGIN_REQUIRED = ("服务进程没有读到有效的 agy 登录。请确认服务账号已登录 agy 且网络正常；"
                   "如果终端里可以正常使用，请按部署文档“Antigravity 登录态”处理。")
-FILE_LOGIN_NOTE = "> 服务环境中没有读到 agy 登录，已改用凭据文件中的登录。请确认账号无误，说明见部署文档“Antigravity 登录态”。"
 
 
 def login_required(error: RequestError | dict[str, object]) -> bool:
@@ -158,7 +157,6 @@ class AgyProcess:
         self._environment = dict(os.environ)
         self._published_environment = self._environment
         self._login_cwd = login_cwd
-        self._login_notified = False
         self._executable: str | None = None
         self._cleaners: set[asyncio.Task[None]] = set()
         self._client = client
@@ -223,13 +221,6 @@ class AgyProcess:
     def native_home(self) -> Path | None:
         path = Path(self._environment.get("HOME", ""))
         return path if path.is_absolute() else None
-
-    def take_login_notice(self, generation: int) -> str | None:
-        current = self._current
-        if self._login_notified or current is None or current.number != generation or not current.file_fallback:
-            return None
-        self._login_notified = True
-        return FILE_LOGIN_NOTE
 
     def generation_to_replace(self) -> int | None:
         current = self._current

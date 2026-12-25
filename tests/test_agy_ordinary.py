@@ -106,7 +106,7 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertIsNone(self.store.get(self.binding.id).native_thread_id)
         self.assertEqual(self.modes(), [None])
 
-    async def test_file_fallback_notice_only_on_first_completed_input_across_generations(self):
+    async def test_file_fallback_leaves_replies_unchanged_and_each_process_starts_native(self):
         await self.channel()
         self.script(*self.new_session(), expect_prompt("cancel"), response("cancel", "cancelled"),
                     expect_prompt("one"), text_update("first"), response("one"),
@@ -114,9 +114,8 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         for anchor in ("cancel", "one", "two"):
             await self.message(anchor)
             self.assertTrue(await self.runtime.wait_idle(5))
-        note = "> 服务环境中没有读到 agy 登录，已改用凭据文件中的登录。请确认账号无误，说明见部署文档“Antigravity 登录态”。"
         self.assertEqual(self.transport.replies, [
-            ("cancel", "任务已中断。"), ("one", "first\n\n" + note), ("two", "second")])
+            ("cancel", "任务已中断。"), ("one", "first"), ("two", "second")])
         self.replace_executable()
         self.script(*page({"sessionId": "s", "cwd": str(self.directory)}),
                     {"expect": "session/resume"}, {"reply": "session/resume", "result": {}},
@@ -126,7 +125,7 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertEqual(self.transport.replies[-1], ("three", "third"))
         self.assertEqual(self.modes(), [None, "1", None, "1"])
 
-    async def test_user_selected_file_storage_has_one_start_and_no_notice(self):
+    async def test_user_selected_file_storage_has_one_start(self):
         with patch.dict(os.environ, {FILE_STORAGE: "1"}):
             await self.channel()
         self.script(*self.new_session(), expect_prompt("one"), text_update("done"), response("one"))

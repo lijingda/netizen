@@ -206,7 +206,7 @@ container 两类 live probe。probe 要同时证明 lower/upper exact endpoint �
 
 agy 把登录保存在系统密钥环或 `~/.gemini/antigravity-cli/` 下的文件里，并按运行环境选择位置；CLI、Antigravity App 和 IDE 插件共用一份登录。终端中有任一 `SSH_CONNECTION`、`SSH_CLIENT` 或 `SSH_TTY` 时，Linux 上的 agy 只用文件；Netizen 服务没有这些变量，会先读密钥环。macOS 上通过 SSH 登录时，钥匙串已解锁就用钥匙串，未解锁才写文件（依据 agy 1.5.16 更新说明，未实测）。
 
-agy 1.6.1 和 1.6.4 从密钥环回退到文件时，找不到 SSH 登录写入的会话标记，服务因此显示未登录，这是上游缺陷 [antigravity-cli#2802](https://github.com/google-antigravity/antigravity-cli/issues/2802)。Netizen 自动处理：原生启动报告未登录时，加上 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 再启动一次，成功后在下一个结果末尾说明一次。**通过 SSH 登录后不需要额外配置。**
+agy 1.6.1 和 1.6.4 从密钥环回退到文件时，找不到 SSH 登录写入的会话标记，服务因此显示未登录，这是上游缺陷 [antigravity-cli#2802](https://github.com/google-antigravity/antigravity-cli/issues/2802)。Netizen 自动处理：原生启动报告未登录时，加上 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 再启动一次。**通过 SSH 登录后不需要额外配置。**
 
 飞书仍提示没有读到登录时，用服务账号按服务的两种方式检查：
 

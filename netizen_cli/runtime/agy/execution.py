@@ -329,10 +329,7 @@ class SessionStream:
                 self._background_tools.update(segment.activity.running_tools)
             if self._background_tools:
                 note = _background_note(self.background_work)
-        login_note = None
-        if status == "completed" and execution.origin is not None:
-            login_note = self._process.take_login_notice(self.connection.generation)
-        answer = "\n\n".join(part for part in (segment.activity.answer, suffix, note, login_note) if part) or None
+        answer = "\n\n".join(part for part in (segment.activity.answer, suffix, note) if part) or None
         segment.activity.close(answer_as_result=status == "completed")
         conclusion = OrdinaryConclusion(self.binding_id, self.session_id, execution.target.turn_id,
                                         segment.owner_id, execution.origin, status, answer, error_detail=detail,
