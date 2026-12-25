@@ -314,7 +314,7 @@ Codex 以精确物理 Turn 为执行单位，会话流后端按原生协议的�
 
 ### Antigravity 适配器
 
-**进程与部署。** 用服务账号先登录 agy，再执行 `netizen setup --backend agy`。一个实例从重新加载的登录 shell 环境启动一个 `agy acp --dangerously-skip-permissions` 进程。setup 和每次新进程都核验 ACP v1、版本至少 1.5.32，以及 list、resume、close、fork、additionalDirectories、HTTP MCP 和图片能力。固定的官方 ACP 客户端通过公开观察接口将不认识的更新类型各记一次。turbo 拥有服务账号的文件权限，不逐项确认；用户显式的 `ask` 规则和原生其他要求确认的操作交给审批卡，`deny` 规则仍然拒绝。飞书应用可用范围只设所有者本人，不在有其他成员的群聊中启用。见[部署前置门禁](deployment.md#前置门禁)。
+**进程与部署。** 用服务账号先登录 agy，再执行 `netizen setup --backend agy`。一个实例从重新加载的登录 shell 环境启动一个 `agy acp --dangerously-skip-permissions` 进程。setup 和每次新进程都核验 ACP v1、版本至少 1.6.4，以及 list、resume、close、fork、additionalDirectories、HTTP MCP 和图片能力。固定的官方 ACP 客户端通过公开观察接口将不认识的更新类型各记一次。turbo 拥有服务账号的文件权限，不逐项确认；用户显式的 `ask` 规则和原生其他要求确认的操作交给审批卡，`deny` 规则仍然拒绝。飞书应用可用范围只设所有者本人，不在有其他成员的群聊中启用。见[部署前置门禁](deployment.md#前置门禁)。
 
 **登录。** 登录由 agy 自己管理，setup 不检查。每个进程对外可用之前，先建立一个不发消息的会话，模型目录随后复用它。原生以 ACP 的“需要登录”错误码（-32000）拒绝时，关闭这个尚未使用的进程，加上 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 再启动一次，用于绕过 SSH 登录在服务中不可见的上游缺陷；服务环境已设置该变量时只启动一次。每次启动都从原生方式开始，不记住结果。其他错误或超时不能证明未登录，照常使用进程。两次都未登录时只影响这次使用；`/new`、`/config`、定时任务和默认配置的模型提示以及消息回复说明没有读到登录，服务启动不因此失败。额度和删除命令使用与当前进程相同的环境。运行中原生以 -32000 拒绝任何请求时，当前进程记为需要更换，由下一条在空闲时到达的输入按下文的切换规则更换；被拒绝的操作不自动重发。见 [ADR 0125](adr/0125-fall-back-to-the-agy-file-login-at-process-start.md)。
 
