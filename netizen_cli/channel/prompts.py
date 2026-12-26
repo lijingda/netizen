@@ -285,6 +285,11 @@ class PromptChannel(NativeReplyChannel):
         attachments = prepared.attachments
         attempted = False
         accepted = False
+        early_receipt: asyncio.Task[None] | None = None
+
+        def on_received() -> None:
+            nonlocal early_receipt
+            early_receipt = asyncio.create_task(self._present_steer_receipt(message))
 
         def record(proof: InputProof) -> None:
             nonlocal accepted
@@ -309,12 +314,18 @@ class PromptChannel(NativeReplyChannel):
             )
             # A delayed native proof retains only attachment ownership, never the image payload.
             del prepared
-            submission = await write.wait_accepted(record)
+            submission = await write.wait_accepted(record, on_received=on_received)
         except BaseException as error:
+            if early_receipt is not None and isinstance(error, asyncio.CancelledError):
+                early_receipt.cancel()
             if not accepted:
                 await self._discard_unsubmitted_attachments(attachments, error, attempted=attempted)
             raise
-        await self._present_receipt(submission, message)
+        finally:
+            if early_receipt is not None:
+                await asyncio.gather(early_receipt, return_exceptions=True)
+        if early_receipt is None:
+            await self._present_receipt(submission, message)
 
     async def _discard_unsubmitted_attachments(self, attachments: PreparedAttachments | None, error: BaseException,
                                                *, attempted: bool = True) -> None:
