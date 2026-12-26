@@ -11,13 +11,14 @@ from netizen_cli.ordinary_sessions import BackgroundActivity
 from netizen_cli.progress_card_settings import MAX_OPERATION_ROWS, ProgressCardSettings
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.prompt_inputs import PreparedPrompt, PromptImage
-from netizen_cli.runtime.admission import OrdinaryAdmission
+from netizen_cli.runtime.admission import OrdinaryAdmission, PendingInput
 from netizen_cli.runtime.agy.activity import SegmentActivity
 from netizen_cli.runtime.agy.sessions import AgySessions
 from netizen_cli.runtime.contracts import (
-    InputRejected, InputResultUnknown, StopDisposition, SubmitDisposition, ThreadStopping, TurnObservationUnavailable,
+    InputRejected, InputResultUnknown, StopDisposition, Submission, SubmitDisposition, ThreadStopping, TurnObservationUnavailable,
 )
 from netizen_cli.runtime.execution_host import HostedExecutions
+from netizen_cli.runtime.turn_start import StartedTurn
 from netizen_cli.turn_activity import ACTIVITY_TEXT_HARD_LIMIT
 from tests.test_agy_process import ScriptedAcpTest
 
@@ -452,6 +453,127 @@ class ExecutionTests(ScriptedAcpTest):
                     self.assertEqual(conclusion.final_response, "marker")
                     self.assertIsNone(stream.segment)
                 self.assertTrue(self.outcomes.empty())
+
+    async def test_steer_receipts_follow_send_order_for_every_wire_reply_order(self):
+        names = ("opening", "first", "second")
+        orders = list(permutations(range(len(names))))
+        steps = []
+        for order in orders:
+            steps.extend(expect_prompt(name) for name in names)
+            for index in order:
+                steps.extend(update_batch(response(names[index])))
+        self.script(*self.new_session(), *steps)
+        stream = await self.attach()
+        for order in orders:
+            async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+                events, expected = [], []
+                settled, received = set(), set()
+                writes, replies, waiters = [], [], []
+                for i, name in enumerate(names):
+                    write, reply = await self.dispatch(stream, name)
+                    writes.append(write)
+                    replies.append(reply)
+                    waiters.append(group.create_task(write.wait_accepted(
+                        lambda proof, i=i: events.append(("proof", i)),
+                        on_received=lambda i=i: events.append(("received", i)))))
+                turn = stream.snapshot().turn_id
+                for i in order:
+                    await stream.connection.client.list_sessions()
+                    await replies[i]
+                    proof = await waiters[i]
+                    self.assertEqual(proof.turn_id, turn)
+                    self.assertEqual(proof.disposition, SubmitDisposition.STEERED if i else SubmitDisposition.STARTED)
+                    if i == 0:
+                        proof.release_receipt_attempt()
+                    settled.add(i)
+                    if i + 1 < len(names) and i + 1 not in settled:
+                        received.add(i + 1)
+                        expected.append(("received", i + 1))
+                    expected.append(("proof", i))
+                    self.assertEqual(events, expected, order)
+                    self.assertEqual({j for j, write in enumerate(writes) if write.received}, received, order)
+                    self.assertEqual({j for j, reply in enumerate(replies) if reply.done()}, settled, order)
+                    if len(settled) < len(names):
+                        self.assertTrue(self.outcomes.empty())
+                        activity = stream.snapshot()
+                    else:
+                        conclusion, receipt = await self.next_outcome()
+                        self.assertEqual((conclusion.turn_id, conclusion.origin, conclusion.status),
+                                         (turn, names[0], "completed"))
+                        self.assertTrue(receipt.is_set())
+                        self.assertIsNone(stream.segment)
+                        activity = conclusion.activity
+                    count = len(received | (settled - {0}))
+                    self.assertEqual((activity.steer_count, activity.revision), (count, 1 + count), order)
+
+    async def test_steer_receipt_before_wait_only_for_normal_end_turn(self):
+        reasons = ("cancelled", "refusal", "max_tokens", "max_turn_requests", "error", "end_turn")
+        steps = []
+        for reason in reasons:
+            reply = {"reply": "open", "error": ERROR} if reason == "error" else response("open", reason)
+            steps.extend((expect_prompt("open"), expect_prompt("join"), reply, *update_batch(response("join"))))
+        self.script(*self.new_session(), *steps)
+        stream = await self.attach()
+        for reason in reasons:
+            with self.subTest(reason=reason):
+                async with asyncio.timeout(5):
+                    first, opening = await self.dispatch(stream, "open")
+                    join, joined = await self.dispatch(stream, "join")
+                    await opening
+                    if reason == "error":
+                        with self.assertRaises(InputRejected):
+                            await first.wait_accepted()
+                    else:
+                        (await first.wait_accepted()).release_receipt_attempt()
+                    early = reason == "end_turn"
+                    self.assertEqual((join.received, stream.snapshot().steer_count), (early, int(early)))
+                    reported = Mock()
+                    waiter = asyncio.create_task(join.wait_accepted(on_received=reported))
+                    await stream.connection.client.list_sessions()
+                    await joined
+                    self.assertEqual((await waiter).disposition, SubmitDisposition.STEERED)
+                    self.assertEqual(reported.call_count, int(early))
+                    outcome, _ = await self.next_outcome()
+                    self.assertEqual((outcome.status, outcome.activity.steer_count), ("completed", 1))
+
+    async def test_steer_receipt_is_optional_and_cannot_change_proof(self):
+        target = StartedTurn(self.binding.id, "s", "turn")
+        proof = Submission(SubmitDisposition.STEERED, self.binding.id, "s", "turn")
+        for case in ("cancel", "abandon", "settled", "callback_error"):
+            with self.subTest(case=case):
+                write = PendingInput(self.admission, target)
+                record, received = Mock(), Mock()
+                started = asyncio.Event()
+
+                async def wait():
+                    started.set()
+                    return await write.wait_accepted(record, on_received=received)
+
+                if case == "settled":
+                    write.mark_received()
+                    write.resolve(proof)
+                waiter = asyncio.create_task(wait())
+                await asyncio.wait_for(started.wait(), 4)
+                if case == "cancel":
+                    waiter.cancel()
+                elif case == "abandon":
+                    write.abandon()
+                elif case == "callback_error":
+                    received.side_effect = RuntimeError("presentation failed")
+                    with self.assertLogs("netizen_cli.runtime.admission", level="ERROR"):
+                        write.mark_received()
+                if case != "settled":
+                    write.mark_received()
+                    record.assert_not_called()
+                    write.resolve(proof)
+                write.mark_received()
+                if case == "cancel":
+                    with self.assertRaises(asyncio.CancelledError):
+                        await waiter
+                else:
+                    self.assertIs(await waiter, proof)
+                record.assert_called_once_with(proof)
+                self.assertEqual(received.call_count, int(case == "callback_error"))
 
     async def test_mixed_sessions_out_of_order_replies_rejection_and_stop(self):
         other = self.binding_for("other")

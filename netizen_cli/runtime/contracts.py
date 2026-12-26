@@ -416,7 +416,9 @@ class Submission:
         if self.feedback_revision < 1:
             raise ValueError("feedback revision must be positive")
 
-    async def wait_accepted(self, record: InputProofHandler | None = None) -> Submission:
+    async def wait_accepted(
+        self, record: InputProofHandler | None = None, on_received: Callable[[], None] | None = None,
+    ) -> Submission:
         """An already-confirmed native write satisfies the handoff immediately."""
         if record is not None:
             try:

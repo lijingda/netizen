@@ -29,7 +29,7 @@ from tests.support.channel_cards import elements
 from tests.support.channel_messages import FakeChannel, FakeMessage
 from tests.support.channel_results import sent_result
 from tests.test_agy_catalog import page
-from tests.test_agy_execution import expect_prompt, response, start_tool, text_update
+from tests.test_agy_execution import ERROR, expect_prompt, response, start_tool, text_update
 from tests.test_agy_process import LOGIN_ERROR, ScriptedAcpTest, handshake
 from tests.test_agy_session_resources import configs
 from tests.test_agy_stored_models import catalogue, write
@@ -684,6 +684,75 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertIsNotNone(app.blocking_requests)
         await self.core.close()
         self.assert_exited(self.starts()[0])
+
+    async def check_steer_receipt(self, *, fallback=False, rejected=False, cancel=False):
+        reply = {"reply": "steer", "error": ERROR} if rejected else response("steer")
+        app, runtime = await self.assembled(
+            {"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
+            expect_prompt("open"), expect_prompt("steer"), response("open"), {"barrier": "finish"},
+            text_update("result"), reply, {"expect": "session/cancel"})
+        binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+            project_alias="test", creator_id="ou_user", task_feedback=BindingTaskFeedback(completion_mention_enabled=False))
+        if fallback:
+            self.channel.fail_once_reaction_on = "OnIt"
+        add = self.channel.add_reaction
+        opened, attempted, stopped = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def add_reaction(anchor, emoji):
+            if emoji == "Typing":
+                opened.set()
+            if emoji == "OnIt":
+                attempted.set()
+                if cancel:
+                    try:
+                        await asyncio.Event().wait()
+                    finally:
+                        stopped.set()
+            return await add(anchor, emoji)
+
+        def check_display():
+            self.assertEqual([r for r in self.channel.reactions if r[1] == "OnIt"],
+                             [] if cancel else [("steer", "OnIt")])
+            self.assertEqual(self.channel.replies.count(("steer", "已接收调整。")), int(fallback))
+
+        with (patch.object(self.channel, "add_reaction", add_reaction),
+              patch.object(app, "handle_ordinary_completion", wraps=app.handle_ordinary_completion) as complete):
+            async with asyncio.timeout(8), asyncio.TaskGroup() as group:
+                opening = group.create_task(app.handle_message(FakeMessage("work", message_id="open")))
+                await opened.wait()
+                steer = group.create_task(app.handle_message(FakeMessage("adjust", message_id="steer")))
+                try:
+                    await self.at_barrier()
+                    await opening
+                    await attempted.wait()
+                    self.assertFalse(steer.done())
+                    self.assertEqual(runtime.turn_progress(binding.id).steer_count, 1)
+                    check_display()
+                    if cancel:
+                        steer.cancel()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await steer
+                        self.assertTrue(stopped.is_set())
+                finally:
+                    (self.directory / "finish").touch()
+            self.assertTrue(await runtime.wait_idle(5))
+            complete.assert_awaited_once()
+            self.assertEqual(complete.await_args.args[0].activity.steer_count, 1)
+        check_display()
+        self.assertEqual(self.channel.replies.count(("steer", "synthetic rejection")), int(rejected))
+
+    async def test_steer_receipt_and_count_precede_own_reply_once(self):
+        await self.check_steer_receipt()
+
+    async def test_steer_receipt_reaction_failure_falls_back_once(self):
+        with self.assertLogs("netizen_cli.channel_app", level="ERROR"):
+            await self.check_steer_receipt(fallback=True)
+
+    async def test_steer_receipt_does_not_suppress_later_rejection(self):
+        await self.check_steer_receipt(rejected=True)
+
+    async def test_steer_receipt_task_is_joined_on_caller_cancellation(self):
+        await self.check_steer_receipt(cancel=True)
 
     async def test_rejected_model_prevents_scheduled_prompt_and_reports_native_reason(self):
         await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "native"}},

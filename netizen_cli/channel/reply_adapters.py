@@ -264,18 +264,24 @@ class NativeReplyChannel(HostedTurnChannel):
             notice_is_error=True,
         )
 
+    async def _present_steer_receipt(self, origin: object, key: PresentationKey | None = None) -> None:
+        if await self._safe_add_reaction(origin, constants.STEER_REACTION):
+            return
+        side = key is not None and key.side
+        try:
+            await self._reply(origin, "已接收 Side 调整。" if side else "已接收调整。")
+        except Exception as error:
+            context = key.log_context if key is not None else {"message_id": _message_id(origin)}
+            logger.warning("accepted %s steer presentation failed", "Side" if side else "ordinary",
+                           extra={**context, "error_type": type(error).__name__})
+
     async def _present_receipt(self, submission: Submission | SideSubmission, origin: object) -> None:
         side = isinstance(submission, SideSubmission)
         owner = submission.side_id if isinstance(submission, SideSubmission) else submission.binding_id
         key = PresentationKey(owner, submission.thread_id, submission.turn_id, side)
         kind = "Side" if side else "ordinary"
         if submission.disposition is SubmitDisposition.STEERED:
-            if not await self._safe_add_reaction(origin, constants.STEER_REACTION):
-                try:
-                    await self._reply(origin, "已接收 Side 调整。" if side else "已接收调整。")
-                except Exception as error:
-                    logger.warning("accepted %s steer presentation failed", kind,
-                                   extra={**key.log_context, "error_type": type(error).__name__})
+            await self._present_steer_receipt(origin, key)
             return
 
         release = submission.release_receipt_attempt

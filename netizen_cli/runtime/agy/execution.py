@@ -53,12 +53,17 @@ class Segment:
     state: ActiveState = ActiveState.RUNNING
     revision: int = 1
     steer_count: int = 0
+    inputs: list[PendingInput] = field(default_factory=list)
     opening_receipt: asyncio.Event = field(default_factory=asyncio.Event)
     stop_receipts: set[asyncio.Event] = field(default_factory=set)
     scheduled_opening: bool = False
     opening_accepted: bool = False
     connection_lost: bool = False
     idle_check: asyncio.TimerHandle | None = None
+
+    def count_steer(self) -> None:
+        self.steer_count += 1
+        self.revision += 1
 
     def cancel_idle_check(self) -> None:
         if self.idle_check is not None:
@@ -252,6 +257,8 @@ class SessionStream:
         if opening:
             segment.scheduled_opening = initial_run_id is not None
             self._display.opened(segment)
+        position = len(segment.inputs)
+        segment.inputs.append(write)
         dispatched(write)
         # Do not await a separate prompt task. The continuation below and the synchronous
         # update callback reduce their own typed frames before yielding to the next frame.
@@ -297,9 +304,12 @@ class SessionStream:
                                segment.activity.feedback, segment.feedback_revision, activity_on_dispatch=opening)
             if opening:
                 segment.opening_accepted = True
-            if not opening:
-                segment.steer_count += 1
-                segment.revision += 1
+            elif not write.received:
+                segment.count_steer()
+            if stop_reason == "end_turn" and position + 1 < len(segment.inputs):
+                following = segment.inputs[position + 1]
+                if following in execution.writes and following.mark_received():
+                    segment.count_steer()
         if not self._host.owns(execution):
             return
         try:

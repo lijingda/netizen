@@ -239,14 +239,16 @@ class Probe:
         marker = "STEER-" + uuid4().hex
         join = await self.send(f"After the foreground task completes include {marker} in your answer.")
         (self.cwd / "go").touch()
-        proof = await join.wait_accepted()
+        received = asyncio.Event()
+        proof = await join.wait_accepted(on_received=received.set)
         end = await self.finish(first)
         check(proof.disposition is SubmitDisposition.STEERED and proof.turn_id == opened.turn_id == end.turn_id,
               "exact-steer")
         check((self.cwd / "foreground.finished").exists() and self.wakes.empty(), "non-daemon-completed")
         page = await self.records()
         check(any(marker in part.text for turn in page.turns for part in turn.inputs), "transcript-steer")
-        return {"steer_same_execution": True, "non_daemon_completed": True, "transcript_steer": True}
+        return {"steer_same_execution": True, "non_daemon_completed": True, "transcript_steer": True,
+                "steer_received_before_reply": received.is_set()}
 
     async def stop(self):
         child, background = self.gate("child"), self.gate("background")

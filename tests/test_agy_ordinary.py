@@ -860,7 +860,7 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
             await asyncio.wait_for(owner, 4)
             await self.runtime._delivery.drain()
         self.assertEqual(self.transport.replies[-1], ("opener", "执行进程已退出，本次执行的结果未知。"))
-        self.assertEqual(self.transport.reactions, [("opener", "Typing")])
+        self.assertEqual(self.transport.reactions, [("steer", "OnIt"), ("opener", "Typing")])
         self.assertEqual(len(self.transport.reaction_removals), 1)
 
     async def test_host_exit_publishes_last_text_as_progress_on_the_open_card(self):

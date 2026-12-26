@@ -24,7 +24,9 @@ from .turn_start import StartedTurn
 class InputWrite(Protocol):
     """One consumer per dispatch. The adapter resolves each write by the terminal."""
 
-    async def wait_accepted(self, record: InputProofHandler | None = None) -> Submission: ...
+    async def wait_accepted(
+        self, record: InputProofHandler | None = None, on_received: Callable[[], None] | None = None,
+    ) -> Submission: ...
 
 
 class PendingInput:
@@ -47,8 +49,23 @@ class PendingInput:
         self._ready = asyncio.Event()
         self._result: Submission | BaseException | None = None
         self._record: InputProofHandler | None = None
+        self._received = False
+        self._on_received: Callable[[], None] | None = None
         self._claimed = False
         self._abandoned = False
+
+    @property
+    def received(self) -> bool:
+        return self._received
+
+    def mark_received(self) -> bool:
+        """Report an early steer receipt for display only. Proof still requires resolve()."""
+        if self._received or self._ready.is_set():
+            return False
+        self._received = True
+        if self._on_received is not None:
+            self._on_received()
+        return True
 
     def resolve(self, proof: InputProof) -> None:
         if self._ready.is_set():
@@ -101,13 +118,30 @@ class PendingInput:
                 if isinstance(error, (KeyboardInterrupt, SystemExit)):
                     raise
 
-    async def wait_accepted(self, record: InputProofHandler | None = None) -> Submission:
+    async def wait_accepted(
+        self, record: InputProofHandler | None = None, on_received: Callable[[], None] | None = None,
+    ) -> Submission:
         if self._claimed:
             raise asyncio.InvalidStateError("input receipt already claimed")
         self._claimed = True
         self._record = record
         if self._ready.is_set():
             self._record_proof()
+        elif on_received is not None:
+            waiter = asyncio.current_task()
+
+            def notify() -> None:
+                if self._abandoned or (waiter is not None and waiter.cancelling()):
+                    return
+                try:
+                    on_received()
+                except (Exception, asyncio.CancelledError):
+                    logging.getLogger(__name__).exception("failed to present early steer receipt")
+
+            if self._received:
+                notify()
+            else:
+                self._on_received = notify
         try:
             if self._handoff is None:
                 await self._ready.wait()
@@ -117,6 +151,8 @@ class PendingInput:
             # The producer still owns the write and will record a later proof.
             self.abandon()
             raise
+        finally:
+            self._on_received = None
         if isinstance(self._result, Submission):
             return self._result
         assert self._result is not None
