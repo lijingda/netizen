@@ -63,6 +63,22 @@ class StatusCardTest(unittest.TestCase):
             self.assertEqual(decoded.command.arguments, ())
         self.assertEqual(_elements(card, "form"), [])
 
+    def test_preview_capability_controls_the_row_and_renewed_snapshot(self):
+        backend = CODEX_POLICY.declaration
+        without_preview = replace(backend, items=backend.items - {CapabilityItem.SESSION_PREVIEW})
+        for declaration, preview in ((backend, "会话预览：哈喽"), (without_preview, "")):
+            with self.subTest(preview=preview):
+                card = _session_card(backend=declaration)
+                value = json.loads(json.dumps(_elements(card, "button")[0]["behaviors"][0]["value"]))
+                decoded = decode_status_command(
+                    scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
+                    message_id="om_status", sender_id="ou_clicker", value=value,
+                )
+                self.assertEqual(decoded.snapshot["metadata_lines"], ["名称：打招呼", preview])
+                for current in (card, decoded.card(declaration).card):
+                    line = current["body"]["elements"][1]["text"]["content"]
+                    self.assertEqual(line, preview or "工作目录：/srv/project")
+
     def test_background_line_is_required_and_preserved_on_binding_renewal(self):
         line = "后台工作：2 项在运行"
         card = _session_card(backend=AGY_DECLARATION, background_line=line)

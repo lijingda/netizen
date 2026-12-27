@@ -1,4 +1,4 @@
-"""ACP v1 catalogue pages and the bounded exact-row lookup used to prove cwd."""
+"""ACP v1 catalogue pages and bounded exact-row lookups."""
 
 from __future__ import annotations
 
@@ -27,6 +27,10 @@ def native_timestamp(value: object) -> int | None:
         return None
 
 
+def _metadata(row: schema.SessionInfo) -> NativeThreadMetadata:
+    return NativeThreadMetadata(row.session_id, row.title, "", native_timestamp(row.updated_at))
+
+
 def session_directory(process: AgyProcess) -> SessionDirectory:
     async def read(query: SessionQuery, *, cursor: str | None, deadline: float) -> NativeThreadCatalogPage:
         try:
@@ -37,13 +41,25 @@ def session_directory(process: AgyProcess) -> SessionDirectory:
             raise
         except Exception:
             raise ThreadCatalogError("暂时无法读取会话列表。") from None
-        return NativeThreadCatalogPage(tuple(
-            NativeThreadMetadata(row.session_id, row.title, "", native_timestamp(row.updated_at))
-            for row in page.sessions
-        ), page.next_cursor)
+        return NativeThreadCatalogPage(tuple(_metadata(row) for row in page.sessions), page.next_cursor)
+
+    async def summary_exact(thread_id: str) -> NativeThreadMetadata:
+        try:
+            client = (await process.acquire()).client
+            row = await find_session_row(client, thread_id)
+            if row is not None:
+                return _metadata(row)
+        except TimeoutError:
+            raise
+        except Exception:
+            raise ThreadCatalogError("暂时无法读取会话摘要。") from None
+        raise ThreadCatalogError("会话列表中未找到该会话。")
 
     # ACP has no requested page size or sort order. Cap the returned rows at the adapter's catalogue read bound.
-    return SessionDirectory(active_page=DirectoryPage(read, limits.THREAD_CATALOG_MAX_ITEMS, frozenset(), timestamp_fields=frozenset({"updated_at"})))
+    return SessionDirectory(
+        active_page=DirectoryPage(read, limits.THREAD_CATALOG_MAX_ITEMS, frozenset(), timestamp_fields=frozenset({"updated_at"})),
+        summary_exact=summary_exact,
+    )
 
 
 async def find_session_row(client: ClientSideConnection, session_id: str) -> schema.SessionInfo | None:

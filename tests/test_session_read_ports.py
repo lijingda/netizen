@@ -82,7 +82,8 @@ class SessionReadPortsTest(unittest.IsolatedAsyncioTestCase):
         records.read_page.return_value = NativeConversationPage("current")
         self.service.directory = SessionDirectory(DirectoryPage(active, 100, frozenset()), DirectoryPage(archived, 100, frozenset()), summary)
         self.service.conversation_records = records
-        for only in (Item.ACTIVE_DIRECTORY, Item.ARCHIVED_DIRECTORY, Item.SESSION_SUMMARY, Item.CONVERSATION_RECORDS):
+        for only in (Item.ACTIVE_DIRECTORY, Item.ARCHIVED_DIRECTORY, Item.SESSION_SUMMARY, Item.SESSION_PREVIEW,
+                     Item.CONVERSATION_RECORDS):
             with self.subTest(only=only):
                 self.service.policy = declaration(only).bind(self.service.has_provider)
                 for item, state in ((Item.ACTIVE_DIRECTORY, SessionInventoryState.ACTIVE),

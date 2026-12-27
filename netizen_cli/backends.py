@@ -72,6 +72,7 @@ class CapabilityItem(str, Enum):
     ACTIVE_DIRECTORY = "active-directory"
     ARCHIVED_DIRECTORY = "archived-directory"
     SESSION_SUMMARY = "session-summary"
+    SESSION_PREVIEW = "session-preview"
     DIRECTORY_SEARCH = "directory-search"
     DIRECTORY_SORT = "directory-sort"
     CONVERSATION_RECORDS = "conversation-records"
@@ -200,6 +201,7 @@ CODEX_DECLARATION = BackendDeclaration("codex", "Codex", frozenset({
     CapabilityItem.MODEL_STATUS, CapabilityItem.CONTEXT_USAGE, CapabilityItem.BACKGROUND_WORK,
     CapabilityItem.SUBSCRIPTION_STATUS,
     CapabilityItem.ACTIVE_DIRECTORY, CapabilityItem.ARCHIVED_DIRECTORY, CapabilityItem.SESSION_SUMMARY,
+    CapabilityItem.SESSION_PREVIEW,
     CapabilityItem.DIRECTORY_SEARCH, CapabilityItem.DIRECTORY_SORT, CapabilityItem.CONVERSATION_RECORDS,
     CapabilityItem.ARCHIVE, CapabilityItem.RESTORE, CapabilityItem.DELETE,
     CapabilityItem.RENAME, CapabilityItem.GENERATE_NAME, CapabilityItem.FORK,
@@ -225,7 +227,7 @@ CODEX_DECLARATION = BackendDeclaration("codex", "Codex", frozenset({
 AGY_DECLARATION = BackendDeclaration("agy", "Antigravity", frozenset({
     CapabilityItem.STEER, CapabilityItem.IMAGE_INPUT, CapabilityItem.MODEL_STATUS, CapabilityItem.CONTEXT_USAGE,
     CapabilityItem.BACKGROUND_WORK, CapabilityItem.COMPACT, CapabilityItem.QUOTA, CapabilityItem.ACTIVE_DIRECTORY,
-    CapabilityItem.CONVERSATION_RECORDS, CapabilityItem.DELETE, CapabilityItem.FORK, CapabilityItem.RELEASE,
+    CapabilityItem.SESSION_SUMMARY, CapabilityItem.CONVERSATION_RECORDS, CapabilityItem.DELETE, CapabilityItem.FORK, CapabilityItem.RELEASE,
     CapabilityItem.MODEL_INTENT, CapabilityItem.SKILL_ROOT, CapabilityItem.ACTIVITY, CapabilityItem.BLOCKING_REQUESTS,
     CapabilityItem.SCHEDULE_TOPIC, CapabilityItem.SCHEDULE_BINDING, CapabilityItem.WORK_ITEM_TOOLS,
     CapabilityItem.WORKTREES, CapabilityItem.PROJECT_DELETE,

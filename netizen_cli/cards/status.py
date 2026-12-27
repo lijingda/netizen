@@ -162,6 +162,8 @@ def session_status_card(
     # Callback renewal retains the originally rendered v1 strings.
     if CapabilityItem.BACKGROUND_WORK not in backend.items:
         background_line = ""
+    if CapabilityItem.SESSION_PREVIEW not in backend.items:
+        metadata_lines = (metadata_lines[0], "")
     snapshot = dict(short_id=short_id, project_alias=project_alias, native_thread_id=native_thread_id, state=state,
                     background_line=background_line,
                     metadata_lines=metadata_lines, git_branch_lines=git_branch_lines, context_window_line=context_window_line,
@@ -212,7 +214,8 @@ def render_session_status(view: SessionStatusView, controls: tuple[dict[str, Any
     builder.raw(_columns(f"Project：{view.project_alias}", f"状态：{view.state_label}"))
     if view.background_line:
         builder.raw(_plain(view.background_line))
-    builder.raw(_plain(view.metadata_lines[1]))
+    if view.metadata_lines[1]:
+        builder.raw(_plain(view.metadata_lines[1]))
     for line in view.workspace_lines:
         builder.raw(_plain(line))
     if view.model_rows:
