@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.runtime import limits
-from netizen_cli.runtime.contracts import InputRejected
+from netizen_cli.runtime.contracts import InputRejected, NativeThreadMetadata, ThreadCatalogError
 from netizen_cli.session_views import SessionQuery
 from tests.support.agy_channel import AgyChannelFixture
 from tests.test_agy_process import ScriptedAcpTest
@@ -28,7 +28,6 @@ class AgyCatalogTests(AgyChannelFixture, ScriptedAcpTest):
                        {"sessionId": "b", "cwd": "/two", "updatedAt": "2025-01-01T00:00:00Z"}, cursor=position)
         self.script(*page({"sessionId": "foreign", "cwd": "/elsewhere"}, following=position), *matches, *matches)
         directory = self.runtime.directory
-        self.assertIsNone(directory.summary_exact)
         self.assertIsNone(directory.archived_page)
         read = directory.active_page
         deadline = asyncio.get_running_loop().time() + 4
@@ -39,6 +38,28 @@ class AgyCatalogTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertEqual([(r.metadata.thread_id, r.metadata.updated_at, r.metadata.created_at)
                           for r in rest.items], [("b", 1735689600, None)])
         self.assertIsNone(rest.next_cursor)
+
+    async def test_exact_summary_follows_native_cursors_and_requires_a_matching_row(self):
+        await self.channel()
+        decoy = {"sessionId": "target-2", "cwd": "/other", "title": "Other"}
+        target = {"sessionId": "target", "cwd": "/one", "title": "Alpha", "updatedAt": "2025-01-01T00:00:00Z"}
+        self.script(*page(decoy, target, following="unused"),
+                    *page(decoy, following="p"), *page(target, cursor="p"),
+                    *page(decoy),
+                    {"expect": "session/list"}, {"reply": "session/list", "error": {"code": -32603, "message": "private"}},
+                    *page(following="p"), *page(cursor="p", following="p"),
+                    *page(target))
+        read = self.runtime.directory.summary_exact
+        expected = NativeThreadMetadata("target", "Alpha", "", 1735689600)
+        for position in ("first", "later"):
+            with self.subTest(position=position):
+                self.assertEqual(await read("target"), expected)
+        for failure in ("absent", "request error", "repeated cursor"):
+            with self.subTest(failure=failure):
+                with self.assertRaises(ThreadCatalogError) as caught:
+                    await read("target")
+                self.assertNotIn("private", str(caught.exception))
+        self.assertEqual(await read("target"), expected)
 
     async def test_cold_resume_fails_closed_and_next_attempt_can_prove_cwd(self):
         await self.channel()

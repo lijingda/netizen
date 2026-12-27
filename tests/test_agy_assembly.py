@@ -96,7 +96,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertEqual(policy.display_name, "Antigravity")
         self.assertEqual({item.value for item in policy.declaration.items}, {
             "steer", "image-input", "model-status", "context-usage", "background-work", "compact", "quota",
-            "active-directory", "conversation-records", "delete", "fork",
+            "active-directory", "session-summary", "conversation-records", "delete", "fork",
             "release", "model-intent", "skill-root", "activity", "blocking-requests", "schedule-topic",
             "schedule-binding", "work-item-tools", "worktrees", "project-delete"})
         self.assertTrue(policy.declaration.opening_only_assessment)
@@ -170,7 +170,8 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertIn("netizen_items", offered)
 
     async def test_feishu_commands_show_only_available_controls_and_native_effects(self):
-        app, _ = await self.assembled(*catalogue(self.login_cwd), *page(), login=())
+        row = {"sessionId": "s", "cwd": str(self.directory / "project"), "title": "原生标题"}
+        app, _ = await self.assembled(*catalogue(self.login_cwd), *page(row), login=())
         declaration = self.core._management.policy.declaration
 
         async def command(text, **location):
@@ -195,6 +196,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         binding = self.store.create_channel_binding(scope=FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT),
             project_alias="test", creator_id="ou_user")
         status = (await command("/status")).card
+        self.assertNotIn("会话预览", str(status))
         self.assertIn("后台工作：无", [row["content"] for row in elements(status, "plain_text")])
         buttons = {row["behaviors"][0]["value"]["command"]: row for row in elements(status, "button")}
         self.assertNotIn("archive", buttons)
@@ -204,6 +206,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertNotIn("订阅", str(panel["header"]))
         self.store.assign_native_thread_id(binding.id, "s")
         delete = (await command("/delete")).card
+        self.assertIn("原生标题", str(delete["body"]))
         self.assertIn(declaration.native_session_label, str(delete["body"]))
         self.assertNotIn("Thread", str(delete["body"]))
         self.assertEqual(delete["header"]["template"], "red")
@@ -224,6 +227,8 @@ class AgyAssemblyTests(ScriptedAcpTest):
         usage = {"update": {"sessionUpdate": "usage_update", "used": 13543, "size": 1048576}}
         app, runtime = await self.assembled({"expect": "session/new"}, {"reply": "session/new", "result": {"sessionId": "s"}},
             expect_prompt("work"), start_tool("first"), start_tool("second"), usage, response("work"),
+            *page({"sessionId": "s", "cwd": str(self.directory / "project"), "title": "原生标题"}),
+            {"expect": "session/list"}, {"reply": "session/list", "error": ERROR},
             {"expect": "session/list"},
             {"batch": [{"update": {"sessionUpdate": "usage_update", "used": 42, "size": 0}},
                        {"reply": "session/list", "result": {"sessions": []}}]}, {"barrier": "exit"}, "exit")
@@ -235,10 +240,14 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertEqual(await background_work(binding), BackgroundWork(0))
         await app.handle_message(FakeMessage("work", message_id="work"))
         binding = self.store.get(binding.id)
-        await app.handle_message(FakeMessage("/status", message_id="status"))
-        status = self.channel.replies[-1][1].card
-        self.assertIn("13,543 / 1,048,576 tokens", str(status))
-        self.assertIn("后台工作：2 项在运行", [row["content"] for row in elements(status, "plain_text")])
+        for anchor, name in (("status", "原生标题"), ("status-error", "暂不可用")):
+            with self.subTest(anchor=anchor):
+                await app.handle_message(FakeMessage("/status", message_id=anchor))
+                status = self.channel.replies[-1][1].card
+                self.assertIn(f"名称：{name}", str(status["header"]))
+                self.assertNotIn("会话预览", str(status))
+                self.assertIn("13,543 / 1,048,576 tokens", str(status))
+                self.assertIn("后台工作：2 项在运行", [row["content"] for row in elements(status, "plain_text")])
         self.assertEqual(await background_work(replace(binding, id="other")), BackgroundWork(0))
         self.assertEqual(await background_work(replace(binding, native_thread_id="unattached")), BackgroundWork(0))
         self.assertFalse(context(binding, True).previous_turn)
