@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import json
 import unittest
+from collections.abc import Coroutine
 from copy import deepcopy
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 from openai_codex import (
@@ -195,9 +197,9 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         self.namer = ThreadNamer(
             codex=self.codex, terminal_cleanup=self.cleanup,
             subscription_control=self.subscriptions, commit=commit,
-            # Success paths synchronize on events; only expiry tests shorten
-            # the naming deadline, so a slow CI runner cannot expire a retry.
-            cleanup_timeout_seconds=0.01,
+            # Success paths synchronize on events and keep the default deadlines;
+            # only expiry tests shorten one, so a slow CI runner cannot expire
+            # a retry or a cleanup step.
         )
 
     async def asyncTearDown(self) -> None:
@@ -442,6 +444,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         self.assert_child_cleanup()
 
     async def test_manual_candidate_returns_while_cleanup_retains_shared_slot(self) -> None:
+        self.namer._cleanup_timeout_seconds = 0.01
         self.cleanup.gate = asyncio.Event()
         self.codex.child.handle.finished.set()
         self.assertEqual(await self.namer.generate("binding", self.parent), "会话自动命名")
@@ -716,11 +719,18 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.codex.fork_calls, [])
 
     async def test_late_fork_after_timeout_is_cleaned_without_starting_turn(self) -> None:
-        self.namer._timeout_seconds = 0.1
         self.codex.fork_gate = asyncio.Event()
-        self.start()
-        await self.codex.fork_entered.wait()
-        await self.namer._jobs["binding"].invalidated.wait()
+        loop = asyncio.get_running_loop()
+        real_time = loop.time
+        elapsed = 0.0
+        with (
+            patch.object(loop, "time", side_effect=lambda: real_time() + elapsed),
+            patch.object(loop, "slow_callback_duration", 120.0),
+        ):
+            self.start()
+            await self.codex.fork_entered.wait()
+            elapsed = self.namer._timeout_seconds
+            await asyncio.wait_for(self.namer._jobs["binding"].invalidated.wait(), timeout=1)
         self.start()
         self.assertEqual(len(self.codex.fork_calls), 1)
         self.assertFalse(self.codex.fork_cancelled)
@@ -870,8 +880,18 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         self.start()
         await self.running()
         self.codex.child.native.turns = [SimpleNamespace(id="name-turn", status="completed")]
-        self.namer.invalidate("binding")
-        await self.drain()
+        read = self.codex.child.read
+
+        def read_with_full_deadline(**kwargs: bool) -> Coroutine[Any, Any, object]:
+            # Only the wait for the stalled run may expire. The read's deadline
+            # is taken after this call, so a slow runner cannot expire it.
+            self.namer._cleanup_timeout_seconds = 5.0
+            return read(**kwargs)
+
+        self.namer._cleanup_timeout_seconds = 0.01
+        with patch.object(self.codex.child, "read", read_with_full_deadline):
+            self.namer.invalidate("binding")
+            await self.drain()
         self.assertTrue(self.codex.child.handle.run_cancelled)
         self.assertNotIn("binding", self.namer._jobs)
         self.assertEqual(self.codex.child.handle.run_calls, 1)
@@ -955,6 +975,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         self.assert_child_cleanup()
 
     async def test_interrupt_error_does_not_skip_remaining_cleanup(self) -> None:
+        self.namer._cleanup_timeout_seconds = 0.01
         self.codex.child.handle.interrupt_error = RuntimeError("interrupt unknown")
         self.start()
         await self.running()
@@ -991,6 +1012,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         self.assert_child_cleanup()
 
     async def test_slow_cleanup_is_bounded_and_retains_slot_until_rpc_finishes(self) -> None:
+        self.namer._cleanup_timeout_seconds = 0.01
         self.cleanup.gate = asyncio.Event()
         self.start()
         await self.running()
@@ -1031,6 +1053,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         self.assert_child_cleanup()
 
     async def test_shutdown_is_bounded_and_late_fork_still_gets_cleaned(self) -> None:
+        self.namer._cleanup_timeout_seconds = 0.01
         self.codex.fork_gate = asyncio.Event()
         self.start()
         await self.codex.fork_entered.wait()
@@ -1044,6 +1067,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         self.assert_child_cleanup()
 
     async def test_unknown_terminal_preserves_consumer_and_prevents_more_forks(self) -> None:
+        self.namer._cleanup_timeout_seconds = 0.01
         handle = self.codex.child.handle
         handle.interrupt_completes = False
         self.start()
