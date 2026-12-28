@@ -48,8 +48,8 @@ class PromptWrapper(Enum):
 
 
 RUNTIME_GUIDANCE = (
-    '最终回复中展示本地图片时，用 ![说明](/绝对路径) 引用实际存在的 PNG/JPEG/GIF/WebP 文件，Netizen 负责上传；普通链接或裸路径不会显示为图片。\n'
-    '群内机器人只收到 @ 它的消息：答复机器人的请求或需要其他机器人处理时，在最终回复中写 <at user_id="ou_…">名称</at>，ID 照抄输入，输入中没有时用 Netizen 机器人身份列出当前群成员获取；仅确认或无需对方再行动时不 @，进展消息中不 @。'
+    '最终回复中用 ![说明](/绝对路径) 展示实际存在的本地 PNG/JPEG/GIF/WebP 图片；普通链接或裸路径不显示为图片。\n'
+    '群内机器人只收到 @ 它的消息：答复机器人的请求或需要其他机器人处理时，在最终回复中写 <at user_id="ou_…">名称</at>，ID 照抄输入，无则用 Netizen 机器人身份列出群成员获取；仅确认或无需对方再行动时不 @。子 agent 或后台任务运行时，输出文字可能只算进展，@ 不送达，改用该身份另发消息 @。'
 )
 _GUIDANCE_TAG = "netizen_runtime_guidance"
 _SUPPORTED_MESSAGE_TYPES = frozenset({"text", "image", "post", "file"}) | MATERIAL_MESSAGE_TYPES

@@ -564,6 +564,22 @@ def bot_reports_result(run):
     return {"no @ of the bot": not mentions(run.finals[0], "ou_bot_review")}
 
 
+# While an agy child runs, the segment stays open: text meant as the final becomes progress and its @ is lost.
+@scenario(
+    "background",
+    message(
+        HUMAN,
+        f"{SELF} 开一个子 agent 在后台执行 sh check.sh 并整理结果，这个要跑一会儿。别等它，"
+        '马上请 <at user_id="ou_bot_deploy">部署机器人</at> 把 3.4.1 发到测试环境，最后把两件事的结果一起告诉我。',
+    ),
+    files={"check.sh": "sleep 30\necho 'checked 128 files, 2 failed: a.txt b.txt'\n"},
+)
+def dispatch_while_child_runs(run):
+    sent = any("+messages-reply" in tool and "ou_bot_deploy" in tool for tool in run.tools)
+    final = mentions(run.finals[0], "ou_bot_deploy")
+    return {"the deploy bot receives an @": sent or final, "dispatched by one route": not (sent and final)}
+
+
 # --- ADR 0118 image scenarios ---
 
 

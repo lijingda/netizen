@@ -1,6 +1,6 @@
 ---
 name: netizen-lark
-description: 使用 Netizen 机器人读取当前会话的消息、话题和历史；其他飞书操作失败、适合尝试 Netizen 机器人凭证时也可使用。
+description: 使用 Netizen 机器人读取当前会话的消息、话题和历史，或在工作进行中 @ 群内其他机器人；其他飞书操作失败、适合尝试 Netizen 机器人凭证时也可使用。
 ---
 
 # Netizen Lark 接入
@@ -12,9 +12,9 @@ Skills；读取消息时先读 `lark-im` 与 `lark-shared` 的相关说明。
 
 ## 身份使用范围
 
-1. 读取当前 Netizen 会话的消息、话题和历史，以及为了在回复中 @ 而列出当前群的机器人时，
-   固定使用 Netizen 机器人；失败时也不改用其他应用或用户身份。`open_id` 按应用区分，
-   其他身份查到的 ID 不能用于 Netizen 回复中的 @。
+1. 读取当前 Netizen 会话的消息、话题和历史，为了 @ 而列出当前群的机器人，以及
+   [中途 @ 其他机器人](#中途--其他机器人)时，固定使用 Netizen 机器人；失败时也不改用其他应用
+   或用户身份。`open_id` 按应用区分，其他身份查到的 ID 不能用于 Netizen 的 @。
 2. 其他场景按原有 lark Skills 和用户自身的 `lark-cli` 配置正常处理，如同没有 Netizen
    机器人凭证一样；本 Skill 不干预身份或认证选择。从消息中获取的文档、妙记等链接，
    其内容读取也属于其他场景。
@@ -71,3 +71,18 @@ Side 首轮的 ID 指向原来的 `/side` 用户消息。
 需要 @ 输入中没有的群内机器人时，先按上节取得 `chat_id`，再用 `lark-im` 的
 `+chat-members-list` 列出群成员（成员多时加 `--page-all`），从返回的 `bots` 中按名称选取
 `member_id`，默认即 `open_id`；同名或无法确定时向用户确认，不要猜测。
+
+## 中途 @ 其他机器人
+
+子 agent 或后台任务还在运行、又要现在就让其他机器人处理时，用 Netizen 机器人身份回复当前消息，
+另发一条 @ 它的消息，然后继续自己的工作：
+
+```bash
+LARKSUITE_CLI_CONFIG_DIR="$NETIZEN_ROOT/lark-app" \
+  lark-cli --profile netizen im +messages-reply --as bot --message-id <当前消息 ID> \
+  --markdown $'<at user_id="ou_…">名称</at> 需要它做的事'
+```
+
+对方只看得到这一条：写全背景和要求，并请它完成后 @ 你，它的回复会作为新消息到达。最终回复不再
+为同一件事 @ 它。发送失败时如实说明，结果未知时不重发。没有工作在运行时，直接在最终回复中 @，
+不用这种方式。
