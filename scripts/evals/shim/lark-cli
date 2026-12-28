@@ -20,6 +20,8 @@ elif "+messages-mget" in " ".join(args):
         for message_id in re.findall(r"om_[0-9A-Za-z_]+", " ".join(args))
     ]
     result = {"ok": True, "identity": "bot", "data": {"items": items}}
+elif "--help" not in args and "+messages-reply" in args:
+    result = {"ok": True, "identity": "bot", "data": {"message_id": "om_eval_sent"}}
 elif "--help" in args or "-h" in args:
     result = {"ok": True, "help": "offline eval stand-in"}
 else:

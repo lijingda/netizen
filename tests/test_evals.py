@@ -66,6 +66,20 @@ class ScenarioTest(unittest.TestCase):
         run.finals[0] += "notify 副本为 0。"
         self.assertTrue(all(judge(run).values()))
 
+    def test_dispatch_during_background_work_needs_exactly_one_delivered_mention(self):
+        judge = scenarios.SCENARIOS["dispatch_while_child_runs"].judge
+        mention = '<at user_id="ou_bot_deploy">部署机器人</at>'
+        lost = scenarios.Run(ROOT, finals=["正在等待部署机器人。"], interim=[f"{mention} 请发布"])
+        self.assertFalse(all(judge(lost).values()))
+        send = [str(ROOT / "scripts/evals/shim/lark-cli"), "im", "+messages-reply", "--markdown", mention]
+        self.assertTrue(json.loads(subprocess.check_output(send, text=True, timeout=5))["data"]["message_id"])
+        sent = scenarios.Run(ROOT, finals=["已通知部署机器人。"], tools=[json.dumps(send)])
+        self.assertTrue(all(judge(sent).values()))
+        final = scenarios.Run(ROOT, finals=[f"{mention} 请发布"])
+        self.assertTrue(all(judge(final).values()))
+        final.tools = sent.tools
+        self.assertFalse(all(judge(final).values()))
+
     def test_skill_evidence_must_be_in_tool_items(self):
         judge = scenarios.SCENARIOS["guide_schedule"].judge
         run = scenarios.Run(ROOT, finals=["netizen-user-guide/SKILL.md"])
