@@ -11,7 +11,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from mcp.server import ServerRequestContext
 from mcp.types import (
@@ -50,6 +50,8 @@ _SCHEDULE_REQUIRED = {
     "once": ("at",), "daily": ("at",),
     "weekly": ("at", "weekdays"), "interval": ("every_minutes",),
 }
+_Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+_WEEKDAYS = get_args(_Weekday)  # The service numbers days from Monday=0.
 CREATE_EXAMPLE = {
     "mode": "create", "name": "Daily check", "instructions": "Report the current project status.",
     "schedule": {"kind": "daily", "at": "09:00"}, "timezone": "Asia/Shanghai",
@@ -101,7 +103,7 @@ class _ScheduleArguments(BaseModel):
     kind: Literal["once", "daily", "weekly", "interval"]
     timezone: str | None = Field(default=None, min_length=1, description="IANA timezone; may instead be supplied in the outer timezone field. If both exist they must match.")
     at: str | None = Field(default=None, min_length=1, description="Required for once/daily/weekly. once: ISO timestamp with explicit UTC offset, to minute precision, e.g. 2030-01-02T09:00+08:00; daily/weekly: HH:mm. Omit for interval.")
-    weekdays: list[Annotated[int, Field(ge=0, le=6)]] | None = Field(default=None, description="Required nonempty list for weekly: Monday=0 through Sunday=6. Omit for other kinds.")
+    weekdays: list[_Weekday] | None = Field(default=None, description="Required nonempty list of day names for weekly, mon through sun. Omit for other kinds.")
     every_minutes: int | None = Field(default=None, ge=1, description="Required positive integer for interval. Omit for other kinds.")
     anchor: int | float | None = Field(default=None, allow_inf_nan=False, description="Interval UTC epoch anchor. The service generates this; omit it when creating a plan.")
     end_at: str | None = Field(default=None, min_length=1, description="Recurring kinds only. Inclusive cutoff as an ISO timestamp with explicit UTC offset and minute precision, e.g. 2030-01-31T23:59+08:00. Resolve date-only requests to a specific time. Omit/null means no cutoff in a replacement schedule.")
@@ -170,7 +172,7 @@ class _Arguments(BaseModel):
         description=(
             "Object with kind: once/daily/weekly/interval. once uses at as an ISO "
             "timestamp with offset, to minute precision; daily/weekly use at='HH:mm'. "
-            "weekly also requires weekdays (Monday=0 through Sunday=6). interval uses "
+            "weekly also requires weekdays as day names, e.g. ['mon', 'wed']. interval uses "
             "every_minutes (positive integer); the service generates anchor, omit it. "
             "timezone is an IANA name, provided here or in the outer timezone field; "
             "if both are present they must match. Recurring kinds optionally accept "
@@ -286,7 +288,7 @@ _FIELD_HINTS = {
     "schedule.kind": "Set schedule.kind to once, daily, weekly or interval.",
     "schedule.timezone": "Supply an IANA timezone string matching the outer timezone, or omit this field.",
     "schedule.at": "Supply at: once needs an ISO timestamp with explicit offset and minute precision; daily/weekly need HH:mm.",
-    "schedule.weekdays": "Supply a nonempty list of integers from 0 (Monday) to 6 (Sunday) for weekly.",
+    "schedule.weekdays": "Supply a nonempty list of day names for weekly: mon, tue, wed, thu, fri, sat, sun. Numbers are not accepted.",
     "schedule.every_minutes": "Supply a positive integer every_minutes for interval.",
     "schedule.anchor": "Omit anchor so the service generates it, or supply a finite UTC epoch number for interval.",
     "schedule.end_at": "For daily/weekly/interval, supply an inclusive ISO cutoff timestamp with explicit offset and minute precision. Remove it for once; omit/null it in a replacement schedule to clear the cutoff.",
@@ -347,6 +349,22 @@ def _invalid_arguments(arguments: Any, error: ValidationError, policy: BackendPo
     }})
 
 
+def _name_weekdays(value: dict[str, Any]) -> dict[str, Any]:
+    """Show plans with the day names the tool accepts; a miscounted number would silently pick another day."""
+    def named(plan: dict[str, Any]) -> dict[str, Any]:
+        schedule = plan.get("schedule")
+        if not schedule or "weekdays" not in schedule:
+            return plan
+        return {**plan, "schedule": {**schedule, "weekdays": [_WEEKDAYS[day] for day in schedule["weekdays"]]}}
+
+    result = dict(value)
+    if "plan" in result:
+        result["plan"] = named(result["plan"])
+    if "plans" in result:
+        result["plans"] = [named(plan) for plan in result["plans"]]
+    return result
+
+
 def _result(value: dict[str, Any]) -> CallToolResult:
     return CallToolResult(
         content=[TextContent(type="text", text=json.dumps(value, ensure_ascii=False))],
@@ -404,7 +422,10 @@ class ScheduleMcpRunner(ProcessMcpRunner):
             request = _Arguments.model_validate(params.arguments or {}).model_dump(exclude_unset=True)
             request = {key: value for key, value in request.items() if value is not None}
             if "schedule" in request:
-                request["schedule"] = {key: value for key, value in request["schedule"].items() if value is not None}
+                schedule = {key: value for key, value in request["schedule"].items() if value is not None}
+                if "weekdays" in schedule:
+                    schedule["weekdays"] = [_WEEKDAYS.index(day) for day in schedule["weekdays"]]
+                request["schedule"] = schedule
         except ValidationError as error:
             return _invalid_arguments(params.arguments, error, self._policy)
         try:
@@ -417,7 +438,7 @@ class ScheduleMcpRunner(ProcessMcpRunner):
         try:
             async with asyncio.timeout(CALL_TIMEOUT_SECONDS):
                 value = await self._callback(request, native_thread_id)
-            return _result(value)
+            return _result(_name_weekdays(value))
         except TimeoutError:
             return _error("timeout", "Management timed out. Retry the same mutation with the same request_id.")
         except Exception as diagnostic_error:

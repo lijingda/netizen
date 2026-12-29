@@ -2374,6 +2374,8 @@ ID 的墓碑；Project 同名重登记不复活计划。单独删除计划不使
 自然语言沿普通 Prompt/Steer 进入 Codex，由单一 `cron_manage` 工具调用 ScheduleService；
 不增加前置意图分类或独立 Runtime。工具提供 options/list/view/create/update/delete/run_now/runs，
 启停使用 update 的 enabled。参数以 `netizen_cli/schedules/mcp.py` 的 schema 为准。
+每周计划的星期在工具的参数和返回中都用 `mon` 到 `sun`，拒绝数字；服务、存储、Admin 和
+`/cron` 仍用 0 到 6（星期一为 0），由工具层换算。
 模型先按名称定位再用 exact ID；重名有歧义才澄清。新话题模式指令须明确资源，不依赖
 创建聊天历史；原会话模式可沿用目标 Thread 的原生上下文。
 工具说明由 MCP instructions 和 description 提供，不覆盖原生 developer/base instructions。

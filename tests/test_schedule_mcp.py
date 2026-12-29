@@ -346,6 +346,46 @@ class ScheduleMcpTests(unittest.IsolatedAsyncioTestCase):
                          "session_settings.progress_card_enabled", "session_settings"} <= fields)
         self.assertEqual(self.requests, [])
 
+    async def test_weekly_plans_use_day_names_at_the_tool_and_numbers_in_the_service(self):
+        saved = []
+
+        async def manage(request, thread_id):
+            if "schedule" in request:
+                saved.append(ScheduleRule.from_dict({"timezone": "UTC", **request["schedule"]}))
+            plan = {"plan_id": "p", "schedule": saved[-1].to_dict()}
+            daily = {"plan_id": "d", "schedule": {"kind": "daily", "at": "09:00", "timezone": "UTC"}}
+            ended = {"plan_id": "e", "schedule": None}
+            return {"ok": True, "plans": [plan, daily, ended]} if request["mode"] == "list" else {"ok": True, "plan": plan}
+
+        self.runner._callback = manage
+        self.runner.open_admission()
+        names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+        for number, name in enumerate(names):
+            created = await self.call({**CREATE_EXAMPLE, "schedule": {"kind": "weekly", "at": "09:00", "weekdays": [name]}})
+            self.assertEqual(saved[-1].weekdays, (number,))
+            self.assertEqual(created["structuredContent"]["plan"]["schedule"]["weekdays"], [name])
+        update = {"mode": "update", "plan_id": "p", "expected_revision": 1, "request_id": "r"}
+        updated = await self.call({**update, "schedule": {"kind": "weekly", "at": "09:00", "weekdays": ["fri", "mon"]}})
+        self.assertEqual(saved[-1].weekdays, (0, 4))
+        # The rule an agent reads back can be sent again unchanged.
+        shown = updated["structuredContent"]["plan"]["schedule"]
+        self.assertFalse((await self.call({**update, "schedule": shown}))["isError"])
+        self.assertEqual(saved[-1].weekdays, (0, 4))
+        viewed = await self.call({"mode": "view", "plan_id": "p"})
+        self.assertEqual(viewed["structuredContent"]["plan"]["schedule"], shown)
+        listed = (await self.call({"mode": "list"}))["structuredContent"]["plans"]
+        self.assertEqual([plan["schedule"] for plan in listed],
+                         [shown, {"kind": "daily", "at": "09:00", "timezone": "UTC"}, None])
+
+    async def test_weekday_numbers_are_rejected_with_the_accepted_names(self):
+        self.runner.open_admission()
+        result = await self.call({**CREATE_EXAMPLE, "schedule": {"kind": "weekly", "at": "09:00", "weekdays": [1, 2, 3, 4, 5]}})
+        self.assertTrue(result["isError"])
+        field, = result["structuredContent"]["error"]["fields"]
+        self.assertEqual(field["field"], "schedule.weekdays")
+        self.assertIn("mon, tue, wed, thu, fri, sat, sun", field["message"])
+        self.assertEqual(self.requests, [])
+
     async def test_validation_hints_identify_missing_fields_without_echoing_secrets(self):
         self.runner.open_admission()
         for arguments, expected in (
@@ -473,7 +513,7 @@ class ScheduleMcpSchemaTests(unittest.TestCase):
         validator = Draft202012Validator(_tool_schema(CODEX_POLICY))
         for rule in (
             {"kind": "daily", "at": "09:00"},
-            {"kind": "weekly", "at": "09:00", "weekdays": [0, 6]},
+            {"kind": "weekly", "at": "09:00", "weekdays": ["mon", "sun"]},
             {"kind": "interval", "every_minutes": 15},
         ):
             for cutoff in ({}, {"end_at": None}, {"end_at": "2030-01-31T23:59+08:00"}):
@@ -538,13 +578,14 @@ class ScheduleMcpSchemaTests(unittest.TestCase):
         for schedule in (
             {"kind": "once", "at": "2030-01-02T09:00+08:00"},
             {"kind": "daily", "at": "09:00"},
-            {"kind": "weekly", "at": "09:00", "weekdays": [0, 6]},
+            {"kind": "weekly", "at": "09:00", "weekdays": ["mon", "sun"]},
             {"kind": "interval", "every_minutes": 15},
         ):
             request = {**CREATE_EXAMPLE, "schedule": schedule}
             validator.validate(request)
             self.assertEqual(_Arguments.model_validate(request).model_dump(exclude_none=True)["schedule"], schedule)
-            ScheduleRule.from_dict({**schedule, "timezone": "UTC", **({"anchor": 0} if schedule["kind"] == "interval" else {})})
+            if schedule["kind"] != "weekly":
+                ScheduleRule.from_dict({**schedule, "timezone": "UTC", **({"anchor": 0} if schedule["kind"] == "interval" else {})})
 
     def test_schedule_schema_rejects_misspelled_and_missing_or_mistyped_rule_fields(self):
         validator = Draft202012Validator(_tool_schema(CODEX_POLICY))
@@ -553,7 +594,9 @@ class ScheduleMcpSchemaTests(unittest.TestCase):
             {"kind": "once"},
             {"kind": "daily", "at": None},
             {"kind": "weekly", "at": "09:00", "weekdays": []},
-            {"kind": "weekly", "at": "09:00", "weekdays": [7]},
+            {"kind": "weekly", "at": "09:00", "weekdays": [0]},
+            {"kind": "weekly", "at": "09:00", "weekdays": ["mon", 2]},
+            {"kind": "weekly", "at": "09:00", "weekdays": ["1"]},
             {"kind": "weekly", "at": "09:00", "weekdays": [True]},
             {"kind": "interval", "every_minutes": 0},
             {"kind": "daily", "at": "09:00", "max_runs": 5},
