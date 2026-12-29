@@ -16,6 +16,9 @@ from .. import limits
 from ..contracts import InputRejected, NativeThreadCatalogPage, NativeThreadMetadata, ThreadCatalogError
 from .process import LOGIN_REQUIRED, AgyProcess, login_required
 
+# The first session/list of each agy process waits for the network: 2.6-5.6 s measured on 1.6.5.
+_SESSION_LOOKUP_SECONDS = 15
+
 
 def native_timestamp(value: object) -> int | None:
     if not isinstance(value, str):
@@ -67,7 +70,7 @@ async def find_session_row(client: ClientSideConnection, session_id: str) -> sch
     cursor = None
     seen: set[str] = set()
     remaining = limits.THREAD_CATALOG_MAX_ITEMS
-    async with asyncio.timeout(limits.PREPARED_CWD_READ_TIMEOUT_SECONDS):
+    async with asyncio.timeout(_SESSION_LOOKUP_SECONDS):
         for _ in range(limits.THREAD_CATALOG_MAX_PAGES):
             page = await client.list_sessions(cursor=cursor)
             match = next((row for row in islice(page.sessions, remaining) if row.session_id == session_id), None)
