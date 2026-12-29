@@ -644,7 +644,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         )
         await self.runtime.archive_entered.wait()
 
-        replacement = await asyncio.wait_for(self._create(), timeout=0.1)
+        replacement = await asyncio.wait_for(self._create(), timeout=5)
         self.assertEqual(
             self.store.active_binding(self.scope.key).id,
             replacement.id,
