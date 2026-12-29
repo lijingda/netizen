@@ -28,7 +28,7 @@ from netizen_cli.runtime.contracts import NativeThreadMetadata
 from netizen_cli.session_views import BackgroundWork
 from tests.support.channel_cards import _card_button_value, _elements, direct_button_event, direct_card_event
 from tests.support.channel_fixtures import channel_fixture
-from tests.support.presenter_traces import delivery_recorder
+from tests.support.presenter_traces import delivery_recorder, delivery_streams
 from tests.support.channel_messages import FakeMessage
 from tests.test_codex_runtime import FakeTerminalCleanup, FakeThreadSubscriptionControl
 from tests.test_runtime_thread_naming import NamingCodex, NamingThread, eventually
@@ -314,6 +314,10 @@ class CodexSurfaceContract(unittest.IsolatedAsyncioTestCase):
         model["initial_option"] = model["initial_option"].replace(":1:1:1:", ":1:1:")
         for option in model["options"]:
             option["value"] = option["value"].replace(":1:1:1:", ":1:1:")
+        for capture in (expected, actual):
+            for surface in capture["channel"].values():
+                if "delivery" in surface:
+                    surface["delivery"] = delivery_streams(surface["delivery"])
         for section in expected:
             with self.subTest(section=section):
                 self.assertEqual(expected[section], actual[section])

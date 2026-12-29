@@ -338,18 +338,13 @@ class SuppressReplyTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.send_calls, [])
         self.assert_cleaned(outcome)
 
-    async def test_done_reaction_precedes_ordinary_file_parsing(self):
-        parser = codex_files._file_change_counts
-        reactions_at_parse = []
-
-        def record_parse(*args):
-            reactions_at_parse.append(tuple(self.channel.reactions))
-            return parser(*args)
-
+    async def test_ordinary_result_parses_evidence_once_adds_one_done_and_delivers_answer(self):
         outcome = self.outcome(result=completed_turn_result(file_change_item("result.txt"), final_response="answer"))
-        with patch.object(codex_files, "_file_change_counts", side_effect=record_parse):
+        with patch.object(codex_files, "_file_change_counts", wraps=codex_files._file_change_counts) as counts:
             await self.app.handle_completion(outcome)
-        self.assertEqual(reactions_at_parse, [((self.origin.id, "DONE"),)])
+        counts.assert_called_once()
+        self.assertEqual(self.channel.reactions, [(self.origin.id, "DONE")])
+        self.assertIn("answer", str(self.channel.replies[-1][1]))
 
     async def test_nonempty_final_preserves_images_and_files_with_and_without_existing_progress(self):
         (self.fixture.project / "result.txt").write_text("task file")

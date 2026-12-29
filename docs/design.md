@@ -2182,9 +2182,8 @@ Channel 按 exact native Turn ID 在内存管理普通/Side Turn 的 Lifecycle R
 `THINKING` create/delete 或周期调度，但 `Typing`、`OnIt`、终态表情与 steer 文字 fallback
 语义不变。
 
-普通或 Side Turn 到达终态后先冻结已启用的 presenter，再按 completed/failed/interrupted
-完成
-表情或卡片，最后投递/更新结果。所有展示操作均为尽力而为，不把展示失败误报为 Codex
+普通、Side 和 Goal Turn 到达终态后，表情收尾与结果投递并发进行，两者都结束后才算投递完成。
+表情仍按停止闪烁、添加终态表情、删除运行表情的顺序处理。所有展示操作均为尽力而为，不把展示失败误报为 Codex
 后端失败。强制 kill 可能留下当时可见的运行态表情或未终结卡片；正常终态会清理表情并
 终结可用卡片。正常 shutdown 先按既有生命周期请求停止；展示层关闭时，对仍打开的普通、Goal 和 Side
 展示并发收尾：过程消息补齐 END、写入最终列表并以 `timeout` 完成，卡片标明结果未知，

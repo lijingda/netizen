@@ -47,7 +47,7 @@ from netizen_cli.channel import constants as channel_constants
 from netizen_cli.channel.session_pages import SessionCardPage
 from netizen_cli.channel import input_preparation
 from netizen_cli.channel import reactions, reply_presenter
-from netizen_cli.runtime.contracts import TaskPatchChildren, TurnPatchBatch
+from netizen_cli.runtime.contracts import GoalOutcome, TaskPatchChildren, TurnPatchBatch
 from netizen_cli.bindings import (
     BindingStore,
     BindingNotFound,
@@ -2479,6 +2479,87 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotIn("turn-one", controller._pulses)
 
+    async def test_terminal_answers_arrive_while_reactions_are_blocked(self) -> None:
+        origin = FakeMessage("work", message_id="input")
+        result = completed_turn_result(final_response="terminal answer")
+        plain = TurnOutcome("binding", "native-one", "plain", "ou_user", origin, result=result, cwd=self.project)
+        card = replace(plain, turn_id="card", task_feedback=BindingTaskFeedback(progress_card_enabled=True))
+        failed = replace(plain, turn_id="failed", result=SimpleNamespace(status="failed", final_response="terminal answer"))
+        side = SideTurnOutcome("side", "binding", "native-side", "side", "ou_user", origin, self.project, result=result)
+        goal = GoalOutcome("binding", "native-one", "goal", "ou_user", origin, cwd=self.project,
+                           final_physical_turn_id="physical", final_turn_status="completed", final_response="terminal answer")
+        self.runtime.turn_activity_values["binding"] = turn_activity_snapshot(binding_id="binding", turn_id="card")
+        self.channel.reply_results.append(sent_result("om_card", chat_id="oc_direct"))
+        self.assertTrue(await open_card(self.app._progress_cards, self.runtime, binding_id="binding",
+                                        thread_id="native-one", turn_id="card", origin=origin))
+        for outcome in (card, plain, failed, side, goal):
+            turn = "goal" if outcome is goal else outcome.turn_id
+            with self.subTest(turn=turn):
+                await self.app._reactions.start(turn, origin.id, pulse_enabled=False)
+                blocked, release, delivered = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+                async def reaction(*args):
+                    blocked.set()
+                    await release.wait()
+                    return SendResult.ok()
+
+                async def deliver(target, content, *args, **kwargs):
+                    if "terminal answer" in str(content):
+                        delivered.set()
+                    return SendResult.ok()
+
+                with (patch.object(self.channel, "add_reaction", reaction),
+                      patch.object(self.channel, "remove_reaction", reaction),
+                      patch.object(self.channel, "update_card" if outcome is card else "reply", deliver)):
+                    task = asyncio.create_task(self.app.handle_completion(outcome))
+                    try:
+                        async with asyncio.timeout(3):
+                            await blocked.wait()
+                            await delivered.wait()
+                            self.assertFalse(task.done())
+                    finally:
+                        release.set()
+                        await asyncio.wait_for(task, 3)
+
+    async def test_delivery_failure_waits_for_reactions_and_cancellation_joins_them(self) -> None:
+        for cancel in (False, True):
+            with self.subTest(cancel=cancel):
+                outcome = TurnOutcome("binding", "native", "turn", "ou_user", FakeMessage("work", message_id="input"),
+                                      result=completed_turn_result())
+                started, preparing, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+                failure = RuntimeError("delivery failed")
+                reactions = []
+
+                async def react(*args):
+                    reactions.append(asyncio.current_task())
+                    started.set()
+                    await release.wait()
+                    raise RuntimeError("reaction failed")
+
+                async def prepare(*args):
+                    await started.wait()
+                    preparing.set()
+                    if cancel:
+                        await release.wait()
+                    raise failure
+
+                with (patch.object(self.app, "_finish_task_reactions", react),
+                      patch.object(self.app, "_prepare_task_result", prepare)):
+                    async with asyncio.timeout(3):
+                        task = asyncio.create_task(self.app.handle_completion(outcome))
+                        await preparing.wait()
+                        self.assertFalse(task.done())
+                        if cancel:
+                            task.cancel()
+                            with self.assertRaises(asyncio.CancelledError):
+                                await task
+                        else:
+                            with self.assertLogs("netizen_cli.channel_app", level="ERROR"), self.assertRaises(RuntimeError) as caught:
+                                release.set()
+                                await task
+                            self.assertIs(caught.exception, failure)
+                        self.assertTrue(reactions[0].done())
+
     async def test_terminal_delivery_distinguishes_reaction_and_presenter_cancellation(self) -> None:
         for cancel_presenter in (False, True):
             with self.subTest(cancel_presenter=cancel_presenter):
@@ -2488,7 +2569,11 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
                 removing = asyncio.Event()
                 removal = asyncio.get_running_loop().create_future()
 
+                reaction_task = None
+
                 async def remove(*_):
+                    nonlocal reaction_task
+                    reaction_task = asyncio.current_task()
                     removing.set()
                     return await removal
 
@@ -2510,7 +2595,11 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
                             await delivery
                 answers = [mid for mid, content in self.channel.replies
                            if mid == origin.id and "terminal answer" in str(content)]
-                self.assertEqual(answers, [] if cancel_presenter else [origin.id])
+                self.assertTrue(reaction_task.done())
+                if cancel_presenter:
+                    self.assertLessEqual(len(answers), 1)
+                else:
+                    self.assertEqual(answers, [origin.id])
 
     async def test_status_card_shows_lazy_codex_defaults(self) -> None:
         await self.fixture.new()

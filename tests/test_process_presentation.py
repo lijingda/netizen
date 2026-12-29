@@ -46,7 +46,7 @@ from tests.support.channel_results import (
     completed_turn_result, file_change_item, goal_activity_snapshot, native_goal, sent_result,
     side_turn_activity_snapshot, turn_activity_snapshot,
 )
-from tests.support.presenter_traces import delivery_recorder
+from tests.support.presenter_traces import delivery_recorder, delivery_streams
 from tests.support.process_transport import ProcessTransport
 from tests.support.reply_events import open_card
 
@@ -123,7 +123,8 @@ class TerminalProcessDifferential(unittest.IsolatedAsyncioTestCase):
             for files in (True, False):
                 with self.subTest(card=card, files=files):
                     wire = ProcessTransport([])
-                    self.assertEqual(await short_turn_trace(card=card, files=files, wire=wire), expected[f"{card}/{files}"])
+                    actual = await short_turn_trace(card=card, files=files, wire=wire)
+                    self.assertEqual(delivery_streams(actual), delivery_streams(expected[f"{card}/{files}"]))
                     names = [op for op, _, _ in wire.events]
                     self.assertFalse(any(name.startswith("process.") for name in names))
 
@@ -322,7 +323,7 @@ class ProcessDisplayDeliveryTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(kind=kind, card=card):
                 enabled = await self.trace(kind, card, True)
                 disabled = await self.trace(kind, card, False)
-                self.assertEqual(content(enabled), content(disabled))
+                self.assertEqual(delivery_streams(content(enabled)), delivery_streams(content(disabled)))
 
 
 class OrdinaryProcessTest(unittest.IsolatedAsyncioTestCase):
@@ -437,7 +438,7 @@ class OrdinaryProcessTest(unittest.IsolatedAsyncioTestCase):
         port = process_port()
         actual = await short_turn_trace(card=False, files=False,
             install=lambda fx: setattr(fx.app._progress_cards, "_process_port", port))
-        self.assertEqual(actual, json.loads(REFERENCE.read_text())["False/False"])
+        self.assertEqual(delivery_streams(actual), delivery_streams(json.loads(REFERENCE.read_text())["False/False"]))
         port.create.assert_not_awaited()
 
 
