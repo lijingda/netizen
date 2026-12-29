@@ -10,8 +10,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from netizen_cli import database_migrations as migrations
+from tests.support.migration_rows import surviving_rows, surviving_settings
 from netizen_cli.bindings import BindingFeedbackRevisionConflict, BindingStore, validate_channel_database
-from netizen_cli.domain import FeishuScope, MentionContextMode, ScopeKind
+from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.migrations import v18
 from netizen_cli.migrations.schema import require_schema
 from netizen_cli.progress_card_settings import ProgressCardSettings
@@ -35,16 +36,14 @@ class ProgressCardSettingsMigrationTest(unittest.TestCase):
             tables = [row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name!='schema_version'",
             )]
-            before = {table: connection.execute(f"SELECT * FROM {table}").fetchall() for table in tables}
+            before = {table: surviving_rows(connection, table) for table in tables}
         plan = migrations.plan_channel_database(self.path)
-        self.assertEqual(plan, {"source_version": 17, "target_version": 24,
-                                "steps": [{"from_version": 17, "to_version": 18}, {"from_version": 18, "to_version": 19}, {"from_version": 19, "to_version": 20}, {"from_version": 20, "to_version": 21}, {"from_version": 21, "to_version": 22}, {"from_version": 22, "to_version": 23}, {"from_version": 23, "to_version": 24}]})
+        self.assertEqual(plan, {"source_version": 17, "target_version": 25,
+                                "steps": [{"from_version": 17, "to_version": 18}, {"from_version": 18, "to_version": 19}, {"from_version": 19, "to_version": 20}, {"from_version": 20, "to_version": 21}, {"from_version": 21, "to_version": 22}, {"from_version": 22, "to_version": 23}, {"from_version": 23, "to_version": 24}, {"from_version": 24, "to_version": 25}]})
         self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=17), plan)
         with closing(sqlite3.connect(self.path)) as connection:
-            for table, rows in before.items():
-                actual = connection.execute(f"SELECT * FROM {table}").fetchall()
-                if rows:
-                    actual = [row[:len(rows[0])] for row in actual]
+            for table, (columns, rows) in before.items():
+                _, actual = surviving_rows(connection, table, columns)
                 if table in {"session_defaults", "schedule_plans"}:
                     columns = [row[1] for row in connection.execute(f"PRAGMA table_info({table})")]
                     index = columns.index("session_settings_json")
@@ -55,7 +54,7 @@ class ProgressCardSettingsMigrationTest(unittest.TestCase):
                             settings = json.loads(new[index])
                             self.assertIs(settings.pop("process_enabled"), True)
                             self.assertEqual(settings.pop("progress_card_settings"), ProgressCardSettings().to_dict())
-                            self.assertEqual(settings, json.loads(old[index]))
+                            self.assertEqual(settings, surviving_settings(old[index]))
                         self.assertEqual(new[:index] + new[index + 1:], old[:index] + old[index + 1:])
                 else:
                     self.assertEqual(actual, rows, table)
@@ -70,7 +69,7 @@ class ProgressCardSettingsMigrationTest(unittest.TestCase):
                 self.assertIsNone(store.schedules.get(identifier, include_deleted=True).session_settings)
             self.assertEqual(store.schedules.get("deleted-new_topic", include_deleted=True).session_settings, SessionSettings())
         unchanged = self.contents()
-        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=24)["steps"], [])
+        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=25)["steps"], [])
         self.assertEqual(self.contents(), unchanged)
 
     def test_fresh_and_migrated_constraints_are_equivalent(self):
@@ -132,9 +131,9 @@ class ProgressCardSettingsStorageTest(unittest.TestCase):
                 scope=FeishuScope("app", "chat", ScopeKind.GROUP), project_alias="p", creator_id="user")
             feedback = dataclasses.replace(binding.task_feedback, process_enabled=False)
             saved = store.set_configuration(
-                binding_id=binding.id, expected_settings_revision=1, expected_context_revision=1,
+                binding_id=binding.id, expected_settings_revision=1,
                 expected_feedback_revision=1, settings=None, task_feedback=feedback,
-                message_context_mode=binding.message_context_mode, context_anchor=None)
+                )
             self.assertEqual(saved.feedback_revision, 2)
             self.assertEqual(store.get(binding.id).task_feedback, feedback)
 
@@ -164,16 +163,15 @@ class ProgressCardSettingsStorageTest(unittest.TestCase):
                 ).binding
                 self.assertEqual(fork.task_feedback, feedback)
                 updated = store.set_configuration(
-                    binding_id=binding.id, expected_settings_revision=1, expected_context_revision=1,
+                    binding_id=binding.id, expected_settings_revision=1,
                     expected_feedback_revision=1, settings=BindingTurnSettings("model", "high", "default"),
                     task_feedback=dataclasses.replace(feedback, completion_mention_enabled=True),
-                    message_context_mode=MentionContextMode.CURRENT_ONLY, context_anchor=None,
                 )
                 self.assertEqual(updated.task_feedback.progress_card_settings, card)
                 self.assertEqual(updated.feedback_revision, 2)
-                args = dict(binding_id=binding.id, expected_settings_revision=2, expected_context_revision=1,
+                args = dict(binding_id=binding.id, expected_settings_revision=2,
                             expected_feedback_revision=2, settings=updated.turn_settings,
-                            message_context_mode=MentionContextMode.CURRENT_ONLY, context_anchor=None)
+                            )
                 self.assertEqual(store.set_configuration(**args, task_feedback=updated.task_feedback), updated)
                 changed = store.set_configuration(
                     **args, task_feedback=dataclasses.replace(updated.task_feedback,

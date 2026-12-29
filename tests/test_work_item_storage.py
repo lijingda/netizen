@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from netizen_cli.bindings import BindingStore
 from netizen_cli.domain import FeishuScope, ScopeKind
-from netizen_cli.migrations.v24 import validate
+from netizen_cli.migrations.v25 import validate
 from netizen_cli.sessions.policy import SessionAccessRule
 from netizen_cli.work_items.errors import WorkItemError
 from netizen_cli.work_items.models import DependencyFilter, RelationType, Status

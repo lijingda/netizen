@@ -1,4 +1,4 @@
-"""Ordinary prompt admission, automatic session creation and context receipts."""
+"""Ordinary prompt admission and automatic session creation."""
 
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ from ..runtime.admission import record_run_proof, revisions
 from ..runtime.contracts import (
     SkillCatalogError,
     InputProof, InputRejected, Submission,
-    ContextCursorCommit,
     RuntimeClosed,
     SideSessionClosing,
     SideSessionConflict,
@@ -40,8 +39,6 @@ from ..runtime.contracts import (
 )
 from ..domain import (
     FeishuScope,
-    MessageContextAnchor,
-    MentionContextMode,
     PromptInput,
 )
 from ..worktrees.errors import WorktreeError
@@ -58,18 +55,8 @@ from ..projects import ProjectError
 from ..quoted_context import (
     quoted_message_id,
 )
-from ..message_history import (
-    MessageHistoryError,
-    MessageHistoryUnavailable,
-)
-from ..message_projection import (
-    SupplementalContextStats,
-)
-
-from . import constants
 from .app_values import (
     _message_chat_type,
-    _message_id,
     _message_turn_owner_id,
 )
 from .reply_adapters import NativeReplyChannel
@@ -79,7 +66,7 @@ logger = logging.getLogger(CHANNEL_LOGGER_NAME)
 
 
 class PromptChannel(NativeReplyChannel):
-    """Ordinary prompt admission, automatic session creation and context receipts."""
+    """Ordinary prompt admission and automatic session creation."""
 
     async def _prompt(
         self,
@@ -91,9 +78,8 @@ class PromptChannel(NativeReplyChannel):
         if current_images:
             self._policy.require_item(CapabilityItem.IMAGE_INPUT, "图片输入")
         binding = self._bindings.active_binding(prompt.scope.key)
-        initial_context_anchor = None
         if binding is None:
-            binding, initial_context_anchor = await self._auto_create_binding(message, prompt)
+            binding = await self._auto_create_binding(message, prompt)
         if binding is None:
             await self._reply_no_current_binding(
                 message, prompt.scope, task_not_executed=True,
@@ -111,33 +97,27 @@ class PromptChannel(NativeReplyChannel):
             request_text=self._model_task_text(message, prompt.text),
         )
         await self._consume_prompt(
-            binding=binding, scope=prompt.scope, message=message, current=current,
+            binding=binding, message=message, current=current,
             owner_id=_message_turn_owner_id(message, prompt.sender_id),
             skill_names=prompt.skill_names,
             target_id=target_id, current_images=current_images,
-            initial_context_anchor=initial_context_anchor,
         )
 
     async def _auto_create_binding(
         self, message: Any, prompt: PromptInput,
-    ) -> tuple[ThreadBinding | None, MessageContextAnchor | None]:
+    ) -> ThreadBinding | None:
         service = self._management.defaults
         assert service is not None
         try:
             rule = await service.resolve(prompt.scope.chat_id, _message_chat_type(message))
             if rule is None:
-                return self._bindings.active_binding(prompt.scope.key), None
+                return self._bindings.active_binding(prompt.scope.key)
             await service.validate(rule)
             settings = rule.session_settings
-            anchor = None
-            if settings.message_context_mode is MentionContextMode.CATCH_UP:
-                self._require_catch_up_message_scope(message, prompt.scope)
-                anchor = await self._resolve_context_anchor(prompt.scope, prompt.source_id)
             workspace = rule.workspace
             created = await self._management.create_current_binding(
                 scope=prompt.scope, creator_id=prompt.sender_id, project_alias=rule.project,
                 turn_settings=settings.turn_settings, task_feedback=settings.task_feedback,
-                message_context_mode=settings.message_context_mode, context_anchor=anchor,
                 only_if_empty=True,
                 worktree_id=workspace.worktree_id,
                 worktree_create=(
@@ -145,7 +125,7 @@ class PromptChannel(NativeReplyChannel):
                     if workspace.mode == "new" else None
                 ),
             )
-        except (DefaultConfigurationError, ProjectError, ModelCatalogError, MessageHistoryError, WorktreeError) as error:
+        except (DefaultConfigurationError, ProjectError, ModelCatalogError, WorktreeError) as error:
             if isinstance(error, WorktreeError) and (
                 error.details or error.code in {"outcome_unknown", "creation_interrupted"}
             ):
@@ -160,9 +140,9 @@ class PromptChannel(NativeReplyChannel):
             # an input after a native operation with uncertain side effects.
             current = self._bindings.active_binding(prompt.scope.key)
             if current is not None:
-                return current, None
+                return current
             await self._reply(message, "默认会话配置不可用：" + str(error))
-            return None, None
+            return None
         if created.retained_worktree_cwd is not None:
             try:
                 await self._reply(
@@ -172,7 +152,7 @@ class PromptChannel(NativeReplyChannel):
                 )
             except Exception:
                 logger.warning("default creation retained-worktree notice failed", exc_info=True)
-        return created.binding, anchor if created.created else None
+        return created.binding
 
     async def _defaults_card(
         self, scope: FeishuScope, *, notice: str | None = None,
@@ -213,74 +193,30 @@ class PromptChannel(NativeReplyChannel):
         )
 
     async def _consume_prompt(
-        self, *, binding: ThreadBinding, scope: FeishuScope, message: Any,
+        self, *, binding: ThreadBinding, message: Any,
         current: MessageInputProjection, owner_id: str,
         skill_names: tuple[str, ...], target_id: str | None = None,
         current_images: tuple[ImageReference, ...] = (),
         scheduled_run_id: str | None = None,
         admission: SubmissionAdmission | None = None,
-        initial_context_anchor: MessageContextAnchor | None = None,
         on_accepted: Callable[[], None] | None = None,
     ) -> None:
         """Share preparation, exact admission, acceptance and feedback for inputs."""
         if skill_names:
             self._policy.require(OperationId.SKILLS)
-        if binding.message_context_mode is MentionContextMode.CATCH_UP:
-            self._policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
         if admission is None:
             admission = await self._ordinary.capture_submission_admission(binding.id)
         if admission.turn_id is not None:
             self._policy.require_item(CapabilityItem.STEER, "运行中追加")
         cwd = self._binding_creation_cwd(binding)
         if revisions(binding) != revisions(admission):
-            raise SteerRace("准备本条消息期间会话配置或上下文已变化，本条消息未执行。")
-        context_commit = None
-        if binding.message_context_mode is MentionContextMode.CATCH_UP:
-            self._require_catch_up_message_scope(message, scope)
-            if binding.context_anchor is None:
-                raise MessageHistoryUnavailable(
-                    "当前会话缺少群聊上下文边界，本条消息未执行；"
-                    "请重新发送 /config 并重新选择 @ 时读取的消息范围。"
-                )
-            if initial_context_anchor is not None:
-                if (
-                    initial_context_anchor != binding.context_anchor
-                    or initial_context_anchor.message_id != current.message_id
-                    or binding.native_thread_id is not None
-                ):
-                    raise SteerRace("自动创建会话的首条消息边界已变化，请重新发送。")
-                prepared = await self._input_preparer.prepare(
-                    source_message=message, quoted_target_id=target_id, current=current,
-                    current_images=current_images,
-                )
-                context_commit = ContextCursorCommit(
-                    expected_context_revision=admission.context_revision,
-                    anchor=initial_context_anchor,
-                )
-            else:
-                prepared = await self._input_preparer.prepare_catch_up(
-                    source_message=message,
-                    scope=scope,
-                    lower=binding.context_anchor,
-                    upper_id=current.message_id,
-                    quoted_target_id=target_id,
-                    current=current,
-                    current_images=current_images,
-                    message_history=self._message_history,
-                )
-                assert prepared.context_anchor is not None
-                assert prepared.context_stats is not None
-                context_commit = ContextCursorCommit(
-                    expected_context_revision=admission.context_revision,
-                    anchor=prepared.context_anchor,
-                )
-        else:
-            prepared = await self._input_preparer.prepare(
-                source_message=message,
-                quoted_target_id=target_id,
-                current=current,
-                current_images=current_images,
-            )
+            raise SteerRace("准备本条消息期间会话配置已变化，本条消息未执行。")
+        prepared = await self._input_preparer.prepare(
+            source_message=message,
+            quoted_target_id=target_id,
+            current=current,
+            current_images=current_images,
+        )
 
         attachments = prepared.attachments
         attempted = False
@@ -305,12 +241,10 @@ class PromptChannel(NativeReplyChannel):
                 self._policy.require_item(CapabilityItem.IMAGE_INPUT, "图片输入")
             if scheduled_run_id is not None:
                 self._bindings.schedules.begin_binding_submission(scheduled_run_id, binding.id)
-            if prepared.context_stats is not None:
-                await self._send_context_receipt(message, prepared.context_stats)
             attempted = True
             write = await self._ordinary.submit(
                 binding=binding, cwd=cwd, input=prepared.prompt, owner_id=owner_id, origin=message,
-                admission=admission, context_commit=context_commit, skill_names=skill_names,
+                admission=admission, skill_names=skill_names,
             )
             # A delayed native proof retains only attachment ownership, never the image payload.
             del prepared
@@ -331,7 +265,7 @@ class PromptChannel(NativeReplyChannel):
                                                *, attempted: bool = True) -> None:
         # Only exact pre-admission/verified-rejection errors prove no delivery.
         # Generic RPC failures, cancellation during submit and post-acceptance
-        # cursor errors retain originals; manual deletion remains available.
+        # errors retain originals; manual deletion remains available.
         if attempted and not isinstance(error, (
             InputRejected, RuntimeClosed, ThreadStopping, ThreadCompacting,
             ThreadArchived, ThreadResumeNotFound, ThreadOccupied,
@@ -343,35 +277,3 @@ class PromptChannel(NativeReplyChannel):
             await self._input_preparer.discard_attachments(attachments)
         except Exception:
             logger.warning("unsubmitted attachment cleanup failed", exc_info=True)
-
-    async def _send_context_receipt(
-        self,
-        message: Any,
-        stats: SupplementalContextStats,
-    ) -> None:
-        if (
-            stats.selected_count == 0
-            and stats.omitted_count == 0
-            and not stats.is_truncated
-        ):
-            return
-        parts = [f"本次将带入 {stats.selected_count} 条同一范围内的新增消息。"]
-        if stats.omitted_count:
-            parts.append(f"另有 {stats.omitted_count} 条不符合条件或不受支持，已省略。")
-        if stats.is_truncated:
-            parts.append("历史扫描、消息数量或文本上限已命中，仅保留较新的上下文。")
-        try:
-            async with asyncio.timeout(constants.CONTEXT_RECEIPT_TIMEOUT_SECONDS):
-                await self._reply(message, " ".join(parts))
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception(
-                "failed to deliver visible catch-up context receipt",
-                extra={
-                    "message_id": _message_id(message),
-                    "selected_count": stats.selected_count,
-                    "omitted_count": stats.omitted_count,
-                    "truncated": stats.is_truncated,
-                },
-            )

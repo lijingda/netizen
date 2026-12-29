@@ -15,7 +15,6 @@ from ..backends import SessionStopScope
 from ..domain import (
     CardControlName,
     FeishuScope,
-    MentionContextMode,
     SettingsSection,
     ScopeKind,
     TurnFileActionName,
@@ -42,11 +41,8 @@ _NEW_MODEL_REFERENCE = re.compile(
 )
 _CONFIG_MODEL_REFERENCE = re.compile(
     r"config-model:v4:([A-Za-z0-9][A-Za-z0-9-]{0,127}):"
-    r"([1-9][0-9]{0,18}):([1-9][0-9]{0,18}):"
+    r"([1-9][0-9]{0,18}):"
     r"([1-9][0-9]{0,18}):(inherit|explicit:([A-Za-z0-9_-]+))"
-)
-_CONTEXT_MODE_REFERENCE = re.compile(
-    r"context-mode:v1:(current-only|catch-up)"
 )
 _TASK_FEEDBACK_REFERENCE = re.compile(r"task-feedback:v2:(off|on)")
 _CALLBACK_NONCE = re.compile(r"[0-9a-f]{32}")
@@ -334,14 +330,13 @@ def _config_model_reference(
     *,
     binding_id: str,
     settings_revision: int,
-    context_revision: int,
     feedback_revision: int,
     model_id: str | None,
 ) -> str:
     choice = _encode_model_choice(model_id)
     value = (
         f"config-model:v4:{binding_id}:{settings_revision}:"
-        f"{context_revision}:{feedback_revision}:{choice}"
+        f"{feedback_revision}:{choice}"
     )
     if _CONFIG_MODEL_REFERENCE.fullmatch(value) is None:
         raise ValueError("invalid Binding model settings reference")
@@ -350,20 +345,19 @@ def _config_model_reference(
 
 def _decode_config_model_reference(
     value: str,
-) -> tuple[str, int, int, int, str | None]:
+) -> tuple[str, int, int, str | None]:
     match = _CONFIG_MODEL_REFERENCE.fullmatch(value)
     if match is None:
         raise CardActionError("会话配置卡片已过期，请重新发送 /config。")
     model_id = _decode_model_choice(
+        match.group(4),
         match.group(5),
-        match.group(6),
         command="/config",
     )
     return (
         match.group(1),
         int(match.group(2)),
         int(match.group(3)),
-        int(match.group(4)),
         model_id,
     )
 
@@ -424,17 +418,6 @@ def _decode_model_choice(
             f"会话配置卡片已过期，请重新发送 {command}。"
         )
     return model_id
-
-
-def _context_mode_reference(mode: MentionContextMode) -> str:
-    return f"context-mode:v1:{mode.value}"
-
-
-def _decode_context_mode_reference(value: str) -> MentionContextMode:
-    match = _CONTEXT_MODE_REFERENCE.fullmatch(value)
-    if match is None:
-        raise CardActionError("消息范围选择已过期，请重新打开卡片。")
-    return MentionContextMode(match.group(1))
 
 
 def _task_feedback_reference(enabled: bool) -> str:

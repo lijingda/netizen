@@ -7,7 +7,6 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from .backends import BackendUnsupported, OperationId
-from .domain import MentionContextMode
 from .model_settings import DEFAULT_EFFORT_ID, ModelCatalog
 from .progress_card_settings import ProgressCardSettings
 from .thread_binding import BindingTaskFeedback, BindingTurnSettings, ThreadBinding
@@ -24,17 +23,15 @@ class SessionFormView:
     progress_editable: bool = True
     inherited_source: str = field(kw_only=True)
     backend_name: str = field(kw_only=True)
-    catch_up: bool = True
     speed: bool = True
     archive: bool = True
     archived_directory: bool = True
 
     @classmethod
-    def from_operations(cls, allows: Callable[[OperationId], bool], *, inherited_source: str, backend_name: str,
-                        catch_up: bool = True) -> SessionFormView:
+    def from_operations(cls, allows: Callable[[OperationId], bool], *, inherited_source: str, backend_name: str) -> SessionFormView:
         stored = allows(OperationId.STORED_MODEL)
         return cls(stored, allows(OperationId.REPLY_CARD), inherited_source=inherited_source,
-                   backend_name=backend_name, catch_up=catch_up,
+                   backend_name=backend_name,
                    speed=allows(OperationId.SPEED), archive=allows(OperationId.ARCHIVE),
                    archived_directory=allows(OperationId.ARCHIVED))
 
@@ -46,10 +43,8 @@ class SessionFormView:
     def catalog_error(self) -> str:
         return f"{self.model_fields_label} 暂不可用。"
 
-    def feedback_hint(self, context_allowed: bool) -> str:
-        fields = "消息范围和执行中表情" if context_allowed and self.catch_up else "执行中表情"
-        model = f"模型使用 {self.backend_name} 的默认设置"
-        return f"{model}；可调整{fields}。"
+    def feedback_hint(self) -> str:
+        return f"模型使用 {self.backend_name} 的默认设置；可调整执行中表情。"
 
     def defaults(self, catalog: ModelCatalog | None) -> SessionSettings:
         return SessionSettings.new_defaults(catalog if self.model_editable else None)
@@ -61,9 +56,7 @@ class SessionFormView:
             return settings
         return replace(settings, turn_settings=replace(settings.turn_settings, effort_id=DEFAULT_EFFORT_ID))
 
-    def validate(self, has_model: bool, feedback: BindingTaskFeedback, mode: MentionContextMode | None = None) -> None:
-        if mode is MentionContextMode.CATCH_UP and not self.catch_up:
-            raise BackendUnsupported("群聊消息补齐")
+    def validate(self, has_model: bool, feedback: BindingTaskFeedback) -> None:
         if has_model and not self.model_editable:
             raise BackendUnsupported("模型、思考强度或速度设置")
         if not self.progress_editable and (feedback.progress_card_enabled or feedback.progress_card_settings is not None):
@@ -72,7 +65,7 @@ class SessionFormView:
 
 _FIELDS = frozenset({
     "turn_settings", "reaction_pulse_enabled", "progress_card_enabled", "process_enabled",
-    "completion_mention_enabled", "message_context_mode", "progress_card_settings",
+    "completion_mention_enabled", "progress_card_settings",
 })
 _TURN_FIELDS = frozenset({"model_id", "effort_id", "service_tier_id"})
 
@@ -81,15 +74,12 @@ _TURN_FIELDS = frozenset({"model_id", "effort_id", "service_tier_id"})
 class SessionSettings:
     turn_settings: BindingTurnSettings | None = None
     task_feedback: BindingTaskFeedback = BindingTaskFeedback()
-    message_context_mode: MentionContextMode = MentionContextMode.CURRENT_ONLY
 
     def __post_init__(self) -> None:
         if self.turn_settings is not None and not isinstance(self.turn_settings, BindingTurnSettings):
             raise SessionSettingsError("turn_settings 必须是完整模型设置或 null。")
         if not isinstance(self.task_feedback, BindingTaskFeedback):
             raise SessionSettingsError("执行反馈必须是明确的布尔设置。")
-        if not isinstance(self.message_context_mode, MentionContextMode):
-            raise SessionSettingsError("消息上下文必须是 current-only 或 catch-up。")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -102,13 +92,12 @@ class SessionSettings:
                 self.task_feedback.progress_card_settings.to_dict()
                 if self.task_feedback.progress_card_settings is not None else None
             ),
-            "message_context_mode": self.message_context_mode.value,
         }
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> SessionSettings:
         if not isinstance(value, dict) or set(value) != _FIELDS:
-            raise SessionSettingsError("会话设置必须包含全部七个配置字段，且不能包含其他字段。")
+            raise SessionSettingsError("会话设置必须包含全部六个配置字段，且不能包含其他字段。")
         raw_turn = value["turn_settings"]
         turn = None
         if raw_turn is not None:
@@ -130,11 +119,7 @@ class SessionSettings:
             )
         except ValueError as error:
             raise SessionSettingsError("执行中表情闪烁、回复消息类型、过程展示和结束时 @ 提醒必须使用布尔字段。") from error
-        try:
-            mode = MentionContextMode(value["message_context_mode"])
-        except (ValueError, TypeError) as error:
-            raise SessionSettingsError("消息上下文必须是 current-only 或 catch-up。") from error
-        return cls(turn, feedback, mode)
+        return cls(turn, feedback)
 
     def merge(self, partial: dict[str, Any]) -> SessionSettings:
         if not isinstance(partial, dict) or set(partial) - _FIELDS:
@@ -143,9 +128,7 @@ class SessionSettings:
 
     @classmethod
     def from_binding(cls, binding: ThreadBinding) -> SessionSettings:
-        # All nested objects are immutable. Do not copy the Binding's context
-        # anchor: each new session must establish its own message boundary.
-        return cls(binding.turn_settings, binding.task_feedback, binding.message_context_mode)
+        return cls(binding.turn_settings, binding.task_feedback)
 
     @classmethod
     def new_defaults(cls, catalog: ModelCatalog | None) -> SessionSettings:

@@ -57,7 +57,6 @@ from netizen_cli.bindings import (
 from netizen_cli.domain import (
     CardControlName,
     FeishuScope,
-    MentionContextMode,
     ReplyCardActivityModule,
     ReplyCardFileItem,
     ReplyCardFilesModule,
@@ -902,7 +901,7 @@ class CardCodecTest(unittest.TestCase):
         for prefix in ("new", "config"):
             form = {
                 f"{prefix}_model": "new-model:v1:inherit" if prefix == "new" else (
-                    "config-model:v4:11111111-0000-0000-0000-000000000001:1:1:1:inherit"
+                    "config-model:v4:11111111-0000-0000-0000-000000000001:1:1:inherit"
                 ),
                 f"{prefix}_task_reactions": "task-feedback:v2:off",
                 f"{prefix}_process": "task-feedback:v2:on",
@@ -923,7 +922,7 @@ class CardCodecTest(unittest.TestCase):
             with self.assertRaises(CardActionError):
                 decode({**form, f"{prefix}_completion_mention": True})
 
-    def test_binding_settings_forms_decode_explicit_and_context_revisions(
+    def test_binding_settings_forms_decode_settings_and_feedback_revisions(
         self,
     ) -> None:
         created = decode_card_form(
@@ -933,7 +932,6 @@ class CardCodecTest(unittest.TestCase):
             tag="button",
             form_value={
                 "new_project": "project:v1:test:3",
-                "new_context_mode": "context-mode:v1:catch-up",
                 "new_model": "new-model:v1:explicit:ZnV0dXJlLW1vZGVs",
                 "new_effort": "ultra",
                 "new_speed": "priority-v2",
@@ -952,10 +950,6 @@ class CardCodecTest(unittest.TestCase):
         self.assertEqual(created.service_tier_id, "priority-v2")
         self.assertTrue(created.reaction_pulse_enabled)
         self.assertFalse(created.progress_card_enabled)
-        self.assertEqual(
-            created.message_context_mode,
-            MentionContextMode.CATCH_UP,
-        )
 
         configured = decode_card_form(
             scope=self.scope,
@@ -965,10 +959,9 @@ class CardCodecTest(unittest.TestCase):
             form_value={
                 "config_model": (
                     "config-model:v4:"
-                    "11111111-0000-0000-0000-000000000001:7:11:13:"
+                    "11111111-0000-0000-0000-000000000001:7:13:"
                     "explicit:ZnV0dXJlLW1vZGVs"
                 ),
-                "config_context_mode": "context-mode:v1:current-only",
                 "config_effort": "ultra",
                 "config_speed": "default",
                 "config_task_reactions": "task-feedback:v2:off",
@@ -984,17 +977,12 @@ class CardCodecTest(unittest.TestCase):
             "11111111-0000-0000-0000-000000000001",
         )
         self.assertEqual(configured.expected_settings_revision, 7)
-        self.assertEqual(configured.expected_context_revision, 11)
         self.assertEqual(configured.feedback_revision, 13)
         self.assertEqual(configured.model_id, "future-model")
         self.assertEqual(configured.effort_id, "ultra")
         self.assertEqual(configured.service_tier_id, "default")
         self.assertFalse(configured.reaction_pulse_enabled)
         self.assertTrue(configured.progress_card_enabled)
-        self.assertEqual(
-            configured.message_context_mode,
-            MentionContextMode.CURRENT_ONLY,
-        )
 
     def test_binding_settings_forms_decode_minimal_and_catalog_inherit(
         self,
@@ -1006,7 +994,6 @@ class CardCodecTest(unittest.TestCase):
             tag="button",
             form_value={
                 "new_project": "project:v1:test:3",
-                "new_context_mode": "context-mode:v1:current-only",
                 "new_model": "new-model:v1:inherit",
                 "new_task_reactions": "task-feedback:v2:off",
                 "new_process": "task-feedback:v2:on",
@@ -1022,7 +1009,6 @@ class CardCodecTest(unittest.TestCase):
             tag="button",
             form_value={
                 "new_project": "project:v1:test:3",
-                "new_context_mode": "context-mode:v1:catch-up",
                 "new_model": "new-model:v1:inherit",
                 "new_effort": "rendered-effort",
                 "new_speed": "rendered-speed",
@@ -1041,9 +1027,8 @@ class CardCodecTest(unittest.TestCase):
             form_value={
                 "config_model": (
                     "config-model:v4:"
-                    "11111111-0000-0000-0000-000000000001:7:11:13:inherit"
+                    "11111111-0000-0000-0000-000000000001:7:13:inherit"
                 ),
-                "config_context_mode": "context-mode:v1:catch-up",
                 "config_task_reactions": "task-feedback:v2:off",
                 "config_process": "task-feedback:v2:on",
                 "config_progress_card": "task-feedback:v2:on",
@@ -1056,15 +1041,8 @@ class CardCodecTest(unittest.TestCase):
             self.assertIsNone(intent.model_id)
             self.assertIsNone(intent.effort_id)
             self.assertIsNone(intent.service_tier_id)
-        self.assertEqual(
-            minimal.message_context_mode,
-            MentionContextMode.CURRENT_ONLY,
-        )
-        self.assertEqual(catalog.message_context_mode, MentionContextMode.CATCH_UP)
         self.assertEqual(configured.expected_settings_revision, 7)
-        self.assertEqual(configured.expected_context_revision, 11)
         self.assertEqual(configured.feedback_revision, 13)
-        self.assertEqual(configured.message_context_mode, MentionContextMode.CATCH_UP)
 
     def test_binding_settings_forms_reject_old_mixed_and_unbounded_shapes(
         self,
@@ -1140,7 +1118,7 @@ class CardCodecTest(unittest.TestCase):
             {
                 "config_model": (
                     "config-model:v4:"
-                    "11111111-0000-0000-0000-000000000001:1:1:1:inherit"
+                    "11111111-0000-0000-0000-000000000001:1:1:inherit"
                 ),
                 "config_task_reactions": "task-feedback:v2:off",
                 "config_process": "task-feedback:v2:on",
@@ -2685,14 +2663,13 @@ class CardRendererTest(unittest.TestCase):
         panel, = _elements(card.card, "collapsible_panel")
         self.assertEqual(panel["elements"][0]["text"]["content"], "GPT Future：无默认，可选 low、ultra")
 
-    def test_new_card_has_one_form_with_inherit_explicit_and_context_mode(
+    def test_new_card_has_one_form_with_inherit_and_explicit(
         self,
     ) -> None:
         outbound = new_binding_card(
             scope=self.scope,
             projects=tuple(project for project in self.projects if project.enabled),
             catalog=self.catalog,
-            allow_context_mode=True,
             form_view=CODEX_FORM,
         )
         serialized = str(outbound.card)
@@ -2709,9 +2686,6 @@ class CardRendererTest(unittest.TestCase):
         self.assertIn("执行中表情闪烁", serialized)
         self.assertIn("关闭仍保留状态表情", serialized)
         self.assertNotIn("开启后会用表情反馈接收、运行和终态", serialized)
-        self.assertIn("消息上下文", serialized)
-        self.assertIn("机器人始终只响应", serialized)
-        self.assertIn("未 @ 机器人", serialized)
 
         form = next(
             item
@@ -2725,7 +2699,6 @@ class CardRendererTest(unittest.TestCase):
                 "new_model",
                 "new_effort",
                 "new_speed",
-                "new_context_mode",
                 "new_task_reactions",
                 "new_progress_card",
                 "new_process",
@@ -2763,10 +2736,6 @@ class CardRendererTest(unittest.TestCase):
             "priority-v2",
         )
         self.assertEqual(
-            fields["new_context_mode"]["initial_option"],
-            "context-mode:v1:current-only",
-        )
-        self.assertEqual(
             fields["new_task_reactions"]["initial_option"],
             "task-feedback:v2:off",
         )
@@ -2785,7 +2754,6 @@ class CardRendererTest(unittest.TestCase):
             projects=tuple(project for project in self.projects if project.enabled),
             initial_project_alias="test",
             catalog=self.catalog,
-            allow_context_mode=True,
             form_view=CODEX_FORM,
         )
         preferred_form = next(
@@ -2805,63 +2773,56 @@ class CardRendererTest(unittest.TestCase):
 
     def test_new_layout_preserves_settings_controls_and_selected_values(self) -> None:
         for catalog in (self.catalog, None):
-            for allow_context in (True, False):
-                for context in MentionContextMode:
-                    for feedback in (BindingTaskFeedback(False, True, True), BindingTaskFeedback(True, False, False)):
-                        with self.subTest(catalog=catalog is not None, context=allow_context,
-                                          selected=context, feedback=feedback):
-                            card = new_binding_card(
-                                scope=self.scope, projects=self.projects[:2], catalog=catalog,
-                                initial_project_alias="test", allow_context_mode=allow_context,
-                                message_context_mode=context, task_feedback=feedback,
-                                form_view=CODEX_FORM,
-                            )
-                            form = _elements(card.card, "form")[0]
-                            fields = {item["name"]: item for item in form_controls(form)}
-                            expected = card_controls._task_feedback_form_elements(prefix="new", initial=feedback)
-                            if allow_context:
-                                expected += card_controls._context_mode_form_elements(prefix="new", initial_mode=context,
-                                    backend_name=CODEX_POLICY.display_name)
-                            if catalog is not None:
-                                expected += card_controls._model_settings_form_elements(
-                                    prefix="new", catalog=catalog,
-                                    model_value_encoder=callbacks._new_model_reference,
-                                    inherit_initial_when_unset=False,
-                                    form_view=CODEX_FORM,
-                                )
-                            else:
-                                self.assertEqual(fields["new_model"]["initial_option"], "new-model:v1:inherit")
-                                self.assertEqual([item["value"] for item in fields["new_model"]["options"]], ["new-model:v1:inherit"])
-                                self.assertNotIn("new_effort", fields)
-                                self.assertNotIn("new_speed", fields)
-                            for original in form_controls(expected):
-                                self.assertEqual(
-                                    {key: value for key, value in fields[original["name"]].items() if key != "width"},
-                                    original,
-                                )
-                            self.assertEqual(fields["new_binding_submit_v6"], card_controls._form_submit_button(
-                                name="new_binding_submit_v6", label="新建会话",
-                            ))
-                            values = {name: field["initial_option"] for name, field in fields.items()
-                                      if field["tag"] == "select_static"}
-                            decoded = decode_card_form(scope=self.scope, message_id="om_card", sender_id="ou_user",
-                                                       tag="button", form_value=values, form_view=CODEX_FORM)
-                            self.assertEqual(decoded.project_alias, "test")
-                            self.assertEqual(decoded.message_context_mode, context if allow_context else MentionContextMode.CURRENT_ONLY)
-                            self.assertEqual((decoded.reaction_pulse_enabled, decoded.progress_card_enabled,
-                                              decoded.completion_mention_enabled),
-                                             (feedback.reaction_pulse_enabled, feedback.progress_card_enabled,
-                                              feedback.completion_mention_enabled))
-                            self.assertEqual(decoded.model_id, "future-model" if catalog is not None else None)
-                            self.assertEqual(decoded.effort_id, DEFAULT_EFFORT_ID if catalog is not None else None)
-                            self.assertEqual(decoded.service_tier_id, "priority-v2" if catalog is not None else None)
+            for feedback in (BindingTaskFeedback(False, True, True), BindingTaskFeedback(True, False, False)):
+                with self.subTest(catalog=catalog is not None, feedback=feedback):
+                    card = new_binding_card(
+                        scope=self.scope, projects=self.projects[:2], catalog=catalog,
+                        initial_project_alias="test",
+                        task_feedback=feedback,
+                        form_view=CODEX_FORM,
+                    )
+                    form = _elements(card.card, "form")[0]
+                    fields = {item["name"]: item for item in form_controls(form)}
+                    expected = card_controls._task_feedback_form_elements(prefix="new", initial=feedback)
+                    if catalog is not None:
+                        expected += card_controls._model_settings_form_elements(
+                            prefix="new", catalog=catalog,
+                            model_value_encoder=callbacks._new_model_reference,
+                            inherit_initial_when_unset=False,
+                            form_view=CODEX_FORM,
+                        )
+                    else:
+                        self.assertEqual(fields["new_model"]["initial_option"], "new-model:v1:inherit")
+                        self.assertEqual([item["value"] for item in fields["new_model"]["options"]], ["new-model:v1:inherit"])
+                        self.assertNotIn("new_effort", fields)
+                        self.assertNotIn("new_speed", fields)
+                    for original in form_controls(expected):
+                        self.assertEqual(
+                            {key: value for key, value in fields[original["name"]].items() if key != "width"},
+                            original,
+                        )
+                    self.assertEqual(fields["new_binding_submit_v6"], card_controls._form_submit_button(
+                        name="new_binding_submit_v6", label="新建会话",
+                    ))
+                    values = {name: field["initial_option"] for name, field in fields.items()
+                              if field["tag"] == "select_static"}
+                    decoded = decode_card_form(scope=self.scope, message_id="om_card", sender_id="ou_user",
+                                               tag="button", form_value=values, form_view=CODEX_FORM)
+                    self.assertEqual(decoded.project_alias, "test")
+                    self.assertEqual((decoded.reaction_pulse_enabled, decoded.progress_card_enabled,
+                                      decoded.completion_mention_enabled),
+                                     (feedback.reaction_pulse_enabled, feedback.progress_card_enabled,
+                                      feedback.completion_mention_enabled))
+                    self.assertEqual(decoded.model_id, "future-model" if catalog is not None else None)
+                    self.assertEqual(decoded.effort_id, DEFAULT_EFFORT_ID if catalog is not None else None)
+                    self.assertEqual(decoded.service_tier_id, "priority-v2" if catalog is not None else None)
 
     def test_new_layout_is_expanded_and_keeps_model_above_paired_effort_speed(self) -> None:
         card = new_binding_card(scope=self.scope, projects=self.projects[:2], catalog=self.catalog, form_view=CODEX_FORM)
         form = _elements(card.card, "form")[0]
         sections = form["elements"][:-1]
         self.assertEqual([item["columns"][0]["elements"][0]["content"] for item in sections],
-                         ["**项目**", "**模型配置**", "**消息上下文**", "**任务反馈**"])
+                         ["**项目**", "**模型配置**", "**任务反馈**"])
         model = sections[1]["columns"][0]["elements"]
         self.assertEqual(model[1]["name"], "new_model")
         self.assertEqual(model[1]["width"], "fill")
@@ -2891,7 +2852,6 @@ class CardRendererTest(unittest.TestCase):
                 scope=self.scope,
                 projects=projects,
                 catalog=self.catalog,
-                allow_context_mode=True,
                 form_view=CODEX_FORM,
             )
             with self.subTest(count=count):
@@ -2920,77 +2880,6 @@ class CardRendererTest(unittest.TestCase):
                 self.assertNotIn("上一页", serialized)
                 self.assertNotIn("下一页", serialized)
 
-    def test_context_mode_field_is_explicitly_suppressible_for_p2p(self) -> None:
-        direct = FeishuScope("cli_test", "oc_p2p", ScopeKind.DIRECT)
-        group = new_binding_card(
-            scope=self.scope,
-            projects=self.projects[:2],
-            catalog=self.catalog,
-            allow_context_mode=True,
-            form_view=CODEX_FORM,
-        )
-        p2p = new_binding_card(
-            scope=direct,
-            projects=self.projects[:2],
-            catalog=self.catalog,
-            allow_context_mode=False,
-            form_view=CODEX_FORM,
-        )
-        p2p_config = config_card(
-            scope=direct,
-            binding_id="11111111-0000-0000-0000-000000000001",
-            short_id="11111111",
-            project_alias="test",
-            settings_revision=7,
-            context_revision=11,
-            turn_settings=None,
-            message_context_mode=MentionContextMode.CURRENT_ONLY,
-            allow_context_mode=False,
-            catalog=self.catalog,
-            form_view=CODEX_FORM,
-        )
-
-        self.assertIn("new_context_mode", str(group.card))
-        self.assertNotIn("new_context_mode", str(p2p.card))
-        self.assertNotIn("未 @ 机器人", str(p2p.card))
-        self.assertNotIn("config_context_mode", str(p2p_config.card))
-        p2p_form = next(
-            item
-            for item in _elements(p2p.card, "form")
-            if item["name"] == "new_binding_v6"
-        )
-        p2p_fields = {
-            item["name"]: item
-            for item in form_controls(p2p_form)
-            if item.get("tag") == "select_static"
-        }
-        decoded = decode_card_form(
-            scope=direct,
-            message_id="om_card",
-            sender_id="ou_user",
-            tag="button",
-            form_value={
-                "new_project": p2p_fields["new_project"]["options"][0]["value"],
-                "new_model": "new-model:v1:inherit",
-                "new_task_reactions": p2p_fields["new_task_reactions"][
-                    "initial_option"
-                ],
-                "new_process": "task-feedback:v2:on",
-                "new_progress_card": p2p_fields["new_progress_card"][
-                    "initial_option"
-                ],
-                "new_completion_mention": p2p_fields["new_completion_mention"]["initial_option"],
-            },
-            form_view=CODEX_FORM,
-        )
-        self.assertEqual(
-            decoded.message_context_mode,
-            MentionContextMode.CURRENT_ONLY,
-        )
-        self.assertFalse(decoded.reaction_pulse_enabled)
-        self.assertFalse(decoded.progress_card_enabled)
-        self.assertTrue(decoded.completion_mention_enabled)
-
     def test_config_card_targets_exact_binding_and_uses_live_catalog_options(
         self,
     ) -> None:
@@ -3006,15 +2895,12 @@ class CardRendererTest(unittest.TestCase):
                 "default",
             ),
             catalog=self.catalog,
-            context_revision=11,
             feedback_revision=13,
-            message_context_mode=MentionContextMode.CATCH_UP,
             task_feedback=BindingTaskFeedback(
                 reaction_pulse_enabled=True,
                 progress_card_enabled=False,
                 completion_mention_enabled=False,
             ),
-            allow_context_mode=True,
             form_view=CODEX_FORM,
         )
         panel, = _elements(outbound.card, "collapsible_panel")
@@ -3031,7 +2917,6 @@ class CardRendererTest(unittest.TestCase):
                 "config_model",
                 "config_effort",
                 "config_speed",
-                "config_context_mode",
                 "config_task_reactions",
                 "config_progress_card",
                 "config_process",
@@ -3046,19 +2931,15 @@ class CardRendererTest(unittest.TestCase):
         self.assertEqual(
             fields["config_model"]["options"][0]["value"],
             "config-model:v4:"
-            "11111111-0000-0000-0000-000000000001:7:11:13:inherit",
+            "11111111-0000-0000-0000-000000000001:7:13:inherit",
         )
         self.assertEqual(
             fields["config_model"]["initial_option"],
             "config-model:v4:"
-            "11111111-0000-0000-0000-000000000001:7:11:13:"
+            "11111111-0000-0000-0000-000000000001:7:13:"
             "explicit:ZnV0dXJlLW1vZGVs",
         )
         self.assertNotIn("config_binding", fields)
-        self.assertEqual(
-            fields["config_context_mode"]["initial_option"],
-            "context-mode:v1:catch-up",
-        )
         self.assertEqual(fields["config_effort"]["initial_option"], "low")
         self.assertEqual(fields["config_speed"]["initial_option"], "default")
         self.assertEqual(
@@ -3075,45 +2956,38 @@ class CardRendererTest(unittest.TestCase):
         self.assertNotIn("目标会话", str(outbound.card))
         self.assertIn("继承 Codex", str(outbound.card))
 
-    def test_config_grouped_form_roundtrips_in_group_and_private_chats(self) -> None:
-        for allow_context in (True, False):
-            with self.subTest(allow_context=allow_context):
-                card = config_card(
-                    scope=self.scope,
-                    binding_id="11111111-0000-0000-0000-000000000001",
-                    short_id="11111111", project_alias="test",
-                    settings_revision=7, context_revision=11, feedback_revision=13,
-                    turn_settings=BindingTurnSettings("future-model", "low", "default"),
-                    message_context_mode=MentionContextMode.CATCH_UP,
-                    task_feedback=BindingTaskFeedback(True, False, False),
-                    allow_context_mode=allow_context, catalog=self.catalog,
-                    form_view=CODEX_FORM,
-                )
-                form = _elements(card.card, "form")[0]
-                groups = [[item["name"] for item in form_controls(section)]
-                          for section in form["elements"][:-1]]
-                expected = [["config_model", "config_effort", "config_speed"]]
-                if allow_context:
-                    expected.append(["config_context_mode"])
-                expected.append(["config_task_reactions", "config_progress_card", "config_process", "config_completion_mention"])
-                self.assertEqual(groups, expected)
-                fields = form_controls(form)
-                values = {item["name"]: item["initial_option"] for item in fields if item["tag"] == "select_static"}
-                decoded = decode_card_form(
-                    scope=self.scope, message_id="om_config", sender_id="ou_user",
-                    tag="button", form_value=values,
-                    form_view=CODEX_FORM,
-                )
-                self.assertEqual(decoded.name, CardControlName.CONFIGURE_BINDING)
-                self.assertEqual(decoded.binding_id, "11111111-0000-0000-0000-000000000001")
-                self.assertEqual((decoded.expected_settings_revision, decoded.expected_context_revision,
-                                  decoded.feedback_revision), (7, 11, 13))
-                self.assertEqual((decoded.model_id, decoded.effort_id, decoded.service_tier_id),
-                                 ("future-model", "low", "default"))
-                self.assertEqual(decoded.message_context_mode,
-                                 MentionContextMode.CATCH_UP if allow_context else MentionContextMode.CURRENT_ONLY)
-                self.assertEqual((decoded.reaction_pulse_enabled, decoded.progress_card_enabled,
-                                  decoded.completion_mention_enabled), (True, False, False))
+    def test_config_grouped_form_roundtrips(self) -> None:
+        card = config_card(
+            scope=self.scope,
+            binding_id="11111111-0000-0000-0000-000000000001",
+            short_id="11111111", project_alias="test",
+            settings_revision=7, feedback_revision=13,
+            turn_settings=BindingTurnSettings("future-model", "low", "default"),
+            task_feedback=BindingTaskFeedback(True, False, False),
+            catalog=self.catalog,
+            form_view=CODEX_FORM,
+        )
+        form = _elements(card.card, "form")[0]
+        groups = [[item["name"] for item in form_controls(section)]
+                  for section in form["elements"][:-1]]
+        expected = [["config_model", "config_effort", "config_speed"]]
+        expected.append(["config_task_reactions", "config_progress_card", "config_process", "config_completion_mention"])
+        self.assertEqual(groups, expected)
+        fields = form_controls(form)
+        values = {item["name"]: item["initial_option"] for item in fields if item["tag"] == "select_static"}
+        decoded = decode_card_form(
+            scope=self.scope, message_id="om_config", sender_id="ou_user",
+            tag="button", form_value=values,
+            form_view=CODEX_FORM,
+        )
+        self.assertEqual(decoded.name, CardControlName.CONFIGURE_BINDING)
+        self.assertEqual(decoded.binding_id, "11111111-0000-0000-0000-000000000001")
+        self.assertEqual((decoded.expected_settings_revision,
+                          decoded.feedback_revision), (7, 13))
+        self.assertEqual((decoded.model_id, decoded.effort_id, decoded.service_tier_id),
+                         ("future-model", "low", "default"))
+        self.assertEqual((decoded.reaction_pulse_enabled, decoded.progress_card_enabled,
+                          decoded.completion_mention_enabled), (True, False, False))
 
     def test_configured_success_card_shows_speed_name_not_protocol_value(self) -> None:
         settings = TurnModelSettings(
@@ -3130,7 +3004,6 @@ class CardRendererTest(unittest.TestCase):
                 short_id="11111111",
                 project_alias="test",
                 settings=settings,
-                message_context_mode=MentionContextMode.CATCH_UP,
                 task_feedback=BindingTaskFeedback(
                     reaction_pulse_enabled=True,
                     progress_card_enabled=True,
@@ -3143,7 +3016,6 @@ class CardRendererTest(unittest.TestCase):
         self.assertNotIn("Speed=`default`", rendered)
         self.assertNotIn("credits", rendered.lower())
         self.assertNotIn("cost", rendered.lower())
-        self.assertIn("自动带上期间的群聊讨论", rendered)
         self.assertIn("执行中表情闪烁：开启", rendered)
         self.assertIn("回复消息类型：卡片", rendered)
 
@@ -3152,12 +3024,10 @@ class CardRendererTest(unittest.TestCase):
                 short_id="11111111",
                 project_alias="test",
                 settings=None,
-                message_context_mode=MentionContextMode.CURRENT_ONLY,
                 form_view=CODEX_FORM,
             ).card
         )
         self.assertIn("继承 Codex", inherited)
-        self.assertIn("仅这条 @ 消息", inherited)
         self.assertIn("执行中表情闪烁：关闭", inherited)
         self.assertIn("回复消息类型：普通消息", inherited)
 
@@ -3166,15 +3036,12 @@ class CardRendererTest(unittest.TestCase):
                 short_id="22222222",
                 project_alias="none",
                 settings=None,
-                message_context_mode=MentionContextMode.CATCH_UP,
                 form_view=CODEX_FORM,
             ).card
         )
         self.assertIn("none", created)
         self.assertIn("22222222", created)
         self.assertIn("继承 Codex", created)
-        self.assertIn("自动带上期间的群聊讨论", created)
-        self.assertIn("未 @ 机器人", created)
 
     def test_config_card_marks_stale_persistent_selection(self) -> None:
         outbound = config_card(
@@ -3189,8 +3056,6 @@ class CardRendererTest(unittest.TestCase):
                 "removed-tier",
             ),
             catalog=self.catalog,
-            context_revision=3,
-            allow_context_mode=True,
             form_view=CODEX_FORM,
         )
 
@@ -3205,7 +3070,6 @@ class CardRendererTest(unittest.TestCase):
             projects=self.projects[:2],
             catalog=None,
             catalog_error="模型目录暂不可用。",
-            allow_context_mode=True,
             form_view=CODEX_FORM,
         )
         serialized = str(outbound.card)
@@ -3222,7 +3086,6 @@ class CardRendererTest(unittest.TestCase):
             fields,
             {
                 "new_project",
-                "new_context_mode",
                 "new_model",
                 "new_task_reactions",
                 "new_progress_card",
@@ -3242,10 +3105,7 @@ class CardRendererTest(unittest.TestCase):
             short_id="11111111",
             project_alias="test",
             settings_revision=7,
-            context_revision=11,
             turn_settings=BindingTurnSettings("future-model", "low", "default"),
-            message_context_mode=MentionContextMode.CATCH_UP,
-            allow_context_mode=True,
             catalog=None,
             catalog_error="模型目录暂不可用。",
             form_view=CODEX_FORM,
@@ -3262,7 +3122,6 @@ class CardRendererTest(unittest.TestCase):
         self.assertEqual(
             config_fields,
             {
-                "config_context_mode",
                 "config_model",
                 "config_task_reactions",
                 "config_progress_card",

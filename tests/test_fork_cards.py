@@ -38,7 +38,7 @@ def tagged_elements(value):
 class ForkCardsTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.scope = FeishuScope("app", "oc_source", ScopeKind.TOPIC, "omt_source")
-        self.source = ForkSource("binding-1", "native-thread-1", 2, 3, 4, 5)
+        self.source = ForkSource("binding-1", "native-thread-1", 2, 4, 5)
         self.display = {"backend_name": CODEX_POLICY.display_name, "source_title": "设计方案", "project_alias": "work"}
         self.chat = AvailableChat("oc_target_12345678", "研发群", "group", False)
         self.current_chat = AvailableChat(self.scope.chat_id, "当前研发群", "group", False)
@@ -378,7 +378,6 @@ class ForkCardsTest(unittest.IsolatedAsyncioTestCase):
             lambda state: state["source"].update(binding_id="bad/id"),
             lambda state: state["source"].update(native_thread_id=None),
             lambda state: state["source"].update(settings_revision=0),
-            lambda state: state["source"].update(context_revision=True),
             lambda state: state["source"].update(feedback_revision="4"),
             lambda state: state["source"].update(project_revision=-1),
             lambda state: state["source"].update(unexpected=True),

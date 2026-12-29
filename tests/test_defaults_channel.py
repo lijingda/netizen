@@ -13,8 +13,7 @@ from tests.support.prompt_wrappers import decode_context_prompt
 
 from netizen_cli.cards.defaults import decode_defaults_action
 from netizen_cli.runtime.codex.runtime import SteerRace, Submission, SubmitDisposition
-from netizen_cli.domain import MentionContextMode, MessageContextAnchor, ScopeKind
-from netizen_cli.message_history import MessageHistoryStats, MessageHistoryWindow
+from netizen_cli.domain import ScopeKind
 from netizen_cli.runtime.codex.native_inputs import to_codex_input
 from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettings
 from tests.support.channel_cards import callback, elements, form_values, new_form_values
@@ -30,7 +29,6 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         self.store = self.fixture.store
         self.runtime = self.fixture.runtime
         self.channel = self.fixture.channel
-        self.history = self.fixture.message_history
         self.defaults = self.fixture.management.defaults
         self.submissions = []
         self.channel.chat_types["oc_direct"] = "p2p"
@@ -42,13 +40,6 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         self.submissions.append({**kwargs, "input": to_codex_input(kwargs["input"])})
         binding = kwargs["binding"]
         self.store.assign_native_thread_id(binding.id, "native-" + binding.id)
-        commit = kwargs["context_commit"]
-        if commit is not None:
-            self.store.commit_context_anchor(
-                binding_id=binding.id,
-                expected_context_revision=commit.expected_context_revision,
-                anchor=commit.anchor,
-            )
         return Submission(
             SubmitDisposition.STARTED, binding.id, "native-" + binding.id,
             "turn-" + kwargs["origin"].id, lambda: None,
@@ -195,58 +186,35 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(values["new_progress_card"].startswith("progress-card:v1:[false,"))
         self.assertEqual(values["new_completion_mention"], "task-feedback:v2:on")
 
-    async def test_first_catchup_input_is_origin_and_subsequent_input_reads_window(self):
-        self.save(chat_id="oc_group", settings=SessionSettings(message_context_mode=MentionContextMode.CATCH_UP))
+    async def test_first_and_subsequent_input_share_created_binding(self):
+        self.save(chat_id="oc_group", settings=SessionSettings())
         first = self.message(message_id="om_first", thread_id="omt_incident")
-        scope = self.app._scope(first)
-        lower = MessageContextAnchor(first.id, 1000)
-        self.history.anchors[first.id] = lower
         await self.app.handle_message(first)
-        self.assertEqual(self.history.read_calls, [])
-        self.assertEqual(self.history.resolve_calls, [(scope, first.id)])
         submitted = self.submissions[0]
         self.assertEqual(plain_prompt_projection(submitted["input"])[0], first.body_text)
-        self.assertEqual(submitted["context_commit"].anchor, lower)
-        self.assertEqual(submitted["context_commit"].expected_context_revision, 1)
         binding = self.store.get(submitted["binding"].id)
-        self.assertEqual(binding.context_revision, 2)
         second = self.message(message_id="om_second", thread_id="omt_incident")
-        upper = MessageContextAnchor(second.id, 2000)
-        self.history.window = MessageHistoryWindow(
-            lower, upper, (), MessageHistoryStats(1, 2, 0, 0, 0, False, False),
-        )
         await self.app.handle_message(second)
-        self.assertEqual(self.history.read_calls, [(scope, lower, second.id)])
         self.assertEqual(self.submissions[1]["binding"].id, binding.id)
-        self.assertEqual(self.submissions[1]["context_commit"].anchor, upper)
-        self.assertEqual(self.submissions[1]["context_commit"].expected_context_revision, 2)
         self.assertEqual(plain_prompt_projection(self.submissions[1]["input"])[0], second.body_text)
 
-    async def test_failed_first_input_keeps_created_binding_and_context_boundary(self):
-        self.save(chat_id="oc_group", settings=SessionSettings(message_context_mode=MentionContextMode.CATCH_UP))
+    async def test_failed_first_input_keeps_created_binding(self):
+        self.save(chat_id="oc_group", settings=SessionSettings())
         message = self.message(message_id="om_failure")
         with patch.object(self.runtime, "submit", AsyncMock(side_effect=SteerRace("未执行，请重发"))):
             await self.app.handle_message(message)
         binding = self.store.active_binding(self.app._scope(message).key)
         self.assertIsNotNone(binding)
         self.assertIsNone(binding.native_thread_id)
-        self.assertEqual(binding.context_anchor.message_id, message.id)
-        self.assertEqual(binding.context_revision, 1)
         self.assertEqual(len(scope_bindings(self.store, binding.scope_key)), 1)
-        self.assertEqual(self.history.read_calls, [])
         self.assertEqual(len(self.channel.replies), 1)
         self.assertNotIn("/new", self.channel.replies[0][1])
         later = self.message(message_id="om_retry")
-        upper = MessageContextAnchor(later.id, 2000)
-        self.history.window = MessageHistoryWindow(
-            binding.context_anchor, upper, (), MessageHistoryStats(1, 2, 0, 0, 0, False, False),
-        )
         await self.app.handle_message(later)
         self.assertEqual(self.submissions[0]["binding"].id, binding.id)
-        self.assertEqual(self.history.read_calls[0][2], later.id)
 
-    async def test_first_catchup_input_preserves_current_image_and_explicit_quote(self):
-        self.save(chat_id="oc_group", settings=SessionSettings(message_context_mode=MentionContextMode.CATCH_UP))
+    async def test_first_group_input_preserves_current_image_and_explicit_quote(self):
+        self.save(chat_id="oc_group", settings=SessionSettings())
         self.channel.inbound_messages["om_quote"] = FakeMessage(
             "此前的告警详情", message_id="om_quote", chat_id="oc_group", chat_type="group",
         )
@@ -258,7 +226,6 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
             reply_id="om_quote",
         )
         await self.app.handle_message(message)
-        self.assertEqual(self.history.read_calls, [])
         self.assertEqual(self.channel.fetch_inbound_calls, ["om_quote"])
         self.assertEqual(self.channel.download_resource_calls, [("img_current", "image", "om_image")])
         submitted = self.submissions[0]
@@ -268,16 +235,6 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(envelope["current_message"]["request_text"], "![image](img1)")
         self.assertEqual(envelope["quoted_message"]["text"], "此前的告警详情")
         self.assertIs(submitted["origin"], message)
-        self.assertEqual(submitted["context_commit"].anchor.message_id, message.id)
-
-    async def test_private_topic_rejects_catchup_defaults_before_creation(self):
-        self.save(settings=SessionSettings(message_context_mode=MentionContextMode.CATCH_UP))
-        message = FakeMessage("hello", message_id="om_private", thread_id="omt_private")
-        await self.app.handle_message(message)
-        self.assertIsNone(self.store.active_binding(self.app._scope(message).key))
-        self.assertEqual(self.submissions, [])
-        self.assertEqual(self.history.resolve_calls, [])
-        self.assertEqual(len(self.channel.replies), 2)
 
     async def test_manual_creation_during_default_resolution_wins(self):
         self.save()
@@ -440,7 +397,7 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
                        if field["name"].startswith("defaults_project"))
         form[project["name"]] = project["options"][0]["value"]
         form.update(defaults_session_task_reactions="task-feedback:v2:on",
-                    defaults_session_context_mode="context-mode:v1:catch-up")
+                    )
         await self.app.handle_card_action(self.card_event(value=callback(card, "加载 worktree 选项"), form=form))
         self.assertIsNone(self.store.defaults.exact("cli_test", "oc_group"))
         worktrees.options.assert_awaited_once()
@@ -455,7 +412,6 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         saved = self.store.defaults.exact("cli_test", "oc_group")
         self.assertEqual(saved.workspace.to_dict(), {"mode": "new", "ref": "refs/heads/main"})
         self.assertTrue(saved.session_settings.task_feedback.reaction_pulse_enabled)
-        self.assertIs(saved.session_settings.message_context_mode, MentionContextMode.CATCH_UP)
         self.assertIsNone(self.store.active_binding(scope.key))
         self.assertFalse(self.submissions)
         worktrees.validate_policy.assert_awaited_once()

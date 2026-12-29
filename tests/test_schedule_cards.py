@@ -855,10 +855,10 @@ class ScheduleCardsTest(unittest.TestCase):
         self.plan["schedule"] = {"kind": "interval", "timezone": "America/New_York", "every_minutes": 45,
             "anchor": 1900000000.123456, "end_at": "2030-11-03T01:30-05:00"}
         self.plan["session_settings"] = SessionSettings().merge({"turn_settings": {"model_id": "missing-model", "effort_id": "high", "service_tier_id": "default"},
-            "reaction_pulse_enabled": True, "progress_card_enabled": True, "completion_mention_enabled": True, "message_context_mode": "catch-up"}).to_dict()
+            "reaction_pulse_enabled": True, "progress_card_enabled": True, "completion_mention_enabled": True}).to_dict()
         navigation = {"filter": "all", "plan_id": self.plan["id"], "cursor": "page-two"}
         original = form_values(schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC", plan=self.plan,
-            allow_context_mode=True, navigation=navigation))
+            navigation=navigation))
         first = decode_schedule_action(scope=self.scope, value=None, form=original)
         self.assertIs(first.payload["auto_archive"], True)
         for _ in range(2):
@@ -970,9 +970,9 @@ class ScheduleCardsTest(unittest.TestCase):
 
     def test_session_settings_copy_current_and_edit_keeps_all_settings_on_frequency_change(self):
         copied = SessionSettings().merge({"turn_settings": {"model_id": "future-model", "effort_id": "low", "service_tier_id": "default"},
-            "reaction_pulse_enabled": True, "progress_card_enabled": True, "completion_mention_enabled": False, "message_context_mode": "catch-up"})
+            "reaction_pulse_enabled": True, "progress_card_enabled": True, "completion_mention_enabled": False})
         card = schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC",
-            session_settings=copied, catalog=self.catalog, allow_context_mode=True)
+            session_settings=copied, catalog=self.catalog)
         form = form_values(card)
         form["cron_kind"] = "daily"
         form[next(key for key in form if key.startswith("cron_name"))] = "完整配置计划"
@@ -985,19 +985,19 @@ class ScheduleCardsTest(unittest.TestCase):
         self.assertEqual(repeated.payload["session_settings"], copied.to_dict())
         self.plan["session_settings"] = copied.to_dict()
         edited = schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC",
-            plan=self.plan, session_settings=SessionSettings(), catalog=self.catalog, allow_context_mode=True)
+            plan=self.plan, session_settings=SessionSettings(), catalog=self.catalog)
         edited_payload = decode_schedule_action(scope=self.scope, value=None, form=form_values(edited)).payload
         self.assertEqual(edited_payload["session_settings"], copied.to_dict())
         self.assertEqual((edited_payload["plan_id"], edited_payload["expected_revision"]), (self.plan["id"], self.plan["revision"]))
 
     def test_explicit_settings_survive_catalog_failure_or_removal_until_inherit_selected(self):
         original = SessionSettings().merge({"turn_settings": {"model_id": "removed-model", "effort_id": "removed-effort", "service_tier_id": "removed-tier"},
-            "reaction_pulse_enabled": True, "progress_card_enabled": False, "completion_mention_enabled": True, "message_context_mode": "current-only"})
+            "reaction_pulse_enabled": True, "progress_card_enabled": False, "completion_mention_enabled": True})
         self.plan["session_settings"] = original.to_dict()
         for catalog in (None, self.catalog):
             with self.subTest(catalog_available=catalog is not None):
                 card = schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC",
-                    plan=self.plan, catalog=catalog, catalog_error="目录不可用", allow_context_mode=True)
+                    plan=self.plan, catalog=catalog, catalog_error="目录不可用")
                 values = form_values(card)
                 self.assertEqual(decode_schedule_action(scope=self.scope, value=None, form=values).payload["session_settings"], original.to_dict())
                 model = next(item for item in elements(card.card, "select_static") if item["name"] == "cron_session_model")
@@ -1010,11 +1010,11 @@ class ScheduleCardsTest(unittest.TestCase):
 
     def test_private_form_hides_context_choice_and_explicit_inherit_is_not_catalog_default(self):
         inherited = SessionSettings().merge({"turn_settings": None, "reaction_pulse_enabled": False,
-            "progress_card_enabled": True, "completion_mention_enabled": True, "message_context_mode": "current-only"})
+            "progress_card_enabled": True, "completion_mention_enabled": True})
         self.plan["session_settings"] = inherited.to_dict()
         private = FeishuScope("app", "oc_private", ScopeKind.TOPIC, "omt_private")
         card = schedule_form_card(private, projects=[self.project], default_timezone="UTC",
-            plan=self.plan, catalog=self.catalog, allow_context_mode=False)
+            plan=self.plan, catalog=self.catalog)
         values = form_values(card)
         self.assertNotIn("cron_session_context_mode", values)
         self.assertEqual(decode_schedule_action(scope=private, value=None, form=values).payload["session_settings"], inherited.to_dict())
@@ -1022,7 +1022,7 @@ class ScheduleCardsTest(unittest.TestCase):
 
     def test_session_settings_fields_are_required_and_share_ordinary_validation(self):
         card = schedule_form_card(self.scope, projects=[self.project], default_timezone="UTC",
-            plan=self.plan, catalog=self.catalog, allow_context_mode=True)
+            plan=self.plan, catalog=self.catalog)
         form = form_values(card)
         obsolete = {key: value for key, value in form.items() if not key.startswith("cron_session_")}
         malformed = [obsolete, {**form, "cron_session_task_reactions": True}, {**form, "cron_session_effort": "x" * 129},
@@ -1233,7 +1233,7 @@ class ScheduleCardCapacityTest(unittest.IsolatedAsyncioTestCase):
         catalog = ModelCatalog(tuple(ModelOption(f"model-{index}", f"model-{index}", f"Model {index}", "", index == 0,
             "high", "priority", (EffortOption("low", "", "low"), EffortOption("high", "", "high")),
             (ServiceTierOption("priority", "Fast", ""),)) for index in range(16)))
-        initial = schedule_form_card(scope, projects=projects, default_timezone="UTC", catalog=catalog, allow_context_mode=True)
+        initial = schedule_form_card(scope, projects=projects, default_timezone="UTC", catalog=catalog)
         draft = read_schedule_form(scope, form_values(initial), form_view=CODEX_FORM)
         snapshot = ChatSearchSnapshot("研发", tuple(AvailableChat(f"oc_{index}", f"研发群 {index}", "group", False)
             for index in range(21)), {})
@@ -1277,7 +1277,7 @@ class ScheduleCardCapacityTest(unittest.IsolatedAsyncioTestCase):
         catalog = ModelCatalog(tuple(ModelOption(f"model-{index}", f"model-{index}", f"Model {index}", "", index == 0,
             "high", "priority", (EffortOption("low", "", "low"), EffortOption("high", "", "high")),
             (ServiceTierOption("priority", "Fast", ""),)) for index in range(16)))
-        card = schedule_form_card(scope, projects=projects, default_timezone="Asia/Shanghai", catalog=catalog, allow_context_mode=True)
+        card = schedule_form_card(scope, projects=projects, default_timezone="Asia/Shanghai", catalog=catalog)
         def tagged_count(value):
             if isinstance(value, dict):
                 return int("tag" in value) + sum(tagged_count(child) for child in value.values())
@@ -1329,14 +1329,14 @@ class ScheduleCardCapacityTest(unittest.IsolatedAsyncioTestCase):
         scope = FeishuScope("app", "oc_group", ScopeKind.TOPIC, "omt_topic")
         project = Project("work", Path("/tmp"), True, 1)
         settings = SessionSettings().merge({"turn_settings": {"model_id": "m" * 128, "effort_id": "e" * 128, "service_tier_id": "s" * 128},
-            "reaction_pulse_enabled": True, "progress_card_enabled": True, "completion_mention_enabled": True, "message_context_mode": "catch-up"}).to_dict()
+            "reaction_pulse_enabled": True, "progress_card_enabled": True, "completion_mention_enabled": True}).to_dict()
         for instructions in ("a" * 1000, "汉" * 1000, "😀" * 1000, "\x01" * 1000):
             with self.subTest(utf8_bytes=len(instructions.encode("utf-8"))):
                 plan = {"id": "plan-one", "revision": 1, "name": "名称" * 100,
                     "instructions": instructions, "project_alias": "work", "chat_id": "oc_group", "enabled": True,
                     "schedule": {"kind": "weekly", "timezone": "Asia/Shanghai", "at": "09:00", "weekdays": list(range(7)),
                         "end_at": "2030-09-10T09:00+08:00"}, "session_settings": settings}
-                form_card = schedule_form_card(scope, projects=[project], default_timezone="UTC", plan=plan, allow_context_mode=True)
+                form_card = schedule_form_card(scope, projects=[project], default_timezone="UTC", plan=plan)
                 action = decode_schedule_action(scope=scope, value=None, form=form_values(form_card))
                 self.assertTrue(all(len(name) <= 100 for name in form_values(form_card)))
                 for card in (form_card, schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan},

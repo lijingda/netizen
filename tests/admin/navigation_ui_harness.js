@@ -65,7 +65,7 @@ fetch = async (path, options = {}) => {
   const url = new URL(path, "https://admin");
   if (url.pathname === "/api/v1/sessions/options" || (url.pathname === "/api/v1/schedules" && url.searchParams.get("mode") === "options")) {
     requests.push({ path: url.pathname, query: url.searchParams, options });
-    return { ok: true, status: 200, json: async () => ({ models: [], context_mode_available: true,
+    return { ok: true, status: 200, json: async () => ({ models: [],
       session_settings: structuredClone(ordinary.sessionSettings) }) };
   }
   if (url.pathname === "/api/v1/projects/delete-preview") {

@@ -3,10 +3,13 @@ status: accepted
 date: 2026-09-27
 amends: 0031, 0039, 0040, 0068
 related: 0008, 0029, 0060, 0070, 0076, 0085
-amended_by: 0086
+amended_by: 0086, 0126
 ---
 
 # 根据聊天默认配置在原消息位置自动创建普通会话
+
+2026-12-29 修订：[ADR 0126](0126-read-group-history-on-demand-instead-of-catch-up.md)
+聊天默认配置移除消息范围，自动创建后直接按普通输入提交触发消息。
 
 需要用户先提交 `/new` 表单，阻碍自然语言输入直接进入自动化工作。新增聊天默认配置：
 只有普通输入所在 Scope 没有当前 Binding 时，选择默认配置、建立 Binding，再提交原消息。

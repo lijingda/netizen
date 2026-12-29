@@ -2101,13 +2101,9 @@ class SessionSettingsControls {
 function renderSessionSettingsEditor() {
   const editor = sessionSettingsEditor;
   if (!editor) return;
-  renderSessionSettingsFields(sessionSettingsInput, editor.settings, editor.models, editor.contextAvailable, editor.privateChat);
+  renderSessionSettingsFields(sessionSettingsInput, editor.settings, editor.models);
   editor.controls.render(editor);
-  sessionSettingsInput("context-note").hidden = sessionSettingsInput("context-field").hidden;
   sessionSettingsInput("model-heading").hidden = inheritedModel;
-  sessionSettingsInput("context-note").textContent = editor.contextAvailable
-    ? "补齐未读上下文会在下次 @ 时带入同一位置未 @ 机器人的成员消息。关闭后，请到飞书 /config 重新开启。"
-    : "开启补齐未读上下文，请到飞书 /config 设置。";
   sessionSettingsInput("note").classList.toggle("error", Boolean(editor.error));
   sessionSettingsInput("save").textContent = editor.saving ? "保存中…" : "保存";
   sessionSettingsInput("cancel").disabled = editor.saving;
@@ -2143,10 +2139,8 @@ async function openSessionSettingsEditor(session, returnFocus) {
   if (sessionSettingsEditor && sessionSettingsHasChanges() && !(await closeSessionSettingsEditor())) return;
   if (sessionSettingsEditor) closeSessionSettingsEditor({ confirmed: true });
   const base = structuredClone(session.sessionSettings);
-  const privateChat = session.scopeKind === "direct" || session.chatMode === "p2p";
   sessionSettingsEditor = { session, returnFocus, settings: structuredClone(base), base,
     action: session.actions.configure, controls: new SessionSettingsControls(), models: [], catalogError: "", error: "",
-    privateChat, contextAvailable: !privateChat && base.message_context_mode === "catch-up",
     loading: true, saving: false, optionsSerial: 0 };
   sessionSettingsInput("editor").hidden = false;
   sessionSettingsInput("identity").textContent = `${session.nativeTitle || "未命名会话"} · Netizen 会话编号：${session.shortId} · ${session.projectAlias}`;
@@ -2186,11 +2180,6 @@ function sessionSettingsHasChanges() {
 function changeSessionSettings(field) {
   const editor = sessionSettingsEditor;
   if (!editor || editor.loading || editor.saving) return;
-  if (field === "context" && (editor.privateChat
-    || (sessionSettingsInput("context").value === "catch-up" && !editor.contextAvailable))) {
-    renderSessionSettingsEditor();
-    return;
-  }
   changeSessionSettingsField(sessionSettingsInput, editor.settings, editor.models, field, editor.base.turn_settings);
   renderSessionSettingsEditor();
 }
@@ -2464,13 +2453,10 @@ function renderDefaultSettings() {
   if (!editor) return;
   const settings = editor.settings;
   const turn = settings.turn_settings;
-  const privateChat = editor.kind === "chat" && chatTarget("defaults").kind() === "p2p";
-  const model = renderSessionSettingsFields(defaultsInput, settings, editor.models, editor.contextAvailable,
-    privateChat && settings.message_context_mode === "current-only");
+  const model = renderSessionSettingsFields(defaultsInput, settings, editor.models);
   renderDefaultWorkspace();
   const notes = [editor.loading ? "正在读取配置…" : "", editor.sourceNote, editor.error, editor.catalogError];
   if (turn && !model) notes.push("已保存的模型当前不可用，选择保持不变；可显式选择其他模型。");
-  if (privateChat) notes.push("单聊不支持补齐未读上下文，请使用当前消息。");
   defaultsInput("note").textContent = notes.filter(Boolean).join(" ");
   defaultsInput("note").classList.toggle("error", Boolean(editor.error));
   defaultsInput("save").disabled = defaultsBusy || editor.loading || !editor.action || !defaultWorkspaceAvailable()
@@ -2487,8 +2473,6 @@ function changeDefaultChat(resolve = true) {
   editor.record = null;
   editor.action = null;
   editor.error = "";
-  editor.contextAvailable = chatTarget("defaults").kind() === "p2p" ? false : null;
-  if (editor.contextAvailable === false) editor.settings.message_context_mode = "current-only";
   if (resolve && defaultsInput("chat").value.trim()) loadDefaultOptions(true);
   else renderDefaultSettings();
 }
@@ -2568,7 +2552,6 @@ async function loadDefaultOptions(resolveChat = false) {
     const data = await api(`/api/v1/defaults?${query}`);
     if (defaultsEditor !== editor || serial !== editor.serial) return;
     editor.models = data.models;
-    editor.contextAvailable = data.context_mode_available;
     editor.workspaceOptions = data.workspace_options || null;
     editor.workspaceError = data.workspace_options_error || "";
     if (editor.kind === "chat") chatTarget("defaults").resolveKind(data.chat_kind);
@@ -2602,7 +2585,7 @@ async function openDefaultEditor(kind, record = null) {
   defaultsEditor = { kind, record, action: record ? record.actions.save : state.defaults[kind].actions.create,
     returnFocus: document.activeElement,
     settings: structuredClone(record?.session_settings || defaultScheduleSessionSettings()),
-    models: [], serial: 0, loading: true, touched: false, contextAvailable: null,
+    models: [], serial: 0, loading: true, touched: false,
     workspace: structuredClone(record ? record.workspace : { mode: "project" }), workspaceOptions: null, workspaceError: "",
     sourceNote: record ? "修改已保存的配置，只影响之后创建的会话。" : "保存后，在没有当前会话的位置收到消息时生效。",
     error: "", catalogError: "", lockedTarget: Boolean(record) };
@@ -2877,7 +2860,7 @@ async function loadDefaults(offset = defaultsOffset, returnFocus = null) {
 function sessionSettingsFingerprint(settings) {
   const turn = settings.turn_settings;
   return JSON.stringify([turn ? [turn.model_id, turn.effort_id, turn.service_tier_id] : null,
-    settings.message_context_mode, settings.reaction_pulse_enabled,
+    settings.reaction_pulse_enabled,
     settings.progress_card_enabled, settings.process_enabled, settings.completion_mention_enabled,
     settings.progress_card_settings === null ? null
       : progressCardFields.map((field) => settings.progress_card_settings[field.replaceAll("-", "_")])]);
@@ -3415,11 +3398,6 @@ function changeScheduleChat(resolve = true) {
   editor.optionsSerial += 1;
   editor.workspaceLoading = false;
   editor.chatMessage = "";
-  editor.contextAvailable = chatTarget("schedule").kind() === "p2p" ? false : null;
-  if (editor.contextAvailable === false) {
-    editor.sessionDraft.message_context_mode = "current-only";
-    editor.settingsTouched = true;
-  }
   invalidateSchedulePreview();
   renderScheduleSessionSettings();
   renderScheduleWorkspace();
@@ -3450,7 +3428,7 @@ function resetScheduleEndOffset() {
 
 function defaultScheduleSessionSettings() {
   return { turn_settings: null, reaction_pulse_enabled: false, progress_card_enabled: false, process_enabled: true, completion_mention_enabled: true,
-    message_context_mode: "current-only", progress_card_settings: null };
+    progress_card_settings: null };
 }
 
 const progressCardFields = ["show-commentary", "show-operations", "show-plan", "commentary-limit",
@@ -3519,19 +3497,13 @@ function effortLabel(id, choice) {
   return id === "原生默认" ? "默认" : choice ? catalogChoiceLabel(choice) : id;
 }
 
-function messageContextLabel(value) {
-  return localizedLabel({ "current-only": "当前消息", "catch-up": "补齐未读上下文" }, value);
-}
-
 function sessionConfigurationSummary(settings, models = []) {
   const turn = settings.turn_settings;
-  const context = messageContextLabel(settings.message_context_mode);
-  if (inheritedModel) return [context, inheritedModelLabel].filter(Boolean).join(" · ");
-  if (!turn) return `${context} · ${inheritedModelLabel}`;
+  if (inheritedModel || !turn) return inheritedModelLabel;
   const model = models.find((item) => item.id === turn.model_id);
   const effort = model?.efforts?.find((item) => item.id === turn.effort_id);
   const tier = model?.service_tiers?.find((item) => item.id === turn.service_tier_id);
-  return `${context} · ${turn.model_id} · 推理 ${effortLabel(turn.effort_id, effort)}`
+  return `${turn.model_id} · 推理 ${effortLabel(turn.effort_id, effort)}`
     + (speedAvailable ? ` · 速度 ${tier ? catalogChoiceLabel(tier) : turn.service_tier_id}` : "");
 }
 
@@ -3584,14 +3556,7 @@ function scheduleSelectOptions(node, choices, selected, retainedLabel = selected
   node.value = selected || "";
 }
 
-function renderSessionSettingsFields(input, settings, models, contextAvailable, hideContext) {
-  const contextHidden = hideContext || missingItems.has("catch-up");
-  input("context-field").hidden = contextHidden;
-  input("context").disabled = contextHidden;
-  input("context").value = settings.message_context_mode;
-  for (const option of input("context").querySelectorAll("option")) {
-    option.disabled = option.value === "catch-up" && contextAvailable === false;
-  }
+function renderSessionSettingsFields(input, settings, models) {
   const turn = settings.turn_settings;
   const model = models.find((item) => item.id === turn?.model_id);
   if (inheritedModel) {
@@ -3632,7 +3597,6 @@ function changeSessionSettingsField(input, settings, models, field, baseTurn = n
     else if (id === baseTurn?.model_id) settings.turn_settings = structuredClone(baseTurn);
   } else if (field === "effort" && settings.turn_settings) settings.turn_settings.effort_id = input("effort").value;
   else if (field === "tier" && speedAvailable && settings.turn_settings) settings.turn_settings.service_tier_id = input("tier").value;
-  else if (field === "context") settings.message_context_mode = input("context").value;
   else if (field === "reactions") settings.reaction_pulse_enabled = input("reactions").checked;
   else if (field === "process") settings.process_enabled = input("process").checked;
   else if (field === "progress") settings.progress_card_enabled = input("progress").value === "card";
@@ -3653,15 +3617,12 @@ function renderScheduleSessionSettings() {
   if (!editor) return;
   const settings = editor.sessionDraft;
   const current = settings.turn_settings;
-  const privateChat = scheduleTargetKind() !== "binding" && chatTarget("schedule").kind() === "p2p";
-  const model = renderSessionSettingsFields(scheduleInput, settings, editor.models, editor.contextAvailable,
-    privateChat && settings.message_context_mode === "current-only");
+  const model = renderSessionSettingsFields(scheduleInput, settings, editor.models);
   scheduleInput("session-summary").textContent = scheduleSessionSummary(settings, editor.models);
   const notes = [];
   if (editor.catalogMessage) notes.push(editor.catalogMessage);
   if (editor.chatMessage) notes.push(editor.chatMessage);
   if (current && !model && !editor.catalogMessage) notes.push("已保存的模型当前不可用，原配置保持不变。可调整其他配置，或显式选择新模型。");
-  if (privateChat) notes.push("私聊目标不支持补齐未读上下文；请选择当前消息后保存。");
   scheduleInput("session-note").textContent = notes.join(" ");
 }
 
@@ -3737,7 +3698,6 @@ async function loadScheduleSessionOptions() {
     const data = await api(`/api/v1/schedules?${query}`);
     if (scheduleEditor !== editor || serial !== editor.optionsSerial) return;
     editor.models = data.models;
-    editor.contextAvailable = data.chat_info_error ? null : data.context_mode_available;
     editor.chatMessage = data.chat_info_error?.message || "";
     editor.workspaceOptions = data.workspace_options || null;
     editor.workspaceError = data.workspace_options_error || null;
@@ -3757,7 +3717,6 @@ async function loadScheduleSessionOptions() {
   } catch (error) {
     if (scheduleEditor !== editor || serial !== editor.optionsSerial) return;
     editor.models = [];
-    editor.contextAvailable = null;
     editor.chatMessage = "";
     editor.catalogMessage = `${error.message} 可选配置暂未刷新，已有选择保持不变。`;
     editor.workspaceError = error.message;
@@ -3914,7 +3873,7 @@ function openScheduleEditor(plan = null, source = {}) {
   const settings = plan?.session_settings || defaultScheduleSessionSettings();
   scheduleEditor = { plan, action, sessionBase: structuredClone(settings), sessionDraft: structuredClone(settings),
     targetSession: source.targetSession || null, returnFocus: source.returnFocus || document.activeElement,
-    fromSessions: Boolean(source.targetSession), models: [], contextAvailable: null,
+    fromSessions: Boolean(source.targetSession), models: [],
     optionsSerial: 0, settingsTouched: false, catalogMessage: "正在读取模型目录…", chatMessage: "",
     workspace: structuredClone(plan?.target_kind === "binding" || source.targetSession ? null
       : plan ? plan.workspace : { mode: "project" }),
@@ -4931,7 +4890,7 @@ sessionSettingsInput("drawer").addEventListener("cancel", (event) => {
   closeSessionSettingsEditor();
 });
 SessionSettingsControls.install();
-for (const field of ["model", "effort", "tier", "context", "reactions", "progress", "process", "completion-mention",
+for (const field of ["model", "effort", "tier", "reactions", "progress", "process", "completion-mention",
   ...progressCardFields.map((name) => `progress-${name}`)]) {
   sessionSettingsInput(field).addEventListener("change", () => changeSessionSettings(field));
 }
@@ -4959,7 +4918,7 @@ for (const field of ["workspace", "worktree"]) {
   defaultsInput(field).addEventListener("change", () => changeDefaultWorkspace(field));
 }
 defaultsInput("workspace-ref").addEventListener("input", () => changeDefaultWorkspace("workspace-ref"));
-for (const field of ["model", "effort", "tier", "context", "reactions", "progress", "process", "completion-mention",
+for (const field of ["model", "effort", "tier", "reactions", "progress", "process", "completion-mention",
   ...progressCardFields.map((name) => `progress-${name}`)]) {
   defaultsInput(field).addEventListener("change", () => changeDefaultSettings(field));
 }
@@ -5040,7 +4999,7 @@ for (const direction of ["previous", "next"]) {
   });
 }
 document.querySelector("#session-schedule-view").addEventListener("click", () => selectTab("schedules"));
-for (const field of ["model", "effort", "tier", "context", "reactions", "progress", "process", "completion-mention"]) {
+for (const field of ["model", "effort", "tier", "reactions", "progress", "process", "completion-mention"]) {
   scheduleInput(field).addEventListener("change", () => changeScheduleSessionSettings(field));
 }
 scheduleInput("cancel").addEventListener("click", () => closeScheduleEditor());

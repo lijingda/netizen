@@ -6,9 +6,9 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Literal, cast
+from typing import Literal
 
-from .domain import FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind
+from .domain import FeishuScope, ScopeKind
 from .progress_card_settings import ProgressCardSettings
 from .schedules.models import Run
 from .thread_binding import BindingTaskFeedback, BindingTurnSettings, ThreadBinding
@@ -24,10 +24,6 @@ class BindingNotFound(LookupError):
 
 
 class BindingSettingsRevisionConflict(RuntimeError):
-    pass
-
-
-class BindingContextRevisionConflict(RuntimeError):
     pass
 
 
@@ -293,10 +289,6 @@ _BINDING_SELECT = """
         b.effort_id,
         b.service_tier_id,
         b.settings_revision,
-        b.message_context_mode,
-        b.context_anchor_message_id,
-        b.context_anchor_create_time_ms,
-        b.context_revision,
         b.task_reactions_enabled,
         b.progress_card_enabled,
         b.completion_mention_enabled, b.process_enabled, b.progress_card_settings_json,
@@ -326,22 +318,6 @@ def _binding(row: sqlite3.Row) -> ThreadBinding:
     settings_revision = row["settings_revision"]
     if not isinstance(settings_revision, int) or settings_revision < 1:
         raise RuntimeError("Binding contains an invalid settings revision")
-    message_context_mode = _mention_context_mode(row["message_context_mode"])
-    context_anchor = _message_context_anchor(
-        row["context_anchor_message_id"],
-        row["context_anchor_create_time_ms"],
-    )
-    if (
-        message_context_mode is MentionContextMode.CURRENT_ONLY
-        and context_anchor is not None
-    ) or (
-        message_context_mode is MentionContextMode.CATCH_UP
-        and context_anchor is None
-    ):
-        raise RuntimeError("Binding contains inconsistent mention context")
-    context_revision = row["context_revision"]
-    if not isinstance(context_revision, int) or context_revision < 1:
-        raise RuntimeError("Binding contains an invalid context revision")
     # Schema v7 retains the historical task_reactions_enabled storage name;
     # ADR 0051 narrows that value to the optional THINKING reaction pulse.
     feedback_values = (
@@ -379,9 +355,6 @@ def _binding(row: sqlite3.Row) -> ThreadBinding:
         active=bool(row["active"]),
         created_at=row["created_at"],
         activated_at=(row["activated_at"] if ever_activated else None),
-        message_context_mode=message_context_mode,
-        context_anchor=context_anchor,
-        context_revision=context_revision,
         task_feedback=task_feedback,
         feedback_revision=feedback_revision,
         working_cwd=row["working_cwd"],
@@ -395,31 +368,6 @@ def _progress_card_settings(raw: str) -> ProgressCardSettings | None:
         return ProgressCardSettings.from_dict(value) if value is not None else None
     except (TypeError, ValueError) as error:
         raise RuntimeError("Binding contains invalid progress card settings") from error
-
-
-def _mention_context_mode(value: object) -> MentionContextMode:
-    try:
-        return MentionContextMode(value)
-    except (TypeError, ValueError) as error:
-        raise RuntimeError(
-            "Binding contains an invalid mention context mode"
-        ) from error
-
-
-def _message_context_anchor(
-    message_id: object,
-    create_time_ms: object,
-) -> MessageContextAnchor | None:
-    if message_id is None and create_time_ms is None:
-        return None
-    try:
-        return MessageContextAnchor(
-            # SQLite values are validated by the anchor constructor.
-            message_id=cast(str, message_id),
-            create_time_ms=cast(int, create_time_ms),
-        )
-    except (TypeError, ValueError) as error:
-        raise RuntimeError("Binding contains an invalid context anchor") from error
 
 
 def _now() -> str:

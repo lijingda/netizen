@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from netizen_cli import database_migrations as migrations
+from tests.support.migration_rows import surviving_rows, surviving_settings
 from netizen_cli.bindings import BindingConflict, BindingStore, ProjectConflict, ProjectInventoryConflict, validate_channel_database
 from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.migrations import v15
@@ -399,13 +400,12 @@ class WorktreeMigrationTest(unittest.TestCase):
 
     def test_frozen_v14_upgrade_preserves_old_rows_and_initializes_empty_choices(self) -> None:
         with closing(sqlite3.connect(self.path)) as connection:
-            before = {name: connection.execute(f"SELECT * FROM {name}").fetchall()
+            before = {name: surviving_rows(connection, name)
                       for name in ("bindings", "projects", "schedule_plans", "schedule_runs", "session_defaults")}
         migrations.migrate_channel_database(self.path, expected_source_version=14)
         with closing(sqlite3.connect(self.path)) as connection:
-            for name, rows in before.items():
-                actual = connection.execute(f"SELECT * FROM {name}").fetchall()
-                actual = [row[:len(rows[0])] for row in actual]
+            for name, (columns, rows) in before.items():
+                _, actual = surviving_rows(connection, name, columns)
                 if name in {"schedule_plans", "session_defaults"}:
                     columns = [row[1] for row in connection.execute(f"PRAGMA table_info({name})")]
                     index = columns.index("session_settings_json")
@@ -416,7 +416,7 @@ class WorktreeMigrationTest(unittest.TestCase):
                             settings = json.loads(new[index])
                             self.assertEqual(settings.pop("progress_card_settings"), ProgressCardSettings().to_dict())
                             self.assertIs(settings.pop("process_enabled"), True)
-                            self.assertEqual(settings, json.loads(old[index]))
+                            self.assertEqual(settings, surviving_settings(old[index]))
                         self.assertEqual(new[:index] + new[index + 1:], old[:index] + old[index + 1:], name)
                 else:
                     self.assertEqual(actual, rows, name)

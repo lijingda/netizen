@@ -283,7 +283,7 @@ async function fetch(path) {
     chatOpenUrl: "https://applink.feishu.cn/client/chat/open?openChatId=oc-chat",
     sessionType: "message", pointerState: "inactive", catalogState: "unknown",
     nativeTitle: "Read summary", nativePreview: "", projectAlias: "netizen",
-    sessionSettings: { turn_settings: null, message_context_mode: "current-only",
+    sessionSettings: { turn_settings: null,
       reaction_pulse_enabled: false, progress_card_enabled: false, process_enabled: true, completion_mention_enabled: true },
     runtime: { primaryStatus: "running", primaryStatusResolution: "local" },
     actions: Object.fromEntries(["stop", "archive"].map((kind) => [kind,
@@ -309,7 +309,7 @@ async function fetch(path) {
       default_timezone: "UTC",
     };
     if (path.startsWith("/api/v1/schedules?mode=options")) return {
-      models: [], session_settings: defaultScheduleSessionSettings(), context_mode_available: false,
+      models: [], session_settings: defaultScheduleSessionSettings(),
     };
     return sessionAnswer(path);
   };

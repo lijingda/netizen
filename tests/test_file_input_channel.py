@@ -12,15 +12,13 @@ from lark_channel import FileContent, InboundConfig, InboundPipeline, PostConten
 from lark_channel.channel.normalize.pipeline import PipelineConfig, PipelineDeps
 from openai_codex import ImageInput, TextInput
 
-from tests.support.prompt_wrappers import decode_context_prompt
 
 from netizen_cli.runtime.codex.native_inputs import to_codex_input
 from netizen_cli.attachments import AttachmentInput, AttachmentStore
 from netizen_cli.channel.input_preparation import MessageInputPreparer
-from netizen_cli.domain import FeishuScope, MentionContextMode, MessageContextAnchor, NativeCapability, ScopeKind
-from netizen_cli.message_history import MessageHistoryRef, MessageHistoryStats, MessageHistoryWindow
+from netizen_cli.domain import FeishuScope, NativeCapability, ScopeKind
 from netizen_cli.runtime.contracts import (
-    ContextBoundaryCommitFailed, SteerRace, Submission, SubmissionAdmission,
+    SteerRace, Submission, SubmissionAdmission,
     SubmitDisposition, TurnStartFailed,
 )
 from tests.support.channel_fixtures import channel_fixture, side_channel_fixture
@@ -277,43 +275,6 @@ class FileInputChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("file_key", metadata["files"][0])
         self.assert_original(metadata)
 
-    async def test_catch_up_keeps_history_file_metadata_without_downloading_it(self):
-        scope = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        lower = MessageContextAnchor("om_lower", 1000)
-        upper = MessageContextAnchor("om_current_file", 3000)
-        created = await self.fixture.management.create_current_binding(
-            scope=scope, creator_id="ou_user", project_alias="test",
-            message_context_mode=MentionContextMode.CATCH_UP, context_anchor=lower,
-        )
-        reference = MessageHistoryRef("om_history_file", 2000, "ou_alice", "file")
-        self.fixture.message_history.window = MessageHistoryWindow(
-            lower, upper, (reference,), MessageHistoryStats(1, 3, 0, 0, 0, False, False),
-        )
-        history = file_message(
-            message_id=reference.message_id, key="file_history", name="history.pdf",
-            chat_id=scope.chat_id, chat_type="group", sender_id=reference.sender_id,
-            create_time=2000,
-        )
-        self.channel.inbound_messages[history.id] = history
-        current = file_message(
-            message_id=upper.message_id, chat_id=scope.chat_id, chat_type="group", create_time=3000,
-        )
-        self.channel.resource_bodies[(current.id, "file_report")] = b"original document"
-        self.runtime.submission = Submission(
-            SubmitDisposition.STARTED, created.binding.id, "native-group", "turn-group", lambda: None,
-        )
-
-        await self.app.handle_message(current)
-
-        self.assertEqual(len(self.runtime.submit_calls), 1)
-        submitted = self.runtime.submit_calls[0]
-        prefix, metadata = split_attachments(submitted["input"])
-        envelope = decode_context_prompt(prefix)
-        self.assertIn("history.pdf", json.dumps(envelope["supplemental_messages"]))
-        self.assertEqual(self.channel.download_resource_calls, [("file_report", "file", current.id)])
-        self.assertEqual(submitted["context_commit"].anchor, upper)
-        self.assert_original(metadata)
-
     async def test_any_file_download_failure_rejects_whole_input_without_retention(self):
         message = post_message("分析文件", files=[("file_good", "good.txt"), ("file_bad", "bad.txt")])
         self.channel.resource_bodies[(message.id, "file_good")] = b"first file"
@@ -331,7 +292,7 @@ class FileInputChannelTest(unittest.IsolatedAsyncioTestCase):
     async def test_preparation_race_retains_exact_admission_and_discards_rejected_files(self):
         old_admission = SubmissionAdmission(
             self.binding.id, 7, "native-old", "turn-old", self.binding.settings_revision,
-            self.binding.context_revision, self.binding.feedback_revision,
+            self.binding.feedback_revision,
         )
         self.runtime.admission = old_admission
         started = asyncio.Event()
@@ -355,7 +316,7 @@ class FileInputChannelTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(started.wait(), 2)
         self.runtime.admission = SubmissionAdmission(
             self.binding.id, 8, None, None, self.binding.settings_revision,
-            self.binding.context_revision, self.binding.feedback_revision,
+            self.binding.feedback_revision,
         )
         release.set()
         await asyncio.wait_for(task, 2)
@@ -373,27 +334,22 @@ class FileInputChannelTest(unittest.IsolatedAsyncioTestCase):
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
-    async def test_unknown_native_result_and_accepted_cursor_failure_keep_originals(self):
-        for index, error in enumerate((
-            TurnStartFailed("RPC response lost"),
-            ContextBoundaryCommitFailed("native accepted; cursor commit failed"),
-        )):
-            with self.subTest(error=type(error).__name__):
-                submissions = []
+    async def test_unknown_native_result_keep_originals(self):
+        submissions = []
 
-                async def fail(**kwargs):
-                    submissions.append({**kwargs, "input": to_codex_input(kwargs["input"])})
-                    raise error
+        async def fail(**kwargs):
+            submissions.append({**kwargs, "input": to_codex_input(kwargs["input"])})
+            raise TurnStartFailed("RPC response lost")
 
-                self.runtime.submit = fail
-                message = file_message(message_id=f"om_uncertain_{index}")
-                self.channel.resource_bodies[(message.id, "file_report")] = b"original document"
+        self.runtime.submit = fail
+        message = file_message(message_id="om_uncertain")
+        self.channel.resource_bodies[(message.id, "file_report")] = b"original document"
 
-                await self.app.handle_message(message)
+        await self.app.handle_message(message)
 
-                self.assertEqual(len(submissions), 1)
-                _, metadata = split_attachments(submissions[0]["input"])
-                self.assert_original(metadata)
+        self.assertEqual(len(submissions), 1)
+        _, metadata = split_attachments(submissions[0]["input"])
+        self.assert_original(metadata)
 
     async def test_control_and_goal_commands_with_files_are_rejected_before_download(self):
         self.runtime.available_capabilities = frozenset({NativeCapability.GOAL, NativeCapability.SIDE})

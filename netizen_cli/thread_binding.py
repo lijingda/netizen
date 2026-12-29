@@ -4,7 +4,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from .domain import MentionContextMode, MessageContextAnchor
 from .progress_card_settings import ProgressCardSettings
 
 
@@ -69,9 +68,6 @@ class ThreadBinding:
     active: bool
     created_at: str
     activated_at: str | None
-    message_context_mode: MentionContextMode = MentionContextMode.CURRENT_ONLY
-    context_anchor: MessageContextAnchor | None = None
-    context_revision: int = 1
     task_feedback: BindingTaskFeedback = BindingTaskFeedback()
     feedback_revision: int = 1
     working_cwd: str | None = None

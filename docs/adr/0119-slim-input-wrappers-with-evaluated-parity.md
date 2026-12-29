@@ -2,10 +2,14 @@
 status: accepted
 date: 2026-12-12
 amends: 0011, 0029, 0039, 0096
+amended_by: 0126
 related: 0061, 0070, 0071, 0090, 0115, 0118
 ---
 
 # 精简输入来源包装，并以真实模型评测守住效果
+
+2026-12-29 修订：[ADR 0126](0126-read-group-history-on-demand-instead-of-catch-up.md)
+新输入不再携带补充消息和省略状态，逐条引用沿用 v3 信封，旧历史仍可识别。
 
 ## 背景
 

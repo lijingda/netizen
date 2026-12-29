@@ -18,7 +18,7 @@ const ordinary = {
   chatLabelResolved: true, chatMode: "group", chatOpenUrl: "https://applink.feishu.cn/chat",
   nativeTitle: "普通会话标题", sessionType: "message", catalogState: "active", pointerState: "current",
   createdAt: Date.UTC(2026, 9, 10, 8) / 1000, updatedAt: Date.UTC(2026, 9, 12, 7) / 1000,
-  projectAlias: "netizen", sessionSettings: { message_context_mode: "current-only", turn_settings: null },
+  projectAlias: "netizen", sessionSettings: { turn_settings: null },
   runtime: { bindingId: "binding-parent", primaryStatus: "idle", primaryStatusResolution: "local" }, actions: {},
 };
 if (initialSearch.includes("inventoryState=archived")) ordinary.catalogState = "archived";

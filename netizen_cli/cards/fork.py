@@ -54,7 +54,7 @@ _SOURCE_ACTION_FIELD = "fork_source_action_v6"
 _DRAFT_FIELDS = {_MODE_FIELD, _TARGET_FIELD, _ID_FIELD, _NAME_FIELD, _QUERY_FIELD,
                  _LANDING_FIELD, _SOURCE_ACTION_FIELD}
 _SOURCE_FIELDS = {
-    "binding_id", "native_thread_id", "settings_revision", "context_revision",
+    "binding_id", "native_thread_id", "settings_revision",
     "feedback_revision", "project_revision",
 }
 _STATE_FIELDS = {"kind", "v", "scope", "source", "action"}
@@ -76,7 +76,6 @@ class ForkSource:
     binding_id: str
     native_thread_id: str
     settings_revision: int
-    context_revision: int
     feedback_revision: int
     project_revision: int
 

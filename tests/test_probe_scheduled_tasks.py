@@ -203,7 +203,6 @@ class FakeMcpProbeTest(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(result["exact_running_turn_steered"])
                     self.assertTrue(result["original_completion_origin_retained"])
                     self.assertFalse(result["real_feishu_calls"])
-                    self.assertFalse(result["catch_up_tested"])
                 cwd_lookup.assert_not_awaited()
             self.assertEqual(owned.owned, {"native-1"})
             self.assertEqual(len(codex.start_kwargs), 1)

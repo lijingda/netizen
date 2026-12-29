@@ -40,7 +40,6 @@ from ..runtime.contracts import (
 from ..domain import (
     ControlIntent,
     FeishuScope,
-    MentionContextMode,
     ScopeKind,
 )
 from ..error_messages import describe_error
@@ -85,7 +84,7 @@ class ForkChannel(SideChannel):
             raise CardActionError("Project 已停用，不能创建分支。")
         source = ForkSource(
             binding.id, binding.native_thread_id, binding.settings_revision,
-            binding.context_revision, binding.feedback_revision, project.revision,
+            binding.feedback_revision, project.revision,
         )
         await self._reply(message, await self._fork_form(intent.scope, source, binding))
 
@@ -145,10 +144,10 @@ class ForkChannel(SideChannel):
         binding = self._bindings.get(source.binding_id)
         if binding.scope_key != scope.key or not binding.active or (
             binding.native_thread_id, binding.settings_revision,
-            binding.context_revision, binding.feedback_revision,
+            binding.feedback_revision,
         ) != (
             source.native_thread_id, source.settings_revision,
-            source.context_revision, source.feedback_revision,
+            source.feedback_revision,
         ):
             raise CardActionError("来源会话或配置已变化，请重新发送 /fork。")
         project = self._bindings.get_project(binding.project_alias)
@@ -216,8 +215,6 @@ class ForkChannel(SideChannel):
         source_title: str, message_id: str, sender_id: str,
     ) -> None:
         assert intent.target_chat_id is not None
-        if source.message_context_mode is MentionContextMode.CATCH_UP:
-            self._policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
         target_chat_id = intent.target_chat_id
         destination = None
         try:
@@ -311,15 +308,12 @@ class ForkChannel(SideChannel):
                         raise TopicPublishError("飞书未创建新的普通话题，本次未绑定分支。", unknown=True)
                     destination = FeishuScope(self._app_id, target_chat_id, ScopeKind.TOPIC, origin.thread_id)
                     topic_url = topic_open_url(target_chat_id, origin.thread_id)
-                anchor = await self._resolve_context_anchor(destination, origin.message_id) if (
-                    target.chat_kind == "group" and source.message_context_mode is MentionContextMode.CATCH_UP
-                ) else None
                 async with self._scope_coordinator.hold(destination.key):
                     provider.require_fork_creation_open(project.alias)
                     created = self._bindings.create_fork_binding(
                         scope=destination, source=source, native_thread_id=child_id,
                         root_message_id=root.message_id, creator_id=sender_id,
-                        expected_project_revision=project.revision, context_anchor=anchor,
+                        expected_project_revision=project.revision,
                         target_chat_kind=target.chat_kind,
                     )
                     binding, previous_id = created.binding, created.previous_active_binding_id

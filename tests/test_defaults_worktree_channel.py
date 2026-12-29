@@ -13,8 +13,6 @@ from tests.support.binding_inventory import scope_bindings
 from tests.support.prompt_wrappers import decode_context_prompt
 
 from netizen_cli.runtime.codex.runtime import Submission, SubmitDisposition
-from netizen_cli.domain import MentionContextMode, MessageContextAnchor
-from netizen_cli.message_history import MessageHistoryStats, MessageHistoryWindow
 from netizen_cli.runtime.codex.native_inputs import to_codex_input
 from netizen_cli.session_settings import SessionSettings
 from netizen_cli.worktrees.errors import WorktreeError
@@ -50,12 +48,6 @@ class DefaultsWorktreeChannelTest(unittest.IsolatedAsyncioTestCase):
         self.submissions.append({**kwargs, "input": to_codex_input(kwargs["input"])})
         binding = kwargs["binding"]
         self.store.assign_native_thread_id(binding.id, "native-" + binding.id)
-        commit = kwargs["context_commit"]
-        if commit is not None:
-            self.store.commit_context_anchor(
-                binding_id=binding.id, expected_context_revision=commit.expected_context_revision,
-                anchor=commit.anchor,
-            )
         return Submission(
             SubmitDisposition.STARTED, binding.id, "native-" + binding.id,
             "turn-" + kwargs["origin"].id, lambda: None, task_feedback=binding.task_feedback,
@@ -348,30 +340,17 @@ class DefaultsWorktreeChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.submissions[0]["binding"].id, manual.binding.id)
         self.assertIs(self.submissions[0]["origin"], message)
 
-    async def test_new_workspace_keeps_first_catchup_anchor_quote_and_later_history(self):
-        await self.save({"mode": "new"}, settings=SessionSettings(message_context_mode=MentionContextMode.CATCH_UP))
+    async def test_new_workspace_preserves_first_quote_and_is_reused(self):
+        await self.save({"mode": "new"}, settings=SessionSettings())
         self.f.channel.inbound_messages["om_quote"] = self.message("om_quote", topic=None)
         first = self.message("om_first", topic=None, reply_id="om_quote")
-        scope = self.app._scope(first)
-        lower = MessageContextAnchor(first.id, 1000)
-        self.f.message_history.anchors[first.id] = lower
         await self.app.handle_message(first)
-        self.assertEqual(self.f.message_history.read_calls, [])
         self.assertEqual(self.f.channel.fetch_inbound_calls, ["om_quote"])
         submitted = self.submissions[0]
         self.assertIs(submitted["origin"], first)
         self.assertEqual(decode_context_prompt(submitted["input"])["quoted_message"]["text"], first.body_text)
-        self.assertEqual(submitted["context_commit"].anchor, lower)
         binding = self.store.get(submitted["binding"].id)
-        self.assertEqual(binding.context_revision, 2)
         second = self.message("om_later", topic=None)
-        upper = MessageContextAnchor(second.id, 2000)
-        self.f.message_history.window = MessageHistoryWindow(
-            lower, upper, (), MessageHistoryStats(1, 2, 0, 0, 0, False, False),
-        )
         await self.app.handle_message(second)
-        self.assertEqual(self.f.message_history.read_calls, [(scope, lower, second.id)])
         self.assertEqual(self.submissions[-1]["binding"].id, binding.id)
-        self.assertEqual(self.submissions[-1]["context_commit"].expected_context_revision, 2)
-        self.assertEqual(self.submissions[-1]["context_commit"].anchor, upper)
         self.assertEqual(len(self.resources()), 1)

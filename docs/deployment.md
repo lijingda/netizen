@@ -114,9 +114,9 @@ profile 只在受管服务启动边界内加载；若用户依赖 profile 导出
 应从正常账号环境执行 setup 或显式提供该路径。登录错误先独立修复，不把一次检查
 当作长期有效保证。
 
-逐条引用会调用“获取指定消息”，普通/富文本图片还会调用“获取消息中的资源文件”。群聊
-Binding 的 catch-up 模式会在收到有效 @ 后，通过同一应用身份调用“获取会话历史消息”和
-exact “获取指定消息”；群主线使用 chat container，普通话题使用 thread container。
+逐条引用会调用“获取指定消息”，普通/富文本图片还会调用“获取消息中的资源文件”。
+在话题中主动发送消息时，通过“获取会话历史消息”和“获取指定消息”查找并核验回复目标。
+Agent 也可通过 `netizen-lark` 与 `lark-cli` 按需读取群聊历史。
 CLI setup 的官方 SDK 浏览器流程会请求下面的应用身份权限、`im.message.receive_v1`
 应用身份事件和 `card.action.trigger` 回调，以及 Admin 所需的 user 类型
 `component:selector`、`offline_access`。手工准备的应用也必须逐项配置。
@@ -134,8 +134,6 @@ CLI setup 的官方 SDK 浏览器流程会请求下面的应用身份权限、`i
   普通 `im:message.group_msg` 不包含机器人消息事件，不能替代这项权限；
 - 当前 Prompt 发送者姓名解析具备 `im:chat.members:read`；权限不足时 Channel SDK
   无法从 chat member roster 补全真实显示名，Netizen 会零 start/steer；
-- 补充上下文历史消息的发送者姓名使用消息 API 自带的 `sender_name` 投影，不需要
-  通讯录权限，也不受应用通讯录权限范围限制；
 - Lifecycle Reaction 与可选 Reaction Pulse 由当前必需的
   `im:message` 覆盖；官方提供的
   `im:message.reactions:write_only` 是替代权限，不作为 Netizen 的另一项独立必需权限；
@@ -163,14 +161,14 @@ Progress Card 中间投递失败时由既有轮询重试最新快照，连续三
 文字、图片、文件、音视频、嵌套转发及卡片：可读内容和未读附件说明进入 Codex，内部
 图片不作为视觉输入，`/stop`、`/new`、`$skill` 不执行。检查全包 50 项、16,000 字符
 限制和截断提示；最外层 depth=0，内嵌 depth=1..3 可读，depth>3 或 SDK
-`max_depth_exceeded` 必须整条拒绝。Card 1.0 在直接、引用、补充历史和转发子项中均须
+`max_depth_exceeded` 必须整条拒绝。Card 1.0 在直接、引用和转发子项中均须
 尽力交付可提取文字，始终附不完整提示和可定位的来源；空正文须明确说明，不能恢复旧摘要。
 所有卡片须提供未渲染/未读取媒体的统一说明和来源，富文本源码及空白原样保留，不能因
 代码、`<raw>` 或媒体语法改变文字或声称媒体已读；Card 2.0 的未知组件和已知遗漏须有
 说明，`truncated` 不作为渲染完整性保证。验证表格前 50 列可读、后续列省略且说明。
 隐藏交互载荷应被排除，不应导致正常按钮 label
 误拒绝。大量子卡片的提示与来源定位计入全包预算，子项不得逐张补读。读取失败、缺权限
-及无法解释的保留子消息仍须零 start/steer。用同一真实卡片验证当前、引用、补充历史和
+及无法解释的保留子消息仍须零 start/steer。用同一真实卡片验证当前、引用和
 转发的一致性；有当前 `LarkLocale` 时按本次请求语言，无此提示时验证默认文本及单语种
 回退。转发富文本还须验证多语言及 `content`/`content_v2` 并存时，附件描述与
 实际可见正文一致。真实转发话题的 SDK 返回
@@ -184,7 +182,7 @@ preview 仍以 A 的真实请求开头，而不是 attribution 元数据。此�
 Prompt；恢复并发布权限后同一成员应重新解析出真实姓名。
 机器人 @ 场景还须在目标应用确认新权限可申请、完成授权与发布后，以同群另一机器人
 发送真实 @ 消息验收：消息进入当前会话，发送者保留机器人身份和真实名称，未 @ 不触发；
-catch-up 仍只补充非机器人成员消息。权限清单与本地测试不代表这项平台验收已通过。
+权限清单与本地测试不代表这项平台验收已通过。
 图片用例还要覆盖：单聊普通图片、群聊 @机器人富文本多图、文字引用图片、当前图文
 引用另一条图文。确认图片以原生视觉输入提交；任一资源删除/保密/无权时零
 start/steer。另分别发送 locale 正文与顶层 `post.files` 并存的真实普通文件和文件夹：
@@ -195,12 +193,6 @@ start/steer。另分别发送 locale 正文与顶层 `post.files` 并存的真�
 不同 Binding 的图片准备保持并发，没有全局容量 gate；asyncio 超时也不能停止已经进入
 worker thread 的阻塞读取。Pilot 依赖受控用户范围、低频小图，并需持续观察并发图片时
 的 RSS；若实际使用模式变化，应先推动 Channel SDK 的有界流式下载能力。
-
-catch-up 上线前必须使用目标租户和目标应用做群主线 chat container、普通话题 thread
-container 两类 live probe。probe 要同时证明 lower/upper exact endpoint 可见、同秒消息、
-倒序分页、sender name、机器人加入前已创建/历史受限的话题，以及早于 upper 但首个快照
-暂不可见的消息能在一次有界重读中收敛或被明确标成不完整。若平台表现为静默遗漏，必须
-保持 catch-up unavailable，不能用 generated SDK shape 或本地 Fake 代替这个 rollout gate。
 
 ### Antigravity 登录态
 
@@ -894,7 +886,7 @@ phase，以新结果为准。
 | [2026-12-03](compatibility-history.md#sdk-0173-20261203)，`0.173.0` | bundled App Server 和 mock provider 通过 Agent 自评挂载完整矩阵 6 例（点号键隔离、冷暖恢复、归档恢复、重启、fork、子 agent 拒绝和不可达端点），用户配置保持原值；真实账号调度五阶段通过 | 升级或挂载变动须复验完整矩阵；真实模型自评时机和飞书展示另验 |
 | [2026-11-28](compatibility-history.md#sdk-0172-20261128)，`0.172.0` | bundled App Server 和 mock provider 通过 Agent 自评挂载完整矩阵 6 例（点号键隔离、冷暖恢复、归档恢复、重启、fork、子 agent 拒绝和不可达端点），用户配置保持原值；真实账号调度五阶段通过 | 升级或挂载变动须复验完整矩阵；真实模型自评时机和飞书展示另验 |
 | 2026-11-19，`0.170.0`（2026-11-18 另以 `0.169.0` 验证） | bundled App Server 和 mock provider 通过 Agent 自评挂载的点号键隔离、冷暖恢复、归档恢复、重启、fork、子 agent 拒绝和不可达端点测试，用户配置保持原值 | 升级或挂载变动须复验完整矩阵；真实模型自评时机和飞书展示另验 |
-| [2026-09-23](compatibility-history.md#scheduler-binding-20260923)，`0.155.1` / `gpt-5.6-sol` | 原生 binding start/steer 与 MCP CRUD；飞书替身 | 真实锚点/catch-up/客户端和归档恢复端到端；复验 binding、mcp |
+| [2026-09-23](compatibility-history.md#scheduler-binding-20260923)，`0.155.1` / `gpt-5.6-sol` | 原生 binding start/steer 与 MCP CRUD；飞书替身 | 真实锚点/客户端和归档恢复端到端；复验 binding、mcp |
 | [2026-09-22](compatibility-history.md#scheduler-phases-20260922)，`0.155.1` | 原生 mcp、mcp-recovery、dispatch、manual；传输替身 | 无新版真实飞书端到端证据；复验相应四阶段 |
 | 同记录中的 `0.147.0` 基线 | 真实飞书五类来源默认目标/Project，三类聊天首轮与结果归属 | 不证明 `0.155.1`、任意自然语言无歧义或模型即时发现/生成 |
 | [2026-09-21](compatibility-history.md#scheduler-manual-20260921)，`0.154.0` / `gpt-5.6-sol` | 原生 manual 与替身投递 | 飞书点击、移动端、原生权限/网络故障组合、目标机失败回滚及压缩后 MCP 管理仍待验收 |
@@ -909,7 +901,7 @@ phase，以新结果为准。
 | --- | --- |
 | MCP 接入 | 生产传输鉴别、Host/Origin、大小/超时、不依赖 Admin 浏览器登录、同 cwd 身份隔离、缺失/冲突元数据、用户 MCP 和指令继承、冷恢复/fork/服务重启与原生权限组合 |
 | 调度与存储 | 四类规则、时区/DST、截止、高水位、宽限/missed、两类目标的交接屏障、原会话未知不阻塞下一到期点、手动不改时间游标、不同计划并发、CAS/幂等、裁剪后原 Run 回执及每个交接断点的重启行为 |
-| 原会话输入 | exact Binding/Turn 身份、空闲 start 与运行中 steer、Goal 换轮、配置/上下文竞态、系统来源、原发起人及结束提及保留、catch-up 锚点与接收后游标提交 |
+| 原会话输入 | exact Binding/Turn 身份、空闲 start 与运行中 steer、Goal 换轮、配置竞态、系统来源、原发起人及结束提及保留 |
 | 飞书与普通生命周期 | 五类来源的自然语言和 /cron；真实 root/seed 或原位置锚点、结果精确归属、卡片完整表单/重试/分页、Activity/Files、停止/归档/删除及极快终态；原会话切换/归档暂停、恢复不补跑及删除联动 |
 | Admin 与安装 | 跨主机认证/CSRF、三个入口一致性、Project 删除与在途交接、App 切换、当前库重装、受支持旧库迁移与不受支持库只读拒绝、启动迁移提交前后失败、实例恢复报告、内置 Skills 来自实际安装包 |
 
@@ -1036,7 +1028,7 @@ provider 和飞书替身；真实 MCP 参数、客户端布局/回调、目标�
 
 | 范围 | 自动化与原生验证 | 飞书客户端验证 |
 | --- | --- | --- |
-| 创建与继承 | exact idle 来源、原生历史/权限、同 cwd、显式设置复制、群目标 catch-up 新边界及单聊 current-only；零新增 Turn 的完整 Binding 与原 handle 订阅/释放 | 当前聊天、其他群与手填其他机器人单聊 ID 各一个新话题；创建中和成功更新同一根卡；名称、链接和来源保持正确 |
+| 创建与继承 | exact idle 来源、原生历史/权限、同 cwd、显式设置复制；零新增 Turn 的完整 Binding 与原 handle 订阅/释放 | 当前聊天、其他群与手填其他机器人单聊 ID 各一个新话题；创建中和成功更新同一根卡；名称、链接和来源保持正确 |
 | 群选择与提交 | Cron/Fork 共用完整有界查找快照，与 Files 共用页码控件；任意跳页不读取群目录/头像，单页无导航；完整清单、所有页及保留选择均过容量检查，不截断；只用所选目标方式，来源/current/revision 变化时不覆盖；失败保留草稿和新 nonce | 初始不预载目录；查找下方显示带头像的结果框，框下按需显示页码和唯一跳转按钮；首→末→中→首后群名/头像/已选群及名称/任务/模型草稿保持；重查清空旧选择；过多或查询未完成提示细化关键词/填 ID，空群或无效 ID 可修正重试；受理后禁用提交、成功移除按钮 |
 | 创建交接 | root/seed 响应阻塞时提前输入；默认配置先创建则 fork 冲突，fork 先提交则输入进入分支；每阶段失败、Project 删除和 shutdown | 提示等待完成后再发消息，失败只报告已知事实，已成功会话不会因回执失败被撤销 |
 | 主线落点（[ADR 0097](adr/0097-fork-into-chat-main-lines-with-replacement-confirmation.md)） | 同 Scope 与话题群（`chat_mode=topic` 或 `group_message_type=thread`）在原生副作用前拒绝；空主线直接创建，已占用主线先只读确认；确认后指针变空、切换或被占用均直接替换，结果写实际被替换者；同锁指针交接与订阅释放；状态消息带 thread 身份时不绑定并释放未绑定 fork；被替换会话准备中的输入被拒 | 群主线与单聊主线各创建一次：状态消息发在主线而非话题，创建中→成功原地更新，替换时写明原会话和 `/sessions` 切回；确认、返回修改的按钮回调；来源回执的“进入聊天主线”链接在群聊和单聊都能打开；话题群选主线被拒 |
@@ -1061,7 +1053,7 @@ provider 和飞书替身；真实 MCP 参数、客户端布局/回调、目标�
 [逐日记录与限制](compatibility-history.md#fork-ui-20261009)。
 验收仍须覆盖三选一有效输入、两个字段有值时不串目标、失败可填 ID、未触碰的可选字段、
 同值重试、固定 Agent 会话只读位置，以及 v6 新增的“落点”“创建后”两个下拉在未触碰时随
-查找、跳页和创建一并提交；群到单聊 Fork 的 current-only 续聊与原生历史继承须单独验证。
+查找、跳页和创建一并提交；群到单聊 Fork 的续聊与原生历史继承须单独验证。
 
 `/usage` 在无 Project/Binding、普通群话题和有效 Side 分别验收，群聊保留 @ 规则。
 由客户端显示同一 epoch 的日期、时间和时区；至少在两个设备时区核对 `local_datetime`。
@@ -1118,7 +1110,7 @@ timeout 90s .venv/bin/python scripts/probe_worktree_cwd.py --output /tmp/worktre
 ### 数据库迁移与中断恢复验收
 
 [ADR 0076](adr/0076-separate-cli-installations-from-instance-data.md) 将迁移移到每次实际
-启动，保留 ADR 0075 的 v14 基线与冻结步骤。当前 schema 为 v24，冻结转换为
+启动，保留 ADR 0075 的 v14 基线与冻结步骤。当前 schema 为 v25，冻结转换为
 v14 → v15 Worktree 元数据、v15 → v16 默认工作区策略与 v16 → v17 定时工作区策略/Run
 资源回执、v17 → v18 过程卡展示设置、v18 → v19 可空过程卡配置意图，以及 v19 → v20
 新话题计划自动归档选项。v18 → v19 不改表结构或已有值，仅允许既有 JSON 中表示未配置；
@@ -1126,7 +1118,7 @@ v14 → v15 Worktree 元数据、v15 → v16 默认工作区策略与 v16 → v1
 墓碑默认关闭，不增加 Run 归档状态或执行结果历史。v20 → v21 仅创建五个非唯一索引，
 覆盖 TTL 到期、Binding-target Run/Plan 和 Project 未决 Run 查询；保留全部行与已有含义。
 v21 → v22 增加 Run 可空自评枚举，旧 Run 保持 NULL。v22 → v23 为 Binding、默认配置和新话题计划补上默认开启的过程展示。
-v23 → v24 只增加事项、会话关联、关系和标签表及索引，保留已有数据。相邻 v23 → v24、完整 v14 → v24 与已经 v24 的启动均需验收，缺失或错误的必要索引拒绝启动。
+v23 → v24 增加事项、会话关联、关系和标签表及索引。v24 → v25 移除群聊消息模式、边界和对应版本，保留其余数据。相邻 v24 → v25、完整 v14 → v25 与已经 v25 的启动均需验收，缺失或错误的必要索引拒绝启动。
 v13 及更早 schema／旧布局不因此自动得到支持。
 以下为新 CLI 的验收要求，不是通过记录：
 
@@ -1175,9 +1167,7 @@ Adapter 边界时仍按[既有触发条件](#代码门禁与按需实时兼容�
 - 在明确测试聊天中验证无当前会话时普通消息自动创建并执行，主线与两个话题互不串线；
   群聊仍逐条 @，单聊无需 @，`/new` 保留原有表单和手动另建语义。无匹配或默认配置
   失效应给出原有引导，不执行这条任务；失效规则不改为下一条规则。
-- catch-up 首轮使用真实触发消息作为初始边界，当前正文／引用／图片正常提交且不补读
-  更早讨论；随后在群主线与话题分别验证从该消息之后读取。继续满足既有 chat/thread
-  history rollout gate；本地“lower 等于 upper”的测试不能替代真实消息及客户端验收。
+- 群主线和话题自动创建后，首轮只提交触发消息及其显式引用，正文、图片和文件正常交付。
 - 指定资源经 Admin 删除、目录被外部删除/替换或状态无法确认时，保留规则且本次输入不执行，
   不切目录、不换规则、不自动重建。Project 同名重登记可恢复项目目录策略；已有 Worktree
   的 exact ID/Project 代次校验拒绝旧孤立资源。“每次新建”不引用上一份已删除工作区。
@@ -1195,7 +1185,7 @@ synthetic 门禁通过；真实飞书、目标平台启动迁移和交错操作�
 [完整记录](compatibility-history.md#defaults-20261020)。
 
 真实群聊消息和客户端操作须在指定的测试环境验收；缺少该条件时分别记录未验证范围，
-不能用 synthetic 结果声明飞书卡片、catch-up 或目标机安装回滚已通过。
+不能用 synthetic 结果声明飞书卡片或目标机安装回滚已通过。
 
 ### Admin 群选择器验证
 
@@ -1375,7 +1365,7 @@ Publisher。流程使用 OIDC，不新增长期 PyPI token secret。GitHub 的 I
 
    以下检查由触及相应边界的 PR 记录证据或具体缺口。发布时复用这些记录，维护者也可选择在发布前复验。
 
-   - 材料、引用、转发投影、发送者归属与历史 catch-up 的真实飞书客户端检查（ADR 0029/0039/0064/0099）。
+   - 材料、引用、转发投影、发送者归属 的真实飞书客户端检查（ADR 0029/0064/0099）。
    - 迁移框架本身变化时，两平台 Linux/macOS 的真实启动迁移、中断恢复和 ready 检查（ADR 0075/0076）。
    - Admin 跨受信主机的访问检查，以及[开发期按变更触发的 live probes](#代码门禁与按需实时兼容性验证)。
 
@@ -1693,11 +1683,6 @@ Project 删除保留原代码目录及聊天默认配置；部分失败/未知�
 - 若引用 prompt 提示超时、撤回/删除、权限不足或准备期间任务状态已变，
   该次输入没有 start/steer。请先修复权限或确认当前 Turn，然后由用户重新发送；
   不要在运维层自动重放旧消息。
-- 若 catch-up 提示历史读取、Scope/identity、分页或被选中消息失败，本条同样没有
-  start/steer，Context Boundary 也不会推进；让用户修复后重新 @。若提示“任务已接受但
-  上下文边界未持久化”，native Turn 已经开始，必须停止新 admission、检查 SQLite/磁盘并
-  重启，不得自动重放当前消息。截断或 unsupported omission 的可见回执不是失败；边界会在
-  native 接受后推进，已省略的较早内容不会在下一轮重复补入。
 - 若图片 prompt 提示不可读、格式不支持、超过 20 张、单图 20 MB 或合计 50 MB，
   该次输入同样没有 start/steer；让用户压缩或拆分后重新发送，不做部分重放。
 - 若本轮文件按钮提示文件已不可用、卡片已删除或话题关系未确认，
@@ -1846,18 +1831,15 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
    最近使用且仍 enabled 的 Project 可基于现有 Binding 记录预选，不新增 recent 状态；没有
    该记录时下拉保持未选。零 enabled Project 时不显示 form，只引导 `/projects`，且零 Binding
    mutation。准备 13 个以上 enabled Projects 验证没有 12 项截断、分页控件或命令兜底，
-   disabled 项不出现。P2P 表单不显示
-   @ 时读取的消息范围；群主线和普通群话题显示“仅这条 @ 消息（默认）”与“自动带上期间
-   的群聊讨论”，下拉框下方有灰色说明。四个 Task Feedback 控件在所有普通 Scope 都显示
+   disabled 项不出现。四个 Task Feedback 控件在所有普通 Scope 都显示
    且 Reaction Pulse 默认关闭、回复消息类型默认为普通消息、过程展示和结束提及默认开启。选择 inherit Codex 时不保存
    Model/Effort/Speed override；选择实际 Model 时三项必须与本机 `models` phase 一致并
    全部保存。模型目录不可用时仍显示可提交的
    Project + inherit + Task Feedback 表单。成功卡片显示 Project、会话短 ID、Model 来源、
-   四项 Task Feedback 与 @ 时读取的消息范围；即使原卡更新失败，同一 Scope 也应收到等价
+   四项 Task Feedback；即使原卡更新失败，同一 Scope 也应收到等价
    兜底回复。再用足够大的 Registry 触发真实平台容量错误，必须明确说明没有截断、分页或
    快捷创建，且零 Binding mutation。
-4. 在 idle active Binding 上发送 `/config`，选择三项、四个 Task Feedback 和群聊 @ 时读取
-   的消息范围后原子保存；
+4. 在 idle active Binding 上发送 `/config`，选择三项模型设置和四个 Task Feedback 后原子保存；
    不得要求任务或立即启动 Turn，也不得显示目标会话；配置其他会话必须先 `/resume`。
    后续每条需要启动新 Turn 的普通消息都在 exact native Thread 重新校验并显式应用，
    配置不会在首轮后清除。对目录中支持加速 Tier 的模型依次验收
@@ -1865,8 +1847,7 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
    四轮必须在同一 native Thread 连续成功；卡片只显示动态名称，不显示协议 ID，也不
    出现费用提示。打开卡片后先
    `/resume` 另一个 Binding，再提交旧卡片，必须零 Codex mutation 并提示重开；两张
-   `/config` 卡也必须分别由 settings/feedback/context revision 拒绝后提交的旧卡。启用
-   catch-up 时 exact card anchor 读取失败必须同时保持旧 Model、旧 Task Feedback 与旧 mode；
+   `/config` 卡也必须分别由 settings/feedback revision 拒绝后提交的旧卡。
    running Turn 上 `/config` 必须拒绝，running steer 不得解析或应用 Binding 配置，已经
    开始的 Turn 也不得被后来保存的反馈开关改变。
 5. `/compact` 出现在帮助中；对有历史且空闲的普通会话提交后，必须显示开始回执和
@@ -1918,14 +1899,8 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
 13. 加一个测试群：未 @ 不触发，每条 @ 可用。在话题群中分别用纯文本根消息
    `@机器人 /new` 打开卡片并创建两个话题会话，再进入各话题逐条 @机器人；话题 A 的
    Binding/上下文不得出现在话题 B，群主线与两个话题也必须是三个不同 Scope。分别在群
-   主线和两个普通话题验收 current-only 与 catch-up：current-only 只看到当前 @ 消息；
-   catch-up 能按原顺序看到上一次已接受请求之后、当前请求之前的非 bot 成员消息，历史中
-   的 `/stop`、`/new`、`$skill` 均不激活，当前消息仍位于 envelope 最后。实际带入时必须
-   在 native submission 前公开回复条数，截断/unsupported omission 同时可见。并发发送
-   两条 @ 时旧 boundary 最多被一条兑换；失败/竞态拒绝不推进，start 与 running steer
-   成功才推进。切换/恢复 catch-up 会话或刚从 current-only 启用时重置边界，不得补录非
-   active 期间讨论；服务重启后从持久边界继续且不重复已提交区间。P2P 和 Side 必须零
-   history list call。以上依赖前置的 chat/thread live history probe 通过。
+   主线和两个普通话题验证只提交当前 @ 消息及显式引用。在已安装 `lark-cli` 的主机上，
+   提示“结合上面的讨论”并核对 Agent 读取了正确的群聊或话题。
 14. 验收逐条引用：在 P2P 和普通群主线分别验证首层与嵌套文本/富文本；
     由 A 发送被引用消息、B 发送当前提问，模型输入必须把两名发送者分别归到
     `quoted_message` 与 `current_message`；群内当前提问仍要 `@机器人`。再验证
@@ -1936,8 +1911,8 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
     后的零 Codex 提交。在真实话题内回复根消息时不应混入“被引用消息”
     上下文；话题 Scope 和原有上下文仍正常。
 15. 在单聊发送普通图片；在群聊发送 `@机器人` 的多图富文本；再分别验证文字引用
-    图片、当前图文引用另一条图文和 catch-up 补充消息中的图片。模型必须能描述真实像素
-    且正确区分 supplemental/当前/引用来源；检查最终 native input 使用连续 `hN/imgN`
+    图片、当前图文引用另一条图文。模型必须能描述真实像素
+    且正确区分当前/引用来源；检查最终 native input 使用连续 `hN/imgN`
     本地引用，历史外层和图片 label 不包含 exact message ID 或 `file_key`；卡片文本材料
     允许最小来源消息定位，转发子项可附母消息 ID。当前请求仍是
     唯一 `request_text`；
@@ -1966,7 +1941,7 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
     | L07 archive 响应不确定 | 仅一次 active/archived 目录对账，exact ID 在 archived 才提交、仍 active 则释放 reservation。 | synthetic fault/有界目录记录 | [归档][验收7] |
     | L08 running/stopping/turn-observation-unavailable/Goal/Compaction 上 Archive/Delete | 直接委托 App Server，不先 interrupt/pause/cleanup、恢复/读取 Turn、等 terminal 或证明 idle；归档入 archived、删除从四视图消失；原生成功后取消本地 observer。 | disposable native 各状态＋调用顺序 | [归档与删除][验收7] |
     | L09 ephemeral/未持久化、App Server/存储不可达、compatibility gate 不可用 | 明确失败且保留 Binding，不伪造成新 Thread 状态。 | synthetic capability/故障＋原生拒绝 | [归档与删除][验收7] |
-    | L10 卡片或 `/unarchive <短 ID>`，含目标已 current、缺失/外部占用、unarchive 成功后后续失败/未知 | 正常恢复并自动切换；按 ADR 0082 单次 unarchive/resume 原生结果，零额外目录预检。已 current 不回退 catch-up anchor/revision；缺失/占用保留关联及原 current，部分成功如实反馈，未知仅隔离目标 Binding。 | disposable native＋故障/旧卡注入 | [归档恢复][验收21] |
+    | L10 卡片或 `/unarchive <短 ID>`，含目标已 current、缺失/外部占用、unarchive 成功后后续失败/未知 | 正常恢复并自动切换；按 ADR 0082 单次 unarchive/resume 原生结果，零额外目录预检。缺失/占用保留关联及原 current，部分成功如实反馈，未知仅隔离目标 Binding。 | disposable native＋故障/旧卡注入 | [归档恢复][验收21] |
     | L11 `/archive`/`/delete` 带目标参数及列表 exact 删除 | 命令拒绝参数且 current-only；列表删除仅复核 exact Scope/Binding/native 身份并委托 App Server，无额外目录预检。 | 命令/回调行为 | [命令][验收12]、[列表控制][验收22] |
 
 19. 在已物化 Parent 上分别从 P2P、P2P 话题、普通群主线、普通群话题和话题模式群触发
@@ -2018,7 +1993,7 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
     | X12 100/400 文件大卡真实 create/update；末页→中间→首页跳转；重启；单页/超容量 | 多页仅页码下拉＋一个“跳转”，单页无导航。真实 submit 同时保留完整 `value` manifest 和页码 `form_value`，可反复跳转，仅提交按钮含完整 manifest；同卡重启前后保留 Activity/Partial Answer/Result 及整轮/逐文件统计。记录实际序列化 bytes/平台返回，各页≤55,000 bytes，任一页容不下即明确省略 Files、不截断；无 live 条件记未验证。 | 必须真实表单点击/完整回调，不能仅合成或 API ACK | [分页容量][验收23] |
     | X13 ordinary/Side/Goal 最终正文引用本地图片，含无 native 文件证据的既有图片；Progress 开/关、整卡更新 | 无 Files 保持原富文本；核对相对 cwd、图片渲染/放大、GFM 表格/删除线/任务列表及飞书标签。正文引用不增 Files、旧按钮可用、代码示例不上传；重复图仅上传一次，删图并重启后翻页保正文图，Files 按规则不可用。 | 三类执行＋真实客户端渲染/重启 | [正文图片][验收24]（ADR 0065） |
     | X14 强制图片上传/结果卡发送失败；长回复、平铺与定时部分/未知投递 | 上传失败仅该位置；卡发送失败的富文本回退保已上传图及完整分段文字，不重传/重复提醒。长回复分段留原话题，平铺仅首段引用、完成提及仅首段；定时部分/未知不重发。此客户端 live gate 仍须真实目标应用验收，合成不算通过。 | 故障注入＋真实客户端/投递记录 | [正文图片][验收24]、[呈现][验收15] |
-    | X15 P2P 返回 230071；全部操作后核对持久状态 | 230071 记 Files live gate 未通过，不以 FakeChannel/主线发送替代；当前 schema 表、Binding、Turn settings、Task Feedback、Context Boundary 与 Side route 行数不变。 | 真实平台错误＋数据库前后对照 | [文件发送][验收23]、[数据契约][验收9] |
+    | X15 P2P 返回 230071；全部操作后核对持久状态 | 230071 记 Files live gate 未通过，不以 FakeChannel/主线发送替代；当前 schema 表、Binding、Turn settings、Task Feedback 与 Side route 行数不变。 | 真实平台错误＋数据库前后对照 | [文件发送][验收23]、[数据契约][验收9] |
 
     X02 容量 probe 在源码 checkout、目标部署账号 login 环境中，以目标应用配置和专用测试群执行：
 

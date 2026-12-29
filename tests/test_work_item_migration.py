@@ -21,18 +21,18 @@ class WorkItemMigrationTest(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             db.executescript((Path(__file__).parent / "fixtures/channel_v23.sql").read_text())
 
-    def test_trial_v25_rejected_with_data_unchanged(self):
+    def test_trial_v26_rejected_with_data_unchanged(self):
         migrations.migrate_channel_database(self.path, expected_source_version=23)
         with closing(sqlite3.connect(self.path)) as db:
             db.execute("INSERT INTO work_items VALUES(1,'app',1,'Trial','','todo','r',?,'a','b')", ("0" * 64,))
             db.execute("INSERT INTO work_item_labels VALUES(1,'trial','Trial')")
             db.execute("INSERT INTO work_item_sessions VALUES(1,'binding','a')")
-            db.execute("UPDATE schema_version SET version=25")
+            db.execute("UPDATE schema_version SET version=26")
             db.commit()
         before = self.path.read_bytes()
         for operation in (migrations.plan_channel_database,
-                          lambda p: migrations.migrate_channel_database(p, expected_source_version=25)):
-            with self.subTest(operation=operation), self.assertRaisesRegex(RuntimeError, "v25 is newer than this release"):
+                          lambda p: migrations.migrate_channel_database(p, expected_source_version=26)):
+            with self.subTest(operation=operation), self.assertRaisesRegex(RuntimeError, "v26 is newer than this release"):
                 operation(self.path)
             self.assertEqual(self.path.read_bytes(), before)
 
@@ -41,7 +41,8 @@ class WorkItemMigrationTest(unittest.TestCase):
             objects = db.execute("SELECT type,name,sql FROM sqlite_master").fetchall()
             tables = [n for typ, n, _ in objects if typ == "table" and n != "schema_version"]
             rows = {t: db.execute(f"SELECT * FROM {t}").fetchall() for t in tables}
-        result = migrations.migrate_channel_database(self.path, expected_source_version=23)
+        with patch.multiple(migrations, SCHEMA_VERSION=24, MIGRATIONS=migrations.MIGRATIONS[:-1]):
+            result = migrations.migrate_channel_database(self.path, expected_source_version=23)
         self.assertEqual(result["steps"], [{"from_version": 23, "to_version": 24}])
         with closing(sqlite3.connect(self.path)) as db, closing(BindingStore()) as fresh:
             self.assertTrue(set(objects).issubset(db.execute("SELECT type,name,sql FROM sqlite_master")))
@@ -57,6 +58,7 @@ class WorkItemMigrationTest(unittest.TestCase):
                 ddl = db.execute("SELECT sql FROM sqlite_master WHERE name=?", (table,)).fetchone()[0]
                 allowed = re.search(rf"{field} IN \(([^)]+)\)", ddl).group(1)
                 self.assertEqual({s.value for s in values}, set(re.findall("'([^']+)'", allowed)))
+        migrations.migrate_channel_database(self.path, expected_source_version=24)
         validate_channel_database(self.path)
         with closing(BindingStore(self.path)) as migrated, closing(BindingStore()) as fresh:
             statements = tuple(row[0] for row in fresh._connection.execute(
@@ -77,7 +79,7 @@ class WorkItemMigrationTest(unittest.TestCase):
             raise RuntimeError("injected before commit")
 
         step = migrations.Migration(23, 24, fail, v24.validate)
-        with patch.object(migrations, "MIGRATIONS", (*migrations.MIGRATIONS[:-1], step)):
+        with patch.object(migrations, "MIGRATIONS", (*migrations.MIGRATIONS[:-2], step, migrations.MIGRATIONS[-1])):
             with self.assertRaisesRegex(RuntimeError, "injected"):
                 migrations.migrate_channel_database(self.path, expected_source_version=23)
         with closing(sqlite3.connect(self.path)) as db:
@@ -102,7 +104,7 @@ class WorkItemMigrationTest(unittest.TestCase):
             step = migrations.Migration(23, 24, broken, v24.validate)
             with (
                 self.subTest(before=before),
-                patch.object(migrations, "MIGRATIONS", (*migrations.MIGRATIONS[:-1], step)),
+                patch.object(migrations, "MIGRATIONS", (*migrations.MIGRATIONS[:-2], step, migrations.MIGRATIONS[-1])),
             ):
                 with self.assertRaises(RuntimeError):
                     migrations.migrate_channel_database(self.path, expected_source_version=23)

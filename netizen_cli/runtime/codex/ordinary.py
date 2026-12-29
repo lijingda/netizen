@@ -9,7 +9,7 @@ from ...bindings import ThreadBinding
 from ...ordinary_sessions import PreparedPrompt, StopPreview
 from ..turn_start import StartedTurn, TurnStartAttempt
 from ..contracts import (
-    ActiveTurnSnapshot, ContextCursorCommit, StopAcknowledger, StopDisposition, Submission, SubmissionAdmission,
+    ActiveTurnSnapshot, StopAcknowledger, StopDisposition, Submission, SubmissionAdmission,
     TurnActivitySnapshot,
 )
 
@@ -32,12 +32,12 @@ class CodexOrdinarySessions:
 
     async def submit(
         self, *, binding: ThreadBinding, cwd: Path | None, input: PreparedPrompt, owner_id: str,
-        origin: object, admission: SubmissionAdmission, context_commit: ContextCursorCommit | None,
+        origin: object, admission: SubmissionAdmission,
         skill_names: tuple[str, ...],
     ) -> Submission:
         return await self._runtime.submit(
             binding=binding, cwd=cwd, input=input, owner_id=owner_id, origin=origin,
-            admission=admission, context_commit=context_commit, skill_names=skill_names,
+            admission=admission, skill_names=skill_names,
         )
 
     def turn_activity(

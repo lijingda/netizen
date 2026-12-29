@@ -3,10 +3,13 @@ status: accepted
 date: 2026-09-23
 amends: 0039, 0061, 0063, 0068
 related: 0029, 0046, 0051, 0060, 0069, 0085
-amended_by: 0092
+amended_by: 0092, 0126
 ---
 
 # 定时向原会话提交普通输入
+
+2026-12-29 修订：[ADR 0126](0126-read-group-history-on-demand-instead-of-catch-up.md)
+原会话定时输入不再补充群聊消息，触发消息仍作为反馈和完成投递锚点。
 
 用户需要“十分钟后在这里继续检查”的原会话续跑。Scheduled Plan 增加执行目标：
 `new_topic` 保持每次新建普通话题与持久会话；`binding` 固定创建时选择的 exact

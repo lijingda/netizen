@@ -11,7 +11,6 @@ from openai_codex import InternalRpcError, InvalidRequestError, TransportClosedE
 from netizen_cli.bindings import BindingStore
 from netizen_cli.runtime.codex.runtime import (
     CodexRuntime,
-    ContextAnchorRequired,
     ThreadArchived,
     ThreadLifecycleError,
     ThreadOccupied,
@@ -19,7 +18,7 @@ from netizen_cli.runtime.codex.runtime import (
     ThreadResumeNotFound,
     ThreadSubscriptionState,
 )
-from netizen_cli.domain import FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind
+from netizen_cli.domain import FeishuScope, ScopeKind
 from tests import test_codex_runtime as fixtures
 
 
@@ -51,13 +50,11 @@ class ResumeActivationTest(unittest.IsolatedAsyncioTestCase):
         self.store.close()
         self.directory.cleanup()
 
-    def binding(self, *, native_id=None, catch_up=False):
+    def binding(self, *, native_id=None):
         binding = self.store.create_channel_binding(
-            scope=(FeishuScope("app", "group", ScopeKind.GROUP) if catch_up else self.scope),
+            scope=self.scope,
             project_alias="test",
             creator_id="user",
-            message_context_mode=(MentionContextMode.CATCH_UP if catch_up else MentionContextMode.CURRENT_ONLY),
-            context_anchor=MessageContextAnchor("old", 100) if catch_up else None,
         )
         if native_id is not None:
             self.store.assign_native_thread_id(binding.id, native_id)
@@ -87,18 +84,6 @@ class ResumeActivationTest(unittest.IsolatedAsyncioTestCase):
             self.runtime.thread_subscription_snapshot(target.id).state,
             ThreadSubscriptionState.RELEASE_PENDING,
         )
-
-    async def test_anchor_validation_precedes_resume_and_success_commits_new_anchor(self) -> None:
-        target = self.binding(native_id="native-1", catch_up=True)
-        other = self.binding(catch_up=True)
-        with self.assertRaises(ContextAnchorRequired):
-            await self.runtime.activate_exact(target.id)
-        self.assertEqual(self.codex.resume_calls, [])
-        self.assertEqual(self.store.active_binding(target.scope_key).id, other.id)
-        anchor = MessageContextAnchor("new", 200)
-        activated = await self.runtime.activate_exact(target.id, context_anchor=anchor)
-        self.assertEqual(activated.context_anchor, anchor)
-        self.assertEqual(activated.context_revision, target.context_revision + 1)
 
     async def test_verified_native_rejections_keep_binding_and_current(self) -> None:
         target = self.binding(native_id="native-1")

@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from lark_channel import OutboundCard
 
-from ..domain import FeishuScope, MentionContextMode, ScopeKind
+from ..domain import FeishuScope, ScopeKind
 from ..model_settings import ModelCatalog
 from ..management.chat_directory import AvailableChat
 from ..projects import Project
@@ -33,7 +33,7 @@ from .pagination import decode_page_selection, pagination_controls
 from .controls import (
     MAX_SETTING_ID_CHARS,
     _form_columns, _form_hint, _form_section,
-    _decode_context_mode_reference, _decode_new_model_reference, _decode_task_feedback_fields,
+    _decode_new_model_reference, _decode_task_feedback_fields,
     decode_session_settings_form, permitted_form_fields, session_settings_form_elements, session_settings_summary,
 )
 from .callbacks import card_element_count as _element_count
@@ -165,7 +165,6 @@ class ScheduleFormDraft:
     fields: dict[str, Any]
     settings: SessionSettings
     target: ChatTargetDraft
-    allow_context_mode: bool
     form_view: SessionFormView
     session_fields: dict[str, str] | None = None
     workspace_fields: dict[str, str] | None = None
@@ -434,7 +433,7 @@ def _render_selected_plan(builder: Any, scope: FeishuScope, result: dict[str, An
         builder.raw(_notice("完整指令较长，请通过 Admin 或自然语言查看、编辑。计划原文完整保留，仍可在此启停或删除。"))
     if plan.get("target_kind") == "binding":
         builder.raw(_plain(_binding_workspace_summary(plan.get("effective_workspace"), backend_name)))
-        builder.raw(_plain("Project、模型、上下文和反馈随目标 Agent 会话当前配置；系统触发不新增 @ 通知。"))
+        builder.raw(_plain("Project、模型和反馈随目标 Agent 会话当前配置；系统触发不新增 @ 通知。"))
     else:
         settings = _session_settings(plan.get("session_settings", SessionSettings()))
         builder.raw(_fold("Agent 会话配置", _plain(session_settings_summary(settings, backend_name=backend_name, speed=speed))))
@@ -534,7 +533,7 @@ def schedule_form_card(scope: FeishuScope, *, projects: Sequence[Project], defau
                        target_binding_id: str | None = None,
                        initial_project: str | None = None, session_settings: SessionSettings | Mapping[str, Any] | None = None,
                        catalog: ModelCatalog | None = None, catalog_error: str | None = None,
-                       allow_context_mode: bool = False, navigation: Any = None,
+                       navigation: Any = None,
                        chats: Sequence[AvailableChat] = (), chat_avatar_keys: Mapping[str, str] | None = None,
                        chat_snapshot: ChatSearchSnapshot | None = None, chat_page: int = 0,
                        chat_directory_error: str | None = None,
@@ -550,8 +549,6 @@ def schedule_form_card(scope: FeishuScope, *, projects: Sequence[Project], defau
     target_binding_id = existing.get("target_binding_id") if plan else target_binding_id
     binding_target = existing.get("target_kind") == "binding" if plan else target_binding_id is not None
     settings = SessionSettings() if binding_target else _session_settings(existing.get("session_settings", session_settings if session_settings is not None else SessionSettings()))
-    if not allow_context_mode and settings.message_context_mode is MentionContextMode.CATCH_UP:
-        raise CardActionError("私聊不能自动读取群聊讨论，请先将消息范围设为仅当前消息。")
     if len(str(existing.get("instructions", ""))) > _MAX_FORM_INSTRUCTIONS:
         if plan:
             return schedule_manager_card(scope, {"plans": [plan]}, selected={"plan": plan}, navigation=navigation,
@@ -618,7 +615,7 @@ def schedule_form_card(scope: FeishuScope, *, projects: Sequence[Project], defau
         policy = existing.get("workspace", {"mode": "project"})
         workspace_fields = {"cron_workspace": workspace_reference(meta["project"], meta["project_revision"], policy),
                             "cron_worktree_ref": policy.get("ref") or "HEAD"}
-    draft = ScheduleFormDraft(scope, meta, fields, settings, target, allow_context_mode,
+    draft = ScheduleFormDraft(scope, meta, fields, settings, target,
                               workspace_fields=workspace_fields, form_view=form_view)
     return schedule_draft_card(draft, projects=projects, catalog=catalog, catalog_error=catalog_error,
         chats=chats, chat_avatar_keys=chat_avatar_keys,
@@ -710,7 +707,7 @@ def _render_schedule_draft_card(draft: ScheduleFormDraft, *, projects: Sequence[
         elements.append(_plain("所属飞书聊天：" + (target_chat_label + " · " if target_chat_label else "") + target_chat_id
             + (f"\n所属飞书话题：{target_topic_id}" if target_topic_id else "")))
         elements.append(_plain(meta.get("target_workspace_description") or _binding_workspace_summary(None, draft.form_view.backend_name)))
-        elements.append(_plain("沿用目标 Agent 会话的 Project、模型、上下文和反馈。到点提交一条输入，空闲时启动新一轮，忙碌时追加当前任务。"
+        elements.append(_plain("沿用目标 Agent 会话的 Project、模型和反馈。到点提交一条输入，空闲时启动新一轮，忙碌时追加当前任务。"
             + ("切换或归档后自动暂停，恢复后继续；" if draft.form_view.archive else "切换后自动暂停，切回后继续；")
             + "删除目标 Agent 会话也会删除计划。"))
     else:
@@ -794,7 +791,7 @@ def _draft_session_fields(draft: ScheduleFormDraft, *, catalog: ModelCatalog | N
     # selecting inherit must not discard the user's pending Effort/Speed values.
     settings = replace(draft.settings, turn_settings=None) if draft.session_fields is not None and catalog else draft.settings
     return session_settings_form_elements(form_view=draft.form_view, prefix="cron_session", settings=settings, catalog=catalog,
-        catalog_error=catalog_error, allow_context_mode=draft.allow_context_mode,
+        catalog_error=catalog_error,
         grouped=True, settings_draft=draft.session_fields)
 
 
@@ -994,7 +991,7 @@ def read_schedule_form(scope: FeishuScope, form: Mapping[str, Any], *,
     if workspace_fields:
         read_workspace_reference(workspace_fields.get("cron_workspace"))
     return ScheduleFormDraft(
-        scope, meta, fields, settings, target, "cron_session_context_mode" in session_fields,
+        scope, meta, fields, settings, target,
         form_view=form_view, session_fields=None if binding_target else session_fields,
         workspace_fields=None if binding_target else workspace_fields,
     )
@@ -1025,13 +1022,11 @@ def refresh_schedule_workspace(
 
 def _read_draft_settings(fields: dict[str, str]) -> SessionSettings:
     core = {"cron_session_" + key for key in ("model", "task_reactions", "progress_card", "process", "completion_mention")}
-    context = {"cron_session_context_mode"} if "cron_session_context_mode" in fields else set()
     tuning = {"cron_session_effort", "cron_session_speed"}
-    if not core <= fields.keys() or fields.keys() - core - context - tuning:
+    if not core <= fields.keys() or fields.keys() - core - tuning:
         raise CardActionError("会话配置表单字段不完整或包含未知字段。")
     model = _decode_new_model_reference(fields["cron_session_model"])
     feedback = _decode_task_feedback_fields(fields, prefix="cron_session")
-    mode = _decode_context_mode_reference(fields["cron_session_context_mode"]) if context else MentionContextMode.CURRENT_ONLY
     turn = None
     if model is not None or tuning & fields.keys():
         # Optional native selects may omit an unselected value altogether.
@@ -1044,7 +1039,7 @@ def _read_draft_settings(fields: dict[str, str]) -> SessionSettings:
             raise CardActionError("Effort / Speed 字段格式无效。")
         if model is not None and effort and speed:
             turn = BindingTurnSettings(model, effort, speed)
-    return SessionSettings(turn, feedback, mode)
+    return SessionSettings(turn, feedback)
 
 
 def _decode_form(scope: FeishuScope, form: Any, *, value: Any, form_view: SessionFormView) -> ScheduleCardAction:

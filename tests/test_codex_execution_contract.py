@@ -58,7 +58,7 @@ class CodexExecutionContract(unittest.IsolatedAsyncioTestCase):
         return await self.ordinary.submit(
             binding=binding, cwd=None if binding.native_thread_id else self.cwd,
             owner_id="owner", origin=text, input=PreparedPrompt(text, images), admission=admission,
-            context_commit=None, skill_names=skills,
+            skill_names=skills,
         )
 
     async def test_decoded_receipt_and_admission(self):
@@ -66,9 +66,9 @@ class CodexExecutionContract(unittest.IsolatedAsyncioTestCase):
             default_effort=Effort.LOW, tiers=[tier("priority", "Fast")])], next_cursor=None)
         binding = self.binding
         self.store.set_configuration(binding_id=binding.id, expected_settings_revision=binding.settings_revision,
-            expected_context_revision=binding.context_revision, expected_feedback_revision=binding.feedback_revision,
-            settings=BindingTurnSettings("alpha", "low", "priority"), message_context_mode=binding.message_context_mode,
-            task_feedback=binding.task_feedback, context_anchor=None)
+            expected_feedback_revision=binding.feedback_revision,
+            settings=BindingTurnSettings("alpha", "low", "priority"),
+            task_feedback=binding.task_feedback)
         capture = self.ordinary.capture_submission_admission
         idle = await capture(self.binding.id)
         image = PromptImage("attached", "data:image/png;base64,AA==")

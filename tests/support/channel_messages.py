@@ -19,8 +19,7 @@ from lark_channel import (
 )
 from tests.support.prompt_wrappers import decode_trailer
 
-from netizen_cli.domain import FeishuScope, MessageContextAnchor
-from netizen_cli.message_history import MessageHistoryWindow
+from netizen_cli.domain import FeishuScope
 
 
 PNG = b"\x89PNG\r\n\x1a\nchannel-test"
@@ -205,36 +204,9 @@ class FakeChannel:
         )
 
 
-class FakeMessageHistory:
-    def __init__(self) -> None:
-        self.resolve_calls: list[tuple[FeishuScope, str]] = []
-        self.read_calls: list[
-            tuple[FeishuScope, MessageContextAnchor, str]
-        ] = []
-        self.anchors: dict[str, MessageContextAnchor] = {}
-        self.window: MessageHistoryWindow | None = None
-
-    async def resolve_anchor(
-        self,
-        scope: FeishuScope,
-        message_id: str,
-    ) -> MessageContextAnchor:
-        self.resolve_calls.append((scope, message_id))
-        return self.anchors.get(
-            message_id,
-            MessageContextAnchor(message_id, 1_000),
-        )
-
-    async def read_window(
-        self,
-        scope: FeishuScope,
-        lower: MessageContextAnchor,
-        upper_id: str,
-    ) -> MessageHistoryWindow:
-        self.read_calls.append((scope, lower, upper_id))
-        if self.window is None:
-            raise AssertionError("unexpected history read")
-        return self.window
+class FakeTopicReplyAnchor:
+    async def resolve_topic_reply_anchor(self, scope: FeishuScope) -> str:
+        raise AssertionError("unexpected topic reply lookup")
 
 
 def quoted_inbound(

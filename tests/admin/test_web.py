@@ -52,7 +52,6 @@ from netizen_cli.admin.web import (
 )
 from netizen_cli.bindings import (
     BindingCursor,
-    BindingContextRevisionConflict,
     BindingFeedbackRevisionConflict,
     BindingInventoryRecord,
     BindingQueryLimitExceeded,
@@ -86,7 +85,7 @@ from netizen_cli.runtime.codex.runtime import (
     ThreadSubscriptionState,
     ThreadOccupied,
 )
-from netizen_cli.domain import GoalStatus, MentionContextMode, ScopeKind
+from netizen_cli.domain import GoalStatus, ScopeKind
 from netizen_cli.runtime.contracts import BindingRuntimeSnapshot, GoalSnapshot, ThreadCatalogError
 from netizen_cli.session_settings import BindingTaskFeedback, SessionSettings
 from netizen_cli.progress_card_settings import ProgressCardSettings
@@ -1703,7 +1702,7 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
     async def test_session_configuration_prefills_and_submits_full_settings_with_server_revisions(self):
         self.runner.open_admission()
         self.management.lazy = replace(
-            self.management.lazy, settings_revision=3, context_revision=5, feedback_revision=7,
+            self.management.lazy, settings_revision=3, feedback_revision=7,
             task_feedback=BindingTaskFeedback(True, False, False),
         )
         session = await self.login()
@@ -1729,11 +1728,9 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(values["target"].binding_id, item["bindingId"])
         self.assertEqual(values["target"].scope_key, item["scopeKey"])
         self.assertEqual(values["expected_settings_revision"], 3)
-        self.assertEqual(values["expected_context_revision"], 5)
         self.assertEqual(values["expected_feedback_revision"], 7)
         self.assertEqual(values["settings"], settings.turn_settings)
         self.assertEqual(values["task_feedback"], settings.task_feedback)
-        self.assertEqual(values["message_context_mode"], MentionContextMode.CURRENT_ONLY)
         status, _, _ = await self.json_post("/api/v1/sessions/configure", session, payload)
         self.assertEqual(status, 409)
         self.assertEqual(len([call for call in self.management.calls if call[0] == "configure"]), 1)
@@ -1782,7 +1779,7 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
     async def test_session_configuration_maps_each_revision_conflict_to_409(self):
         self.runner.open_admission()
         session = await self.login()
-        for error in (BindingSettingsRevisionConflict, BindingContextRevisionConflict, BindingFeedbackRevisionConflict):
+        for error in (BindingSettingsRevisionConflict, BindingFeedbackRevisionConflict):
             with self.subTest(error=error.__name__):
                 status, _, page = await self.json_get("/api/v1/sessions?inventoryState=lazy", session)
                 self.assertEqual(status, 200, page)

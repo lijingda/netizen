@@ -95,11 +95,8 @@ def require_schedule_inputs(policy: BackendPolicy, kind: str, *, instructions: s
             explicit_skills = True
         if explicit_skills:
             policy.require(OperationId.SKILLS)
-    if settings:
-        if settings.get("turn_settings") is not None:
-            policy.require(OperationId.STORED_MODEL)
-        if settings.get("message_context_mode") == "catch-up":
-            policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
+    if settings and settings.get("turn_settings") is not None:
+        policy.require(OperationId.STORED_MODEL)
 
 
 def require_plan(policy: BackendPolicy, plan: Plan) -> None:
@@ -252,8 +249,8 @@ class ScheduleService:
                         raise ScheduleError("新话题模式不接受 target_binding_id。")
                     chat = _text(data["chat_id"] if "chat_id" in data else chat_default, "chat_id")
                     project = _text(data["project"] if "project" in data else project_default, "project")
-                    chat_kind = await self._validate_submitted_chat(chat)
-                    settings = await self._resolve_session_settings(data, binding=binding, chat_kind=chat_kind)
+                    await self._validate_submitted_chat(chat)
+                    settings = await self._resolve_session_settings(data, binding=binding)
                     workspace = self._workspace_policy(data.get("workspace", {"mode": "project"}))
                     checked_project_revision = await self._check_workspace(
                         workspace, project=project, expected_revision=data.get("expected_project_revision"),
@@ -350,9 +347,9 @@ class ScheduleService:
                 if "workspace" in data:
                     changes["workspace"] = workspace
             if "session_settings" in data or "chat_id" in changes:
-                chat_kind = await self._validate_submitted_chat(changes.get("chat_id", plan.chat_id))
+                await self._validate_submitted_chat(changes.get("chat_id", plan.chat_id))
                 if "session_settings" in data or changes.get("chat_id", plan.chat_id) != plan.chat_id:
-                    changes["session_settings"] = await self._resolve_session_settings(data, previous=plan.session_settings, chat_kind=chat_kind)
+                    changes["session_settings"] = await self._resolve_session_settings(data, previous=plan.session_settings)
             if "schedule" in data or "timezone" in data:
                 changes["schedule"] = self._rule(data, now=now, previous=plan.schedule)
             result = self._store.update(plan.id, expected_revision=revision, request_id=request_id, changes=changes, now=now, request_payload=request_payload,
@@ -391,8 +388,9 @@ class ScheduleService:
                 if request.get("target_binding_id") is not None:
                     raise ScheduleError("新话题模式不接受 target_binding_id。")
                 chat = request["chat_id"] if request.get("chat_id") is not None else (plan.chat_id if plan else scope.chat_id if scope else None)
-                kind = await self._validate_chat(_text(chat, "chat_id")) if chat is not None else None
-                settings = await self._resolve_session_settings(request, binding=binding, previous=plan.session_settings if plan else None, chat_kind=kind)
+                if chat is not None:
+                    await self._validate_chat(_text(chat, "chat_id"))
+                settings = await self._resolve_session_settings(request, binding=binding, previous=plan.session_settings if plan else None)
                 effective = settings.to_dict()
             rule = self._rule(request, now=now, previous=plan.schedule if plan else None)
             auto_archive = request.get("auto_archive", plan.auto_archive if plan else False)
@@ -497,7 +495,7 @@ class ScheduleService:
                 error, f"{self._policy.display_name} 模型目录暂不可用；可保留已有模型设置或选择{self._policy.inherited_model_label}，稍后再选择新模型。")}
 
     async def _resolve_session_settings(self, request: Mapping[str, Any], *, binding: Any = None,
-                                        previous: SessionSettings | None = None, chat_kind: str | None = None) -> SessionSettings:
+                                        previous: SessionSettings | None = None) -> SessionSettings:
         patch = request.get("session_settings", {})
         SessionSettings().merge(patch)  # Reject malformed input before native I/O.
         catalog = None
@@ -513,10 +511,6 @@ class ScheduleService:
             base = SessionSettings.new_defaults(None)
         settings = base.merge(patch)
         self._require_request("new_topic", {"session_settings": settings.to_dict()})
-        if chat_kind == "p2p" and settings.message_context_mode.value == "catch-up":
-            if "message_context_mode" in patch:
-                raise SessionSettingsError("私聊目标只支持 current-only；请将 message_context_mode 设为 current-only。")
-            settings = settings.merge({"message_context_mode": "current-only"})
         if settings.turn_settings is not None and (previous is None or settings.turn_settings != previous.turn_settings):
             if catalog is None and catalog_error is None:
                 catalog, catalog_error = await self.model_catalog_options()
@@ -608,15 +602,12 @@ class ScheduleService:
                     raise group
             (kind, chat_error), (catalog, error), (targets, truncated, binding_error), (workspaces, workspace_error) = groups
             settings = SessionSettings.from_binding(binding) if binding else SessionSettings.new_defaults(catalog)
-            if kind == "p2p":
-                settings = settings.merge({"message_context_mode": "current-only"})
             return {"ok": True, "session_settings": settings.to_dict(), "models": _models(catalog, speed=self._policy.supports(CapabilityItem.SPEED)),
                     "workspace_options": workspaces, "workspace_options_error": workspace_error,
                     "source_binding_id": binding.id if binding else None,
                     "binding_targets": targets, "bindings_truncated": truncated,
                     "binding_options_error": binding_error,
                     "chat_kind": kind, "chat_info_error": chat_error,
-                    "context_mode_available": self._policy.supports(CapabilityItem.CATCH_UP) and (kind != "p2p" if kind is not None else None),
                     "model_catalog_error": error}, catalog
         except (BackendUnsupported, InvalidSkillReference, ScheduleError, SessionSettingsError, BindingNotFound, ScopeNotFound) as error:
             return _failure(error), None

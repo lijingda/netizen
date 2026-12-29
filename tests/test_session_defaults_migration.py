@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from netizen_cli import database_migrations as migrations
+from tests.support.migration_rows import surviving_rows, surviving_settings
 from netizen_cli.bindings import BindingStore, validate_channel_database
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.migrations import v16
@@ -36,20 +37,18 @@ class SessionDefaultsMigrationTest(unittest.TestCase):
             tables = [row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name!='schema_version'",
             )]
-            before = {table: connection.execute(f"SELECT * FROM {table}").fetchall() for table in tables}
+            before = {table: surviving_rows(connection, table) for table in tables}
         self.assertEqual(migrations.plan_channel_database(self.path), {
-            "source_version": 15, "target_version": 24, "steps": [
+            "source_version": 15, "target_version": 25, "steps": [
                 {"from_version": 15, "to_version": 16}, {"from_version": 16, "to_version": 17},
-                {"from_version": 17, "to_version": 18}, {"from_version": 18, "to_version": 19}, {"from_version": 19, "to_version": 20}, {"from_version": 20, "to_version": 21}, {"from_version": 21, "to_version": 22}, {"from_version": 22, "to_version": 23}, {"from_version": 23, "to_version": 24},
+                {"from_version": 17, "to_version": 18}, {"from_version": 18, "to_version": 19}, {"from_version": 19, "to_version": 20}, {"from_version": 20, "to_version": 21}, {"from_version": 21, "to_version": 22}, {"from_version": 22, "to_version": 23}, {"from_version": 23, "to_version": 24}, {"from_version": 24, "to_version": 25},
             ],
         })
         migrations.migrate_channel_database(self.path, expected_source_version=15)
         validate_channel_database(self.path)
         with closing(sqlite3.connect(self.path)) as connection:
-            for table, rows in before.items():
-                actual = connection.execute(f"SELECT * FROM {table}").fetchall()
-                if rows:
-                    actual = [row[:len(rows[0])] for row in actual]
+            for table, (columns, rows) in before.items():
+                _, actual = surviving_rows(connection, table, columns)
                 if table in {"session_defaults", "schedule_plans"}:
                     columns = [row[1] for row in connection.execute(f"PRAGMA table_info({table})")]
                     index = columns.index("session_settings_json")
@@ -58,7 +57,7 @@ class SessionDefaultsMigrationTest(unittest.TestCase):
                             settings = json.loads(new[index])
                             self.assertIs(settings.pop("process_enabled"), True)
                             self.assertEqual(settings.pop("progress_card_settings"), ProgressCardSettings().to_dict())
-                            self.assertEqual(settings, json.loads(old[index]))
+                            self.assertEqual(settings, surviving_settings(old[index]))
                         self.assertEqual(new[:index] + new[index + 1:], old[:index] + old[index + 1:], table)
                 else:
                     self.assertEqual(actual, rows, table)
@@ -71,7 +70,7 @@ class SessionDefaultsMigrationTest(unittest.TestCase):
             self.assertEqual(store.worktrees.get("worktree-shared").identity_token, "root:1:2/gitdir:3:4")
             self.assertEqual(store.get("binding").worktree_id, "worktree-shared")
         before_noop = self.contents()
-        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=24)["steps"], [])
+        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=25)["steps"], [])
         self.assertEqual(self.contents(), before_noop)
 
     def test_fresh_and_upgraded_schema_have_identical_constraints(self):

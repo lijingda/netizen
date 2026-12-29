@@ -21,7 +21,6 @@ from netizen_cli.bindings import (
     AmbiguousBinding,
     BindingCursor,
     BindingConflict,
-    BindingContextRevisionConflict,
     BindingFeedbackRevisionConflict,
     BindingNotFound,
     BindingQuery,
@@ -50,8 +49,6 @@ from netizen_cli.bindings import (
 )
 from netizen_cli.domain import (
     FeishuScope,
-    MentionContextMode,
-    MessageContextAnchor,
     ScopeKind,
 )
 
@@ -124,12 +121,6 @@ class BindingStoreTest(unittest.TestCase):
         self.assertIsNone(first.native_thread_id)
         self.assertIsNone(first.turn_settings)
         self.assertEqual(first.settings_revision, 1)
-        self.assertEqual(
-            first.message_context_mode,
-            MentionContextMode.CURRENT_ONLY,
-        )
-        self.assertIsNone(first.context_anchor)
-        self.assertEqual(first.context_revision, 1)
         self.assertEqual(first.task_feedback, BindingTaskFeedback())
         self.assertEqual(first.feedback_revision, 1)
         self.assertEqual(self.store.active_binding(self.scope.key).id, second.id)
@@ -165,24 +156,18 @@ class BindingStoreTest(unittest.TestCase):
         unchanged = self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=1,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=selected,
             task_feedback=binding.task_feedback,
-            message_context_mode=binding.message_context_mode,
-            context_anchor=None,
         )
         self.assertEqual(unchanged.settings_revision, 1)
 
         cleared = self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=1,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=None,
             task_feedback=binding.task_feedback,
-            message_context_mode=binding.message_context_mode,
-            context_anchor=None,
         )
         self.assertIsNone(cleared.turn_settings)
         self.assertEqual(cleared.settings_revision, 2)
@@ -190,12 +175,9 @@ class BindingStoreTest(unittest.TestCase):
             self.store.set_configuration(
                 binding_id=binding.id,
                 expected_settings_revision=1,
-                expected_context_revision=binding.context_revision,
                 expected_feedback_revision=binding.feedback_revision,
                 settings=selected,
                 task_feedback=binding.task_feedback,
-                message_context_mode=binding.message_context_mode,
-                context_anchor=None,
             )
 
     def test_database_rejects_partial_turn_settings(self) -> None:
@@ -213,15 +195,14 @@ class BindingStoreTest(unittest.TestCase):
         self.assertTrue(binding.task_feedback.completion_mention_enabled)
         arguments = dict(
             binding_id=binding.id, expected_settings_revision=1,
-            expected_context_revision=1, expected_feedback_revision=1,
-            settings=None, message_context_mode=MentionContextMode.CURRENT_ONLY,
-            context_anchor=None,
+            expected_feedback_revision=1,
+            settings=None,
         )
         changed = self.store.set_configuration(
             **arguments, task_feedback=BindingTaskFeedback(completion_mention_enabled=False),
         )
         self.assertEqual(changed.task_feedback, BindingTaskFeedback(False, False, False))
-        self.assertEqual((changed.settings_revision, changed.context_revision, changed.feedback_revision), (1, 1, 2))
+        self.assertEqual((changed.settings_revision, changed.feedback_revision), (1, 2))
         with self.assertRaises(BindingFeedbackRevisionConflict):
             self.store.set_configuration(**arguments, task_feedback=BindingTaskFeedback())
         self.assertEqual(self.store.get(binding.id), changed)
@@ -243,29 +224,22 @@ class BindingStoreTest(unittest.TestCase):
         unchanged = self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=1,
-            expected_context_revision=1,
             expected_feedback_revision=1,
             settings=None,
             task_feedback=BindingTaskFeedback(),
-            message_context_mode=MentionContextMode.CURRENT_ONLY,
-            context_anchor=None,
         )
         self.assertEqual(unchanged.feedback_revision, 1)
 
         configured = self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=1,
-            expected_context_revision=1,
             expected_feedback_revision=1,
             settings=None,
             task_feedback=enabled,
-            message_context_mode=MentionContextMode.CURRENT_ONLY,
-            context_anchor=None,
         )
         self.assertEqual(configured.task_feedback, enabled)
         self.assertEqual(configured.feedback_revision, 2)
         self.assertEqual(configured.settings_revision, 1)
-        self.assertEqual(configured.context_revision, 1)
         self.assertEqual(
             self.store._connection.execute(
                 "SELECT task_reactions_enabled FROM bindings "
@@ -279,12 +253,9 @@ class BindingStoreTest(unittest.TestCase):
             self.store.set_configuration(
                 binding_id=binding.id,
                 expected_settings_revision=1,
-                expected_context_revision=1,
                 expected_feedback_revision=1,
                 settings=BindingTurnSettings("model", "high", "priority"),
                 task_feedback=BindingTaskFeedback(),
-                message_context_mode=MentionContextMode.CURRENT_ONLY,
-                context_anchor=None,
             )
         self.assertEqual(self.store.get(binding.id), configured)
 
@@ -306,114 +277,7 @@ class BindingStoreTest(unittest.TestCase):
         self.assertEqual(created_enabled.task_feedback, enabled)
         self.assertEqual(created_enabled.feedback_revision, 1)
 
-    def test_catch_up_context_is_group_or_topic_only_and_requires_anchor(
-        self,
-    ) -> None:
-        anchor = MessageContextAnchor("om_initial", 1_700_000_000_000)
-        with self.assertRaisesRegex(ValueError, "direct"):
-            self.store.create_channel_binding(
-                scope=self.scope,
-                project_alias="none",
-                creator_id="ou_user",
-                message_context_mode=MentionContextMode.CATCH_UP,
-                context_anchor=anchor,
-            )
-        self.assertEqual(
-            self.store._connection.execute("SELECT COUNT(*) FROM scopes").fetchone()[
-                0
-            ],
-            0,
-        )
-
-        group = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        with self.assertRaisesRegex(ValueError, "must not have"):
-            self.store.create_channel_binding(
-                scope=group,
-                project_alias="none",
-                creator_id="ou_user",
-                context_anchor=anchor,
-            )
-        with self.assertRaisesRegex(ValueError, "requires"):
-            self.store.create_channel_binding(
-                scope=group,
-                project_alias="none",
-                creator_id="ou_user",
-                message_context_mode=MentionContextMode.CATCH_UP,
-            )
-        binding = self.store.create_channel_binding(
-            scope=group,
-            project_alias="none",
-            creator_id="ou_user",
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=anchor,
-        )
-        self.assertEqual(binding.message_context_mode, MentionContextMode.CATCH_UP)
-        self.assertEqual(binding.context_anchor, anchor)
-        self.assertEqual(binding.context_revision, 1)
-
-        topic = FeishuScope(
-            "cli_test",
-            "oc_group",
-            ScopeKind.TOPIC,
-            "omt_topic",
-        )
-        topic_binding = self.store.create_channel_binding(
-            scope=topic,
-            project_alias="none",
-            creator_id="ou_user",
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=anchor,
-        )
-        self.assertEqual(topic_binding.context_anchor, anchor)
-
-        with self.assertRaises(sqlite3.IntegrityError):
-            self.store._connection.execute(
-                """
-                UPDATE bindings
-                SET context_anchor_message_id = NULL
-                WHERE binding_id = ?
-                """,
-                (binding.id,),
-            )
-        self.assertEqual(self.store.get(binding.id).context_anchor, anchor)
-
-        direct = self.store.create_channel_binding(
-            scope=self.scope,
-            project_alias="none",
-            creator_id="ou_user",
-        )
-        with self.assertRaisesRegex(sqlite3.IntegrityError, "direct"):
-            self.store._connection.execute(
-                """
-                UPDATE bindings
-                SET message_context_mode = 'catch-up',
-                    context_anchor_message_id = ?,
-                    context_anchor_create_time_ms = ?
-                WHERE binding_id = ?
-                """,
-                (anchor.message_id, anchor.create_time_ms, direct.id),
-            )
-        self.assertEqual(
-            self.store.get(direct.id).message_context_mode,
-            MentionContextMode.CURRENT_ONLY,
-        )
-        with self.assertRaisesRegex(ValueError, "direct"):
-            self.store.set_configuration(
-                binding_id=direct.id,
-                expected_settings_revision=1,
-                expected_context_revision=1,
-                expected_feedback_revision=1,
-                settings=BindingTurnSettings("model", "high", "priority"),
-                task_feedback=BindingTaskFeedback(),
-                message_context_mode=MentionContextMode.CATCH_UP,
-                context_anchor=anchor,
-            )
-        unchanged = self.store.get(direct.id)
-        self.assertIsNone(unchanged.turn_settings)
-        self.assertEqual(unchanged.settings_revision, 1)
-        self.assertEqual(unchanged.context_revision, 1)
-
-    def test_configuration_atomically_guards_settings_and_context_revisions(
+    def test_configuration_atomically_guards_settings_and_feedback_revisions(
         self,
     ) -> None:
         group = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
@@ -423,146 +287,43 @@ class BindingStoreTest(unittest.TestCase):
             creator_id="ou_user",
         )
         selected = BindingTurnSettings("model", "high", "priority")
-        initial = MessageContextAnchor("om_initial", 1_700_000_000_000)
 
         configured = self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=1,
-            expected_context_revision=1,
             expected_feedback_revision=1,
             settings=selected,
             task_feedback=BindingTaskFeedback(),
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=initial,
         )
         self.assertEqual(configured.turn_settings, selected)
         self.assertEqual(configured.settings_revision, 2)
-        self.assertEqual(configured.message_context_mode, MentionContextMode.CATCH_UP)
-        self.assertEqual(configured.context_anchor, initial)
-        self.assertEqual(configured.context_revision, 2)
         self.assertEqual(configured.task_feedback, BindingTaskFeedback())
         self.assertEqual(configured.feedback_revision, 1)
 
         inherited = self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=2,
-            expected_context_revision=2,
             expected_feedback_revision=1,
             settings=None,
             task_feedback=BindingTaskFeedback(reaction_pulse_enabled=True),
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=None,
         )
         self.assertIsNone(inherited.turn_settings)
         self.assertEqual(inherited.settings_revision, 3)
-        self.assertEqual(inherited.context_anchor, initial)
-        self.assertEqual(inherited.context_revision, 2)
         self.assertEqual(
             inherited.task_feedback,
             BindingTaskFeedback(reaction_pulse_enabled=True),
         )
         self.assertEqual(inherited.feedback_revision, 2)
 
-        with self.assertRaises(BindingContextRevisionConflict):
-            self.store.set_configuration(
-                binding_id=binding.id,
-                expected_settings_revision=3,
-                expected_context_revision=1,
-                expected_feedback_revision=2,
-                settings=selected,
-                task_feedback=BindingTaskFeedback(reaction_pulse_enabled=True),
-                message_context_mode=MentionContextMode.CURRENT_ONLY,
-                context_anchor=None,
-            )
-        unchanged = self.store.get(binding.id)
-        self.assertIsNone(unchanged.turn_settings)
-        self.assertEqual(unchanged.settings_revision, 3)
-        self.assertEqual(unchanged.context_anchor, initial)
-
         cleared = self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=3,
-            expected_context_revision=2,
             expected_feedback_revision=2,
             settings=None,
             task_feedback=BindingTaskFeedback(reaction_pulse_enabled=True),
-            message_context_mode=MentionContextMode.CURRENT_ONLY,
-            context_anchor=None,
         )
         self.assertEqual(cleared.settings_revision, 3)
-        self.assertEqual(cleared.context_revision, 3)
-        self.assertIsNone(cleared.context_anchor)
         self.assertEqual(cleared.feedback_revision, 2)
-
-    def test_context_anchor_commit_is_revision_guarded(self) -> None:
-        group = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        initial = MessageContextAnchor("om_initial", 1_700_000_000_000)
-        binding = self.store.create_channel_binding(
-            scope=group,
-            project_alias="none",
-            creator_id="ou_user",
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=initial,
-        )
-        current = MessageContextAnchor("om_current", 1_700_000_001_000)
-
-        committed = self.store.commit_context_anchor(
-            binding_id=binding.id,
-            expected_context_revision=1,
-            anchor=current,
-        )
-        self.assertEqual(committed.context_anchor, current)
-        self.assertEqual(committed.context_revision, 2)
-        with self.assertRaises(BindingContextRevisionConflict):
-            self.store.commit_context_anchor(
-                binding_id=binding.id,
-                expected_context_revision=1,
-                anchor=MessageContextAnchor("om_late", 1_700_000_002_000),
-            )
-        self.assertEqual(self.store.get(binding.id), committed)
-
-        current_only = self.store.create_channel_binding(
-            scope=group,
-            project_alias="none",
-            creator_id="ou_user",
-        )
-        with self.assertRaisesRegex(BindingConflict, "no context anchor"):
-            self.store.commit_context_anchor(
-                binding_id=current_only.id,
-                expected_context_revision=1,
-                anchor=current,
-            )
-
-    def test_catch_up_activation_requires_and_commits_a_reset_anchor(self) -> None:
-        group = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        initial = MessageContextAnchor("om_initial", 1_700_000_000_000)
-        catch_up = self.store.create_channel_binding(
-            scope=group,
-            project_alias="none",
-            creator_id="ou_user",
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=initial,
-        )
-        current_only = self.store.create_channel_binding(
-            scope=group,
-            project_alias="none",
-            creator_id="ou_user",
-        )
-        self.assertEqual(self.store.active_binding(group.key).id, current_only.id)
-
-        with self.assertRaisesRegex(ValueError, "requires"):
-            self.store.activate(scope_key=group.key, binding_id=catch_up.id)
-        self.assertEqual(self.store.active_binding(group.key).id, current_only.id)
-
-        reset = MessageContextAnchor("om_resume", 1_700_000_003_000)
-        activated = self.store.activate(
-            scope_key=group.key,
-            binding_id=catch_up.id,
-            context_anchor=reset,
-        )
-        self.assertTrue(activated.active)
-        self.assertEqual(activated.context_anchor, reset)
-        self.assertEqual(activated.context_revision, 2)
 
     def test_reference_resolution_is_scope_local_and_detects_ambiguity(self) -> None:
         first = self.create()
@@ -757,13 +518,10 @@ class BindingStoreTest(unittest.TestCase):
             first = BindingStore(path, id_factory=lambda: "binding-one")
             first.bootstrap_project(alias="test", cwd="/tmp/test")
             scope = FeishuScope("cli_test", "oc_chat", ScopeKind.GROUP)
-            anchor = MessageContextAnchor("om_initial", 1_700_000_000_000)
             binding = first.create_channel_binding(
                 scope=scope,
                 project_alias="test",
                 creator_id="ou_operator",
-                message_context_mode=MentionContextMode.CATCH_UP,
-                context_anchor=anchor,
             )
             first.assign_native_thread_id(binding.id, "native-one")
             first.close()
@@ -772,12 +530,6 @@ class BindingStoreTest(unittest.TestCase):
             try:
                 restored = second.active_binding(scope.key)
                 self.assertEqual(restored.native_thread_id, "native-one")
-                self.assertEqual(
-                    restored.message_context_mode,
-                    MentionContextMode.CATCH_UP,
-                )
-                self.assertEqual(restored.context_anchor, anchor)
-                self.assertEqual(restored.context_revision, 1)
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             finally:
                 second.close()
@@ -1049,10 +801,6 @@ class BindingStoreTest(unittest.TestCase):
                 "service_tier_id",
                 "settings_revision",
                 "ever_activated",
-                "message_context_mode",
-                "context_anchor_message_id",
-                "context_anchor_create_time_ms",
-                "context_revision",
                 "task_reactions_enabled",
                 "progress_card_enabled",
                 "feedback_revision",
@@ -1546,67 +1294,6 @@ os._exit(0)
                 )
                 self.assertFalse(first.get_project(project.alias).enabled)
                 self.assertEqual(first.get_project(project.alias).revision, 2)
-            finally:
-                second.close()
-                first.close()
-
-    def test_context_anchor_cas_has_one_concurrent_winner(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            path = Path(raw) / "channel.sqlite3"
-            first = BindingStore(path, id_factory=lambda: "binding")
-            second = BindingStore(path)
-            first.bootstrap_project(alias="none", cwd="/tmp/none")
-            group = FeishuScope("cli_test", "oc_context_race", ScopeKind.GROUP)
-            initial = MessageContextAnchor("om_initial", 1_700_000_000_000)
-            binding = first.create_channel_binding(
-                scope=group,
-                project_alias="none",
-                creator_id="ou_user",
-                message_context_mode=MentionContextMode.CATCH_UP,
-                context_anchor=initial,
-            )
-            barrier = threading.Barrier(2)
-            results: list[BaseException | object] = []
-            result_lock = threading.Lock()
-
-            def commit(store: BindingStore, suffix: str) -> None:
-                barrier.wait()
-                try:
-                    result: BaseException | object = store.commit_context_anchor(
-                        binding_id=binding.id,
-                        expected_context_revision=1,
-                        anchor=MessageContextAnchor(
-                            f"om_{suffix}",
-                            1_700_000_001_000,
-                        ),
-                    )
-                except BaseException as error:
-                    result = error
-                with result_lock:
-                    results.append(result)
-
-            threads = (
-                threading.Thread(target=commit, args=(first, "first")),
-                threading.Thread(target=commit, args=(second, "second")),
-            )
-            try:
-                for thread in threads:
-                    thread.start()
-                for thread in threads:
-                    thread.join(0.5)
-                    self.assertFalse(thread.is_alive())
-                self.assertEqual(
-                    sum(not isinstance(result, BaseException) for result in results),
-                    1,
-                )
-                self.assertEqual(
-                    sum(
-                        isinstance(result, BindingContextRevisionConflict)
-                        for result in results
-                    ),
-                    1,
-                )
-                self.assertEqual(first.get(binding.id).context_revision, 2)
             finally:
                 second.close()
                 first.close()

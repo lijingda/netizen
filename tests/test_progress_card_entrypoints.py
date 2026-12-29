@@ -132,7 +132,7 @@ class ProgressCardFormPreservationTest(unittest.TestCase):
     def test_selects_carry_a_placeholder_only_without_a_selection(self):
         # Hidden placeholders still count toward Feishu's component limit.
         fields = session_settings_form_elements(prefix="cron_session", settings=self.settings, catalog=None,
-            allow_context_mode=True, settings_draft={"cron_session_process": ""}, form_view=CODEX_FORM)
+            settings_draft={"cron_session_process": ""}, form_view=CODEX_FORM)
         selects = [item for item in fields if item["tag"] == "select_static"]
         self.assertEqual([item["name"] for item in selects if "placeholder" in item], ["cron_session_process"])
         self.assertEqual([item["name"] for item in selects if "initial_option" not in item], ["cron_session_process"])
@@ -220,7 +220,7 @@ class ProgressCardConfigurationChannelTest(unittest.IsolatedAsyncioTestCase):
         scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
         feedback = BindingTaskFeedback(progress_card_enabled=True, process_enabled=False, progress_card_settings=CUSTOM)
         card = new_binding_card(scope=scope, projects=fixture.projects.list(enabled_only=True),
-            initial_project_alias="test", task_feedback=feedback, allow_context_mode=False, form_view=CODEX_FORM)
+            initial_project_alias="test", task_feedback=feedback, form_view=CODEX_FORM)
         await fixture.app.handle_card_action(direct_card_event(fixture.channel, form_values(card)))
         self.assertEqual(fixture.store.active_binding(scope.key).task_feedback, feedback)
         self.assertEqual(fixture.runtime.submit_calls, [])

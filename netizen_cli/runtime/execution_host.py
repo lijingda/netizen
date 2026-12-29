@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from ..ordinary_sessions import ExecutionHostGone
 from ..schedules.deferred import DeferredRunHandoff
 from .admission import OrdinaryAdmission, PendingInput
-from .contracts import ContextCursorCommit, InputProof, InputResultUnknown, InputResultUnknownWithResult
+from .contracts import InputProof, InputResultUnknown, InputResultUnknownWithResult
 from .turn_start import StartedTurn
 
 
@@ -53,11 +53,11 @@ class HostedExecutions:
     def owns(self, execution: HostedExecution) -> bool:
         return self.current(execution.target.binding_id) is execution
 
-    def input(self, execution: HostedExecution, *, cursor: ContextCursorCommit | None = None,
+    def input(self, execution: HostedExecution, *,
               initial_run_id: str | None = None, scheduled_run_id: str | None = None) -> PendingInput:
         if not self.owns(execution) or execution.origin is None:
             raise RuntimeError("input requires its current input-owned execution")
-        write = PendingInput(self._admission, execution.target, cursor=cursor, initial_run_id=initial_run_id,
+        write = PendingInput(self._admission, execution.target, initial_run_id=initial_run_id,
                              handoff=self._handoff, scheduled_run_id=scheduled_run_id)
         if execution.opening_write is None:
             execution.opening_write = write

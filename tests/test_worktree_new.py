@@ -81,7 +81,7 @@ class WorktreeNewCardTest(unittest.TestCase):
     def render(self, data=None):
         return new_binding_card(
             scope=SCOPE, projects=(Project("test", Path("/project"), True, 1),),
-            initial_project_alias="test", allow_context_mode=False,
+            initial_project_alias="test",
             workspace_options=data, allow_workspace_selection=True,
             form_view=CODEX_FORM,
         )
@@ -257,7 +257,7 @@ class WorktreeNewChannelTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(git("branch", "--show-current", cwd=first.working_cwd), "feature/task")
             self.assertEqual(git("branch", "--show-current"), "main")
             picker = await f.app._new_binding_picker(
-                scope=SCOPE, initial_project_alias="test", allow_context_mode=False,
+                scope=SCOPE, initial_project_alias="test",
             )
             self.assertIn(first.worktree_id, str(fields(picker)["new_workspace"]))
             await f.app.handle_card_action(direct_card_event(
@@ -286,7 +286,6 @@ class WorktreeNewChannelTest(unittest.IsolatedAsyncioTestCase):
                 await f.app.handle_card_action(event)
             service.options.assert_awaited_once_with(project_alias="test", expected_project_revision=1)
             self.assertIn("new_workspace", str(f.channel.updates[-1][1]))
-            self.assertIn("new_context_mode", str(f.channel.updates[-1][1]))
             self.assertEqual(f.runtime.submit_calls, [])
             scope = FeishuScope("cli_test", "oc_group", ScopeKind.TOPIC, "omt_exact")
             self.assertIsNone(f.store.active_binding(scope.key))
@@ -311,7 +310,7 @@ class WorktreeNewChannelTest(unittest.IsolatedAsyncioTestCase):
             service = SimpleNamespace(options=AsyncMock(return_value=options()))
             draft = values(new_model=_new_model_reference("model-19"), new_effort="low",
                            new_speed="priority-v2", new_progress_card="task-feedback:v2:off",
-                           new_context_mode="context-mode:v1:catch-up")
+                           )
             scope = FeishuScope("cli_test", "oc_group", ScopeKind.TOPIC, "omt_exact")
             event = load_event(f.channel, draft)
             event.chat_id = scope.chat_id
@@ -347,7 +346,7 @@ class WorktreeNewChannelTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(selected["new_model"]["options"]), 21)
             self.assertEqual(len(selected["new_workspace"]["options"]), 3)
             self.assertEqual(selected["new_worktree_ref"]["default_value"], "HEAD")
-            for name in ("new_model", "new_effort", "new_speed", "new_progress_card", "new_context_mode"):
+            for name in ("new_model", "new_effort", "new_speed", "new_progress_card"):
                 self.assertEqual(selected[name]["initial_option"], draft[name])
             self.assertIsNone(f.store.active_binding(scope.key))
             self.assertEqual(f.runtime.submit_calls, [])
@@ -414,7 +413,6 @@ class WorktreeNewChannelTest(unittest.IsolatedAsyncioTestCase):
                     draft = values(
                         "new", new_worktree_mode="new", new_model=_new_model_reference(model),
                         new_effort="low", new_speed="priority-v2",
-                        new_context_mode="context-mode:v1:catch-up",
                         new_task_reactions="task-feedback:v2:on",
                         new_progress_card="task-feedback:v2:off",
                         new_completion_mention="task-feedback:v2:off",
@@ -425,7 +423,7 @@ class WorktreeNewChannelTest(unittest.IsolatedAsyncioTestCase):
                         await f.app.handle_card_action(event)
                     card = f.channel.updates[-1][1]
                     refreshed = fields(card)
-                    for name in ("new_model", "new_effort", "new_speed", "new_context_mode",
+                    for name in ("new_model", "new_effort", "new_speed",
                                  "new_task_reactions", "new_progress_card", "new_process", "new_completion_mention"):
                         self.assertEqual(refreshed[name]["initial_option"], draft[name])
                     self.assertEqual(refreshed["new_workspace"]["initial_option"], "workspace:v1:test:1:project")

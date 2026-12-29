@@ -9,16 +9,11 @@ import logging
 from ...bindings import (
     ThreadBinding,
 )
-from ...domain import (
-    MessageContextAnchor,
-    MentionContextMode,
-)
 from ..contracts import (
     NativeThread,
     RuntimeClosed,
     ThreadOccupied,
     ThreadLifecycleError,
-    ContextAnchorRequired,
     ThreadResumeFailed,
     ThreadReleaseError,
     ThreadReleaseStateUnknown,
@@ -116,8 +111,6 @@ class ThreadSubscriptionRuntime(RuntimeState):
     async def activate_exact(
         self,
         binding_id: str,
-        *,
-        context_anchor: MessageContextAnchor | None = None,
     ) -> ThreadBinding:
         """Select an exact Binding while serializing transient state.
 
@@ -133,19 +126,6 @@ class ThreadSubscriptionRuntime(RuntimeState):
                 raise RuntimeClosed("服务正在停止，暂不能切换会话。")
             self._guard_no_lifecycle_locked(binding_id)
             binding = self._bindings.get(binding_id)
-            if (
-                binding.message_context_mode is MentionContextMode.CATCH_UP
-                and context_anchor is None
-            ):
-                raise ContextAnchorRequired(
-                    "该会话启用了 @ 时补充上下文；请从飞书 /resume 切换，"
-                    "以建立新的消息边界。"
-                )
-            if (
-                binding.message_context_mode is MentionContextMode.CURRENT_ONLY
-                and context_anchor is not None
-            ):
-                raise ValueError("current-only activation cannot carry an anchor")
             if binding.native_thread_id is not None:
                 try:
                     thread = await self._resume_thread_for_operation(
@@ -167,7 +147,6 @@ class ThreadSubscriptionRuntime(RuntimeState):
                 activated = self._bindings.activate(
                     scope_key=binding.scope_key,
                     binding_id=binding.id,
-                    context_anchor=context_anchor,
                 )
             except Exception as error:
                 # activate() commits before returning its final read. Do not

@@ -25,7 +25,6 @@ from ..domain import (
     CardControlName,
     FeishuScope,
     GoalStatus,
-    MentionContextMode,
     ReplyCardGoalModule,
     ReplyCardProjection,
     SettingsSection,
@@ -50,10 +49,8 @@ from .callbacks import (
     _button_row,
     _callback_button,
     _config_model_reference,
-    _context_mode_reference,
     _decode_binding_reference,
     _decode_config_model_reference,
-    _decode_context_mode_reference,
     _decode_goal_generation,
     _decode_native_thread_reference,
     _decode_new_model_reference,
@@ -349,8 +346,6 @@ def _new_binding_form(
     *,
     form_view: SessionFormView,
     initial_project_alias: str | None,
-    allow_context_mode: bool,
-    message_context_mode: MentionContextMode,
     task_feedback: BindingTaskFeedback,
     workspace_options: Mapping[str, Any] | None = None,
     allow_workspace_selection: bool = False,
@@ -404,15 +399,11 @@ def _new_binding_form(
             model_value_encoder=_new_model_reference,
             inherit_initial_when_unset=False,
         )
-    context = (
-        _context_mode_form_elements(prefix="new", initial_mode=message_context_mode, backend_name=form_view.backend_name)
-        if allow_context_mode else []
-    )
     feedback = _task_feedback_form_elements(prefix="new", initial=task_feedback)
-    _restore_settings_draft([*model_fields, *context, *feedback], settings_draft)
+    _restore_settings_draft([*model_fields, *feedback], settings_draft)
     elements.extend(_session_settings_sections(
         editor=BindingModelForm(form_view),
-        model_fields=model_fields, context_fields=context, feedback_fields=feedback,
+        model_fields=model_fields, feedback_fields=feedback,
     ))
     if allow_workspace_selection:
         workspace_elements = [
@@ -501,9 +492,9 @@ class BindingModelForm:
         self.view = view
 
     def heading(self, builder: Any, catalog: ModelCatalog | None, turn_settings: BindingTurnSettings | None,
-                catalog_error: str | None, *, context_allowed: bool) -> None:
+                catalog_error: str | None) -> None:
         if not self.view.model_editable:
-            builder.markdown(catalog_error or self.view.feedback_hint(context_allowed))
+            builder.markdown(catalog_error or self.view.feedback_hint())
         elif not self.view.speed:
             builder.markdown(f"可选择模型和思考强度，或选择{self.view.inherited_source}。保存后对新任务生效。")
         else:
@@ -558,11 +549,9 @@ class BindingModelForm:
             return [_form_section("模型配置", model_elements)]
 
     def config_elements(self, model_fields: list[dict[str, Any]],
-                        mode: MentionContextMode, feedback: BindingTaskFeedback, allow_context: bool) -> list[dict[str, Any]]:
+                        feedback: BindingTaskFeedback) -> list[dict[str, Any]]:
         elements = _session_settings_sections(
             editor=self, model_fields=model_fields,
-            context_fields=(_context_mode_form_elements(prefix="config", initial_mode=mode, backend_name=self.view.backend_name)
-                            if allow_context else []),
             feedback_fields=_task_feedback_form_elements(prefix="config", initial=feedback),
         )
         return [*elements, _form_submit_button(name="binding_config_submit_v6", label="保存会话配置")]
@@ -581,18 +570,12 @@ def _session_settings_sections(
     *,
     editor: BindingModelForm,
     model_fields: list[dict[str, Any]],
-    context_fields: list[dict[str, Any]],
     feedback_fields: list[dict[str, Any]],
     model_notices: Sequence[dict[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """Share presentation while each caller owns field values and validation."""
     form_view = editor.view
     sections = editor.sections(model_fields, model_notices)
-    if context_fields and form_view.catch_up:
-        context = context_fields
-        if form_view.model_editable:
-            context = [context_fields[1], _form_hint(f"机器人始终只响应 @。选择“自动带上”会把两次 @ 之间未 @ 机器人的群聊消息交给 {form_view.backend_name}。")]
-        sections.append(_form_section("消息上下文", context))
     feedback_hints = (
         "执行时闪烁；关闭仍保留状态表情。部分移动端会显示为消息。",
         _REPLY_TYPE_HINT,
@@ -667,9 +650,7 @@ def _binding_config_form(
     editor: BindingModelForm,
     model_reference: Callable[[str | None], str],
     turn_settings: BindingTurnSettings | None,
-    message_context_mode: MentionContextMode,
     task_feedback: BindingTaskFeedback,
-    allow_context_mode: bool,
     catalog: ModelCatalog | None,
 ) -> dict[str, Any]:
     if catalog is None:
@@ -690,7 +671,7 @@ def _binding_config_form(
             model_value_encoder=model_reference,
             inherit_initial_when_unset=True,
         )
-    elements = editor.config_elements(model_fields, message_context_mode, task_feedback, allow_context_mode)
+    elements = editor.config_elements(model_fields, task_feedback)
     return {
         "tag": "form",
         "name": "binding_config_v6",
@@ -795,43 +776,6 @@ def _model_settings_form_elements(
                 for option in catalog.service_tier_options
             ),
             initial_option=service_tier_id,
-        ),
-    ]
-
-
-def context_mode_display(mode: MentionContextMode) -> str:
-    if mode is MentionContextMode.CATCH_UP:
-        return "自动带上期间的群聊讨论"
-    return "仅这条 @ 消息"
-
-
-def _context_mode_form_elements(
-    *,
-    prefix: str,
-    initial_mode: MentionContextMode,
-    backend_name: str,
-) -> list[dict[str, Any]]:
-    return [
-        _form_label("@ 时读取的消息范围"),
-        _static_select(
-            name=f"{prefix}_context_mode",
-            placeholder="选择 @ 时读取的消息范围",
-            options=(
-                (
-                    "仅这条 @ 消息（默认）",
-                    _context_mode_reference(MentionContextMode.CURRENT_ONLY),
-                ),
-                (
-                    "自动带上期间的群聊讨论",
-                    _context_mode_reference(MentionContextMode.CATCH_UP),
-                ),
-            ),
-            initial_option=_context_mode_reference(initial_mode),
-        ),
-        _form_hint(
-            "机器人始终只响应 @ 它的消息。选择“自动带上”后，"
-            "两次 @ 之间群里其他成员未 @ 机器人的消息，"
-            f"也会在下一次 @ 时被读取，作为背景交给 {backend_name}。"
         ),
     ]
 
@@ -943,7 +887,6 @@ def session_settings_form_elements(
     settings: SessionSettings,
     catalog: ModelCatalog | None,
     catalog_error: str | None = None,
-    allow_context_mode: bool,
     grouped: bool = False,
     settings_draft: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
@@ -983,39 +926,30 @@ def session_settings_form_elements(
                 if name in settings_draft and (field != "speed" or form_view.speed):
                     value = settings_draft[name]
                     model_fields.extend([_form_label(label), _retained_model_select(name, label, value)])
-    context = (
-        _context_mode_form_elements(prefix=prefix, initial_mode=settings.message_context_mode, backend_name=form_view.backend_name)
-        if allow_context_mode else []
-    )
     feedback = _task_feedback_form_elements(prefix=prefix, initial=settings.task_feedback)
-    fields = [*model_fields, *context, *feedback]
+    fields = [*model_fields, *feedback]
     _restore_settings_draft(fields, settings_draft)
     if grouped:
         return _session_settings_sections(
             editor=BindingModelForm(form_view),
-            model_fields=model_fields, context_fields=context, feedback_fields=feedback,
+            model_fields=model_fields, feedback_fields=feedback,
             model_notices=model_notices,
         )
-    return [*model_notices, *model_fields, *context, *feedback]
+    return [*model_notices, *model_fields, *feedback]
 
 
-def session_settings_summary(settings: SessionSettings, *, backend_name: str, allow_context_mode: bool = True, speed: bool = True) -> str:
+def session_settings_summary(settings: SessionSettings, *, backend_name: str, speed: bool = True) -> str:
     turn = settings.turn_settings
     model = f"Model：继承 {backend_name}" if turn is None else (
         f"Model：{turn.model_id}\nEffort：{effort_label(turn.effort_id)}" + (f"\nSpeed：{turn.service_tier_id}" if speed else "")
     )
-    context = "\n" + _context_mode_summary(settings.message_context_mode, backend_name) if allow_context_mode else ""
-    return model + context + "\n" + task_feedback_summary(settings.task_feedback)
+    return model + "\n" + task_feedback_summary(settings.task_feedback)
 
 
 def decode_session_settings_fields(
     payload: Mapping[str, Any], *, prefix: str, model_id: str | None,
 ) -> SessionSettings:
     """Shared value validation for ordinary and scheduled session forms."""
-    context_field = f"{prefix}_context_mode"
-    context_mode = _decode_context_mode_reference(_required_string(
-        payload.get(context_field, _context_mode_reference(MentionContextMode.CURRENT_ONLY)), context_field,
-    ))
     feedback = _decode_task_feedback_fields(payload, prefix=prefix)
     catalog_fields = {f"{prefix}_effort", f"{prefix}_speed"}
     has_catalog_fields = catalog_fields.issubset(payload)
@@ -1027,7 +961,7 @@ def decode_session_settings_fields(
         speed_id = _bounded_string(payload[f"{prefix}_speed"], f"{prefix}_speed", max_chars=MAX_SETTING_ID_CHARS)
         if model_id is not None:
             turn = BindingTurnSettings(model_id, effort_id, speed_id)
-    return SessionSettings(turn, feedback, context_mode)
+    return SessionSettings(turn, feedback)
 
 
 def _require_completion_mention_field(payload: Mapping[str, Any], *, prefix: str) -> None:
@@ -1038,9 +972,8 @@ def _require_completion_mention_field(payload: Mapping[str, Any], *, prefix: str
 def decode_session_settings_form(payload: Mapping[str, Any], *, prefix: str) -> SessionSettings:
     _require_completion_mention_field(payload, prefix=prefix)
     fields = {f"{prefix}_{name}" for name in ("model", "task_reactions", "progress_card", "process", "completion_mention")}
-    context = {f"{prefix}_context_mode"} if f"{prefix}_context_mode" in payload else set()
     catalog = {f"{prefix}_effort", f"{prefix}_speed"}
-    if frozenset(payload) not in {frozenset(fields | context), frozenset(fields | context | catalog)}:
+    if frozenset(payload) not in {frozenset(fields), frozenset(fields | catalog)}:
         raise CardActionError("会话配置表单字段不完整或包含未知字段。")
     model_id = _decode_new_model_reference(_required_string(payload[f"{prefix}_model"], f"{prefix}_model"))
     return decode_session_settings_fields(payload, prefix=prefix, model_id=model_id)
@@ -1101,8 +1034,6 @@ def new_binding_card(
     initial_project_alias: str | None = None,
     catalog: ModelCatalog | None = None,
     catalog_error: str | None = None,
-    allow_context_mode: bool = True,
-    message_context_mode: MentionContextMode = MentionContextMode.CURRENT_ONLY,
     task_feedback: BindingTaskFeedback | None = None,
     workspace_options: Mapping[str, Any] | None = None,
     allow_workspace_selection: bool = False,
@@ -1121,7 +1052,7 @@ def new_binding_card(
         )
     else:
         if not form_view.model_editable:
-            builder.markdown(form_view.feedback_hint(allow_context_mode))
+            builder.markdown(form_view.feedback_hint())
         elif not form_view.speed:
             builder.markdown(f"在此选择模型和思考强度，或选择{form_view.inherited_source}。之后可通过 `/config` 修改。")
         else:
@@ -1145,8 +1076,6 @@ def new_binding_card(
                 catalog,
                 form_view=form_view,
                 initial_project_alias=initial_project_alias,
-                allow_context_mode=allow_context_mode,
-                message_context_mode=message_context_mode,
                 task_feedback=(
                     task_feedback or form_view.defaults(catalog).task_feedback
                 ),
@@ -1169,11 +1098,8 @@ def config_card(
     settings_revision: int,
     turn_settings: BindingTurnSettings | None,
     catalog: ModelCatalog | None,
-    context_revision: int = 1,
     feedback_revision: int = 1,
-    message_context_mode: MentionContextMode = MentionContextMode.CURRENT_ONLY,
     task_feedback: BindingTaskFeedback | None = None,
-    allow_context_mode: bool = True,
     catalog_error: str | None = None,
 ) -> OutboundCard:
     builder = _builder("当前会话配置", f"Netizen 会话编号：{short_id} · {project_alias}")
@@ -1182,21 +1108,18 @@ def config_card(
         return _config_model_reference(
             binding_id=binding_id,
             settings_revision=settings_revision,
-            context_revision=context_revision,
             feedback_revision=feedback_revision,
             model_id=model_id,
         )
 
-    editor.heading(builder, catalog, turn_settings, catalog_error, context_allowed=allow_context_mode)
+    editor.heading(builder, catalog, turn_settings, catalog_error)
     _add_effort_panel(builder, form_view, catalog)
     builder.raw(
         _binding_config_form(
             editor=editor,
             model_reference=model_reference,
             turn_settings=turn_settings,
-            message_context_mode=message_context_mode,
             task_feedback=task_feedback or BindingTaskFeedback(),
-            allow_context_mode=allow_context_mode,
             catalog=catalog,
         )
     )
@@ -1995,7 +1918,6 @@ def binding_created_card(
     short_id: str,
     project_alias: str,
     settings: TurnModelSettings | None = None,
-    message_context_mode: MentionContextMode = MentionContextMode.CURRENT_ONLY,
     task_feedback: BindingTaskFeedback | None = None,
     form_view: SessionFormView,
     workspace_cwd: str | None = None,
@@ -2017,7 +1939,6 @@ def binding_created_card(
         "在群聊和群话题中，每条消息都需要 @机器人。"
     )
     builder.markdown(_model_source_summary(settings, form_view))
-    builder.markdown(_context_mode_summary(message_context_mode, form_view.backend_name))
     builder.markdown(
         task_feedback_summary(task_feedback or BindingTaskFeedback())
     )
@@ -2034,7 +1955,6 @@ def binding_configured_card(
     short_id: str,
     project_alias: str,
     settings: TurnModelSettings | None,
-    message_context_mode: MentionContextMode = MentionContextMode.CURRENT_ONLY,
     task_feedback: BindingTaskFeedback | None = None,
     form_view: SessionFormView,
 ) -> OutboundCard:
@@ -2044,7 +1964,6 @@ def binding_configured_card(
         template="green",
     )
     builder.markdown(_model_source_summary(settings, form_view))
-    builder.markdown(_context_mode_summary(message_context_mode, form_view.backend_name))
     builder.markdown(
         task_feedback_summary(task_feedback or BindingTaskFeedback())
     )
@@ -2062,16 +1981,6 @@ def _model_source_summary(settings: TurnModelSettings | None, form_view: Session
         f"Effort=`{_md_code(effort_label(settings.effort_id))}`"
         + (f" · Speed=`{_md_code(settings.service_tier_name)}`" if form_view.speed else "")
     )
-
-
-def _context_mode_summary(mode: MentionContextMode, backend_name: str) -> str:
-    if mode is MentionContextMode.CATCH_UP:
-        return (
-            "@ 时读取的消息范围：自动带上期间的群聊讨论。"
-            "两次 @ 之间群里未 @ 机器人的成员消息，"
-            f"也会在下一次 @ 时作为背景交给 {backend_name}。"
-        )
-    return "@ 时读取的消息范围：仅这条 @ 消息。"
 
 
 def task_feedback_summary(feedback: BindingTaskFeedback) -> str:
@@ -2478,13 +2387,10 @@ def _decode_new_binding_form(
         "new_process",
         "new_completion_mention",
     }
-    context_fields = (
-        {"new_context_mode"} if "new_context_mode" in payload else set()
-    )
     catalog_fields = {"new_effort", "new_speed"}
     if frozenset(payload) not in {
-        frozenset(base_fields | context_fields),
-        frozenset(base_fields | context_fields | catalog_fields),
+        frozenset(base_fields),
+        frozenset(base_fields | catalog_fields),
     }:
         raise CardActionError("会话配置表单字段不完整或包含未知字段。")
 
@@ -2509,7 +2415,6 @@ def _decode_new_binding_form(
         model_id=model_id,
         effort_id=turn.effort_id if turn else None,
         service_tier_id=turn.service_tier_id if turn else None,
-        message_context_mode=settings.message_context_mode,
         reaction_pulse_enabled=settings.task_feedback.reaction_pulse_enabled,
         progress_card_enabled=settings.task_feedback.progress_card_enabled,
         process_enabled=settings.task_feedback.process_enabled,
@@ -2580,19 +2485,15 @@ def _decode_config_form(
         "config_process",
         "config_completion_mention",
     }
-    context_fields = (
-        {"config_context_mode"} if "config_context_mode" in payload else set()
-    )
     catalog_fields = {"config_effort", "config_speed"}
     if frozenset(payload) not in {
-        frozenset(base_fields | context_fields),
-        frozenset(base_fields | context_fields | catalog_fields),
+        frozenset(base_fields),
+        frozenset(base_fields | catalog_fields),
     }:
         raise CardActionError("会话配置表单字段不完整或包含未知字段。")
     (
         binding_id,
         expected_settings_revision,
-        expected_context_revision,
         feedback_revision,
         model_id,
     ) = _decode_config_model_reference(
@@ -2603,13 +2504,11 @@ def _decode_config_form(
     return replace(
         intent,
         expected_settings_revision=expected_settings_revision,
-        expected_context_revision=expected_context_revision,
         feedback_revision=feedback_revision,
         binding_id=binding_id,
         model_id=model_id,
         effort_id=turn.effort_id if turn else None,
         service_tier_id=turn.service_tier_id if turn else None,
-        message_context_mode=settings.message_context_mode,
         reaction_pulse_enabled=settings.task_feedback.reaction_pulse_enabled,
         progress_card_enabled=settings.task_feedback.progress_card_enabled,
         process_enabled=settings.task_feedback.process_enabled,

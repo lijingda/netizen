@@ -35,7 +35,6 @@ from ..runtime.contracts import (
     GoalControlError,
     SkillCatalogError,
     InputRejected, InputRejectedWithResult, InputResultUnknown, InputResultUnknownWithResult,
-    ContextBoundaryCommitFailed,
     GoalNotFound,
     GoalNotMaterialized,
     GoalStateUnknown,
@@ -84,9 +83,6 @@ from ..prompt_projection import (
 from ..projects import ProjectError, UnknownProject
 from ..quoted_context import (
     QuotedMessageError,
-)
-from ..message_history import (
-    MessageHistoryError,
 )
 from ..message_projection import (
     HistoricalMessageError,
@@ -153,9 +149,7 @@ class ChannelReplies(ChannelState):
             )
         elif isinstance(error, (
             QuotedMessageError,
-            MessageHistoryError,
             HistoricalMessageError,
-            ContextBoundaryCommitFailed,
             InputRejected,
             InputResultUnknown,
             ModelCatalogError,

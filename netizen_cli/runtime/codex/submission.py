@@ -24,8 +24,6 @@ from ...bindings import (
 )
 from ...domain import (
     ActiveState,
-    MessageContextAnchor,
-    MentionContextMode,
 )
 from ...model_settings import ModelCatalogError, TurnModelSettings
 from ..admission import require_unchanged_revisions, revisions as binding_revisions
@@ -47,7 +45,6 @@ from ..contracts import (
     ThreadSubscriptionState,
     Submission,
     SubmissionAdmission,
-    ContextCursorCommit,
 )
 
 from ...prompt_inputs import PreparedPrompt
@@ -77,7 +74,7 @@ class _PreparedSubmission:
     """Lock-free preparation that ``_submit`` re-validates under the Binding lock."""
 
     admission: SubmissionAdmission | None
-    revisions: tuple[int, int, int]
+    revisions: tuple[int, int]
     resolved_settings: TurnModelSettings | None
     native_input: Any
     execution_cwd: Path | None
@@ -105,14 +102,11 @@ class SubmissionRuntime(CompactionRuntime):
         *,
         binding_id: str,
         expected_settings_revision: int,
-        expected_context_revision: int,
         expected_feedback_revision: int,
         settings: BindingTurnSettings | None,
         task_feedback: BindingTaskFeedback,
-        message_context_mode: MentionContextMode,
-        context_anchor: MessageContextAnchor | None,
     ) -> ThreadBinding:
-        """Atomically update Turn settings, context, and task feedback."""
+        """Atomically update Turn settings and task feedback."""
 
         if not self._accepting:
             raise RuntimeClosed("服务正在停止，暂不能修改会话配置。")
@@ -151,16 +145,12 @@ class SubmissionRuntime(CompactionRuntime):
             updated = self._bindings.set_configuration(
                 binding_id=binding_id,
                 expected_settings_revision=expected_settings_revision,
-                expected_context_revision=expected_context_revision,
                 expected_feedback_revision=expected_feedback_revision,
                 settings=settings,
                 task_feedback=task_feedback,
-                message_context_mode=message_context_mode,
-                context_anchor=context_anchor,
             )
             if (
                 updated.settings_revision != binding.settings_revision
-                or updated.context_revision != binding.context_revision
                 or updated.feedback_revision != binding.feedback_revision
             ):
                 self._advance_admission_revision(binding_id)
@@ -229,7 +219,6 @@ class SubmissionRuntime(CompactionRuntime):
                     else active.handle.id if active is not None else None
                 ),
                 settings_revision=binding.settings_revision,
-                context_revision=binding.context_revision,
                 feedback_revision=binding.feedback_revision,
             )
 
@@ -242,7 +231,6 @@ class SubmissionRuntime(CompactionRuntime):
         owner_id: str,
         origin: object,
         admission: SubmissionAdmission | None = None,
-        context_commit: ContextCursorCommit | None = None,
         skill_names: tuple[str, ...] = (),
     ) -> Submission:
         """Submit input; cwd is only a lazy Thread's creation-directory intent."""
@@ -255,7 +243,7 @@ class SubmissionRuntime(CompactionRuntime):
             admission = await self.capture_submission_admission(binding.id)
         return await self._submit(
             binding=binding, creation_cwd=cwd, input=input, owner_id=owner_id,
-            origin=origin, admission=admission, context_commit=context_commit,
+            origin=origin, admission=admission,
             skill_names=skill_names,
         )
 
@@ -338,7 +326,6 @@ class SubmissionRuntime(CompactionRuntime):
         owner_id: str,
         origin: object,
         admission: SubmissionAdmission | None = None,
-        context_commit: ContextCursorCommit | None = None,
         skill_names: tuple[str, ...] = (),
         initial: _ScheduledInitialSubmission | None = None,
         external: bool = False,
@@ -352,7 +339,7 @@ class SubmissionRuntime(CompactionRuntime):
         initial_run_id = initial.run_id if initial is not None else None
         prepared = await self._prepare_submission(
             binding=binding, creation_cwd=creation_cwd, input=input,
-            admission=admission, context_commit=context_commit,
+            admission=admission,
             skill_names=skill_names, initial=initial, external=external,
             external_model=external_model,
         )
@@ -470,7 +457,6 @@ class SubmissionRuntime(CompactionRuntime):
                     active=goal,
                     expected_turn_id=admission.turn_id,
                     input=native_input,
-                    context_commit=context_commit,
                 )
             if active is not None:
                 self._notify_input_received(
@@ -479,7 +465,6 @@ class SubmissionRuntime(CompactionRuntime):
             if active is not None and not external:
                 return await self._steer_active_turn_locked(
                     binding=binding, active=active, native_input=native_input,
-                    context_commit=context_commit,
                 )
 
             # A caller may hold the lazy Binding snapshot returned by /new even
@@ -604,7 +589,7 @@ class SubmissionRuntime(CompactionRuntime):
                 task_feedback=active.task_feedback,
                 feedback_revision=active.feedback_revision,
             )
-            self._admission.accept(receipt, cursor=context_commit, initial_run_id=initial_run_id)
+            self._admission.accept(receipt, initial_run_id=initial_run_id)
             self._start_automatic_name(
                 binding.id, thread, handle.id, resolved_settings,
                 preferred_title=preferred_title,
@@ -619,7 +604,6 @@ class SubmissionRuntime(CompactionRuntime):
         creation_cwd: Path | None,
         input: Any,
         admission: SubmissionAdmission | None,
-        context_commit: ContextCursorCommit | None,
         skill_names: tuple[str, ...],
         initial: _ScheduledInitialSubmission | None,
         external: bool,
@@ -650,24 +634,8 @@ class SubmissionRuntime(CompactionRuntime):
         if admission is not None:
             require_unchanged_revisions(binding_revisions(admission), revisions)
         if external:
-            # Tool-origin input is not a new human context window. Do not read
-            # chat catch-up, consume its cursor or rebase it onto a user role.
-            if admission is not None or context_commit is not None or skill_names or initial:
+            if admission is not None or skill_names or initial:
                 raise ValueError("external input cannot use ordinary preparation")
-        elif prepared_binding.message_context_mode is MentionContextMode.CATCH_UP:
-            if initial_run_id is None:
-                if admission is None or context_commit is None:
-                    raise ValueError("catch-up submission requires admission and cursor commit")
-                if (
-                    context_commit.expected_context_revision
-                    != admission.context_revision
-                ):
-                    raise ValueError("context cursor commit does not match admission")
-            # A reserved scheduled first Turn has no current human message or
-            # history window. Its new topic anchor was verified at Binding
-            # creation and remains the boundary for ordinary follow-up input.
-        elif context_commit is not None:
-            raise ValueError("current-only submission cannot commit a context cursor")
         if (
             configured_settings is not None
             and admission is None
@@ -737,7 +705,6 @@ class SubmissionRuntime(CompactionRuntime):
         binding: ThreadBinding,
         active: _ActiveTurn,
         native_input: Any,
-        context_commit: ContextCursorCommit | None,
     ) -> Submission:
         """Steer the exact running ordinary Turn; never queue or start another."""
         self._mark_thread_subscribed_locked(binding, active.thread)
@@ -766,7 +733,7 @@ class SubmissionRuntime(CompactionRuntime):
             task_feedback=active.task_feedback,
             feedback_revision=active.feedback_revision,
         )
-        return self._admission.accept(receipt, cursor=context_commit)
+        return self._admission.accept(receipt)
 
     async def _open_submission_thread_locked(
         self,

@@ -49,12 +49,10 @@ class ImageInputContractError(ImageInputError):
 
 
 ImageSource = Literal[
-    "supplemental_message",
     "quoted_message",
     "current_message",
 ]
 _IMAGE_SOURCE_ORDER: tuple[ImageSource, ...] = (
-    "supplemental_message",
     "quoted_message",
     "current_message",
 )

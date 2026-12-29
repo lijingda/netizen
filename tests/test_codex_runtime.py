@@ -55,9 +55,6 @@ from netizen_cli.runtime.codex.runtime import (
     CompactionOutcome,
     CompactionStateUnknown,
     ContextWindowUsage,
-    ContextBoundaryCommitFailed,
-    ContextAnchorRequired,
-    ContextCursorCommit,
     CodexRuntime,
     RuntimeClosed,
     ScheduledTurnReadError,
@@ -104,8 +101,6 @@ from netizen_cli.runtime.codex.runtime import (
 )
 from netizen_cli.domain import (
     FeishuScope,
-    MentionContextMode,
-    MessageContextAnchor,
     ScopeKind,
 )
 from netizen_cli.model_settings import DEFAULT_EFFORT_ID, ModelCatalogError
@@ -2208,12 +2203,9 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=binding.settings_revision,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=None,
             task_feedback=BindingTaskFeedback(),
-            message_context_mode=binding.message_context_mode,
-            context_anchor=None,
         )
 
         first = await self.runtime.submit_side(
@@ -2303,9 +2295,8 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         _, first_record, _ = await self.open_side_for_binding(binding, source="first-side")
         binding = self.store.set_configuration(
             binding_id=binding.id, expected_settings_revision=binding.settings_revision,
-            expected_feedback_revision=binding.feedback_revision, expected_context_revision=binding.context_revision,
+            expected_feedback_revision=binding.feedback_revision,
             settings=binding.turn_settings, task_feedback=replace(binding.task_feedback, process_enabled=False),
-            message_context_mode=binding.message_context_mode, context_anchor=None,
         )
         second_settings = ProgressCardSettings(commentary_limit=8)
         self.progress_card_defaults = second_settings
@@ -2358,12 +2349,9 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
             self.store.set_configuration(
                 binding_id=binding.id,
                 expected_settings_revision=current.settings_revision,
-                expected_context_revision=current.context_revision,
                 expected_feedback_revision=current.feedback_revision,
                 settings=current.turn_settings,
                 task_feedback=BindingTaskFeedback(progress_card_enabled=True),
-                message_context_mode=current.message_context_mode,
-                context_anchor=None,
             )
             return catalog
 
@@ -2398,10 +2386,8 @@ class SideRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.store.set_configuration(
             binding_id=current.id,
             expected_settings_revision=current.settings_revision,
-            expected_context_revision=current.context_revision,
             expected_feedback_revision=current.feedback_revision,
             settings=current.turn_settings, task_feedback=BindingTaskFeedback(),
-            message_context_mode=current.message_context_mode, context_anchor=None,
         )
         started = await self.runtime.submit_side(
             side_id=record.id,
@@ -4031,15 +4017,11 @@ class RestoreActivationTest(unittest.IsolatedAsyncioTestCase):
         self.store.close()
         self.directory.cleanup()
 
-    def binding(self, native_id: str | None = None, *, catch_up: bool = False):
+    def binding(self, native_id: str | None = None):
         binding = self.store.create_channel_binding(
             scope=self.scope,
             project_alias="test",
             creator_id="user",
-            message_context_mode=(
-                MentionContextMode.CATCH_UP if catch_up else MentionContextMode.CURRENT_ONLY
-            ),
-            context_anchor=MessageContextAnchor("old-boundary", 100) if catch_up else None,
         )
         if native_id is not None:
             self.store.assign_native_thread_id(binding.id, native_id)
@@ -4049,8 +4031,6 @@ class RestoreActivationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.active_binding(self.scope.key).id, other.id)
         retained = self.store.get(target.id)
         self.assertEqual(retained.native_thread_id, target.native_thread_id)
-        self.assertEqual(retained.context_anchor, target.context_anchor)
-        self.assertEqual(retained.context_revision, target.context_revision)
 
     async def assert_binding_local_unknown(self, target, other) -> None:
         self.assert_not_switched(target, other)
@@ -4108,7 +4088,7 @@ class RestoreActivationTest(unittest.IsolatedAsyncioTestCase):
             for activate in (False, True):
                 with self.subTest(unarchived=unarchived, activate=activate):
                     native_id = f"native-{unarchived}-{activate}"
-                    target = self.binding(native_id, catch_up=True)
+                    target = self.binding(native_id)
                     other = self.binding()
                     if not unarchived:
                         self.codex.unarchive_errors.append(InvalidRequestError(
@@ -4118,7 +4098,7 @@ class RestoreActivationTest(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(ThreadRestoreRejected) as raised:
                         if activate:
                             await self.runtime.restore_as_current_exact(
-                                target.id, context_anchor=MessageContextAnchor("new", 200),
+                                target.id,
                             )
                         else:
                             await self.runtime.restore_exact(target.id)
@@ -4134,7 +4114,7 @@ class RestoreActivationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.codex.read_calls, [])
         self.assertEqual(self.codex.thread_list_calls, [])
 
-    async def test_verified_resume_rejections_keep_context_and_report_actual_phase(self) -> None:
+    async def test_verified_resume_rejections_keep_binding_and_report_actual_phase(self) -> None:
         messages = (
             "no rollout found for thread id {id}",
             "thread {id} already has an active writer",
@@ -4145,7 +4125,7 @@ class RestoreActivationTest(unittest.IsolatedAsyncioTestCase):
             for index, message in enumerate(messages):
                 with self.subTest(unarchived=unarchived, message=message):
                     native_id = f"native-{unarchived}-{index}"
-                    target = self.binding(native_id, catch_up=True)
+                    target = self.binding(native_id)
                     other = self.binding()
                     if not unarchived:
                         self.codex.unarchive_errors.append(InvalidRequestError(
@@ -4157,7 +4137,7 @@ class RestoreActivationTest(unittest.IsolatedAsyncioTestCase):
                     resumes = len(self.codex.resume_calls)
                     with self.assertRaises(ThreadRestoreRejected) as raised:
                         await self.runtime.restore_as_current_exact(
-                            target.id, context_anchor=MessageContextAnchor("new", 200),
+                            target.id,
                         )
                     self.assertEqual(raised.exception.unarchived, unarchived)
                     if unarchived:
@@ -4254,12 +4234,12 @@ class RestoreActivationTest(unittest.IsolatedAsyncioTestCase):
                 message, native_id,
             )[index % 8]
             with self.subTest(error=error):
-                target = self.binding(native_id, catch_up=True)
+                target = self.binding(native_id)
                 other = self.binding()
                 self.codex.unarchive_errors.append(error)
                 with self.assertRaises(ThreadLifecycleStateUnknown):
                     await self.runtime.restore_as_current_exact(
-                        target.id, context_anchor=MessageContextAnchor("new", 200),
+                        target.id,
                     )
                 await self.assert_binding_local_unknown(target, other)
                 self.assertIsNone(self.runtime.thread_subscription_snapshot(target.id))
@@ -4276,7 +4256,7 @@ class RestoreActivationTest(unittest.IsolatedAsyncioTestCase):
                 f"no rollout found for thread id {native_id}", native_id,
             )[index]
             with self.subTest(error=error):
-                target = self.binding(native_id, catch_up=True)
+                target = self.binding(native_id)
                 other = self.binding()
                 if index % 2:
                     self.codex.unarchive_errors.append(InvalidRequestError(
@@ -4285,7 +4265,7 @@ class RestoreActivationTest(unittest.IsolatedAsyncioTestCase):
                 self.codex.resume_errors.append(error)
                 with self.assertRaises(ThreadLifecycleStateUnknown) as raised:
                     await self.runtime.restore_as_current_exact(
-                        target.id, context_anchor=MessageContextAnchor("new", 200),
+                        target.id,
                     )
                 self.assertEqual("已解除归档" in str(raised.exception), not index % 2)
                 await self.assert_binding_local_unknown(target, other)
@@ -4353,47 +4333,29 @@ class RestoreActivationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.codex.unarchive_calls, [])
         self.assertEqual(self.codex.resume_calls, [])
 
-    async def test_already_current_restore_keeps_advanced_context_boundary(self) -> None:
-        target = self.binding("native-1", catch_up=True)
-        target = self.store.commit_context_anchor(
-            binding_id=target.id,
-            expected_context_revision=target.context_revision,
-            anchor=MessageContextAnchor("accepted-newer-input", 300),
-        )
-        for anchor in (MessageContextAnchor("old-card", 200), None):
-            with self.subTest(anchor=anchor):
-                self.codex.unarchive_errors.append(InvalidRequestError(
-                    -32600, "thread native-1 already has an active writer",
-                ))
-                with patch.object(self.store, "activate", wraps=self.store.activate) as activate:
-                    restored = await self.runtime.restore_as_current_exact(
-                        target.id, context_anchor=anchor,
-                    )
-                activate.assert_not_called()
-                self.assertTrue(restored.active)
-                self.assertEqual(restored.context_anchor, target.context_anchor)
-                self.assertEqual(restored.context_revision, target.context_revision)
-
-    async def test_real_switch_validates_anchor_before_native_calls_then_commits(self) -> None:
-        target = self.binding("native-1", catch_up=True)
-        other = self.binding()
-        with self.assertRaises(ContextAnchorRequired):
-            await self.runtime.restore_as_current_exact(target.id)
-        self.assert_not_switched(target, other)
-        self.assertIsNone(self.runtime.lifecycle_state(target.id))
-        self.assertEqual(self.codex.unarchive_calls, [])
-        self.assertEqual(self.codex.resume_calls, [])
-        anchor = MessageContextAnchor("card", 200)
-        restored = await self.runtime.restore_as_current_exact(target.id, context_anchor=anchor)
+    async def test_already_current_restore_skips_activation(self) -> None:
+        target = self.binding("native-1")
+        self.codex.unarchive_errors.append(InvalidRequestError(
+            -32600, "thread native-1 already has an active writer",
+        ))
+        with patch.object(self.store, "activate", wraps=self.store.activate) as activate:
+            restored = await self.runtime.restore_as_current_exact(
+                target.id,
+            )
+        activate.assert_not_called()
         self.assertTrue(restored.active)
-        self.assertEqual(restored.context_anchor, anchor)
-        self.assertEqual(restored.context_revision, target.context_revision + 1)
+
+    async def test_real_switch_activates_restored_binding(self) -> None:
+        target = self.binding("native-1")
+        self.binding()
+        restored = await self.runtime.restore_as_current_exact(target.id)
+        self.assertTrue(restored.active)
 
     async def test_local_commit_failure_retains_subscription_and_does_not_claim_rollback(self) -> None:
         original = self.store.activate
         for after_commit in (False, True):
             with self.subTest(after_commit=after_commit):
-                target = self.binding(f"native-{after_commit}", catch_up=True)
+                target = self.binding(f"native-{after_commit}")
                 other = self.binding()
                 revision = self.runtime._admission_revision(target.id)
 
@@ -4403,16 +4365,13 @@ class RestoreActivationTest(unittest.IsolatedAsyncioTestCase):
                         original(**kwargs)
                     raise RuntimeError("local commit or read failed")
 
-                anchor = MessageContextAnchor("card", 200)
                 with patch.object(self.store, "activate", side_effect=failing_activate):
                     with self.assertRaisesRegex(ThreadLifecycleStateUnknown, "本地切换结果未确认"):
-                        await self.runtime.restore_as_current_exact(target.id, context_anchor=anchor)
+                        await self.runtime.restore_as_current_exact(target.id)
                 self.assertEqual(
                     self.store.active_binding(self.scope.key).id,
                     target.id if after_commit else other.id,
                 )
-                retained = self.store.get(target.id)
-                self.assertEqual(retained.context_anchor, anchor if after_commit else target.context_anchor)
                 self.assertEqual(
                     self.runtime.lifecycle_state(target.id).state,
                     ThreadLifecycleState.UNKNOWN,
@@ -4591,26 +4550,21 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             creator_id="ou_user",
         )
 
-    def catch_up_binding(self):
+    def group_binding(self):
         scope = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
         return self.store.create_channel_binding(
             scope=scope,
             project_alias="test",
             creator_id="ou_user",
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=MessageContextAnchor("om-lower", 1_000),
         )
 
     async def _configure_feedback(self, binding):
         return await self.runtime.configure_context_exact(
             binding_id=binding.id,
             expected_settings_revision=binding.settings_revision,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=binding.turn_settings,
             task_feedback=BindingTaskFeedback(True, True, False),
-            message_context_mode=binding.message_context_mode,
-            context_anchor=None,
         )
 
     async def test_thread_summary_reads_exact_id_without_history_or_resume(self) -> None:
@@ -4884,12 +4838,9 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         configured = await self.runtime.configure_context_exact(
             binding_id=first.id,
             expected_settings_revision=1,
-            expected_context_revision=first.context_revision,
             expected_feedback_revision=first.feedback_revision,
             settings=settings,
             task_feedback=first.task_feedback,
-            message_context_mode=first.message_context_mode,
-            context_anchor=None,
         )
 
         self.assertEqual(name, "inactive")
@@ -4904,12 +4855,9 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         binding = self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=1,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=configured,
             task_feedback=binding.task_feedback,
-            message_context_mode=binding.message_context_mode,
-            context_anchor=None,
         )
 
         archived = await self.runtime.archive_exact(binding.id)
@@ -6309,7 +6257,6 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         binding,
         text: object = "hello",
         admission: SubmissionAdmission | None = None,
-        context_commit: ContextCursorCommit | None = None,
     ):
         return await self.runtime.submit(
             binding=binding,
@@ -6318,7 +6265,6 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             owner_id="ou_user",
             origin=object(),
             admission=admission,
-            context_commit=context_commit,
         )
 
     def install_model_catalog(
@@ -6396,9 +6342,8 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first.task_feedback.progress_card_settings, first_settings)
         binding = self.store.set_configuration(
             binding_id=binding.id, expected_settings_revision=binding.settings_revision,
-            expected_feedback_revision=binding.feedback_revision, expected_context_revision=binding.context_revision,
+            expected_feedback_revision=binding.feedback_revision,
             settings=binding.turn_settings, task_feedback=replace(binding.task_feedback, process_enabled=False),
-            message_context_mode=binding.message_context_mode, context_anchor=None,
         )
         second_settings = ProgressCardSettings(commentary_limit=8)
         self.progress_card_defaults = second_settings
@@ -6487,179 +6432,6 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         finally:
             await other_runtime.cancel_tasks()
             other_store.close()
-
-    async def test_catch_up_start_commits_boundary_after_native_acceptance(
-        self,
-    ) -> None:
-        binding = self.catch_up_binding()
-        admission = await self.runtime.capture_submission_admission(binding.id)
-        upper = MessageContextAnchor("om-upper", 2_000)
-
-        submission = await self.submit(
-            binding,
-            "catch up",
-            admission,
-            ContextCursorCommit(admission.context_revision, upper),
-        )
-
-        updated = self.store.get(binding.id)
-        self.assertEqual(updated.context_anchor, upper)
-        self.assertEqual(updated.context_revision, 2)
-        self.assertEqual(submission.disposition, SubmitDisposition.STARTED)
-        await self.finish(self.codex.handles[0], submission)
-
-    async def test_catch_up_steer_commits_next_boundary_exactly_once(self) -> None:
-        binding = self.catch_up_binding()
-        first_admission = await self.runtime.capture_submission_admission(binding.id)
-        first_upper = MessageContextAnchor("om-upper-1", 2_000)
-        first = await self.submit(
-            binding,
-            "first",
-            first_admission,
-            ContextCursorCommit(first_admission.context_revision, first_upper),
-        )
-        running_admission = await self.runtime.capture_submission_admission(binding.id)
-        second_upper = MessageContextAnchor("om-upper-2", 3_000)
-
-        steered = await self.submit(
-            self.store.get(binding.id),
-            "adjust",
-            running_admission,
-            ContextCursorCommit(running_admission.context_revision, second_upper),
-        )
-
-        updated = self.store.get(binding.id)
-        self.assertEqual(steered.disposition, SubmitDisposition.STEERED)
-        self.assertEqual(updated.context_anchor, second_upper)
-        self.assertEqual(updated.context_revision, 3)
-        self.assertEqual(self.codex.handles[0].steers, ["adjust"])
-        await self.finish(self.codex.handles[0], first)
-
-    async def test_failed_catch_up_steer_does_not_advance_boundary(self) -> None:
-        binding = self.catch_up_binding()
-        first_admission = await self.runtime.capture_submission_admission(binding.id)
-        first_upper = MessageContextAnchor("om-upper-1", 2_000)
-        first = await self.submit(
-            binding,
-            "first",
-            first_admission,
-            ContextCursorCommit(first_admission.context_revision, first_upper),
-        )
-        admission = await self.runtime.capture_submission_admission(binding.id)
-        self.codex.handles[0].steer_error = InvalidRequestError(
-            -32600,
-            "already done",
-        )
-
-        with self.assertRaises(SteerRace):
-            await self.submit(
-                self.store.get(binding.id),
-                "must retry",
-                admission,
-                ContextCursorCommit(
-                    admission.context_revision,
-                    MessageContextAnchor("om-upper-2", 3_000),
-                ),
-            )
-
-        updated = self.store.get(binding.id)
-        self.assertEqual(updated.context_anchor, first_upper)
-        self.assertEqual(updated.context_revision, 2)
-        await self.finish(self.codex.handles[0], first)
-
-    async def test_unconfirmed_catch_up_start_does_not_advance_boundary(self) -> None:
-        binding = self.catch_up_binding()
-        admission = await self.runtime.capture_submission_admission(binding.id)
-        self.codex.turn_errors_after_start.append(RuntimeError("response lost"))
-
-        with self.assertRaisesRegex(TurnStartFailed, "启动结果未确认"):
-            await self.submit(
-                binding,
-                "unconfirmed",
-                admission,
-                ContextCursorCommit(
-                    admission.context_revision,
-                    MessageContextAnchor("om-upper", 2_000),
-                ),
-            )
-
-        updated = self.store.get(binding.id)
-        self.assertEqual(updated.context_anchor, binding.context_anchor)
-        self.assertEqual(updated.context_revision, 1)
-
-    async def test_cursor_commit_failure_keeps_native_tracking_and_closes_admission(
-        self,
-    ) -> None:
-        binding = self.catch_up_binding()
-        admission = await self.runtime.capture_submission_admission(binding.id)
-        upper = MessageContextAnchor("om-upper", 2_000)
-
-        with (
-            patch.object(
-                self.store,
-                "commit_context_anchor",
-                side_effect=BindingConflict("CAS failed"),
-            ),
-            self.assertRaisesRegex(
-                ContextBoundaryCommitFailed,
-                "任务已被 Codex 接受",
-            ),
-        ):
-            await self.submit(
-                binding,
-                "accepted before CAS",
-                admission,
-                ContextCursorCommit(admission.context_revision, upper),
-            )
-
-        self.assertIsNotNone(self.runtime.active_turn(binding.id))
-        self.assertEqual(self.store.get(binding.id).context_anchor, binding.context_anchor)
-        with self.assertRaises(RuntimeClosed):
-            await self.runtime.capture_submission_admission(binding.id)
-        self.codex.handles[0].complete()
-        self.assertTrue(await self.runtime.wait_idle(timeout=EXPECTED_PROGRESS_TIMEOUT))
-
-    async def assert_steer_notifies_before_failed_context_commit(self, *, goal: bool) -> None:
-        binding = self.catch_up_binding()
-        if goal:
-            binding, handle, started = await self.start_fake_goal(binding)
-            handle.rollover("physical-adjustment")
-            reply_turn_id = started.logical_turn_id
-        else:
-            initial = await self.runtime.capture_submission_admission(binding.id)
-            started = await self.submit(binding, "first", initial, ContextCursorCommit(
-                initial.context_revision, MessageContextAnchor("om-first", 1_500),
-            ))
-            started.release_receipt_attempt()
-            binding = self.store.get(binding.id)
-            handle = self.codex.handles[-1]
-            reply_turn_id = started.turn_id
-        admission = await self.runtime.capture_submission_admission(binding.id)
-        observed = []
-        self.input_received.side_effect = lambda *_: observed.append((
-            self.runtime._lock(binding.id).locked(), self.store.get(binding.id).context_anchor,
-        ))
-        with (
-            patch.object(self.store, "commit_context_anchor", side_effect=BindingConflict("CAS failed")),
-            self.assertRaises(ContextBoundaryCommitFailed),
-        ):
-            await self.submit(binding, "accepted adjustment", admission, ContextCursorCommit(
-                admission.context_revision, MessageContextAnchor("om-adjustment", 2_000),
-            ))
-        self.input_received.assert_called_once_with(started.thread_id, reply_turn_id, admission.turn_id)
-        self.assertEqual(observed, [(True, binding.context_anchor)])
-        self.assertFalse(self.runtime._accepting)
-        if goal:
-            handle.finish()
-        else:
-            handle.complete()
-        self.assertTrue(await self.runtime.wait_idle(timeout=1))
-
-    async def test_ordinary_received_input_notified_before_failed_context_commit(self) -> None:
-        await self.assert_steer_notifies_before_failed_context_commit(goal=False)
-
-    async def test_goal_received_input_notified_before_failed_context_commit(self) -> None:
-        await self.assert_steer_notifies_before_failed_context_commit(goal=True)
 
     async def test_public_turn_stream_tracks_completed_context_usage(self) -> None:
         binding = self.binding()
@@ -7273,17 +7045,12 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.codex.turn_calls, [])
         self.assertTrue(self.runtime._accepting)
 
-    async def test_goal_steer_catch_up_commits_only_after_native_acceptance(self) -> None:
-        binding, handle, _ = await self.start_fake_goal(self.catch_up_binding())
-        first_anchor = binding.context_anchor
+    async def test_goal_steer_notifies_once_before_native_acceptance(self) -> None:
+        binding, handle, _ = await self.start_fake_goal(self.group_binding())
         handle.steer_error = InvalidRequestError(-32600, "already completed")
         admission = await self.runtime.capture_submission_admission(binding.id)
-        upper = MessageContextAnchor("om-goal-adjustment", 2_000)
         with self.assertRaises(SteerRace):
-            await self.submit(binding, "rejected", admission, ContextCursorCommit(
-                admission.context_revision, upper,
-            ))
-        self.assertEqual(self.store.get(binding.id).context_anchor, first_anchor)
+            await self.submit(binding, "rejected", admission)
         self.input_received.assert_called_once_with(handle.thread_id, handle.id, admission.turn_id)
         self.input_received.reset_mock()
         handle.steer_error = None
@@ -7292,19 +7059,12 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         admission = await self.runtime.capture_submission_admission(binding.id)
         pending = asyncio.create_task(self.submit(
             binding, "accepted", admission,
-            ContextCursorCommit(admission.context_revision, upper),
         ))
         await asyncio.wait_for(handle.steer_started.wait(), timeout=1)
-        self.assertEqual(self.store.get(binding.id).context_anchor, first_anchor)
         self.input_received.assert_called_once_with(handle.thread_id, handle.id, admission.turn_id)
         handle.steer_gate.set()
         await pending
         self.input_received.assert_called_once_with(handle.thread_id, handle.id, admission.turn_id)
-        self.assertEqual(self.store.get(binding.id).context_anchor, upper)
-        self.assertEqual(
-            self.store.get(binding.id).context_revision,
-            binding.context_revision + 1,
-        )
 
     async def test_cancelled_goal_steer_closes_admission_without_replaying(self) -> None:
         binding, handle, goal = await self.start_fake_goal()
@@ -7333,8 +7093,8 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsInstance(self.outcomes[-1].error, GoalStateUnknown)
 
-    async def test_goal_steer_rpc_error_preserves_goal_and_context_boundary(self) -> None:
-        binding, handle, goal = await self.start_fake_goal(self.catch_up_binding())
+    async def test_goal_steer_rpc_error_preserves_goal(self) -> None:
+        binding, handle, goal = await self.start_fake_goal(self.group_binding())
         for failure, expected in steer_failures():
             with self.subTest(error=expected):
                 self.input_received.reset_mock()
@@ -7344,13 +7104,11 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(expected) as caught:
                     await self.submit(
                         binding, "adjust", admission,
-                        ContextCursorCommit(admission.context_revision, MessageContextAnchor("om-later", 2_000)),
                     )
                 self.assertIs(caught.exception.__cause__ or caught.exception, failure)
                 self.input_received.assert_called_once_with(handle.thread_id, handle.id, admission.turn_id)
                 self.assertEqual(handle.steers, [(goal.logical_turn_id, "adjust")])
                 self.assertEqual(self.runtime.active_goal(binding.id).state, GoalOperationState.RUNNING)
-                self.assertEqual(self.store.get(binding.id).context_anchor, binding.context_anchor)
                 self.assertTrue(self.runtime._accepting)
         other = self.binding(FeishuScope("cli_test", "oc_other", ScopeKind.DIRECT))
         independent = await self.submit(other, "independent input")
@@ -9213,10 +8971,8 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.store.set_configuration(
             binding_id=current.id,
             expected_settings_revision=current.settings_revision,
-            expected_context_revision=current.context_revision,
             expected_feedback_revision=current.feedback_revision,
             settings=current.turn_settings, task_feedback=BindingTaskFeedback(),
-            message_context_mode=current.message_context_mode, context_anchor=None,
         )
         handle.rollover("physical-turn-2")
         handle.turn_diff = "final physical aggregate diff"
@@ -9288,9 +9044,8 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(started.task_feedback.progress_card_settings, first_settings)
         binding = self.store.set_configuration(
             binding_id=binding.id, expected_settings_revision=binding.settings_revision,
-            expected_feedback_revision=binding.feedback_revision, expected_context_revision=binding.context_revision,
+            expected_feedback_revision=binding.feedback_revision,
             settings=binding.turn_settings, task_feedback=replace(binding.task_feedback, process_enabled=False),
-            message_context_mode=binding.message_context_mode, context_anchor=None,
         )
         second_settings = ProgressCardSettings(operation_limit=16)
         self.progress_card_defaults = second_settings
@@ -9702,12 +9457,9 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         configured = await self.runtime.configure_context_exact(
             binding_id=binding.id,
             expected_settings_revision=1,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=settings,
             task_feedback=binding.task_feedback,
-            message_context_mode=binding.message_context_mode,
-            context_anchor=None,
         )
 
         self.assertEqual(configured.turn_settings, settings)
@@ -9754,12 +9506,9 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             await self.runtime.configure_context_exact(
                 binding_id=binding.id,
                 expected_settings_revision=1,
-                expected_context_revision=binding.context_revision,
                 expected_feedback_revision=binding.feedback_revision,
                 settings=BindingTurnSettings('catalog-model', 'dynamic-effort', 'priority-v2'),
                 task_feedback=binding.task_feedback,
-                message_context_mode=binding.message_context_mode,
-                context_anchor=None,
             )
 
         self.assertEqual(self.codex.handles[0].steers, [])
@@ -9779,12 +9528,9 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         persisted = self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=1,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=settings,
             task_feedback=binding.task_feedback,
-            message_context_mode=binding.message_context_mode,
-            context_anchor=None,
         )
 
         steered = await self.submit(persisted, "steer only")
@@ -9884,12 +9630,9 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         configured = await self.runtime.configure_context_exact(
             binding_id=binding.id,
             expected_settings_revision=1,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=BindingTurnSettings('catalog-model', 'dynamic-effort', 'priority-v2'),
             task_feedback=binding.task_feedback,
-            message_context_mode=binding.message_context_mode,
-            context_anchor=None,
         )
 
         with self.assertRaises(SteerRace):
@@ -10507,12 +10250,11 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
         await self.finish(handle, first)
 
-    async def test_ordinary_steer_error_preserves_turn_and_context_boundary(self) -> None:
-        binding = self.catch_up_binding()
+    async def test_ordinary_steer_error_preserves_turn(self) -> None:
+        binding = self.group_binding()
         initial_admission = await self.runtime.capture_submission_admission(binding.id)
         first = await self.submit(
             binding, "first", initial_admission,
-            ContextCursorCommit(initial_admission.context_revision, MessageContextAnchor("om-first", 1_500)),
         )
         binding = self.store.get(binding.id)
         admission = await self.runtime.capture_submission_admission(binding.id)
@@ -10522,11 +10264,9 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(TransportClosedError) as caught:
                 await self.submit(
                     binding, "adjust", admission,
-                    ContextCursorCommit(admission.context_revision, MessageContextAnchor("om-later", 2_000)),
                 )
             self.assertIs(caught.exception, failure)
             steer.assert_awaited_once_with("adjust")
-        self.assertEqual(self.store.get(binding.id).context_anchor, binding.context_anchor)
         self.input_received.assert_called_once_with(first.thread_id, first.turn_id, first.turn_id)
         self.assertEqual(self.runtime._active[binding.id].steer_count, 0)
         self.assertEqual(self.runtime.active_turn(binding.id).turn_id, first.turn_id)
@@ -10584,15 +10324,14 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.codex.turn_inputs, [])
         self.assertEqual(len(self.codex.resume_calls), 2)
 
-    async def test_native_start_rejection_releases_subscription_without_committing_context(self) -> None:
+    async def test_native_start_rejection_releases_subscription(self) -> None:
         self.runtime._thread_subscription_control = FakeThreadSubscriptionControl()
         self.runtime._background_terminal_inspector = FakeBackgroundTerminalInspector()
         self.runtime._ordinary_thread_idle_seconds = 600
-        binding = self.catch_up_binding()
+        binding = self.group_binding()
         seed_admission = await self.runtime.capture_submission_admission(binding.id)
         seed = await self.submit(binding, "seed", admission=seed_admission,
-            context_commit=ContextCursorCommit(seed_admission.context_revision,
-                MessageContextAnchor("seed", 2000)))
+            )
         await self.finish(self.codex.handles[-1], seed)
         # Materialized cwd adoption precedes input admission; capture the
         # already adopted Binding so this check isolates rejected input effects.
@@ -10612,8 +10351,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
                             )
                         else:
                             await self.submit(before, "blocked", admission=admission,
-                                context_commit=ContextCursorCommit(admission.context_revision,
-                                    MessageContextAnchor("unaccepted", 3000)))
+                                )
                 turn.assert_awaited_once()
                 self.assertEqual(self.store.get(binding.id), before)
                 self.assertNotIn(binding.id, self.runtime._active)
@@ -10627,11 +10365,10 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.codex.handles), 2)
 
     async def test_native_steer_rejection_keeps_exact_turn_and_context(self) -> None:
-        binding = self.catch_up_binding()
+        binding = self.group_binding()
         admission = await self.runtime.capture_submission_admission(binding.id)
         first = await self.submit(binding, "seed", admission=admission,
-            context_commit=ContextCursorCommit(admission.context_revision,
-                MessageContextAnchor("seed", 2000)))
+            )
         active = self.runtime._active[binding.id]
         before = self.store.get(binding.id)
         for error, expected in input_rejections():
@@ -10640,8 +10377,7 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 admission = await self.runtime.capture_submission_admission(binding.id)
                 with self.assertRaises(expected):
                     await self.submit(before, "blocked", admission=admission,
-                        context_commit=ContextCursorCommit(admission.context_revision,
-                            MessageContextAnchor("unaccepted", 3000)))
+                        )
                 self.assertIs(self.runtime._active[binding.id], active)
                 self.assertEqual(active.steer_count, 0)
                 self.assertEqual(self.store.get(binding.id), before)
@@ -11844,10 +11580,8 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.store.set_configuration(
             binding_id=current.id,
             expected_settings_revision=current.settings_revision,
-            expected_context_revision=current.context_revision,
             expected_feedback_revision=current.feedback_revision,
             settings=current.turn_settings, task_feedback=BindingTaskFeedback(),
-            message_context_mode=current.message_context_mode, context_anchor=None,
         )
         observer.append(
             thread_id=submission.thread_id,
@@ -11883,30 +11617,9 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         admission = await self.runtime.capture_submission_admission(binding.id)
         configured = await self._configure_feedback(binding)
         self.assertEqual(configured.settings_revision, binding.settings_revision)
-        self.assertEqual(configured.context_revision, binding.context_revision)
         self.assertEqual(configured.feedback_revision, binding.feedback_revision + 1)
         with self.assertRaises(SteerRace):
             await self.submit(configured, "stale feedback configuration", admission=admission)
-        self.assertEqual(self.codex.start_kwargs, [])
-
-    async def test_context_configuration_invalidates_prepared_submission(self):
-        binding = self.catch_up_binding()
-        admission = await self.runtime.capture_submission_admission(binding.id)
-        configured = await self.runtime.configure_context_exact(
-            binding_id=binding.id,
-            expected_settings_revision=binding.settings_revision,
-            expected_context_revision=binding.context_revision,
-            expected_feedback_revision=binding.feedback_revision,
-            settings=binding.turn_settings,
-            task_feedback=binding.task_feedback,
-            message_context_mode=MentionContextMode.CURRENT_ONLY,
-            context_anchor=None,
-        )
-        self.assertIsNone(configured.context_anchor)
-        self.assertEqual(configured.settings_revision, binding.settings_revision)
-        self.assertEqual(configured.feedback_revision, binding.feedback_revision)
-        with self.assertRaises(SteerRace):
-            await self.submit(configured, "stale context configuration", admission=admission)
         self.assertEqual(self.codex.start_kwargs, [])
 
     async def test_feedback_revision_invalidates_prepared_submission(self) -> None:
@@ -11915,12 +11628,9 @@ class CodexRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=binding.settings_revision,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=binding.turn_settings,
             task_feedback=BindingTaskFeedback(reaction_pulse_enabled=True),
-            message_context_mode=binding.message_context_mode,
-            context_anchor=None,
         )
 
         with self.assertRaisesRegex(SteerRace, "任务反馈配置已变化"):

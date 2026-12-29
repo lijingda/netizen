@@ -43,7 +43,6 @@ from ..contracts import (
     StopDisposition,
     Submission,
     GoalSubmission,
-    ContextCursorCommit,
     StopAcknowledger,
 )
 from .sdk_gap_adapter import (
@@ -701,7 +700,6 @@ class GoalRuntime(TurnObservationRuntime):
         active: _ActiveGoal,
         expected_turn_id: str,
         input: Any,
-        context_commit: ContextCursorCommit | None,
     ) -> Submission:
         handle = active.handle
         assert handle is not None
@@ -730,7 +728,7 @@ class GoalRuntime(TurnObservationRuntime):
             task_feedback=active.task_feedback,
             feedback_revision=active.feedback_revision,
         )
-        return self._admission.accept(receipt, cursor=context_commit)
+        return self._admission.accept(receipt)
 
     async def _stop_goal_locked(
         self,

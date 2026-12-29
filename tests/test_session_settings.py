@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback, BindingTurnSettings
-from netizen_cli.domain import FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind
+from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.model_settings import ModelCatalog, ModelCatalogError
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.session_settings import SessionSettings, SessionSettingsError
@@ -23,13 +23,12 @@ class SessionSettingsTest(unittest.TestCase):
     def test_full_wire_roundtrip_and_partial_null_reset(self):
         settings = SessionSettings(
             BindingTurnSettings("model-a", "low", "priority"),
-            BindingTaskFeedback(True, True, False), MentionContextMode.CATCH_UP,
+            BindingTaskFeedback(True, True, False),
         )
         self.assertEqual(SessionSettings.from_dict(settings.to_dict()), settings)
         reset = settings.merge({"turn_settings": None, "progress_card_enabled": False})
         self.assertIsNone(reset.turn_settings)
         self.assertEqual(reset.task_feedback, BindingTaskFeedback(True, False, False))
-        self.assertEqual(reset.message_context_mode, MentionContextMode.CATCH_UP)
         self.assertEqual(settings.merge({}), settings)
         self.assertEqual(settings.turn_settings.model_id, "model-a")
         with self.assertRaises(dataclasses.FrozenInstanceError):
@@ -145,12 +144,9 @@ class SessionSettingsTest(unittest.TestCase):
                 scope=FeishuScope("app", "chat", ScopeKind.TOPIC, "source-topic"),
                 project_alias="p", creator_id="user", turn_settings=None,
                 task_feedback=BindingTaskFeedback(True, False),
-                message_context_mode=MentionContextMode.CATCH_UP,
-                context_anchor=MessageContextAnchor("source-anchor", 100),
             )
             copied = SessionSettings.from_binding(binding)
             self.assertIsNone(copied.turn_settings)
-            self.assertEqual(copied.message_context_mode, MentionContextMode.CATCH_UP)
             self.assertEqual(copied.task_feedback, BindingTaskFeedback(True, False))
             self.assertNotIn("context_anchor", copied.to_dict())
         finally:

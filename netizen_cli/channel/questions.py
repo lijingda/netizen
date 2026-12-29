@@ -54,7 +54,6 @@ from ..user_questions import (
 )
 from ..completion_mention import valid_completion_mention_user_id
 from ..runtime.contracts import (
-    ContextBoundaryCommitFailed,
     SideSessionNotFound,
     SideSubmissionAdmission,
     SubmissionAdmission,
@@ -322,7 +321,7 @@ class QuestionChannel(ScheduleChannel):
             if isinstance(recipient, ThreadBinding):
                 assert isinstance(admission, SubmissionAdmission)
                 await self._consume_prompt(
-                    binding=recipient, scope=scope, message=origin, current=projection,
+                    binding=recipient, message=origin, current=projection,
                     owner_id=sender["open_id"], skill_names=skill_names, admission=admission,
                     on_accepted=mark_accepted,
                 )
@@ -335,7 +334,6 @@ class QuestionChannel(ScheduleChannel):
                     on_accepted=mark_accepted,
                 )
         except Exception as error:
-            accepted = accepted or isinstance(error, ContextBoundaryCommitFailed)
             submission_notice = describe_error(error)
             await self._report_input_error(origin, error)
         finally:

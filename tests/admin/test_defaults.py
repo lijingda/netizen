@@ -26,7 +26,6 @@ class FakeDefaults:
         self.order_revision = 4
         settings = {"turn_settings": None, "reaction_pulse_enabled": False,
                     "progress_card_enabled": True, "process_enabled": True, "completion_mention_enabled": True,
-                    "message_context_mode": "current-only",
                     "progress_card_settings": {
                         "show_commentary": True, "show_operations": True, "show_plan": True,
                         "commentary_limit": 4, "operation_limit": 8,
@@ -46,7 +45,7 @@ class FakeDefaults:
         mode = request["mode"]
         if mode == "options":
             return {"models": [], "session_settings": self.records[0]["session_settings"],
-                    "context_mode_available": False, "model_catalog_error": "暂不可用"}
+                    "model_catalog_error": "暂不可用"}
         if mode == "list":
             return {"items": copy.deepcopy([item for item in self.records if item["kind"] == request.get("kind", "chat")]),
                     "offset": request.get("offset", 0), "has_more": False, "order_revision": self.order_revision}
@@ -169,7 +168,6 @@ class AdminDefaultsTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("create", result["actions"])
         status, _, result = await self.json_get("/api/v1/defaults?mode=options&chat_id=oc_one", session)
         self.assertEqual(status, 200, result)
-        self.assertFalse(result["context_mode_available"])
         self.assertEqual(result["model_catalog_error"], "暂不可用")
 
     async def test_workspace_choices_and_project_revisions_reach_shared_service(self) -> None:
@@ -382,10 +380,3 @@ class AdminDefaultsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(view["effective"]["id"], created[1])
         status, _, view = await self.json_get("/api/v1/defaults?mode=view&chat_id=oc_direct", session)
         self.assertEqual(status, 200, view)
-        status, _, result = await self.json_post("/api/v1/defaults/save", session, {
-            **fixture._action_payload(view["actions"]["create"]),
-            "definition": {"kind": "chat", "chat_id": "oc_direct", "project": "test",
-                           "session_settings": {**settings, "message_context_mode": "catch-up"}},
-        })
-        self.assertEqual(status, 400, result)
-        self.assertIsNone(store.defaults.exact("cli_test", "oc_direct"))

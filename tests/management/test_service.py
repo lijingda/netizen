@@ -19,7 +19,6 @@ from netizen_cli.runtime.contracts import (
 )
 from netizen_cli.session_providers import ExactThreadRecords, SessionDirectory, StatusSource
 from netizen_cli.bindings import (
-    BindingContextRevisionConflict,
     BindingFeedbackRevisionConflict,
     BindingNotFound,
     BindingQuery,
@@ -56,8 +55,6 @@ from netizen_cli.domain import (
     GoalOperationState,
     GoalStatus,
     NativeCapability,
-    MentionContextMode,
-    MessageContextAnchor,
     ScopeKind,
 )
 from netizen_cli.management import (
@@ -85,7 +82,7 @@ from netizen_cli.management.chat_directory import AvailableChat, AvailableChatPa
 from netizen_cli.chat_targets import ValidatedChatTarget
 from netizen_cli.projects import ProjectRegistry
 from netizen_cli.model_settings import ModelCatalogError, TurnModelSettings
-from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettingsError
+from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings
 from netizen_cli.management.service import _project_binding_status
 from tests.support.codex_policy import CODEX_POLICY
 
@@ -135,7 +132,7 @@ class FakeManagementRuntime:
         return TurnModelSettings(values["model_id"], "wire-model", values["effort_id"], values["effort_id"],
                                  values["service_tier_id"], "native tier")
 
-    async def activate_exact(self, binding_id: str, *, context_anchor=None):
+    async def activate_exact(self, binding_id: str):
         self.calls.append(("activate", binding_id))
         binding = self.store.get(binding_id)
         if binding.native_thread_id in self.archived:
@@ -145,7 +142,6 @@ class FakeManagementRuntime:
         return self.store.activate(
             scope_key=binding.scope_key,
             binding_id=binding.id,
-            context_anchor=context_anchor,
         )
 
     async def name_generator(self, binding_id: str) -> str:
@@ -518,11 +514,9 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         return await self.service.configure_exact_binding(**{
             "target": ExactBindingTarget(binding.scope_key, binding.id, active.id if active else None),
             "expected_settings_revision": binding.settings_revision,
-            "expected_context_revision": binding.context_revision,
             "expected_feedback_revision": binding.feedback_revision,
             "settings": binding.turn_settings,
             "task_feedback": binding.task_feedback,
-            "message_context_mode": binding.message_context_mode,
             **overrides,
         })
 
@@ -536,7 +530,7 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(configured.turn_settings, settings)
         self.assertEqual(configured.task_feedback, feedback)
-        self.assertEqual((configured.settings_revision, configured.context_revision, configured.feedback_revision), (2, 1, 2))
+        self.assertEqual((configured.settings_revision, configured.feedback_revision), (2, 2))
         self.assertFalse(configured.active)
         self.assertEqual(self.store.active_binding(self.scope.key).id, current.id)
         self.assertEqual(await self._configure_binding(configured), configured)
@@ -546,7 +540,6 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
         before = tuple(self.runtime.calls)
         for field, error in (
             ("expected_settings_revision", BindingSettingsRevisionConflict),
-            ("expected_context_revision", BindingContextRevisionConflict),
             ("expected_feedback_revision", BindingFeedbackRevisionConflict),
         ):
             with self.subTest(field=field), self.assertRaises(error):
@@ -566,38 +559,6 @@ class InstanceManagementServiceTest(unittest.IsolatedAsyncioTestCase):
             await self._configure_binding(binding, target=ExactBindingTarget(other.scope_key, binding.id, other.id))
         self.assertEqual(tuple(self.runtime.calls), before)
         self.assertEqual(self.store.active_binding(self.scope.key).id, current.id)
-
-    async def test_complete_configuration_retains_or_clears_exact_catch_up_boundary(self):
-        scope = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        anchor = MessageContextAnchor("om_boundary", 1000)
-        binding = self.store.create_channel_binding(
-            scope=scope, project_alias="test", creator_id="ou_user",
-            message_context_mode=MentionContextMode.CATCH_UP, context_anchor=anchor,
-        )
-        configured = await self._configure_binding(binding, task_feedback=BindingTaskFeedback(True, True, False))
-        self.assertEqual(configured.context_anchor, anchor)
-        self.assertEqual(configured.context_revision, binding.context_revision)
-        cleared = await self._configure_binding(configured, message_context_mode=MentionContextMode.CURRENT_ONLY)
-        self.assertIsNone(cleared.context_anchor)
-        self.assertEqual(cleared.context_revision, binding.context_revision + 1)
-        self.assertEqual(cleared.task_feedback, configured.task_feedback)
-
-    async def test_admin_cannot_enable_catch_up_without_message_boundary(self):
-        for scope in (
-            self.scope,
-            FeishuScope("cli_test", "oc_group", ScopeKind.GROUP),
-            FeishuScope("cli_test", "oc_group", ScopeKind.TOPIC, "omt_topic"),
-        ):
-            with self.subTest(kind=scope.kind):
-                binding = await self._create(scope)
-                before = tuple(self.runtime.calls)
-                with self.assertRaisesRegex(SessionSettingsError, "/config"):
-                    await self._configure_binding(
-                        binding, settings=BindingTurnSettings("model", "high", "priority"),
-                        task_feedback=BindingTaskFeedback(True, True, False), message_context_mode=MentionContextMode.CATCH_UP,
-                    )
-                self.assertEqual(self.store.get(binding.id), binding)
-                self.assertEqual(tuple(self.runtime.calls), before)
 
     async def test_existing_model_can_save_feedback_when_catalog_is_unavailable(self):
         settings = BindingTurnSettings("saved-model", "high", "priority")

@@ -66,8 +66,6 @@ from ..domain import (
     CardControlIntent,
     ControlIntent,
     FeishuScope,
-    MessageContextAnchor,
-    MentionContextMode,
     PromptInput,
     ScheduledBindingOrigin,
     ScheduledOrigin,
@@ -75,7 +73,7 @@ from ..domain import (
     SettingsSection,
     ScopeKind,
 )
-from ..backends import BackendPolicy, CapabilityItem
+from ..backends import BackendPolicy
 from ..experience import (
     command_help,
     parse_message,
@@ -101,9 +99,8 @@ from ..prompt_projection import (
 from ..group_access import GroupAccessService
 from ..projects import ProjectRegistry
 from ..task_text import project_task_text
-from ..message_history import (
-    MessageHistoryReader,
-    MessageHistoryUnavailable,
+from ..topic_reply_anchor import (
+    TopicReplyAnchorResolver,
 )
 
 from . import constants
@@ -114,7 +111,6 @@ from .app_values import (
     _RenameNameGeneration,
     _admin_url_is_loopback,
     _is_feishu_card_action_lock,
-    _message_chat_type,
     _inbound_root_message_id,
     _message_id,
     _chat_id,
@@ -322,7 +318,7 @@ class ChannelState:
     _ordinary: OrdinarySessionPort
     _bindings: BindingStore
     _projects: ProjectRegistry
-    _message_history: MessageHistoryReader | None
+    _topic_reply_anchor: TopicReplyAnchorResolver | None
     _admin_urls: tuple[str, ...]
     _admin_loopback_only: bool | None
     _instance_root: Path | None
@@ -739,32 +735,6 @@ class ChannelState:
             # result was lost. Never resend the fresh root with different content.
         return False
 
-    def _require_catch_up_message_scope(
-        self,
-        message: Any,
-        scope: FeishuScope,
-    ) -> None:
-        if (
-            scope.kind not in {ScopeKind.GROUP, ScopeKind.TOPIC}
-            or _message_chat_type(message) != "group"
-        ):
-            raise MessageHistoryUnavailable(
-                "私聊和私聊话题不支持补充群聊上下文，本条消息未执行。"
-            )
-
-    async def _resolve_context_anchor(
-        self,
-        scope: FeishuScope,
-        message_id: str,
-    ) -> MessageContextAnchor:
-        self._policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
-        reader = self._message_history
-        if reader is None:
-            raise MessageHistoryUnavailable(
-                "群聊上下文读取能力尚不可用，本次会话操作未执行。"
-            )
-        return await reader.resolve_anchor(scope, message_id)
-
     async def _decode_card_event(self, event: Any, context: _CardCallbackContext) -> CardControlIntent:
         action = getattr(event, "action", None)
         if action is None:
@@ -794,7 +764,7 @@ class ChannelState:
                 chat_type=chat_kind,
             )
             context.scope = scope
-            intent = decode_card_form(
+            return decode_card_form(
                 scope=scope,
                 message_id=message_id,
                 sender_id=sender_id,
@@ -803,19 +773,6 @@ class ChannelState:
                 form_view=self._session_form,
                 value=getattr(action, "value", None),
             )
-            if (
-                intent.message_context_mode is MentionContextMode.CATCH_UP
-            ):
-                if topic_id is not None:
-                    chat_kind = _public_chat_kind(
-                        await self._channel.get_chat_info(chat_id)
-                    )
-                if chat_kind == "group":
-                    return intent
-                raise CardActionError(
-                    "私聊和私聊话题不支持补充群聊上下文，本次未执行。"
-                )
-            return intent
         return decode_button_action(
             page_size_bound=self._management.directory.page_size_bound,
             app_id=self._app_id,

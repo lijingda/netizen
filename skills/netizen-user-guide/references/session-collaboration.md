@@ -106,7 +106,7 @@ worktree 表单不受影响。agent 用来省略最终回复的 `suppress_reply`
   交还结果时请用普通消息发起。
 - 两个 Agent 一直互相 @ 停不下来时，用 `/stop` 停止当前任务。
 
-“自动带上期间的群聊讨论”不包含机器人发的消息，需要时可以让 Agent 读取群聊历史。
+需要查看群里其他机器人发的消息时，可以让 Agent [读取群聊历史](messages.md#让-agent-查看之前的群聊讨论)。
 
 ## 让 Agent 查询或创建受管 worktree
 

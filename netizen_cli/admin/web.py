@@ -107,7 +107,6 @@ from ..bindings import (
     BindingQueryClosed,
     BindingQueryLimitExceeded,
     BindingQueryTimeout,
-    BindingContextRevisionConflict,
     BindingFeedbackRevisionConflict,
     BindingSettingsRevisionConflict,
     ProjectConflict as StoredProjectConflict,
@@ -148,7 +147,7 @@ from ..runtime.contracts import (
     ThreadReleaseStateUnknown,
     ThreadRunningConfiguration,
 )
-from ..domain import MentionContextMode, ScopeKind
+from ..domain import ScopeKind
 from ..management import (
     ConversationReadError,
     ActivePointerChanged,
@@ -272,7 +271,6 @@ class AdminActionPreconditions:
     active_binding_id: ExpectedValue[str]
     project_revision: ExpectedValue[int]
     settings_revision: ExpectedValue[int]
-    context_revision: ExpectedValue[int]
     feedback_revision: ExpectedValue[int]
     native_thread_id: ExpectedValue[str]
     activity_revision: ExpectedValue[int]
@@ -1852,7 +1850,6 @@ class AdminWebApplication:
         preconditions = _empty_preconditions(
             active_binding_id=active_expected,
             settings_revision=ExpectedValue.expect(binding.settings_revision),
-            context_revision=ExpectedValue.expect(binding.context_revision),
             feedback_revision=ExpectedValue.expect(binding.feedback_revision),
             native_thread_id=native_expected,
             activity_revision=ExpectedValue.expect(runtime.activity_revision),
@@ -1873,8 +1870,7 @@ class AdminWebApplication:
         }
         native_state = item.native.state if item.native is not None else None
         if (
-            binding.message_context_mode is MentionContextMode.CURRENT_ONLY
-            and status.pointer_state != "current"
+            status.pointer_state != "current"
             and native_state is not NativeThreadCatalogState.ARCHIVED
         ):
             actions["activate"] = grants.add(
@@ -1904,10 +1900,9 @@ class AdminWebApplication:
             actions["unarchive"] = grants.add(
                 "sessions.unarchive", target, preconditions
             )
-            if binding.message_context_mode is MentionContextMode.CURRENT_ONLY:
-                actions["unarchiveCurrent"] = grants.add(
-                    "sessions.unarchive-current", target, preconditions
-                )
+            actions["unarchiveCurrent"] = grants.add(
+                "sessions.unarchive-current", target, preconditions
+            )
         # A persistent fork may exist before it appears in native catalogs.
         # Keep exact lifecycle controls available and let the native call decide.
         if (self._backend_policy.allows(OperationId.ARCHIVE) and binding.native_thread_id is not None
@@ -2348,19 +2343,18 @@ class AdminWebApplication:
         target = _binding_target(grant)
         preconditions = _grant_preconditions(grant)
         revisions = (_expected_value(preconditions.settings_revision, "Binding settings revision"),
-                     _expected_value(preconditions.context_revision, "Binding context revision"),
                      _expected_value(preconditions.feedback_revision, "Binding feedback revision"))
         settings = SessionSettings.from_dict(payload["sessionSettings"])
         binding = await self._mutation(context, "sessions.configure", target.binding_id,
                                        self._save_session_settings(target, revisions, settings))
         return _json_response(200, _binding_result(context.request.request_id, binding))
 
-    async def _save_session_settings(self, target: ExactBindingTarget, revisions: tuple[int, int, int],
+    async def _save_session_settings(self, target: ExactBindingTarget, revisions: tuple[int, int],
                                      settings: SessionSettings) -> ThreadBinding:
         return await self._management.configure_exact_binding(
-            target=target, expected_settings_revision=revisions[0], expected_context_revision=revisions[1],
-            expected_feedback_revision=revisions[2], settings=settings.turn_settings,
-            task_feedback=settings.task_feedback, message_context_mode=settings.message_context_mode)
+            target=target, expected_settings_revision=revisions[0],
+            expected_feedback_revision=revisions[1], settings=settings.turn_settings,
+            task_feedback=settings.task_feedback)
 
 
     async def _session_generate_name(self, context: _RequestContext) -> Response:
@@ -3595,7 +3589,6 @@ def _empty_preconditions(
     active_binding_id: ExpectedValue[str] | None = None,
     project_revision: ExpectedValue[int] | None = None,
     settings_revision: ExpectedValue[int] | None = None,
-    context_revision: ExpectedValue[int] | None = None,
     feedback_revision: ExpectedValue[int] | None = None,
     native_thread_id: ExpectedValue[str] | None = None,
     activity_revision: ExpectedValue[int] | None = None,
@@ -3623,7 +3616,6 @@ def _empty_preconditions(
         active_binding_id or ExpectedValue.dont_check(),
         project_revision or ExpectedValue.dont_check(),
         settings_revision or ExpectedValue.dont_check(),
-        context_revision or ExpectedValue.dont_check(),
         feedback_revision or ExpectedValue.dont_check(),
         native_thread_id or ExpectedValue.dont_check(),
         activity_revision or ExpectedValue.dont_check(),
@@ -3821,7 +3813,6 @@ def _map_error(error: BaseException, backend_name: str) -> AdminWebError | None:
             ActivePointerChanged,
             BindingScopeMismatch,
             BindingSettingsRevisionConflict,
-            BindingContextRevisionConflict,
             BindingFeedbackRevisionConflict,
             RuntimeStateChanged,
             StaleProject,

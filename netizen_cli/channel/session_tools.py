@@ -46,7 +46,6 @@ from ..domain import (
     ActiveState,
     FeishuScope,
     GoalOperationState,
-    MentionContextMode,
     ChatConversation,
     SessionAgentOrigin,
     ScopeKind,
@@ -56,7 +55,7 @@ from ..group_access import GROUP_ACCESS_NOTICE
 from ..worktrees.errors import WorktreeError
 from ..worktrees.models import WorktreeConflict
 from ..model_settings import ModelCatalogError
-from ..message_history import (
+from ..topic_reply_anchor import (
     MessageHistoryUnavailable,
 )
 from ..schedules.service import iso_minutes
@@ -336,8 +335,6 @@ class SessionToolChannel(ForkChannel):
         submission_attempted = False
         try:
             source, source_scope = self._session_tool_binding(source_thread_id)
-            if source.message_context_mode is MentionContextMode.CATCH_UP:
-                self._policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
             if title is not None:
                 self._policy.require_item(CapabilityItem.RENAME, "会话命名")
                 title = " ".join(title.split())
@@ -392,10 +389,6 @@ class SessionToolChannel(ForkChannel):
                 if published.thread_id == source_scope.topic_id:
                     raise TopicPublishError("飞书未创建新的普通话题。", unknown=True)
                 destination = FeishuScope(self._app_id, source_scope.chat_id, ScopeKind.TOPIC, published.thread_id)
-                context_mode = source.message_context_mode if target.chat_kind == "group" else MentionContextMode.CURRENT_ONLY
-                anchor = await self._resolve_context_anchor(destination, published.message_id) if (
-                    context_mode is MentionContextMode.CATCH_UP
-                ) else None
                 async with self._scope_coordinator.hold(destination.key):
                     collaboration.require_topic_creation_open(project.alias)
                     binding = self._bindings.create_channel_binding(
@@ -405,7 +398,6 @@ class SessionToolChannel(ForkChannel):
                         turn_settings=settings,
                         task_feedback=replace(source.task_feedback,
                             reaction_pulse_enabled=False, completion_mention_enabled=False),
-                        message_context_mode=context_mode, context_anchor=anchor,
                         empty_topic_root_message_id=root.message_id,
                         working_cwd=str(cwd),
                         worktree_id=None if worktree is None else worktree.id,
@@ -461,9 +453,9 @@ class SessionToolChannel(ForkChannel):
                                        {"netizen": {"accepted": False}})
             reply_to = None
             if scope.kind is ScopeKind.TOPIC:
-                if self._message_history is None:
+                if self._topic_reply_anchor is None:
                     raise MessageHistoryUnavailable("话题消息读取能力不可用，本次未发送。")
-                reply_to = (await self._message_history.resolve_topic_reply_anchor(scope)).message_id
+                reply_to = await self._topic_reply_anchor.resolve_topic_reply_anchor(scope)
             card = await self._session_agent_card(source, prompt)
             # Keep the existing ordinary-source recheck. Side tool cancellation
             # and closure use the general Side lifecycle, without a send protocol.

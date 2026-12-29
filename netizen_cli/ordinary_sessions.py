@@ -12,7 +12,7 @@ from .prompt_inputs import PreparedPrompt as PreparedPrompt, PromptImage as Prom
 from .runtime.admission import InputWrite
 from .runtime.turn_start import StartedTurn, TurnStartAttempt
 from .runtime.contracts import (
-    ActiveTurnSnapshot, ContextCursorCommit, StopAcknowledger, StopDisposition, SubmissionAdmission,
+    ActiveTurnSnapshot, StopAcknowledger, StopDisposition, SubmissionAdmission,
     TurnActivitySnapshot, TurnObservationUnavailableOutcome,
 )
 
@@ -93,7 +93,7 @@ class OrdinarySessionPort(Protocol):
 
     async def submit(
         self, *, binding: ThreadBinding, cwd: Path | None, input: PreparedPrompt, owner_id: str,
-        origin: object, admission: SubmissionAdmission, context_commit: ContextCursorCommit | None,
+        origin: object, admission: SubmissionAdmission,
         skill_names: tuple[str, ...],
     ) -> InputWrite: ...
 
