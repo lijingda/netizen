@@ -83,6 +83,33 @@ class AgyCatalogTests(AgyChannelFixture, ScriptedAcpTest):
         # An attached session already has current-generation proof, even if the default differs.
         self.assertEqual(await self.runtime.resolve_binding_cwd(self.binding.id, default_cwd=self.directory), attached.cwd)
 
+    async def test_first_lookup_of_a_process_may_outlast_the_codex_cwd_read(self):
+        await self.channel()
+        self.store.assign_native_thread_id(self.binding.id, "target")
+        self.script(*page({"sessionId": "target", "cwd": "/verified"}),
+                    {"expect": "session/resume", "params": {"sessionId": "target", "cwd": "/verified"}},
+                    {"reply": "session/resume", "result": {}})
+        async with self.runtime.lock(self.binding.id):
+            with patch.object(limits, "PREPARED_CWD_READ_TIMEOUT_SECONDS", 0):
+                attached = await self.runtime.attach_locked(self.binding.id, self.directory)
+        self.assertEqual(str(attached.cwd), "/verified")
+
+    async def test_unanswered_lookup_rejects_only_this_attempt(self):
+        await self.channel()
+        self.store.assign_native_thread_id(self.binding.id, "target")
+        retry, answer = page({"sessionId": "target", "cwd": "/verified"})
+        # The cancel notification for the expired lookup has no order relative to the next request.
+        self.script(retry, {"receive": [{"cancel_request": "session/list"}, {"method": "session/list", "params": {}}]}, answer,
+                    {"expect": "session/resume", "params": {"sessionId": "target", "cwd": "/verified"}},
+                    {"reply": "session/resume", "result": {}})
+        async with self.runtime.lock(self.binding.id):
+            with patch("netizen_cli.runtime.agy.catalog._SESSION_LOOKUP_SECONDS", 0.5):
+                with self.assertRaisesRegex(InputRejected, "无法核实工作目录"):
+                    await self.runtime.attach_locked(self.binding.id, self.directory)
+            self.assertFalse(self.runtime.attached)
+            attached = await self.runtime.attach_locked(self.binding.id, self.directory)
+        self.assertEqual(str(attached.cwd), "/verified")
+
     async def test_page_count_bounds_exact_workspace_read_for_fork_without_attaching(self):
         await self.channel()
         self.store.assign_native_thread_id(self.binding.id, "target")
