@@ -6751,6 +6751,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("project_create_v1", str(self.channel.updates[-1][1]))
         self.assertIn("demo · 已启用", str(self.channel.updates[-1][1]))
         self.assertEqual(self.channel.chat_info_calls, [])
+        self.assertEqual(self.channel.chat_mode_calls, [])
 
     async def test_project_management_targets_revision_and_keeps_errors_inline(self) -> None:
         await self.app.handle_message(

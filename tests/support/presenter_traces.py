@@ -37,7 +37,7 @@ def delivery_recorder(channel, stack, *, include_reads=False):
 
     methods = ("reply", "send", "update_card", "upload_media", "add_reaction", "remove_reaction")
     if include_reads:
-        methods += ("fetch_message", "get_chat_info", "download_resource")
+        methods += ("fetch_message", "get_chat_info", "get_chat_mode", "download_resource")
         if hasattr(channel, "get_chat_members"):
             methods += ("get_chat_members",)
     for name in methods:

@@ -31,7 +31,7 @@ from ..cards import (
     sessions_delete_binding_card,
     rename_binding_card,
 )
-from .messages import public_chat_kind as _public_chat_kind
+from .messages import chat_kind_from_mode
 from ..cards.defaults import decode_defaults_action
 from ..defaults import DefaultConfigurationError
 from ..runtime.contracts import (
@@ -92,7 +92,7 @@ class CardControlChannel(TurnFileChannel):
             if getattr(action, "tag", None) != "button" or not message_id or not chat_id or not operator:
                 raise CardActionError("默认会话配置回调缺少真实卡片或操作者。")
             fetched = await self._channel.fetch_message(message_id)
-            chat_kind = _public_chat_kind(await self._channel.get_chat_info(chat_id))
+            chat_kind = chat_kind_from_mode(await self._channel.get_chat_mode(chat_id))
             scope = scope_from_fetched_card(
                 app_id=self._app_id, callback_chat_id=chat_id,
                 fetched_message=fetched, chat_type=chat_kind,

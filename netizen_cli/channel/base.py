@@ -38,7 +38,7 @@ from ..cards import (
     settings_card,
     side_topic_card,
 )
-from .messages import _nonempty_field, _object_field, _send_result_error_code, public_chat_kind as _public_chat_kind
+from .messages import _nonempty_field, _object_field, _send_result_error_code, chat_kind_from_mode
 from .session_pages import SessionCardPage
 from .input_preparation import MessageInputPreparer
 from ..file_inputs import file_references, file_free_message
@@ -751,12 +751,7 @@ class ChannelState:
                 callback_chat_id=chat_id,
                 fetched_message=fetched,
             )
-            chat_info = (
-                None
-                if topic_id is not None
-                else await self._channel.get_chat_info(chat_id)
-            )
-            chat_kind = _public_chat_kind(chat_info)
+            chat_kind = None if topic_id is not None else chat_kind_from_mode(await self._channel.get_chat_mode(chat_id))
             scope = scope_from_fetched_card(
                 app_id=self._app_id,
                 callback_chat_id=chat_id,

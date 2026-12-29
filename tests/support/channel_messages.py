@@ -88,6 +88,7 @@ class FakeChannel:
         self.fetch_quoted_calls: list[str] = []
         self.chat_types: dict[str, str] = {}
         self.chat_info_calls: list[str] = []
+        self.chat_mode_calls: list[str] = []
         self.resource_bodies: dict[
             tuple[str, str],
             bytes | None | BaseException | asyncio.Event,
@@ -195,6 +196,10 @@ class FakeChannel:
             await result.wait()
             return PNG
         return result
+
+    async def get_chat_mode(self, chat_id: str) -> str | None:
+        self.chat_mode_calls.append(chat_id)
+        return self.chat_types.get(chat_id, "group")
 
     async def get_chat_info(self, chat_id: str) -> object:
         self.chat_info_calls.append(chat_id)

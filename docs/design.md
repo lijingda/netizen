@@ -3794,8 +3794,8 @@ Projects 不逐行渲染 Registry，而是在一个表单中选择 Project 和�
 重绘原 Projects 分区。按钮 value 携带版本化 Scope envelope，回调严格拒绝未知字段
 和 stale revision；topic ID 不从 chat ID 推断。这些 Projects 表单提交未使用 callback
 value 的 Scope envelope，因此提交时通过 Channel SDK 的公开
-`fetch_message()` 读取原卡片的 `thread_id`，无 topic 时再用公开 `get_chat_info()`
-区分单聊和群聊。固定 SDK 在 P2P 上可能返回 `chat_type=unknown`、
+`fetch_message()` 读取原卡片的 `thread_id`，无 topic 时再用公开的 `get_chat_mode()`
+区分单聊和群聊，SDK 将成功结果缓存 24 小时。固定 SDK 在 P2P 上可能返回 `chat_type=unknown`、
 `chat_mode=p2p`；`chat_type=private/public` 是群可见性，不能当作私聊。公开
 `chat_mode=group/topic` 均归一化为群聊，`p2p` 才是私聊；定时管理与 Channel 共用
 这一判断。查询失败或模式未知即 fail closed，不增加

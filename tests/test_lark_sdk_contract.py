@@ -55,6 +55,7 @@ from netizen_cli import channel_app
 from netizen_cli.bindings import BindingStore
 from netizen_cli.card_content import extract_card_content, original_card
 from netizen_cli.cards import settings_card, turn_files_card, turn_files_card_from_manifest
+from netizen_cli.channel.messages import chat_kind_from_mode
 from netizen_cli.domain import FeishuScope, ScopeKind, TurnFileManifestItem
 from netizen_cli.image_inputs import (
     UnsupportedPromptMedia,
@@ -591,6 +592,21 @@ class LarkSdkContractTest(unittest.IsolatedAsyncioTestCase):
             ChatInfo("oc_test", raw={"chat_mode": "p2p"}).chat_mode,
             "p2p",
         )
+
+    async def test_chat_mode_caches_success_and_retries_after_failure(self) -> None:
+        store = self.enterContext(closing(BindingStore()))
+        channel = build_channel(Settings("cli_contract", "test-secret", Path("."), Path(".")), store)
+        for mode, expected in (("p2p", "p2p"), ("group", "group"), ("topic", "group")):
+            with self.subTest(mode=mode):
+                chat_id = f"oc_{mode}"
+                info = ChatInfo(chat_id, raw={"chat_mode": mode})
+                with patch.object(channel, "get_chat_info", side_effect=[None, info]) as lookup:
+                    self.assertIsNone(chat_kind_from_mode(await channel.get_chat_mode(chat_id)))
+                    self.assertEqual(lookup.await_count, 1)
+                    for _ in range(2):
+                        self.assertEqual(chat_kind_from_mode(await channel.get_chat_mode(chat_id)), expected)
+                    self.assertEqual(lookup.await_count, 2)
+        self.assertIsNone(chat_kind_from_mode("unknown"))
 
     async def test_public_image_and_post_resources_map_to_native_image_inputs(
         self,
