@@ -14,7 +14,9 @@ from html import escape
 import json
 from typing import Any, Literal, Protocol, Sequence
 
-from lark_channel import FileContent, InboundMessage, PostContent, flatten_content
+from lark_channel import (
+    AudioContent, FileContent, InboundMessage, MediaContent, PostContent, flatten_content,
+)
 from lark_channel.channel.normalize import MentionExtraction, resolve_mentions
 from lark_channel.channel.normalize.converters.post import convert_body
 
@@ -24,13 +26,14 @@ from .attachments import (
     AttachmentStore,
     PreparedAttachments,
 )
-from .message_content import normalized_content_type
+from .message_content import FILE_RESOURCE_TYPES, normalized_content_type
 
 
 logger = logging.getLogger(__name__)
 
 
 FileSource = Literal["current_message", "quoted_message"]
+_DEFAULT_MEDIA_NAMES = {"audio": "voice.opus", "media": "video.mp4"}
 _FILE_FETCH_TIMEOUT_SECONDS = 30.0
 _FILE_TOTAL_TIMEOUT_SECONDS = 60.0
 _FILE_DOWNLOAD_SLOTS = 2
@@ -127,27 +130,35 @@ def post_supported_refs(
     _source(source)
     content = message.content
     post = content.post if isinstance(content, PostContent) else None
-    if not isinstance(post, dict) or not post:
-        if any(resource.type == "file"
-               for resource in message.resources):
-            raise _failure(None, "缺少可验证的富文本结构")
-        return ()
-    entries: list[Any] = []
-    for paragraph in _selected_paragraphs(_selected_document(post)):
+    if not isinstance(post, dict):
+        post = {}
+    document = _selected_document(post)
+    if document is None and not post.get("files") and any(
+        resource.type in FILE_RESOURCE_TYPES.values() for resource in message.resources
+    ):
+        raise _failure(None, "缺少可验证的富文本结构")
+    entries: list[tuple[str, Any]] = []
+    for paragraph in _selected_paragraphs(document):
         if isinstance(paragraph, list):
-            entries.extend(node for node in paragraph if isinstance(node, dict)
-                           and node.get("tag") in {"file", "folder"})
+            for node in paragraph:
+                if isinstance(node, dict):
+                    tag = node.get("tag")
+                    if tag in FILE_RESOURCE_TYPES or tag == "folder":
+                        entries.append((tag, node))
     files = post.get("files")
     if files is not None:
         if not isinstance(files, list):
             raise _failure(None, "的附件区结构无效")
-        entries.extend(files)
-    selected: dict[str, str | None] = {}
-    for entry in entries:
+        entries.extend(("file", entry) for entry in files)
+    selected: dict[str, tuple[str, str | None]] = {}
+    for kind, entry in entries:
         key, name = _file_entry(entry)
-        if key in selected and selected[key] and name and selected[key] != name:
+        previous_kind, previous_name = selected.get(key, (kind, None))
+        if kind != previous_kind:
+            raise _failure(name, "对应了相互冲突的资源类型")
+        if previous_name and name and previous_name != name:
             raise _failure(name, "对应了相互冲突的文件名")
-        selected[key] = selected.get(key) or name
+        selected[key] = kind, previous_name or name
     if not selected:
         return ()
     message_id = _file_source_id(message.id)
@@ -155,12 +166,16 @@ def post_supported_refs(
         key = resource.file_key
         if key not in selected:
             continue
-        if resource.type != "file":
-            raise _failure(selected[key], "对应了相互冲突的资源类型")
+        kind, name = selected[key]
+        if resource.type != FILE_RESOURCE_TYPES[kind]:
+            raise _failure(name, "对应了相互冲突的资源类型")
         resource_name = _nonempty(resource.file_name)
-        if selected[key] and resource_name and selected[key] != resource_name:
-            raise _failure(selected[key], "对应了相互冲突的资源名称")
-    return tuple(FileReference(source, message_id, key, name) for key, name in selected.items())
+        if name and resource_name and name != resource_name:
+            raise _failure(name, "对应了相互冲突的资源名称")
+    return tuple(
+        FileReference(source, message_id, key, name or _DEFAULT_MEDIA_NAMES.get(kind))
+        for key, (kind, name) in selected.items()
+    )
 
 
 def file_references(message: InboundMessage, *, source: FileSource) -> tuple[FileReference, ...]:
@@ -169,21 +184,22 @@ def file_references(message: InboundMessage, *, source: FileSource) -> tuple[Fil
     kind = normalized_content_type(message, conflict_error=FileInputError)
     if kind == "post":
         return post_supported_refs(message, source=source)
-    if kind != "file":
+    if kind not in FILE_RESOURCE_TYPES:
         return ()
     content = message.content
-    if not isinstance(content, FileContent):
+    if not isinstance(content, (FileContent, AudioContent, MediaContent)):
         raise _failure(None, "缺少可验证的文件资源")
     key, name = _file_entry({
         "file_key": content.file_key,
-        "file_name": content.file_name,
+        "file_name": None if isinstance(content, AudioContent) else content.file_name,
     })
     for resource in message.resources:
-        if resource.type != "file" or resource.file_key != key:
+        if resource.type != FILE_RESOURCE_TYPES[kind] or resource.file_key != key:
             raise _failure(name, "对应了相互冲突的文件资源")
         resource_name = _nonempty(resource.file_name)
         if name and resource_name and name != resource_name:
             raise _failure(name, "对应了相互冲突的资源名称")
+    name = name or _DEFAULT_MEDIA_NAMES.get(kind)
     return (FileReference(source, _file_source_id(message.id), key, name),)
 
 
@@ -212,7 +228,7 @@ def file_free_message(message: InboundMessage, bot_open_id: str | None = None) -
             if isinstance(paragraphs, list):
                 document[key] = [
                     [node for node in paragraph if not (
-                        isinstance(node, dict) and node.get("tag") == "file"
+                        isinstance(node, dict) and node.get("tag") in FILE_RESOURCE_TYPES
                     )] if isinstance(paragraph, list) else paragraph
                     for paragraph in paragraphs
                 ]

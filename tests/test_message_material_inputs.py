@@ -12,6 +12,7 @@ from lark_channel import (
     FileContent,
     ImageContent,
     InteractiveContent,
+    MediaContent,
     MergeForwardContent,
     MergeForwardItem,
     PostContent,
@@ -25,6 +26,7 @@ from tests.support.prompt_wrappers import decode_context_prompt
 
 from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.channel import input_preparation
+from netizen_cli.attachments import AttachmentStore
 from netizen_cli.bindings import BindingStore, SideTopicState
 from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.runtime.codex.runtime import Submission, SubmitDisposition
@@ -135,6 +137,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
             bindings=self.store,
             projects=self.projects,
             management=self.management,
+            attachment_store=AttachmentStore(root / "attachments"),
         )
 
     async def asyncTearDown(self) -> None:
@@ -250,6 +253,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
             card_content("Card status: ready"),
             FileContent(file_key="file_private", file_name="report.pdf"),
             AudioContent(file_key="audio_private", duration_ms=2_000),
+            MediaContent(file_key="video_private", image_key="cover_private"),
             ImageContent(image_key="image_private"),
             forwarded_content(TextContent(text="Nested discussion")),
         )
@@ -771,18 +775,34 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn(hidden, call["input"])
                 self.assertEqual(self.channel.download_resource_calls, [])
 
-    async def test_direct_file_and_audio_remain_outside_material_scope(self) -> None:
+    async def test_card_audio_and_video_are_never_downloaded(self) -> None:
+        await self.binding()
+        card = card_content("查看附件")
+        card.card["body"]["elements"].extend([
+            {"tag": "audio", "file_key": "audio_private"},
+            {"tag": "video", "file_key": "video_private"},
+        ])
+        await self.app.handle_message(material_message(card, message_id="om_media_card"))
+        self.assertIn("查看附件", self.submitted()["input"])
+        self.assertEqual(self.channel.download_resource_calls, [])
+
+    async def test_direct_files_use_attachments_outside_material_scope(self) -> None:
         await self.binding()
         for content in (
             FileContent(file_key="file_private", file_name="report.pdf"),
             AudioContent(file_key="audio_private", duration_ms=2_000),
+            MediaContent(file_key="video_private", image_key="cover_private"),
         ):
             with self.subTest(message_type=content.kind):
-                await self.app.handle_message(
-                    material_message(content, message_id=f"om_direct_{content.kind}")
-                )
-                self.assertEqual(self.runtime.submit_calls, [])
-        self.assertEqual(self.channel.download_resource_calls, [])
+                self.runtime.submit_calls.clear()
+                self.channel.download_resource_calls.clear()
+                message = material_message(content, message_id=f"om_direct_{content.kind}")
+                self.channel.resource_bodies[(message.id, content.file_key)] = b"original"
+                await self.app.handle_message(message)
+                self.assertEqual(self.channel.download_resource_calls, [(content.file_key, "file", message.id)])
+                native = self.submitted()["input"]
+                self.assertIn("<feishu_file_attachments>", native)
+                self.assertNotIn("feishu_message_material", native)
 
     async def test_missing_current_sender_name_blocks_fallback_and_submission(self) -> None:
         await self.binding()

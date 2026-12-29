@@ -8,7 +8,10 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from lark_channel import FileContent, InboundConfig, InboundPipeline, PostContent, ResourceDescriptor
+from lark_channel import (
+    AudioContent, FileContent, InboundConfig, InboundPipeline, MediaContent, PostContent,
+    ResourceDescriptor, flatten_content,
+)
 from lark_channel.channel.normalize.pipeline import PipelineConfig, PipelineDeps
 from openai_codex import ImageInput, TextInput
 
@@ -23,6 +26,7 @@ from netizen_cli.runtime.contracts import (
 )
 from tests.support.channel_fixtures import channel_fixture, side_channel_fixture
 from tests.support.channel_messages import FakeMessage, PNG, plain_prompt_projection, quoted_inbound
+from tests.support.prompt_wrappers import decode_context_prompt
 
 
 def file_message(*, message_id="om_file", key="file_report", name="report.txt", **kwargs):
@@ -139,21 +143,25 @@ class FileInputChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assert_original(metadata)
         self.assertEqual(self.channel.replies, [])
 
-    async def normalized_post(self, post, *, topic=False):
+    async def normalized(self, content, *, kind="post", topic=False, group=False, reply_id=None):
         pipeline = InboundPipeline(
             PipelineConfig(inbound=InboundConfig(include_raw=True)),
             PipelineDeps(resolve_names=lambda ids: {item: "Current User" for item in ids}),
         )
         pipeline.set_bot_open_id("ou_bot")
         event = {
-            "message_id": "om_normalized_file", "chat_id": "oc_direct",
-            "chat_type": "p2p", "message_type": "post", "content": json.dumps(post),
+            "message_id": f"om_normalized_{kind}", "chat_id": "oc_direct",
+            "chat_type": "p2p", "message_type": kind, "content": json.dumps(content),
         }
-        if topic:
+        if topic or group:
             event.update(
-                chat_id="oc_group", chat_type="group", thread_id="omt_files",
+                chat_id="oc_group", chat_type="group",
                 mentions=[{"key": "@_user_1", "id": {"open_id": "ou_bot"}, "name": "椰羊"}],
             )
+        if topic:
+            event["thread_id"] = "omt_files"
+        if reply_id:
+            event.update(parent_id=reply_id, root_id=reply_id)
         message = await pipeline.normalize(
             message_event=event,
             sender={"sender_id": {"open_id": "ou_user"}, "sender_type": "user"},
@@ -162,17 +170,79 @@ class FileInputChannelTest(unittest.IsolatedAsyncioTestCase):
         self.channel.resource_bodies[(message.id, "file_report")] = b"original document"
         return message
 
-    async def test_topic_placeholder_mention_and_file_without_authored_body_submits(self):
-        message = await self.normalized_post({
-            "content": [[{"tag": "at", "user_id": "@_user_1", "user_name": "椰羊"}]],
-            "files": [{"file_key": "file_report", "file_name": "report.txt"}],
-        }, topic=True)
-        self.assertIn("@椰羊", message.body_text)
+    async def bind_group(self, message):
         self.assertTrue(message.mentioned_bot)
         created = await self.fixture.create_binding(self.app._scope(message))
         self.runtime.submission = Submission(
             SubmitDisposition.STARTED, created.binding.id, "native-topic", "turn-topic", lambda: None,
         )
+
+    async def test_voice_and_video_submit_only_original_files_and_empty_requests(self):
+        for kind, given, expected in (
+            ("audio", None, "voice.opus"), ("media", None, "video.mp4"),
+            ("video", "$untrusted.mov", "$untrusted.mov"),
+        ):
+            with self.subTest(kind=kind):
+                key = f"private_{kind}_key"
+                content = {"file_key": key, "duration": 1200}
+                if kind != "audio":
+                    content["image_key"] = "private_cover"
+                if given:
+                    content["file_name"] = given
+                message = await self.normalized(content, kind=kind)
+                body = kind.encode()
+                self.channel.resource_bodies[(message.id, key)] = body
+                self.runtime.submit_calls.clear()
+                self.channel.download_resource_calls.clear()
+
+                await self.app.handle_message(message)
+
+                self.assertEqual(self.channel.download_resource_calls, [(key, "file", message.id)])
+                self.assertEqual(len(self.runtime.submit_calls), 1, self.channel.replies)
+                submitted = self.runtime.submit_calls[0]
+                self.assertEqual(submitted["skill_names"], ())
+                native = submitted["input"]
+                self.assertIsInstance(native, str)
+                prefix, metadata = split_attachments(native)
+                request, current = plain_prompt_projection(prefix)
+                self.assertEqual(request, "")
+                self.assertEqual(current["message_id"], message.id)
+                self.assertEqual(self.app._parse_current_interaction(message, self.scope).text, "")
+                self.assertEqual(self.app._model_task_text(message, message.body_text), "")
+                for token in (key, "private_cover", "<audio", "<video", "$untrusted"):
+                    self.assertNotIn(token, native)
+                self.assertEqual(metadata["files"][0]["file_name"], expected)
+                self.assertEqual(metadata["files"][0]["source"], "current_message")
+                self.assert_original(metadata, expected=body)
+
+    async def test_group_post_preserves_mention_and_text_without_video_cover(self):
+        message = await self.normalized({"content": [[
+            {"tag": "at", "user_id": "@_user_1", "user_name": "椰羊"},
+            {"tag": "text", "text": " 看看视频"},
+            {"tag": "media", "file_key": "clip_private", "image_key": "img_cover"},
+        ]]}, group=True)
+        await self.bind_group(message)
+        self.channel.resource_bodies[(message.id, "clip_private")] = b"clip"
+
+        await self.app.handle_message(message)
+
+        self.assertEqual(self.channel.download_resource_calls, [("clip_private", "file", message.id)])
+        native = self.runtime.submit_calls[0]["input"]
+        self.assertIsInstance(native, str)
+        prefix, metadata = split_attachments(native)
+        request, _ = plain_prompt_projection(prefix)
+        self.assertEqual(request, '<at target="self">椰羊</at> 看看视频')
+        self.assertNotIn("clip_private", native)
+        self.assertNotIn("img_cover", native)
+        self.assert_original(metadata, expected=b"clip")
+
+    async def test_topic_placeholder_mention_and_file_without_authored_body_submits(self):
+        message = await self.normalized({
+            "content": [[{"tag": "at", "user_id": "@_user_1", "user_name": "椰羊"}]],
+            "files": [{"file_key": "file_report", "file_name": "report.txt"}],
+        }, topic=True)
+        self.assertIn("@椰羊", message.body_text)
+        await self.bind_group(message)
 
         await self.app.handle_message(message)
 
@@ -185,7 +255,7 @@ class FileInputChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.replies, [])
 
     async def test_post_with_only_top_level_files_submits_without_authored_body(self):
-        message = await self.normalized_post({
+        message = await self.normalized({
             "files": [{"file_key": "file_report", "file_name": "$untrusted.txt"}],
         })
 
@@ -275,6 +345,82 @@ class FileInputChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("file_key", metadata["files"][0])
         self.assert_original(metadata)
 
+    async def test_group_reply_attaches_only_exact_quoted_voice_or_video(self):
+        message = await self.normalized(
+            {"text": "@_user_1 分析这段内容"}, kind="text", group=True, reply_id="om_exact_quote",
+        )
+        await self.bind_group(message)
+        for content, name, notice in (
+            (AudioContent(file_key="voice_private"), "voice.opus", "未转写音频"),
+            (MediaContent(file_key="clip_private", image_key="img_cover"), "video.mp4", "未读取视频内容"),
+        ):
+            with self.subTest(kind=content.kind):
+                text, resources = flatten_content(content)
+                quoted = quoted_inbound(
+                    message_id="om_exact_quote", chat_id="oc_group", raw_content_type=content.kind,
+                    content=content, content_text=text, resources=resources,
+                )
+                self.channel.inbound_messages[quoted.id] = quoted
+                self.channel.resource_bodies[(quoted.id, content.file_key)] = b"quoted"
+                self.runtime.submit_calls.clear()
+                self.channel.download_resource_calls.clear()
+
+                await self.app.handle_message(message)
+
+                self.assertEqual(self.channel.download_resource_calls, [(content.file_key, "file", quoted.id)])
+                prefix, metadata = split_attachments(self.runtime.submit_calls[0]["input"])
+                envelope = decode_context_prompt(prefix)
+                self.assertIn("分析这段内容", envelope["current_message"]["request_text"])
+                self.assertIn(notice, envelope["quoted_message"]["text"])
+                self.assertNotIn(content.file_key, prefix)
+                self.assertNotIn("img_cover", prefix)
+                self.assertEqual(metadata["files"][0]["source"], "quoted_message")
+                self.assertEqual(metadata["files"][0]["file_name"], name)
+                self.assert_original(metadata, expected=b"quoted")
+
+    async def test_image_video_and_file_keep_order_and_exclude_cover(self):
+        message = await self.normalized({
+            "content": [[{"tag": "text", "text": "分析附件"},
+                         {"tag": "img", "image_key": "img_chart"},
+                         {"tag": "media", "file_key": "clip", "image_key": "img_cover"}]],
+            "files": [{"file_key": "file_report", "file_name": "report.txt"}],
+        })
+        self.channel.resource_bodies[(message.id, "img_chart")] = PNG
+        self.channel.resource_bodies[(message.id, "clip")] = b"video"
+
+        await self.app.handle_message(message)
+
+        self.assertEqual(self.channel.download_resource_calls, [
+            ("img_chart", "image", message.id), ("clip", "file", message.id),
+            ("file_report", "file", message.id),
+        ])
+        native = self.runtime.submit_calls[0]["input"]
+        self.assertEqual([type(item) for item in native], [TextInput, ImageInput, TextInput])
+        prefix, metadata = split_attachments(native)
+        self.assertIn("分析附件", prefix)
+        self.assertEqual([item["file_name"] for item in metadata["files"]], ["video.mp4", "report.txt"])
+        self.assertEqual([Path(item["local_path"]).read_bytes() for item in metadata["files"]],
+                         [b"video", b"original document"])
+
+    async def test_oversize_video_rejects_entire_post(self):
+        self.attachments.max_file_bytes = 4
+        message = await self.normalized({"content": [[
+            {"tag": "text", "text": "查看附件"},
+            {"tag": "audio", "file_key": "voice"}, {"tag": "media", "file_key": "clip"},
+        ]]})
+        self.channel.resource_bodies[(message.id, "voice")] = b"ok"
+        self.channel.resource_bodies[(message.id, "clip")] = b"large"
+
+        await self.app.handle_message(message)
+
+        self.assertEqual(self.channel.download_resource_calls, [
+            ("voice", "file", message.id), ("clip", "file", message.id),
+        ])
+        self.assertEqual(self.runtime.submit_calls, [])
+        self.assertEqual(self.retained_batches(), [])
+        self.assertIn("video.mp4", str(self.channel.replies[0][1]))
+        self.assertIn("超过单文件大小限制", str(self.channel.replies[0][1]))
+
     async def test_any_file_download_failure_rejects_whole_input_without_retention(self):
         message = post_message("分析文件", files=[("file_good", "good.txt"), ("file_bad", "bad.txt")])
         self.channel.resource_bodies[(message.id, "file_good")] = b"first file"
@@ -358,6 +504,12 @@ class FileInputChannelTest(unittest.IsolatedAsyncioTestCase):
                 message = post_message(text, message_id=f"om_control_{index}")
                 await self.app.handle_message(message)
                 self.assertIn("不能携带", str(self.channel.replies[-1][1]))
+                video = await self.normalized({"content": [[
+                    {"tag": "text", "text": text}, {"tag": "media", "file_key": "clip"},
+                ]]})
+                await self.app.handle_message(video)
+                self.assertEqual(len(self.channel.replies), 2 * (index + 1))
+                self.assertIn("不能携带", str(self.channel.replies[-1][1]))
         self.assertEqual(self.channel.download_resource_calls, [])
         self.assertEqual(self.runtime.submit_calls, [])
         self.assertEqual(self.runtime.start_goal_calls, [])
@@ -402,6 +554,23 @@ class SideFileInputChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(submitted["skill_names"], ())
         _, metadata = split_attachments(submitted["input"])
         self.assertEqual(Path(metadata["files"][0]["local_path"]).read_bytes(), b"side document")
+
+    async def test_side_voice_keeps_empty_request_and_original_bytes(self):
+        voice = AudioContent(file_key="side_voice")
+        text, resources = flatten_content(voice)
+        message = FakeMessage(
+            text, message_id="om_side_voice", chat_id="oc-direct", thread_id=self.side.topic_id,
+            mentioned_bot=False, raw_content_type="audio", content=voice, resources=resources,
+        )
+        self.channel.resource_bodies[(message.id, voice.file_key)] = b"side recording"
+        await self.app.handle_message(message)
+        self.assertEqual(self.runtime.submit_calls, [])
+        self.assertEqual(self.channel.download_resource_calls, [(voice.file_key, "file", message.id)])
+        submitted = self.runtime.submit_side_calls[0]
+        self.assertEqual(submitted["side_id"], self.side.id)
+        prefix, metadata = split_attachments(submitted["input"])
+        self.assertEqual(plain_prompt_projection(prefix)[0], "")
+        self.assertEqual(Path(metadata["files"][0]["local_path"]).read_bytes(), b"side recording")
 
     async def test_side_rejected_steer_cleans_files_but_unknown_rpc_keeps_them(self):
         for index, error in enumerate((SteerRace("ended"), TurnStartFailed("unknown result"))):

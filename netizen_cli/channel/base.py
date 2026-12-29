@@ -91,11 +91,8 @@ from ..image_inputs import (
     current_message_image_references,
     normalized_message_type,
 )
-from ..prompt_projection import (
-    MATERIAL_MESSAGE_TYPES,
-    MATERIAL_REQUEST,
-    project_preview,
-)
+from ..message_content import FILE_RESOURCE_TYPES, MATERIAL_MESSAGE_TYPES
+from ..prompt_projection import MATERIAL_REQUEST, project_preview
 from ..group_access import GroupAccessService
 from ..projects import ProjectRegistry
 from ..task_text import project_task_text
@@ -527,7 +524,7 @@ class ChannelState:
             # command heads or user-authored Skill invocations.
             bot_open_id = _channel_bot_open_id(self._channel)
             message = file_free_message(message, bot_open_id=bot_open_id)
-            if (normalized_message_type(message) == "file"
+            if (normalized_message_type(message) in FILE_RESOURCE_TYPES
                     or not _body_text(message, bot_open_id=bot_open_id).strip()):
                 return PromptInput(scope=scope, source_id=_message_id(message),
                                    sender_id=_sender_id(message), text="")
@@ -554,7 +551,7 @@ class ChannelState:
     ) -> str:
         bot_open_id = _channel_bot_open_id(self._channel)
         if self._has_current_files(message):
-            if normalized_message_type(message) == "file":
+            if normalized_message_type(message) in FILE_RESOURCE_TYPES:
                 return ""
             message = file_free_message(message, bot_open_id=bot_open_id)
         return project_task_text(

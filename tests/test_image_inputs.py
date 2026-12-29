@@ -4,7 +4,10 @@ import asyncio
 import json
 import unittest
 
-from lark_channel import ImageContent, InboundMessage, MediaContent, PostContent, ResourceDescriptor
+from lark_channel import (
+    AudioContent, FolderContent, ImageContent, InboundMessage, MediaContent, PostContent,
+    ResourceDescriptor, StickerContent,
+)
 
 from tests.support.channel_messages import FakeMessage
 from tests.support.prompt_wrappers import decode_context_prompt
@@ -287,6 +290,36 @@ class ImageReferenceTest(unittest.TestCase):
         video = message("video")
         with self.assertRaisesRegex(UnsupportedPromptMedia, "media"):
             current_message_image_references(video)
+
+    def test_attachment_gate_never_turns_media_into_images(self) -> None:
+        for content in (AudioContent(file_key="voice"), MediaContent(file_key="clip", image_key="cover")):
+            with self.subTest(kind=content.kind):
+                standalone = FakeMessage("", message_id="om_media", raw_content_type=content.kind,
+                                         content=content)
+                post = message("post", post={"content": [[
+                    {"tag": "img", "image_key": "img_actual"},
+                    {"tag": content.kind, "file_key": content.file_key, "image_key": "cover"},
+                ]]})
+                for item in (standalone, post):
+                    with self.assertRaises(UnsupportedPromptMedia):
+                        current_message_image_references(item)
+                self.assertEqual(current_message_image_references(standalone, allow_files=True), ())
+                self.assertEqual(current_message_image_references(post, allow_files=True),
+                                 (ImageReference("current_message", post.id, "img_actual"),))
+
+        for content in (FolderContent(file_key="folder"), StickerContent(file_key="sticker")):
+            with self.subTest(kind=content.kind), self.assertRaisesRegex(
+                UnsupportedPromptMedia, "图片、文件、语音和视频",
+            ):
+                current_message_image_references(
+                    FakeMessage("", message_id="om_other", raw_content_type=content.kind, content=content),
+                    allow_files=True,
+                )
+        for kind in ("file", "audio", "video"):
+            with self.subTest(kind=kind), self.assertRaises(UnsupportedPromptMedia):
+                current_message_image_references(
+                    message("post", resources=[resource(kind, "orphan")]), allow_files=True,
+                )
 
     def test_top_level_post_files_and_folders_are_rejected_with_locale_body(
         self,

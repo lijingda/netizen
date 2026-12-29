@@ -20,7 +20,7 @@ from lark_channel import ImageContent, InboundMessage, PostContent
 
 from .prompt_inputs import PreparedPrompt, PromptImage
 
-from .message_content import MATERIAL_MESSAGE_TYPES, normalized_content_type
+from .message_content import FILE_RESOURCE_TYPES, MATERIAL_MESSAGE_TYPES, normalized_content_type
 
 
 _SUPPORTED_MESSAGE_TYPES = frozenset({"image", "post"})
@@ -95,37 +95,33 @@ def current_message_image_references(
     prompts cannot silently drop non-image resources.  Quoted messages retain
     their existing per-type projection and call :func:`image_references` only
     to add supported pixels. ``allow_files`` is used only after the separate
-    file-input boundary validates the exact ordinary-file AST.
+    file-input boundary validates the exact attachment AST.
     """
 
     message_type = normalized_message_type(message)
     resources = message.resources
-    if message_type == "file" and allow_files:
+    if message_type in FILE_RESOURCE_TYPES and allow_files:
         # The file preparation boundary separately validates exact resources.
         return ()
     if message_type in MATERIAL_MESSAGE_TYPES:
         # Material containers are projected by the shared content layer. Their
         # resource descriptors are not proof of readable child image pixels.
         return ()
+    supported = "图片、文件、语音和视频" if allow_files else "普通图片和富文本图片"
     if message_type == "text":
         if resources:
             raise UnsupportedPromptMedia(
-                "当前消息包含暂不支持的附件；目前仅支持普通图片和富文本图片。"
+                f"当前消息包含暂不支持的附件；目前仅支持{supported}。"
             )
         return ()
     if message_type not in _SUPPORTED_MESSAGE_TYPES:
         raise UnsupportedPromptMedia(
             f"暂不支持这种消息类型（{message_type or 'unknown'}）；"
-            "目前支持文本、普通图片、富文本图片，以及卡片和合并转发材料。"
+            f"目前支持文本、{supported}，以及卡片和合并转发材料。"
         )
     if message_type == "post":
         elements = _selected_post_elements(message)
-        visible_types = _post_visible_resource_types(elements or ())
         has_top_level_attachments = _post_has_top_level_attachments(message)
-        has_unsupported_visible_resource = any(
-            resource_type not in ({"image", "file"} if allow_files else {"image"})
-            for resource_type in visible_types
-        )
         # A missing typed post AST is a contract gap, so retain descriptors as
         # a conservative fallback for rejecting unsupported attachments.  If
         # the AST exists, it is authoritative for the same document/version
@@ -139,16 +135,15 @@ def current_message_image_references(
             ) for resource in resources
         )
         if (
-            (has_top_level_attachments and not allow_files)
-            or has_unsupported_visible_resource
+            (not allow_files and (has_top_level_attachments or _post_has_file_nodes(elements or ())))
             or has_unsupported_fallback_resource
         ):
             raise UnsupportedPromptMedia(
-                "当前消息还包含暂不支持的附件；目前仅支持普通图片和富文本图片。"
+                f"当前消息还包含暂不支持的附件；目前仅支持{supported}。"
             )
     elif any(resource.type != "image" for resource in resources):
         raise UnsupportedPromptMedia(
-            "当前消息还包含暂不支持的附件；目前仅支持普通图片和富文本图片。"
+            f"当前消息还包含暂不支持的附件；目前仅支持{supported}。"
         )
     return image_references(message, source="current_message")
 
@@ -522,21 +517,8 @@ def _post_image_keys(elements: tuple[dict[str, Any], ...]) -> tuple[str, ...]:
     return tuple(keys)
 
 
-def _post_visible_resource_types(
-    elements: tuple[dict[str, Any], ...],
-) -> tuple[str, ...]:
-    result: list[str] = []
-    for element in elements:
-        tag = element.get("tag")
-        if tag == "img":
-            result.append("image")
-        elif tag == "media":
-            result.append("video")
-        elif tag in {"audio", "file"}:
-            result.append(str(tag))
-        elif tag == "md" and _markdown_image_keys_outside_fences(element.get("text")):
-            result.append("image")
-    return tuple(result)
+def _post_has_file_nodes(elements: tuple[dict[str, Any], ...]) -> bool:
+    return any(element.get("tag") in FILE_RESOURCE_TYPES for element in elements)
 
 
 def _markdown_image_keys_outside_fences(value: Any) -> tuple[str, ...]:

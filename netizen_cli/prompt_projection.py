@@ -11,7 +11,9 @@ from types import MappingProxyType
 from typing import Any, Literal
 
 from .card_content import PreparedCardContent
-from .message_content import MATERIAL_MESSAGE_TYPES, TEXT_TYPES, project_message_content
+from .message_content import (
+    FILE_RESOURCE_TYPES, MATERIAL_MESSAGE_TYPES, TEXT_TYPES, project_message_content,
+)
 from .user_questions import QuestionTarget, question_target_payload
 
 
@@ -52,7 +54,7 @@ RUNTIME_GUIDANCE = (
     '群内机器人只收到 @ 它的消息：答复机器人的请求或需要其他机器人处理时，在最终回复中写 <at user_id="ou_…">名称</at>，ID 照抄输入，无则用 Netizen 机器人身份列出群成员获取；仅确认或无需对方再行动时不 @。子 agent 或后台任务运行时，输出文字可能只算进展，@ 不送达，改用该身份另发消息 @。'
 )
 _GUIDANCE_TAG = "netizen_runtime_guidance"
-_SUPPORTED_MESSAGE_TYPES = frozenset({"text", "image", "post", "file"}) | MATERIAL_MESSAGE_TYPES
+_SUPPORTED_MESSAGE_TYPES = TEXT_TYPES | {"image", *FILE_RESOURCE_TYPES} | MATERIAL_MESSAGE_TYPES
 _SUPPORTED_CONTENT_FIDELITY = frozenset(
     {"full_text", "full_multimodal", "visible_text", "bounded_aggregate"}
 )
