@@ -7,6 +7,7 @@ import json
 import threading
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -51,6 +52,7 @@ from lark_oapi.api.im.v1 import (
 from openai_codex import ImageInput, TextInput
 
 from netizen_cli import channel_app
+from netizen_cli.bindings import BindingStore
 from netizen_cli.card_content import extract_card_content, original_card
 from netizen_cli.cards import settings_card, turn_files_card, turn_files_card_from_manifest
 from netizen_cli.domain import FeishuScope, ScopeKind, TurnFileManifestItem
@@ -59,9 +61,11 @@ from netizen_cli.image_inputs import (
     current_message_image_references,
     image_references,
 )
+from netizen_cli.main import build_channel
 from netizen_cli.quoted_context import (
     quoted_message_id,
 )
+from netizen_cli.settings import Settings
 from netizen_cli.turn_files import TurnFile
 from tests.support.codex_policy import CODEX_POLICY
 
@@ -1172,6 +1176,65 @@ class LarkSdkContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(projected.text.endswith("\nCard title\nVisible body"))
         self.assertIn('"message_id": "om_cardkit_v2"', projected.text)
         self.assertIn("未渲染", projected.text)
+
+    async def test_sender_names_only_use_chat_rosters(self) -> None:
+        store = self.enterContext(closing(BindingStore()))
+        channel = build_channel(Settings("cli_contract", "test-secret", Path("."), Path(".")), store)
+        channel.config.transport.kind = "webhook"
+        received, rejected = [], []
+        dispatched = threading.Event()
+
+        def record(events):
+            def handler(event):
+                events.append(event)
+                dispatched.set()
+            return handler
+
+        async def roster(uri, paths, queries):
+            if uri.endswith("/members/bots"):
+                return {"items": [{"bot_id": "ou_other_bot", "bot_name": "Other Bot"}]}
+            return {"items": [{"member_id": "ou_user", "name": "Roster User"}]}
+
+        channel.on(Events.MESSAGE, record(received))
+        channel.on(Events.REJECT, record(rejected))
+        identity = BotIdentity(open_id="ou_bot", name="Netizen")
+        self.enterContext(patch("lark_channel.channel.channel.fetch_bot_identity", return_value=identity))
+        self.enterContext(patch.object(channel, "_raw_tenant_get", roster))
+        contact = self.enterContext(patch("lark_channel.api.contact.v3.resource.user.User.abatch", return_value=None))
+        self.addAsyncCleanup(channel.disconnect)
+        await channel.connect()
+        for name, chat_type, sender, mention in (
+            ("direct", "p2p", "ou_user", False),
+            ("mentioned", "group", "ou_user", True),
+            ("ignored", "group", "ou_user", False),
+            ("bot", "group", "ou_other_bot", True),
+            ("missing", "group", "ou_absent", True),
+        ):
+            now = str(int(time.time() * 1000))
+            payload = {
+                "schema": "2.0",
+                "header": {"event_id": f"evt_{name}", "event_type": "im.message.receive_v1",
+                           "create_time": now, "token": "", "app_id": "cli_contract", "tenant_key": "tenant"},
+                "event": {
+                    "sender": {"sender_id": {"open_id": sender}, "sender_type": "app" if name == "bot" else "user"},
+                    "message": {
+                        "message_id": f"om_{name}", "chat_id": f"oc_{chat_type}", "chat_type": chat_type,
+                        "message_type": "text", "create_time": now,
+                        "content": json.dumps({"text": "@_user_1 hello" if mention else "hello"}),
+                        "mentions": [{"key": "@_user_1", "id": {"open_id": "ou_bot"}, "name": "Netizen"}] if mention else [],
+                    },
+                },
+            }
+            dispatched.clear()
+            status, _ = await channel.handle_webhook_request({}, json.dumps(payload).encode())
+            self.assertEqual(status, 200)
+            self.assertTrue(await asyncio.to_thread(dispatched.wait, 5), name)
+        contact.assert_not_called()
+        self.assertEqual([event.message_id for event in rejected], ["om_ignored"])
+        self.assertEqual([(msg.id, msg.sender.display_name) for msg in received], [
+            ("om_direct", "Roster User"), ("om_mentioned", "Roster User"),
+            ("om_bot", "Other Bot"), ("om_missing", None),
+        ])
 
     async def test_webhook_start_and_message_dispatch_ignore_meeting_features(
         self,

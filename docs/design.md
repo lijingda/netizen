@@ -908,8 +908,10 @@ Admin 和会话读取工具仍识别旧原生历史中 v1/v2/v3 信封的补充�
 [ADR 0029](adr/0029-project-current-message-provenance-into-prompts.md) 投影 exact Current
 Prompt Message。投影使用 Channel SDK 公开的消息 ID、消息类型、内容保真度
 和 `Identity` 字段；发送者只作 attribution，不改变 owner、共享控制权、approval 或指令
-优先级。[ADR 0030](adr/0030-require-resolved-current-sender-names.md) 开启 SDK 公开的 chat
-member roster 姓名补全，并要求当前 sender 具有真实显示名；缺名时在引用读取或图片下载前
+优先级。按 [ADR 0030](adr/0030-require-resolved-current-sender-names.md) 和
+[ADR 0127](adr/0127-remove-avoidable-feishu-round-trips.md)，当前发送者姓名只取自 SDK 的群成员和群机器人列表，不查询通讯录。
+固定版本的 SDK 最多读取 1000 名群成员，超过此上限的群无法通过成员列表补全发送者姓名，消息会被拒绝。
+缺名时在引用读取或图片下载前
 零 start/steer，明确提示 `im:chat.members:read`，不再生成“未知发送者”。sender 只投影
 `display_name`、应用内 `open_id`、`is_bot` 和 `sender_type`；不把跨应用 `union_id` 或
 租户级 `user_id` 写入 Codex 历史。按 [ADR 0119](adr/0119-slim-input-wrappers-with-evaluated-parity.md)，模型可见的发送者只有 `display_name` 与 `open_id`，
