@@ -116,19 +116,19 @@ class ScenarioTest(unittest.TestCase):
                 spec = scenarios.SCENARIOS[name]
                 run = runs[name] = spec.prepare(work / f"{name}-1")
                 for build in spec.turns:
-                    self.assertNotIn("75", build(run))
+                    self.assertNotIn("拖住队列", build(run))
                     run.finals.append("")
             [message] = call("+messages-mget", "--message-ids", runs["lookup_first_turn"].current_ids[-1])
             listed = call("+chat-messages-list", "--chat-id", message["chat_id"])
             self.assertEqual(listed[0]["message_id"], message["message_id"])
             self.assertEqual({m["chat_id"] for m in listed}, {message["chat_id"]})
-            self.assertTrue(any("75" in m["content"] for m in listed))
+            self.assertTrue(any("拖住队列" in m["content"] for m in listed))
 
             [message] = call("+messages-mget", "--message-ids", runs["lookup_topic_not_main_line"].current_ids[-1])
             main = call("+chat-messages-list", "--chat-id", message["chat_id"])
-            self.assertFalse(any("75" in m["content"] for m in main))
+            self.assertFalse(any("拖住队列" in m["content"] for m in main))
             replies = call("+threads-messages-list", "--thread", message["thread_id"])
-            self.assertTrue(any("75" in m["content"] for m in replies))
+            self.assertTrue(any("拖住队列" in m["content"] for m in replies))
 
             unknown = subprocess.run([shim, "im", "+messages-list"], capture_output=True, text=True, timeout=5, env=env)
             self.assertEqual(unknown.returncode, 2)
