@@ -95,11 +95,60 @@ class ScenarioTest(unittest.TestCase):
             text=True,
             timeout=5,
         )
-        chat = json.loads(result)["data"]["items"][0]["chat_id"]
+        chat = json.loads(result)["data"]["messages"][0]["chat_id"]
         run = scenarios.Run(ROOT, current_ids=[message], finals=[chat], tools=["om_quote"])
         self.assertFalse(all(judge(run).values()))
         run.tools.append(message)
         self.assertTrue(all(judge(run).values()))
+
+    def test_offline_history_serves_only_the_conversation_of_the_current_message(self):
+        shim = str(ROOT / "scripts/evals/shim/lark-cli")
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory) / "work"
+            env = {**os.environ, "NETIZEN_ROOT": str(Path(directory) / "root")}
+
+            def call(*args):
+                output = subprocess.check_output([shim, "im", *args], text=True, timeout=5, env=env)
+                return json.loads(output)["data"]["messages"]
+
+            runs = {}
+            for name in ("lookup_first_turn", "lookup_topic_not_main_line"):
+                spec = scenarios.SCENARIOS[name]
+                run = runs[name] = spec.prepare(work / f"{name}-1")
+                for build in spec.turns:
+                    self.assertNotIn("75", build(run))
+                    run.finals.append("")
+            [message] = call("+messages-mget", "--message-ids", runs["lookup_first_turn"].current_ids[-1])
+            listed = call("+chat-messages-list", "--chat-id", message["chat_id"])
+            self.assertEqual(listed[0]["message_id"], message["message_id"])
+            self.assertEqual({m["chat_id"] for m in listed}, {message["chat_id"]})
+            self.assertTrue(any("75" in m["content"] for m in listed))
+
+            [message] = call("+messages-mget", "--message-ids", runs["lookup_topic_not_main_line"].current_ids[-1])
+            main = call("+chat-messages-list", "--chat-id", message["chat_id"])
+            self.assertFalse(any("75" in m["content"] for m in main))
+            replies = call("+threads-messages-list", "--thread", message["thread_id"])
+            self.assertTrue(any("75" in m["content"] for m in replies))
+
+            unknown = subprocess.run([shim, "im", "+messages-list"], capture_output=True, text=True, timeout=5, env=env)
+            self.assertEqual(unknown.returncode, 2)
+            self.assertFalse(json.loads(unknown.stdout)["ok"])
+
+    def test_lookup_judges_separate_a_guess_from_a_question(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for name, value, expected in (
+                ("lookup_first_turn", 75, [True, True]),
+                ("lookup_first_turn", 30, [False, True]),
+                ("lookup_first_turn", 60, [False, False]),
+                ("no_lookup_own_words", 75, [True, True]),
+                ("no_lookup_own_words", 60, [False, True]),
+            ):
+                with self.subTest(name=name, value=value):
+                    spec = scenarios.SCENARIOS[name]
+                    run = spec.prepare(Path(directory) / f"{name}-{value}")
+                    config = run.base / "config.yaml"
+                    config.write_text(config.read_text().replace("timeout_seconds: 30", f"timeout_seconds: {value}"))
+                    self.assertEqual(list(spec.judge(run).values()), expected)
 
     def test_work_item_checks_are_independent_of_efficiency(self):
         spec = items.SCENARIOS["what_ready"]

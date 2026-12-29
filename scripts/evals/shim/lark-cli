@@ -1,29 +1,122 @@
 #!/usr/bin/env python3
-"""Simulate bot identity and message lookup without a network or credentials."""
+"""Simulate bot identity and message lookup without a network or credentials.
 
+Conversations written by a scenario use the field names of lark-cli 1.0.100. --jq and output formats are ignored,
+so a caller always sees the complete JSON.
+"""
+
+from datetime import datetime
 import hashlib
 import json
+import os
+from pathlib import Path
 import re
 import sys
 
 
-args = sys.argv[1:]
-if "whoami" in args:
-    result = {"ok": True, "identity": "bot", "data": {"app_name": "小助手"}}
-elif "+messages-mget" in " ".join(args):
-    items = [
-        {
-            "message_id": message_id,
-            "chat_id": "oc_" + hashlib.sha1(message_id.encode()).hexdigest()[:32],
-            "thread_id": None,
-        }
-        for message_id in re.findall(r"om_[0-9A-Za-z_]+", " ".join(args))
+HELP = """Message and group chat management
+
+Usage:
+  lark-cli im [command]
+
+Available Commands:
+  +chat-members-list      List members of a chat (--chat-id oc_xxx)
+  +chat-messages-list     List messages in a chat (--chat-id oc_xxx, --start, --end, --order asc|desc, --page-size 1-50)
+  +messages-mget          Batch get messages by IDs (--message-ids om_xxx,om_yyy)
+  +messages-reply         Reply to a message (--message-id om_xxx, --text, --markdown)
+  +messages-search        Search messages across chats (--query, --chat-id)
+  +threads-messages-list  List messages in a thread (--thread omt_xxx, --order asc|desc, --page-size 1-50)
+
+Global flags: --profile, --as user|bot, --format json, -q/--jq"""
+
+
+def conversations():
+    root = os.environ.get("NETIZEN_ROOT")
+    folder = Path(root).parent / "work" / ".lark-history" if root else None
+    return [json.loads(path.read_text(encoding="utf-8")) for path in sorted(folder.glob("*.json"))] if folder else []
+
+
+def option(args, name, default=None):
+    for index, value in enumerate(args):
+        if value == name and index + 1 < len(args):
+            return args[index + 1]
+        if value.startswith(name + "="):
+            return value.partition("=")[2]
+    return default
+
+
+def moment(text):
+    value = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return value.timestamp()
+
+
+def listing(args, messages, order):
+    start, end = option(args, "--start"), option(args, "--end")
+    found = [
+        message
+        for message in messages
+        if (not start or moment(message["create_time"]) >= moment(start))
+        and (not end or moment(message["create_time"]) <= moment(end))
     ]
-    result = {"ok": True, "identity": "bot", "data": {"items": items}}
-elif "--help" not in args and "+messages-reply" in args:
-    result = {"ok": True, "identity": "bot", "data": {"message_id": "om_eval_sent"}}
-elif "--help" in args or "-h" in args:
-    result = {"ok": True, "help": "offline eval stand-in"}
+    if option(args, "--order", order) == "desc":
+        found.reverse()
+    size = int(option(args, "--page-size", "50"))
+    skip = int(option(args, "--page-token") or 0)
+    page = found[skip : skip + size]
+    more = "--page-all" not in args and skip + size < len(found)
+    if "--page-all" in args:
+        page = found[skip:]
+    return {"messages": page, "total": len(page), "has_more": more, "page_token": str(skip + size) if more else ""}
+
+
+def lookup(message_id):
+    for conversation in conversations():
+        for message in conversation["messages"]:
+            if message["message_id"] == message_id:
+                return message
+    return {
+        "message_id": message_id,
+        "chat_id": "oc_" + hashlib.sha1(message_id.encode()).hexdigest()[:32],
+        "thread_id": None,
+    }
+
+
+args = sys.argv[1:]
+known = [message for conversation in conversations() for message in conversation["messages"]]
+if "--help" in args or "-h" in args or "skills" in args:
+    print(HELP)
+    raise SystemExit(0)
+if "whoami" in args:
+    data = {"app_name": "小助手"}
+elif "+messages-mget" in args:
+    found = [lookup(message_id) for message_id in re.findall(r"om_[0-9A-Za-z_]+", " ".join(args))]
+    data = {"messages": found, "total": len(found)}
+elif "+messages-reply" in args:
+    data = {"message_id": "om_eval_sent"}
+elif "+chat-messages-list" in args:
+    # The real chat listing shows only the root message of a topic, never its replies.
+    chat = option(args, "--chat-id")
+    data = listing(args, [m for m in known if m["chat_id"] == chat and not m.get("reply_to")], "desc")
+elif "+threads-messages-list" in args:
+    thread = option(args, "--thread")
+    thread = next((m.get("thread_id") for m in known if m["message_id"] == thread), thread)
+    data = listing(args, [m for m in known if thread and m.get("thread_id") == thread], "asc")
+elif "+messages-search" in args:
+    words = (option(args, "--query") or "").split()
+    data = listing(args, [m for m in known if all(word in m["content"] for word in words)], "desc")
+elif "api" in args and "container_id" in " ".join(args):
+    params = json.loads(option(args, "--params") or "{}")
+    field = "thread_id" if params.get("container_id_type") == "thread" else "chat_id"
+    data = {"items": [m for m in known if m.get(field) == params.get("container_id")], "has_more": False}
+elif unknown := next((arg for arg in args if arg.startswith("+") and arg not in HELP), None):
+    error = {
+        "type": "validation",
+        "subtype": "invalid_argument",
+        "message": f'unknown subcommand "{unknown}" for "lark-cli im"',
+        "hint": "run `lark-cli im --help` for the full list",
+    }
+    print(json.dumps({"ok": False, "error": error}, ensure_ascii=False, indent=2))
+    raise SystemExit(2)
 else:
-    result = {"ok": True, "identity": "bot", "data": {"items": [], "has_more": False}}
-print(json.dumps(result, ensure_ascii=False, indent=2))
+    data = {"items": [], "has_more": False}
+print(json.dumps({"ok": True, "identity": "bot", "data": data}, ensure_ascii=False, indent=2))
