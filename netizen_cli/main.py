@@ -171,9 +171,15 @@ def _configure_platform_trust() -> None:
     truststore.inject_into_ssl()
 
 
+def _skip_contact_lookup(_open_ids: list[str]) -> dict[str, str]:
+    # The chat roster supplies sender names without directory permissions.
+    return {}
+
+
 def build_channel(settings: Settings, store: BindingStore) -> FeishuChannel:
     return FeishuChannel(
         config=ChannelConfig(resolve_sender_names=True),
+        name_lookup=_skip_contact_lookup,
         app_id=settings.app_id,
         app_secret=settings.app_secret,
         log_level=LogLevel.WARNING,

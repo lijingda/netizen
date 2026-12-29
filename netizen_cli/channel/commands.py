@@ -26,7 +26,7 @@ from ..cards import (
     delete_binding_card,
     rename_binding_card,
 )
-from .messages import public_chat_kind as _public_chat_kind
+from .messages import chat_kind_from_mode
 from ..cards.status import (
     context_usage_line, model_status_lines, decode_status_command, session_status_card,
 )
@@ -100,7 +100,7 @@ class CommandChannel(CardControlChannel):
             # Establish the real reply location before any further I/O. Chat
             # type is also required for /config and /status inside topics.
             origin = replace(origin, conversation=_CardReplyConversation(topic_id))
-            chat_kind = _public_chat_kind(await self._channel.get_chat_info(chat_id))
+            chat_kind = chat_kind_from_mode(await self._channel.get_chat_mode(chat_id))
             if chat_kind not in {"p2p", "group"}:
                 raise CardActionError("无法判断状态卡所在聊天类型，请重新发送 /status。")
             scope = scope_from_fetched_card(

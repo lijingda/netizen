@@ -908,8 +908,10 @@ Admin 和会话读取工具仍识别旧原生历史中 v1/v2/v3 信封的补充�
 [ADR 0029](adr/0029-project-current-message-provenance-into-prompts.md) 投影 exact Current
 Prompt Message。投影使用 Channel SDK 公开的消息 ID、消息类型、内容保真度
 和 `Identity` 字段；发送者只作 attribution，不改变 owner、共享控制权、approval 或指令
-优先级。[ADR 0030](adr/0030-require-resolved-current-sender-names.md) 开启 SDK 公开的 chat
-member roster 姓名补全，并要求当前 sender 具有真实显示名；缺名时在引用读取或图片下载前
+优先级。按 [ADR 0030](adr/0030-require-resolved-current-sender-names.md) 和
+[ADR 0127](adr/0127-remove-avoidable-feishu-round-trips.md)，当前发送者姓名只取自 SDK 的群成员和群机器人列表，不查询通讯录。
+固定版本的 SDK 最多读取 1000 名群成员，超过此上限的群无法通过成员列表补全发送者姓名，消息会被拒绝。
+缺名时在引用读取或图片下载前
 零 start/steer，明确提示 `im:chat.members:read`，不再生成“未知发送者”。sender 只投影
 `display_name`、应用内 `open_id`、`is_bot` 和 `sender_type`；不把跨应用 `union_id` 或
 租户级 `user_id` 写入 Codex 历史。按 [ADR 0119](adr/0119-slim-input-wrappers-with-evaluated-parity.md)，模型可见的发送者只有 `display_name` 与 `open_id`，
@@ -2182,9 +2184,8 @@ Channel 按 exact native Turn ID 在内存管理普通/Side Turn 的 Lifecycle R
 `THINKING` create/delete 或周期调度，但 `Typing`、`OnIt`、终态表情与 steer 文字 fallback
 语义不变。
 
-普通或 Side Turn 到达终态后先冻结已启用的 presenter，再按 completed/failed/interrupted
-完成
-表情或卡片，最后投递/更新结果。所有展示操作均为尽力而为，不把展示失败误报为 Codex
+普通、Side 和 Goal Turn 到达终态后，表情收尾与结果投递并发进行，两者都结束后才算投递完成。
+表情仍按停止闪烁、添加终态表情、删除运行表情的顺序处理。所有展示操作均为尽力而为，不把展示失败误报为 Codex
 后端失败。强制 kill 可能留下当时可见的运行态表情或未终结卡片；正常终态会清理表情并
 终结可用卡片。正常 shutdown 先按既有生命周期请求停止；展示层关闭时，对仍打开的普通、Goal 和 Side
 展示并发收尾：过程消息补齐 END、写入最终列表并以 `timeout` 完成，卡片标明结果未知，
@@ -3793,8 +3794,8 @@ Projects 不逐行渲染 Registry，而是在一个表单中选择 Project 和�
 重绘原 Projects 分区。按钮 value 携带版本化 Scope envelope，回调严格拒绝未知字段
 和 stale revision；topic ID 不从 chat ID 推断。这些 Projects 表单提交未使用 callback
 value 的 Scope envelope，因此提交时通过 Channel SDK 的公开
-`fetch_message()` 读取原卡片的 `thread_id`，无 topic 时再用公开 `get_chat_info()`
-区分单聊和群聊。固定 SDK 在 P2P 上可能返回 `chat_type=unknown`、
+`fetch_message()` 读取原卡片的 `thread_id`，无 topic 时再用公开的 `get_chat_mode()`
+区分单聊和群聊，SDK 将成功结果缓存 24 小时。固定 SDK 在 P2P 上可能返回 `chat_type=unknown`、
 `chat_mode=p2p`；`chat_type=private/public` 是群可见性，不能当作私聊。公开
 `chat_mode=group/topic` 均归一化为群聊，`p2p` 才是私聊；定时管理与 Channel 共用
 这一判断。查询失败或模式未知即 fail closed，不增加

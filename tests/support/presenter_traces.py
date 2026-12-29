@@ -37,7 +37,7 @@ def delivery_recorder(channel, stack, *, include_reads=False):
 
     methods = ("reply", "send", "update_card", "upload_media", "add_reaction", "remove_reaction")
     if include_reads:
-        methods += ("fetch_message", "get_chat_info", "download_resource")
+        methods += ("fetch_message", "get_chat_info", "get_chat_mode", "download_resource")
         if hasattr(channel, "get_chat_members"):
             methods += ("get_chat_members",)
     for name in methods:
@@ -51,8 +51,16 @@ def _encode_media(value):
     raise TypeError(f"Unexpected transport value {type(value).__name__}")
 
 
+def delivery_streams(events):
+    reactions, content = [], []
+    for event in events:
+        stream = reactions if event[0] in ("add_reaction", "remove_reaction") else content
+        stream.append(event)
+    return reactions, content
+
+
 def expect_presenter_trace(case, fixture, name, *, reference=FIXTURE, expected_edits=None, stack=None, process_mode=False):
-    """Compare the complete ordered trace after the scenario finishes."""
+    """Check reaction order and content order independently."""
     if stack is None:
         stack = case.enterContext(ExitStack())
     nonces = itertools.count(1)
@@ -69,7 +77,7 @@ def expect_presenter_trace(case, fixture, name, *, reference=FIXTURE, expected_e
         expected = json.loads(reference.read_text(encoding="utf-8"))[name]
         if expected_edits:
             expected_edits(expected)
-        case.assertEqual(expected, actual, name)
+        case.assertEqual(delivery_streams(expected), delivery_streams(actual), name)
 
     stack.callback(compare)
     return events

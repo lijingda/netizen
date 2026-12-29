@@ -478,6 +478,7 @@ class CronChatTargetsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.store.schedules.list(app_id="app")), ())
         self.management.schedules.form_options.assert_not_awaited()
         self.channel.get_chat_info.assert_not_awaited()
+        self.assertEqual(self.channel.chat_mode_calls, [])
         self.store.query_bindings.assert_not_awaited()
 
     async def test_unreadable_saved_target_opens_id_form_preserving_settings_and_can_be_corrected(self):

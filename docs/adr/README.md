@@ -114,7 +114,7 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 | [0011](0011-support-feishu-quoted-message-context.md) | 支持飞书逐条引用消息上下文 | 功能契约 | 有效 | 被 [0029](0029-project-current-message-provenance-into-prompts.md)、[0039](0039-add-binding-scoped-mention-catch-up-context.md)、[0055](0055-upgrade-and-requalify-lark-channel-sdk-140.md)、[0064](0064-share-card-and-forward-content-projection.md)、[0099](0099-project-original-card-content-with-bounded-component-adapter.md)、[0119](0119-slim-input-wrappers-with-evaluated-parity.md) 修订 |
 | [0015](0015-support-native-image-inputs-for-message-and-quote.md) | 支持普通消息与逐条引用中的原生图片输入 | 功能契约 | 有效 | 被 [0029](0029-project-current-message-provenance-into-prompts.md)、[0039](0039-add-binding-scoped-mention-catch-up-context.md)、[0055](0055-upgrade-and-requalify-lark-channel-sdk-140.md)、[0064](0064-share-card-and-forward-content-projection.md) 修订 |
 | [0029](0029-project-current-message-provenance-into-prompts.md) | 把当前飞书消息来源投影到每次 Prompt | 架构决策 | 有效 | 被 [0030](0030-require-resolved-current-sender-names.md)、[0039](0039-add-binding-scoped-mention-catch-up-context.md)、[0061](0061-schedule-ordinary-threads-in-feishu-topics.md)、[0064](0064-share-card-and-forward-content-projection.md)、[0119](0119-slim-input-wrappers-with-evaluated-parity.md) 修订 |
-| [0030](0030-require-resolved-current-sender-names.md) | 要求当前 Prompt 消息有可解析的发送者姓名 | 功能契约 | 有效 | 被 [0039](0039-add-binding-scoped-mention-catch-up-context.md)、[0061](0061-schedule-ordinary-threads-in-feishu-topics.md)、[0081](0081-coordinate-ordinary-sessions-with-native-external-messages.md) 修订 |
+| [0030](0030-require-resolved-current-sender-names.md) | 要求当前 Prompt 消息有可解析的发送者姓名 | 功能契约 | 有效 | 被 [0039](0039-add-binding-scoped-mention-catch-up-context.md)、[0061](0061-schedule-ordinary-threads-in-feishu-topics.md)、[0081](0081-coordinate-ordinary-sessions-with-native-external-messages.md)、[0127](0127-remove-avoidable-feishu-round-trips.md) 修订 |
 | [0039](0039-add-binding-scoped-mention-catch-up-context.md) | 为普通 Binding 增加 @ 时补充期间消息的上下文模式 | 架构决策 | 已被 [0126](0126-read-group-history-on-demand-instead-of-catch-up.md) 取代 | 被 [0046](0046-add-opt-in-binding-task-feedback.md)、[0064](0064-share-card-and-forward-content-projection.md)、[0070](0070-schedule-inputs-in-existing-bindings.md)、[0071](0071-answer-native-questions-through-binding-input.md)、[0073](0073-create-sessions-from-chat-defaults.md)、[0082](0082-restore-archived-sessions-from-exact-native-results.md)、[0119](0119-slim-input-wrappers-with-evaluated-parity.md) 修订 |
 | [0064](0064-share-card-and-forward-content-projection.md) | 统一卡片与转发材料的输入投影 | 功能契约 | 有效 | 被 [0099](0099-project-original-card-content-with-bounded-component-adapter.md) 修订 |
 | [0071](0071-answer-native-questions-through-binding-input.md) | 将原生结构化问题的回答作为原会话普通输入 | 架构决策 | 有效 | 被 [0072](0072-share-question-interaction-across-binding-and-side.md) 修订 |
@@ -124,6 +124,7 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 | [0118](0118-carry-runtime-guidance-in-each-input-wrapper.md) | 在每条输入的来源包装中携带运行环境提示 | 架构决策 | 有效 | 修订 [0115](0115-collaborate-with-other-bots-through-feishu-mentions.md) |
 | [0119](0119-slim-input-wrappers-with-evaluated-parity.md) | 精简输入来源包装，并以真实模型评测守住效果 | 架构决策 | 有效 | 修订 [0011](0011-support-feishu-quoted-message-context.md)、[0029](0029-project-current-message-provenance-into-prompts.md)、[0039](0039-add-binding-scoped-mention-catch-up-context.md)、[0096](0096-read-admin-conversations-through-summary-turn-pages.md)；被 [0126](0126-read-group-history-on-demand-instead-of-catch-up.md) 修订 |
 | [0126](0126-read-group-history-on-demand-instead-of-catch-up.md) | 去掉 @ 时补充期间消息的上下文模式，改由 Agent 按需读取 | 架构决策 | 有效 | 取代 [0039](0039-add-binding-scoped-mention-catch-up-context.md)，修订 [0070](0070-schedule-inputs-in-existing-bindings.md)、[0073](0073-create-sessions-from-chat-defaults.md)、[0078](0078-fork-persistent-sessions-and-trust-native-lifecycle-results.md)、[0097](0097-fork-into-chat-main-lines-with-replacement-confirmation.md)、[0119](0119-slim-input-wrappers-with-evaluated-parity.md) |
+| [0127](0127-remove-avoidable-feishu-round-trips.md) | 结果不等待表情，发送者姓名只取自群成员列表 | 架构决策 | 有效 | 修订 [0030](0030-require-resolved-current-sender-names.md) |
 
 ## 回复、Activity 与本轮文件
 
@@ -219,4 +220,4 @@ ADR 可以很短，一段话说清背景、决定和理由即可。
 
 ## 统计
 
-共 115 个 ADR：架构决策 82 个，功能契约 31 个，升级记录 2 个；其中 105 个有效，10 个已被取代。
+共 127 个 ADR：架构决策 94 个，功能契约 31 个，升级记录 2 个；其中 116 个有效，11 个已被取代。

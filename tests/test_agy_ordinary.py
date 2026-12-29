@@ -320,6 +320,7 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
             await owner
         (self.directory / "release").touch()
         await self.until(lambda: ("opener", "observed final") in self.transport.replies)
+        await asyncio.wait_for(self.runtime._delivery.drain(), 4)
         self.assertEqual(self.transport.reactions, [("opener", "Typing"), ("opener", "DONE")])
 
     async def test_gates_rechecked_after_native_attachment_before_first_prompt(self):
@@ -489,8 +490,9 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
             await self.runtime._delivery.drain()
         expected = ["running-card", "late-background-card", "second-card"] if during_post else ["running-card", "second-card"]
         self.assertEqual([anchor for anchor, _ in self.transport.updates], expected)
-        self.assertEqual(self.transport.reactions, [("first", "Typing"), ("first", "DONE"),
-                                                   ("next", "Typing"), ("next", "DONE")])
+        self.assertEqual(len(self.transport.reactions), 4)
+        for message in ("first", "next"):
+            self.assertEqual([emoji for anchor, emoji in self.transport.reactions if anchor == message], ["Typing", "DONE"])
 
     async def test_supersession_cancels_a_pending_destination_lookup_before_publication(self):
         await self.supersede_background(during_post=False)
@@ -942,4 +944,5 @@ class AgyChannelTests(AgyChannelFixture, ScriptedAcpTest):
         self.assertEqual(self.transport.reactions, [("opener", "Typing")])
         (self.directory / "release").touch()
         await self.until(lambda: ("opener", "settled") in self.transport.replies)
+        await asyncio.wait_for(self.runtime._delivery.drain(), 4)
         self.assertEqual(self.transport.reactions, [("opener", "Typing"), ("opener", "DONE")])

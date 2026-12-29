@@ -90,12 +90,12 @@ class CompletionPresentationChannel(ChannelReplies):
             logger.exception("failed to park unavailable Turn progress card")
         await self._reply(event.target.origin, event.notice)
 
-    async def _present_run_end(self, event: RunEnded) -> None:
+    def _present_run_end(self, event: RunEnded) -> asyncio.Task[None]:
         run = event.target.key
         self._progress_cards.end_process_run(run, "error" if event.status == "failed" else "done")
         reaction = {"completed": constants.DONE_REACTION, "interrupted": constants.INTERRUPTED_REACTION,
                     "failed": constants.ERROR_REACTION}[event.status]
-        await self._finish_task_reactions(event.target.origin, run.turn_id, reaction)
+        return asyncio.create_task(self._finish_task_reactions(event.target.origin, run.turn_id, reaction))
 
     async def _terminal_partials(self, outcome: TurnResult) -> _PartialAnswerDelivery:
         def reply(post: OutboundPost) -> Awaitable[SendResult]:
@@ -117,7 +117,21 @@ class CompletionPresentationChannel(ChannelReplies):
                       outcome.thread_id, outcome.turn_id, outcome.physical_turn_id,
                   ))
         partial_delivery = await self._terminal_partials(outcome)
-        await self._present_run_end(outcome.end)
+        reactions = self._present_run_end(outcome.end)
+        try:
+            await self._deliver_task_result(outcome, file_evidence, silent, partial_delivery)
+        except asyncio.CancelledError:
+            reactions.cancel()
+            raise
+        finally:
+            error, = await asyncio.gather(reactions, return_exceptions=True)
+            if isinstance(error, Exception):
+                logger.error("terminal reactions failed", exc_info=error, extra=outcome.target.key.log_context)
+
+    async def _deliver_task_result(
+        self, outcome: TurnResult, file_evidence: Callable[[], FileEvidence],
+        silent: bool, partial_delivery: _PartialAnswerDelivery,
+    ) -> None:
         task_files = _TaskFiles()
         prepared_response = None
         if not silent and outcome.status == "completed":

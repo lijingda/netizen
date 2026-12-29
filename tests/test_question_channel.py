@@ -88,14 +88,16 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(elements(card, "button"), [])
 
     async def test_late_answer_starts_ordinary_input_with_real_operator_and_new_anchor(self):
-        def markdown_questions(trace):
+        def expected_edits(trace):
+            self.assertEqual(trace[1][0], "get_chat_info")
+            trace[1][0] = "get_chat_mode"
             receipt = trace[3][1][1]["card"]
             submission = trace[5][1][1]
             submission["config"]["width_mode"] = "default"
             for card in (receipt, submission):
                 card["body"]["elements"][0] = {"tag": "markdown", "content": "问题\n\nShould we use $unselected?"}
 
-        expect_presenter_trace(self, self.fx, "question_answer", expected_edits=markdown_questions)
+        expect_presenter_trace(self, self.fx, "question_answer", expected_edits=expected_edits)
         self.enterContext(patch("netizen_cli.cards.questions.uuid4", return_value=UUID(int=1)))
         self.queue_anchor()
         await self.app.handle_card_action(self.event())

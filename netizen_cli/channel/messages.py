@@ -14,7 +14,10 @@ def public_chat_kind(chat_info: object) -> str | None:
     chat_type = getattr(chat_info, "chat_type", None)
     if chat_type in {"group", "p2p"}:
         return chat_type
-    chat_mode = getattr(chat_info, "chat_mode", None)
+    return chat_kind_from_mode(getattr(chat_info, "chat_mode", None))
+
+
+def chat_kind_from_mode(chat_mode: str | None) -> str | None:
     if chat_mode in {"group", "topic"}:
         return "group"
     return "p2p" if chat_mode == "p2p" else None

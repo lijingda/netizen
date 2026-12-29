@@ -1484,6 +1484,7 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.channel.updates), updates)
         self.assertIn("不一致", str(self.channel.replies[-1]))
         self.channel.get_chat_info.assert_not_awaited()
+        self.assertEqual(self.channel.chat_mode_calls, [])
 
     async def test_manager_pause_and_delete_clear_selection_without_changing_filter(self):
         plan_id = self.fixture.manager_plan("唯一任务")

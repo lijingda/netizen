@@ -27,7 +27,7 @@ from ..cards import (
     error_card,
     scope_from_fetched_card,
 )
-from .messages import public_chat_kind as _public_chat_kind
+from .messages import chat_kind_from_mode
 from ..domain import ChatConversation
 from .question_inputs import CardAnswerOrigin, card_answer_sender, fetch_exact_card
 from .topics import TopicPublishError, send_topic_message
@@ -183,7 +183,7 @@ class QuestionChannel(ScheduleChannel):
                         "无法核验原问题卡片，本次回答尚未交给 Codex。无需修改答案；"
                         "请稍后重试，若仍失败，请在原会话直接发送回答并联系管理员检查消息读取权限。"
                     )
-                chat_kind = _public_chat_kind(await self._channel.get_chat_info(chat_id))
+                chat_kind = chat_kind_from_mode(await self._channel.get_chat_mode(chat_id))
                 try:
                     scope = scope_from_fetched_card(
                         app_id=self._app_id, callback_chat_id=chat_id,
