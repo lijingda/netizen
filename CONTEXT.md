@@ -74,7 +74,7 @@ _Avoid_：说 agy 时用 Turn
 
 **Thread Binding / Agent 会话（会话）**：Scope 内的 Channel 记录，保存本地 ID、Project alias、
 可空的原生会话 ID（Codex Thread ID 或 agy session ID）、可选的 Binding Turn Settings、
-Binding Task Feedback、Mention Context Mode、对应 revision、creator 和时间。它不复制
+Binding Task Feedback、对应 revision、creator 和时间。它不复制
 原生历史或已生效的原生配置。
 
 **Active Binding**：Scope 中普通消息默认进入的 Binding。`/new`、`/resume` 只切换
@@ -119,7 +119,7 @@ Project、worktree 使用方式与显式会话配置意图。配置属于聊天�
 会话或 Side 的 Parent。Binding 须仍是当前选中的会话，Side 须仍存活且可接收输入。
 
 **Card Answer / 卡片回答**：参与者在问题卡片中明确提交给原会话的一次输入。
-回答者是实际提交者；机器人发送的回答记录（回答回执）是这次输入的上下文与反馈锚点，
+回答者是实际提交者；机器人发送的回答记录（回答回执）是这次输入的反馈锚点，
 不表示 Codex 已接收答案或完成处理。
 
 **Parent Binding**：创建 Side 时捕获的 exact active、materialized Binding。后续 Scope
@@ -239,19 +239,6 @@ _Avoid_：“本轮改动”“Codex 改动”“会话 diff”。
 **Task Text / 任务正文**：当前消息交给 Codex 的任务内容，不包含已消费的任务命令头，
 但包含任务中每一次提及及其相对位置，包括接收消息的机器人自身。它与用于命令、Skill
 解析和准入的文本用途不同；正文表示的优化不重新定义这些既有行为。
-
-**Mention Context Mode / @ 上下文模式**：普通 Binding 对一次请求选择的上下文
-范围；`current-only` 只使用当前消息，`catch-up` 还补充同一 Scope 中上一条 Context
-Boundary 之后的 eligible participant messages。原会话定时输入沿用该选择；未 @ 消息
-仍不自行触发任务。
-
-**Context Boundary / 上下文边界**：`catch-up` Binding 上最近一次被原生 Runtime 成功
-接受的输入所对应的 exact 飞书消息锚点。普通消息使用 Current Prompt Message，原会话
-定时输入使用触发锚点，卡片回答使用新的回答回执；它不是机器人回复完成时间。
-
-**Supplemental Context Message / 补充上下文消息**：`catch-up` 为当前显式 @ 请求读取的
-历史参与者消息；它只作 inert background，不是 Current Prompt、Control Intent 或 Skill
-invocation。
 
 **Completion Origin / 完成投递锚点**：本次任务的运行态展示与最终回复所依附的飞书消息。
 它通常是当前 Prompt 消息；Side 首轮则是新话题中的问题 seed，且不反向定义模型请求来源。
@@ -447,9 +434,9 @@ JSONL/SQLite 格式。
 
 **Channel Database**：`channel.sqlite3`，只保存 Scope、Binding、Project Registry、
 schema version、Channel SDK dedup TTL key、Binding 上可选的 Binding Turn Settings
-目录 ID、Binding Task Feedback、Mention Context Mode 与 exact Context Boundary
-metadata、受管 Worktree 身份与创建回执、Project 登记代次和会话 worktree 选择/关联，
-以及不含 native ID/content 的 Side Topic Route/墓碑；不保存补充消息正文、
+目录 ID、Binding Task Feedback 与对应版本、
+受管 Worktree 身份与创建回执、Project 登记代次和会话 worktree 选择/关联，
+以及不含 native ID/content 的 Side Topic Route/墓碑；不保存消息正文、
 解析后的 wire value、Codex 已生效配置、Turn Activity Projection、Progress Card session、
 普通 Thread 订阅状态或空闲 timer。
 

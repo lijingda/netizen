@@ -56,7 +56,7 @@ linked design section or ADR; read them before changing that boundary.
   timing. Define modules in Netizen terms. In review, [apply the withdrawal test](docs/adr/0111-define-an-extensible-backend-contract.md#5-结构规则):
   removing a backend may change only its wiring, setup, packaging and whole exclusive units outside its own code.
 - Delegate native-owned semantics (ADR 0112). First check host-owned state (owner
-  gate, capability items, Scope/Binding identity, captured version, cursor, stop,
+  gate, capability items, Scope/Binding identity, captured version, stop,
   lifecycle and unknown occupancy) and reject before writing if any fails. Then, for
   native-owned behavior such as busy handling, configuration validity or permissions,
   send the request and map the native response. Pre-reject only when a native response
@@ -86,8 +86,8 @@ linked design section or ADR; read them before changing that boundary.
   documented gate, scope and removal trigger; model upgrades do not replace gates. Do
   not add a generic/private RPC gateway, parse CLI output, patch SDK internals, copy
   protocol models, or signal arbitrary processes. A new gap requires an accepted ADR
-  and a removal trigger. Outside that table, message-history reads stay the narrow typed
-  read-only `lark-oapi` port (ADR 0039), and Admin OAuth/ticket HTTP stays the narrow
+  and a removal trigger. Outside that table, topic reply anchor lookup uses the narrow
+  typed read-only `lark-oapi` port (ADR 0126), and Admin OAuth/ticket HTTP stays the narrow
   exception of [ADR 0080](docs/adr/0080-authenticate-admins-with-feishu-identities.md).
 - The native agent controls model, tools, Skills, MCP, sandboxing, permissions and
   environment policy. Netizen's public overrides are only those documented for each

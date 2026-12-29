@@ -1,5 +1,6 @@
 ---
-status: accepted
+status: superseded
+superseded_by: 0126
 date: 2026-08-24
 amends: 0011, 0015, 0016, 0029, 0030
 related: 0001, 0004, 0021

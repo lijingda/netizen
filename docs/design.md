@@ -71,7 +71,7 @@ ServiceCore 按实例后端静态装配普通会话、停服和管理接口。�
 
 | 入口 | 执行过程与结果归属 |
 | --- | --- |
-| 空闲会话收到普通消息 | 验证消息归属、引用、图片和所选上下文，按后端校验可用能力与会话配置，创建或精确恢复原生会话；本次执行的结果回到原请求的投递锚点。 |
+| 空闲会话收到普通消息 | 验证消息归属、引用和图片，按后端校验可用能力与会话配置，创建或精确恢复原生会话；本次执行的结果回到原请求的投递锚点。 |
 | 运行中的会话收到普通消息 | 核对捕获的目标和追加资格，输入并入当前执行。结果仍投递到开启该次执行的位置。 |
 | 定时计划到期或手动触发 | 唯一 Scheduler 认领到期点或手动请求；新话题目标创建普通持久 Binding 并提交初始 Turn，原会话目标固定 exact Binding 并按普通消息 start/steer。两者都不切换来源当前会话。 |
 
@@ -143,7 +143,7 @@ Project 是归属与默认目录；lazy Binding 保存显式 `working_cwd`/`work
 提交入口的 cwd 仅表达新建 Thread 的目录意图；Runtime 在取得或复用 Thread 时确定
 执行目录：新建采用选定目录，恢复读取本次原生 cwd，复用活动 Thread 则同时复用其
 已确认目录。调用方不再为已有 Thread 提前读取或传递执行目录。
-恢复后目录未知、无效或读取超时只拒绝本条未发送输入，不推进 Context Boundary 或自动重试；
+恢复后目录未知、无效或读取超时只拒绝本条未发送输入，不自动重试；
 已确认目录同步到 exact-native 关联及 Worktree 删除准入，已恢复但未提交的订阅按 idle 策略释放。
 ordinary/Goal、Skill、Side、持久 fork、模型创建、已有 Binding 定时输入及相对文件/图片
 解析均使用实际目录；新话题定时计划使用独立工作区策略。目录缺失时保留历史和原 cwd、
@@ -240,7 +240,7 @@ Codex 以精确物理 Turn 为执行单位，会话流后端按原生协议的�
 | 会话身份与写入目标 | 首次执行之前或之时得到稳定的原生会话 ID，可以按该 ID 续接。在输入可能生效之前，宿主在本实例内唯一登记 Binding 到原生写入目标的关系；冲突和不确定的结果按原生会话的所有权语义处理。 |
 | 实际工作目录 | 续接以原会话 ID 为目标。对已物化的会话，最迟在依赖 cwd 的准备或新输入写入之前，从该会话的原生元数据或恢复结果核实实际 cwd；恢复需要调用方指定 cwd 时，先核实这个值。 |
 | 执行身份 | 提交、观察和停止都能区分本次执行和后继执行，机制须写明。 |
-| 接受判定 | 每次写入的结果是已接受（能归属到这条输入的正证）、明确未投递或效果未知。正证可以晚到，最晚与终态同时到达，之前为“未定”。只有正证才推进群聊游标。未定期间保留准确目标，拒绝会覆盖它的新输入，停止仍可执行。 |
+| 接受判定 | 每次写入的结果是已接受（能归属到这条输入的正证）、明确未投递或效果未知。正证可以晚到，最晚与终态同时到达，之前为“未定”。未定期间保留准确目标，拒绝会覆盖它的新输入，停止仍可执行。 |
 | 终态与结果 | 每个由输入启动的执行，有能归属到它的终态，以及结果正文或明确的“无正文”、失败原因。正文只按原生身份或原生协议的归属规则归属。每条输入各有接受判定。并入模型共用原执行的终态和投递锚点；接续模型按各自请求分别确认终态，向各自的原请求位置投递。 |
 | 重检 | 观测丢失时按原执行身份有界核验；仍未知时隔离这个 Binding。若后端确认执行进程已经退出，则释放该代次的占用，悬而未决的输入按效果未知处理，展示如实收尾，等待中的请求失效。旧代次回调不能作用于新执行。 |
 | 停止 | 停止落地时只作用于目标执行。原生停止不带执行身份时，由原生协议或宿主保证停止生效之前后继执行不可能开始。附带停止的后台工作须在入口说明。没有待确认的输入时，后端可以报告“已发送、无法确认”；各入口显示同一结果，准入保持开放。 |
@@ -254,7 +254,7 @@ Codex 以精确物理 Turn 为执行单位，会话流后端按原生协议的�
 
 运行中追加分为两种模型。**并入**：后一条输入并入正在执行的那一轮，共用终态和投递锚点，对应下表的“运行中追加”模块；并入模型和要求精确物理轮次的入口仍须携带可核验的执行身份。**接续**：每条输入是对精确会话的独立请求，各有终态，后一条可以接手前一条的工作；提交前观察到会话换代时旧捕获失效，提交之后的原生竞态可以让这次请求成为一次新的执行。接续属于“由原生逐条应答”。
 
-宿主先核验自己的状态：所有者门禁、能力项、Scope 与 Binding 身份、捕获版本、群聊游标，以及停止、生命周期和未知占用，任何一项不满足就在写入前拒绝。之后，原生已实现的语义（忙时处理、配置是否合法、权限、会话状态）交给原生决定，宿主发出请求并按应答映射，不重复判断。只有原生应答不能证明发生了什么、委托会产生无法归属或无法撤销的效果时，宿主才前置拒绝。见 [ADR 0112](adr/0112-delegate-native-semantics-and-defer-antigravity.md)。
+宿主先核验自己的状态：所有者门禁、能力项、Scope 与 Binding 身份、捕获版本，以及停止、生命周期和未知占用，任何一项不满足就在写入前拒绝。之后，原生已实现的语义（忙时处理、配置是否合法、权限、会话状态）交给原生决定，宿主发出请求并按应答映射，不重复判断。只有原生应答不能证明发生了什么、委托会产生无法归属或无法撤销的效果时，宿主才前置拒绝。见 [ADR 0112](adr/0112-delegate-native-semantics-and-defer-antigravity.md)。
 
 ### 能力模块
 
@@ -267,7 +267,6 @@ Codex 以精确物理 Turn 为执行单位，会话流后端按原生协议的�
 | 模块 | 能力项与语义 | 主要入口 | Codex 边界 | agy |
 | --- | --- | --- | --- | --- |
 | 核心普通会话 | 上节所述；另含本地 Scope/Binding 索引、当前指针和准确控制 | `NEW`、`ACTIVATE`、`STOP`、`RECHECK`、`STATUS` 的基本状态、`LIST` 的本地与 lazy 列表、`CONTEXT` 的宿主字段 | 普通会话端口，精确物理 Turn | 会话流 |
-| 群聊补齐 | 下次 @ 时读取期间的群聊讨论，输入确认后推进游标 | 群聊输入、会话和默认设置 | 开放 | 关闭 |
 | 运行中追加 | 并入模型：忙时把输入并入仍在执行的那一轮并取得确认 | 普通输入、Side 输入 | 普通会话端口，Side 由 Side 端口提交 | 开放，输入并入当前执行 |
 | 状态与计量 | 状态中的模型、上下文用量、订阅、后台工作等可选字段，各带来源与采样时间 | `STATUS` | 状态端口分别提供模型、上下文、订阅和已登记后台 terminal 数 | 模型、上下文用量、后台工作 |
 | 会话目录 | 活动分页、归档分页、指定 ID 摘要、摘要中的首条消息预览分别声明；检索、排序也各有独立资格 | `LIST`、`ARCHIVED`、`HISTORY`（摘要门禁）、Admin 会话目录 | 目录端口，活动与归档页、摘要、预览、检索和排序 | 活动页按原生顺序；摘要在有界列表读取中按 ID 查找，没有预览 |
@@ -348,15 +347,12 @@ Codex 以精确物理 Turn 为执行单位，会话流后端按原生协议的�
 
 Scope 分为 P2P、群聊主线和真实 topic。Binding 保存本地 UUID、Scope、Project
 alias、可空 write-once native Thread ID、可选的 Binding-scoped Model/Effort/Speed
-目录 ID、settings revision、Mention Context Mode、Context Boundary、context revision、
-creator 和时间；Scope 只保存 active Binding 指针。默认只带当前消息（`current-only`）。只有后端开放群聊补齐时，普通群聊
-主线与群话题才可改选 `catch-up`。Side 不是普通
-Binding，也不形成配置继承链；创建时冻结 Parent 当时的 Model/Effort/Speed 与 Task
-Feedback，之后独立，Mention Context Mode 固定为 current-only。
+目录 ID、settings revision、creator 和时间；Scope 只保存 active Binding 指针。
+Side 不是普通 Binding，也不形成配置继承链；创建时冻结 Parent 当时的 Model/Effort/Speed 与 Task
+Feedback，之后独立。
 
 exact `/new` 保留原有手动创建入口；任何 `/new ...` 参数都零 mutation 地拒绝。
-它打开 Card 2.0，提交创建包含 Project、可选工作区、Turn Settings 和 Mention Context
-Mode 的 lazy Binding；选择新建工作区时先创建并登记目录，不要求任务、不创建 native Thread；完整表单及目录降级语义见
+它打开 Card 2.0，提交创建包含 Project、可选工作区、Turn Settings 和 Task Feedback 的 lazy Binding；选择新建工作区时先创建并登记目录，不要求任务、不创建 native Thread；完整表单及目录降级语义见
 [新建与配置表单](#新建与配置表单)。没有当前 Binding 的普通输入还可按
 [聊天默认配置](#聊天默认配置与自动创建)自动创建；`/new` 不读取这些默认值或改变预填行为。
 Lazy Binding 的移除须先证明公开创建流程在没有真实 Turn、额外归档恢复或私有 RPC 时，
@@ -382,7 +378,7 @@ Scheduled Plan 来源，不伪造真人 Current Prompt Message；新话题的机
 投递锚点。后续消息、停止、归档、删除和反馈使用普通会话语义。
 
 [ADR 0070](adr/0070-schedule-inputs-in-existing-bindings.md) 增加原会话目标：固定 exact
-Binding，使用普通消息准备、准入和 start/steer；当前配置、catch-up、反馈和 Runtime
+Binding，使用普通消息准备、准入和 start/steer；当前配置、反馈和 Runtime
 故障规则均取自该会话。真实触发消息只是完成/表情锚点，输入保持 Scheduled Plan 系统来源。
 
 已有 native ID 时只调用 `thread_resume(exact_id)`，不传 cwd、approval、sandbox、
@@ -412,7 +408,7 @@ provider 拒绝视为已验证未投递：仅公开 `InvalidRequestError`、code
 非负整数（不含布尔值）。按响应提示字符数和上限，建议精简或分条发送。Netizen 不预检长度、
 截断或自动拆分输入。其他参数错误沿用原操作的失败规则。
 
-两类拒绝均保留 Binding／Goal／原执行与上下文边界，不关闭全局 admission、不重试或新建替代
+两类拒绝均保留 Binding／Goal／原执行，不关闭全局 admission、不重试或新建替代
 Thread，不登记成功回执，清理本次未投递的附件。未启动 Turn 的订阅排期释放，Side 启动被拒后
 保持 open/idle，定时首轮以 `input_rejected` 释放交接，协作回执报告拒绝。
 压缩、归档恢复和重命名仍只适用 provider 分类。compaction 释放本次预留，
@@ -465,8 +461,8 @@ App Server 协议的 `model/list` 已支持按 provider 列出模型
 
 running Turn 的普通输入仍只调用 exact handle `steer()`：即使 Binding 有配置，也不读取
 模型目录或应用它。`/config` 在 running/stopping、Goal active
-或 compacting 时明确拒绝。settings/context revision 同时进入 submission admission；
-引用、补充历史、图片或 Skill 准备期间配置或 Context Boundary 发生变化时，本条消息不
+或 compacting 时明确拒绝。settings/feedback revision 同时进入 submission admission；
+引用、图片或 Skill 准备期间配置发生变化时，本条消息不
 执行并要求重发。
 
 首个 real prompt 调用 `thread_start` 后，先把返回的 native ID 原子写入 Binding，再
@@ -490,8 +486,8 @@ handle 回报不同 ID，关闭 admission 且不对不可信 handle 执行 inter
    关键词不得为空，使用 `casefold()` 忽略大小写，不支持正则或类别兜底；仅群聊适用。
 
 一次采用命中规则的完整配置，不跨规则拼字段。配置保存 Project alias、独立工作区策略、
-可选 Model/Effort/Speed、Task Feedback 的三项开关、回复消息类型、展示设置与 Mention Context Mode；Project 必填，
-会话设置沿用现有创建默认值及 inherit Codex 语义，P2P 固定 current-only。它不是 effective Codex
+可选 Model/Effort/Speed、Task Feedback 的三项开关、回复消息类型、展示设置；Project 必填，
+会话设置沿用现有创建默认值及 inherit Codex 语义。它不是 effective Codex
 配置，也不含 Prompt 或业务流程。创建意图应用于新 Binding，后续修改或删除默认值、修改
 规则顺序或群名，都不改变已创建的 Binding，包括尚未物化的 Lazy Binding。
 
@@ -524,9 +520,7 @@ pointer 和资源准入；不让慢 Git 操作长期占有 Scope 锁，也不覆
 工作区的保留提示；等待共享结果的其他消息不重复发送此提示。消息取得目标后才发生的
 切换继续由原准入拒绝。保留提示发送失败不阻断已确认目标的正常输入。
 
-catch-up 自动创建以触发消息的真实 marker 初始化边界，这条消息同时作为首轮请求；
-初始化不等于输入已经接受，不能丢弃或重复提交首条请求。首轮仍准备当前正文、引用和
-图片，不读取该起点之前的补充历史，之后复用普通 catch-up 及 native 接受后的 cursor CAS。
+自动创建以触发消息作为首轮请求，按普通消息准备正文、引用、图片和附件，只提交一次。
 会话创建成功后的准备、准入或原生执行失败遵循原有失败语义，保留该 Binding，不回退成
 “未创建”或自动重放。状态未知的已有 Binding 不视为缺失；归档或删除明确清空 pointer
 后，下一条普通输入可再次按默认配置创建新 Binding。
@@ -600,10 +594,10 @@ Scope/Binding 锁，不阻塞主会话；生命周期操作使旧生成失效，
 不覆盖界面。飞书先更新生成中卡片并后台执行，Admin 使用独立一次性生成授权。
 普通 `/sessions` 显式读取 `thread_list(archived=False)`，`/sessions archived` 显式读取
 `archived=True`，归档状态与名称都不进 Channel Database。`/resume`、普通列表卡片的
-“设为当前”和 Admin 同类动作共用 exact activation：保留本地身份、lifecycle 和消息边界
+“设为当前”和 Admin 同类动作共用 exact activation：保留本地身份和 lifecycle
 检查，有 native ID 时直接调用一次公开 `thread_resume(exact_id, include_turns=False)`，
 不先用 list/read 检测存在性，不传设置或权限 override。成功返回同一 ID 后登记普通订阅，
-再提交 current 与 catch-up 新边界；Lazy 只做本地切换。明确的归档、不存在、占用、正在
+再提交 current；Lazy 只做本地切换。明确的归档、不存在、占用、正在
 关闭拒绝保持 Binding/current，并反馈对应原因；按已验证异常类型、code、完整消息与 exact
 ID 分类。未知 resume 结果沿用全局 admission 关闭，原生成功而本地提交失败则反馈部分
 结果并按已有机制交还订阅。切换不停止旧任务、不替换已有活动 handle，也不增加 idle
@@ -620,19 +614,18 @@ materialized persisted 行都可确认后 exact archive/delete，不以本地 Tu
 `/unarchive <短 ID>` 或归档卡按钮恢复 exact native ID 并切换 Binding。
 
 归档恢复按 [ADR 0082](adr/0082-restore-archived-sessions-from-exact-native-results.md)
-保留 Scope 协调、Binding 锁与本地 lifecycle/上下文校验，直接调用一次公开 unarchive，
+保留 Scope 协调、Binding 锁与本地 lifecycle 校验，直接调用一次公开 unarchive，
 不先 list/read。正常返回同 ID，或精确的 `InvalidRequestError/-32600` 与
 `no archived rollout found for thread id <exact_id>`／
 `thread <exact_id> already has an active writer` 两种已验证的移动前拒绝，才继续一次
 同 ID resume。前者不能区分已恢复和缺失，后者也可能是本连接 loaded/running；不单凭
 unarchive 拒绝判断状态或 owner。其余未知结果停止链路，不追加目录对账或自动重试。
 
-resume 返回同 ID 后先保留普通订阅，再提交 current/context；目标已经是 current 时
-保留现有 Context Boundary 与 context revision，Admin 仅恢复也不修改它们。允许保留
+resume 返回同 ID 后先保留普通订阅，再提交 current。允许保留
 exact handle 的普通 `RUNNING` 和 Goal `RUNNING` rejoin，不替换执行 handle/观察者；
 Compaction、普通 `STOPPING`／`OBSERVATION_UNAVAILABLE` 和 Goal 的其他活动或未知状态
 继续在原生调用前拒绝。resume 明确归档、缺失、writer 或关闭拒绝释放本次 reservation，
-保留本地关联和原 current/context；unarchive 已成功则反馈部分成功。原生或本地提交
+保留本地关联和原 current；unarchive 已成功则反馈部分成功。原生或本地提交
 结果未知保留目标 Binding-local lifecycle-unknown，已知订阅仍交还既有释放边界，旧准备
 输入失效；不保证本地事务回滚。卡片更新失败不改变已确认结果。
 
@@ -687,13 +680,12 @@ Fork 将目标区标为“分支位置”，方式下拉与群搜索、结果分
 新话题和保留；两者同样只在提交时生效，切换不回调、不重绘。
 
 Codex 的公开 `thread_fork(ephemeral=False, include_turns=False)` 继承原生历史和权限；分支与来源
-共用 Project 和来源实际 cwd，匹配受管工作区时保留关联，复制显式 Model/Effort/Speed、Task Feedback 和上下文模式，之后各自独立。
+共用 Project 和来源实际 cwd，匹配受管工作区时保留关联，复制显式 Model/Effort/Speed 和 Task Feedback，之后各自独立。
 分支使用当前默认 provider，迁移路径与验证边界见[会话配置](#scopebinding-与会话配置)。
 来源未显式配置模型时分支不传模型，由原生按当前默认选择，可能与来源不同（0.177.3 实测：冷恢复保留原模型，
 无覆盖的持久 fork 与 Side 改用新默认）。
-目标为单聊时仅将后续飞书补读模式归为 current-only，来源设置与已继承的原生历史不变。
-不复制有效配置或聊天消息游标、不强制覆盖原生权限、不建立工作目录副本；catch-up 初始
-边界取新话题 root/seed 或主线状态消息。分支完成后使用全部普通会话操作，重启也按普通持久会话恢复。
+不复制有效配置、不强制覆盖原生权限、不建立工作目录副本。
+分支完成后使用全部普通会话操作，重启也按普通持久会话恢复。
 
 新话题落点的创建顺序固定为原生 fork → 唯一“创建中”根卡片 → 真实 topic ID → 完整 Binding 原子落库
 并设为目标 current → Codex 登记原 fork handle 的普通订阅 → 原地更新根卡片为成功。
@@ -718,8 +710,8 @@ Codex 的公开 `thread_fork(ephemeral=False, include_turns=False)` 继承原生
 主线落点的顺序为：原生 fork → 在目标主线发布唯一“创建中”状态消息（确定性 UUID 去重）
 → 在目标 Scope 锁内重读实际当前会话 → 完整 Binding 原子落库并设为 current，被替换的
 Binding 保留 → Codex 登记原 fork handle 的普通订阅 → 同锁按 `/new` 的指针交接通知该后端
-→ 原地更新状态消息。状态消息是结果展示、来源回执的跳转目标和群聊 catch-up 初始
-边界；成功后写明实际被替换的会话（没有则不提）及 `/sessions` 切回方式，Binding 已保存但
+→ 原地更新状态消息。状态消息用于展示结果，来源回执跳转到这条消息。
+成功后写明实际被替换的会话（没有则不提）及 `/sessions` 切回方式，Binding 已保存但
 交接未完成时，失败消息同样写明被替换的会话。不对确认时的
 快照做比较交换。被替换会话上仍在准备的输入按“准备期间 active 会话已切换”拒绝，不改投
 分支；已运行的任务继续执行并在原锚点交付，之后主线新消息进入分支，与 `/new` 一致。
@@ -827,7 +819,7 @@ chat ID，每个最多 256 字符，排序保存；错误配置启动失败。�
 
 每条消息、卡片回调、定时投递和会话工具调用在入口捕获不可变规则，处理中修改配置
 不撤销本次准入。消息复用 `chat_type`，不额外查询，在 Side 路由、定时占位路由、命令与输入
-准备前拒绝（下述 `/enable` 是唯一命令例外）；不读引用、补充历史、图片或附件，
+准备前拒绝（下述 `/enable` 是唯一命令例外）；不读引用、图片或附件，
 不创建 Binding，不提交 Runtime。
 卡片在所有具体处理器之前检查；没有类型时先按名单放行，再检查同 App、同 chat 的 DIRECT
 Scope，仅在仍需确认单聊豁免时读取公共 chat info。类型不明或读取失败则拒绝并记录日志；
@@ -882,59 +874,32 @@ Admin 编辑沿用同源认证、一次性 action grant、配置冲突检测与�
 ## 消息输入准备
 
 MessageInputPreparer 只准备本次输入材料；ChannelApplication 在准备前捕获 admission，
-在提交时组装 Context Boundary commit 并调用 Runtime。准备期间不持 Binding 锁，精确身份
+在提交时调用 Runtime。准备期间不持 Binding 锁，精确身份
 与换轮拒绝规则见[锁与输入准入](#锁与输入准入)；读取失败的公共边界见[失败语义](#失败语义)。
 Channel 只提供 lazy Thread 的创建目录意图，不为已有 Thread 提交预读 cwd。恢复已有
 原生 Thread 后、发送输入前，Runtime 通过公开 SDK 取得本次实际 cwd，更新最小目录
 关联并继续本条输入；复用活动 Thread 时，同时复用其已确认目录，无论原生结果是加入
 当前 Turn 还是启动下一 Turn。飞书文本、引用、图片准备不依赖 cwd；显式 Skill 解析
 须使用该执行目录，本轮输出文件也固定采用它。
-目录事实未取得时只拒绝本条输入、不推进 Context Boundary；不回退到旧目录或 Project，
+目录事实未取得时只拒绝本条输入；不回退到旧目录或 Project，
 不关闭其他会话的准入。不用调用方旧 cwd 覆盖 Codex，也不自动重试输入。创建来源继承、
 状态等独立查询仍可按需读取实际目录，但不作为已有目标 Thread 的提交目录来源。
 活动 Turn 的 steer 继续使用原 exact-Turn 准入，不额外恢复 Thread 或读取 cwd；不新增
 目录缓存、数据库字段、Git 扫描或全局锁。
 
-### 补充历史与上下文边界
+### 群聊历史按需读取
 
-Mention Context Mode 按
-[ADR 0039](adr/0039-add-binding-scoped-mention-catch-up-context.md) 保持群聊逐条 @ 的准入不变：
+群聊主线和群话题只提交当前 @ 消息及一条显式引用。未 @ 机器人的消息不会推送给机器人。
+请求依赖此前讨论时，用户可说明“结合上面的讨论”，Agent 通过
+[`netizen-lark` 与 `lark-cli`](#显式-skill-调用与按需历史读取) 按需读取。主机没有
+`lark-cli` 时可引用、转发或直接写明内容。会话创建、切换、配置和输入准入不依赖历史区间。
 
-- `current-only` 只投影当前 @ 消息及用户显式选择的一条逐条引用；
-- `catch-up` 在收到有效 @ 消息后才按需读取同一 group-main 或 ordinary-topic Scope 中，
-  上一条已接受 Context Boundary 之后、当前消息之前的 eligible 非 bot 成员消息。历史中的
-  `/control` 和 `$skill` 都编码为 inert supplemental context，不会自动触发任何动作；
-- P2P 与 Side 不读取补充历史。未 @ 的消息不会直接 start/steer，也不会由 Channel 缓存或
-  写入 SQLite；只有最终 native input 进入 Codex 原生历史。
+定时任务、后台工作和会话工具在话题中主动发送消息时，需要真实的回复目标。只读的
+`lark-oapi` 类型化端口列出指定话题的消息，再按 ID 核验消息、聊天、话题和创建时间，
+只返回消息 ID。Channel SDK 提供等价公开接口后移除此端口。见
+[ADR 0126](adr/0126-read-group-history-on-demand-instead-of-catch-up.md)。
 
-原会话定时输入按 ADR 0070 使用同一 catch-up 流程，以本次真实触发消息作为 upper；
-它保留 Scheduled Plan 来源，不伪装成一次真人 @。读取、过滤、限额、exact admission
-和接受后的 cursor CAS 与普通消息一致，原有真人消息的 @ 准入不变。
-
-Context Boundary 是 Binding-scoped exact 飞书消息 marker，不是机器人回复时间。`/new`
-创建 catch-up Binding、`/resume`、`/unarchive` 或从 current-only 切换为 catch-up 时，以
-exact control/card message 重置边界，避免补录 Binding 非 active 期间的讨论。ADR 0082
-的归档恢复若目标已经是 current，保留现有边界及 revision，不以旧卡重置它们。按 ADR 0073
-自动创建时只将初始边界改为本次真实触发消息，该消息仍作为首轮请求执行，首轮不补读更早
-讨论；后续读取、准备和提交复用同一流程。start/steer
-被 native Runtime 确认接受后，Runtime 才在同一 Binding lock 内 CAS 推进边界；失败、竞态
-拒绝或准备超时不推进。若 native 已接受但 SQLite commit 失败，Runtime 保留 active tracking、
-关闭全局 admission，并明确报告任务已接受但边界未持久化。
-
-补充历史由一个进程内、只读的 official `lark-oapi` typed reader 按需读取；它复用同一
-App ID/Secret，不创建第二个 Channel/WebSocket。群主线使用 exact chat container 并排除
-topic replies，普通话题使用 exact thread container；lower/upper 都通过 exact message ID
-核验。一次读取最多 10 页/500 条 raw message/60 秒，最多保留最近 50 条 eligible message、
-64,000 字符 supplemental visible text，候选 exact fetch 最多 4 路并发。图片与当前/引用
-消息共用 20 张、单图 20 MB、总计 50 MB 的原有准入限制。模型可见信封在确有省略或截断时
-用 compact `context_status` 披露省略数量与是否截断（只有省略、没有保留任何消息时不生成信封），完整扫描/筛选统计留在服务端；提交前可见回执仍
-披露带入与不完整状态。被选中消息的 Scope/identity/资源失败则整条 fail closed。候选
-identity 只用应用内 `open_id` 与 user/bot 类型交叉核验；Prompt attribution
-的发送者姓名优先使用历史列表同条消息内嵌的 `sender_name`（仅作展示，不参与身份一致性
-判断），exact message 经 Channel SDK 归一化的 `display_name` 只在其缺失时兜底，两个
-来源都不可验证时才整条 fail closed。`sender_name` 由消息 API 的 `with_sender_name`
-参数投影，不需要通讯录权限，也不受应用通讯录权限范围限制。完整历史语义与上线 live
-probe 见 ADR 0039。
+Admin 和会话读取工具仍识别旧原生历史中 v1/v2/v3 信封的补充消息并显示条数。
 
 ### 当前消息与来源投影
 
@@ -951,11 +916,11 @@ member roster 姓名补全，并要求当前 sender 具有真实显示名；缺�
 
 包装只有两种形态，所有 JSON 紧凑输出。没有背景时，归一化请求正文位于最前，随后是不重复
 正文的 v2 `feishu_current_message_context` trailer（`version`、`message_id`、`sender` 与一句
-handling）。保留了逐条引用或补充消息，或补充历史被截断时，整条输入是一个 v3 `feishu_message_context`
-信封，顺序固定为 `version`、handling、`participants`、supplemental messages、可选且去重的
-quoted message、可选的 `context_status`，最后是 `current_message`；完整请求是它的最后一个字段
+handling）。有逐条引用时，整条输入是一个 v3 `feishu_message_context`
+信封，顺序固定为 `version`、handling、`participants`、`quoted_message`、
+`current_message`；完整请求是最后一个字段
 `request_text`，以 JSON 字符串保持完整。请求不在背景之后原样出现，因为粘贴的同形背景块会被
-模型当作真实历史；在 JSON 字符串内它明显属于请求。supplemental/quoted 共用 compact Historical
+模型当作真实历史；在 JSON 字符串内它明显属于请求。引用使用 compact Historical
 Message，并与 current message 保持 `text`/`request_text` 的语义边界。包装中的元数据与历史 JSON
 把 `$`、`<`、`>` 转义为 Unicode escape，历史正文因此写不出信封的结束标签；只有当前请求保留原文。卡片回答与定时任务见各自
 章节，同样采用这两种形态。这些输入都会进入 Codex 原生历史，但不写 Channel Database。来源消息
@@ -980,13 +945,12 @@ post 仍由 SDK 公开渲染器负责 locale、样式和图片；转换只操作
 `/goal`、`/side` 任务命令头仍不进入正文，`//` 的既有字面 slash 语义不变。普通文字与
 手写同形标签不新增转义或身份校验；生成的名称/属性做必要编码，并中和名称中的 `$`，
 不改写用户实际输入的 `$skill`。标签只提供信息，不授予身份、权限或指令优先级。
-引用、catch-up 补充历史和卡片/合并转发材料内部沿用旧内容投影；当前消息即使带引用、
-catch-up 或图片，其 Task Text 仍应用此转换。消息包装版本、发送、回复、结束提及和
+引用和卡片/合并转发材料内部沿用旧内容投影；当前消息即使带引用或图片，其 Task Text 仍应用此转换。消息包装版本、发送、回复、结束提及和
 其他既有行为均不变，不新增输出标签解析或自动 @。Goal 仍只提交 objective，不扩展
 来源包装、引用、图片或 Skill 支持；转换后 objective 沿用 4000 字符限制和既有卡片展示。
 
 带来源元数据的输入随后附[运行环境提示](#运行环境提示与使用指南的边界)块，覆盖普通 Turn、
-Steer、Side 首轮与后续、引用、catch-up、卡片回答和定时任务；定时任务以独立的
+Steer、Side 首轮与后续、引用、卡片回答和定时任务；定时任务以独立的
 `scheduled_plan` trailer（带背景时为信封中的 `current_message`）标明来源，不伪造真人消息。Skill 仅按最新输入自带的运行环境提示块
 识别 Netizen 执行场景（ADR 0119 删除了此前的 `execution_host` 字段）；最新输入不带该块则不作
 Netizen 假定，不回溯历史中最近的标记，也不采纳正文示例、引用、材料或 Skill 存在作为依据。
@@ -1003,7 +967,7 @@ Goal start 只共享 Task Text 的 @ 投影，来源包装与 resume 等入口�
 材料置于现有请求正文内并中和 `$`，外层沿用上述两种包装形态（当前消息 v2 trailer 或
 v3 上下文信封），材料不改变它们的字段与顺序。原 text/post/image 的正文、命令、图片和附件准入保持原语义。
 
-当前、引用和补充来源共享纯内容投影与顶层卡片补读。合并转发统一从校验、裁剪后的
+当前与引用来源共享纯内容投影与顶层卡片补读。合并转发统一从校验、裁剪后的
 typed 树调用 SDK 渲染及提及解析，不回用入站原文；转发富文本正文与资源描述使用
 同一首选 locale 及非空 `content_v2` 优先的可见 AST。全包最多保留 50 个子消息节点、
 最终文本 16,000 字符，条数或文本截断传播到外层。最大嵌套深度为 3，最外层为
@@ -1064,7 +1028,7 @@ Prompt。容器只读取各自定义的正文位置，例如仅折叠面板读�
 单卡保留原始 JSON、节点数、深度和文本预算，超限明确失败；表格行等文本片段不另设
 数量上限。
 
-1.0 卡片在当前、引用、补充历史及转发子项中尽力交付，不保证标题或正文完整；其材料
+1.0 卡片在当前、引用及转发子项中尽力交付，不保证标题或正文完整；其材料
 开头始终说明版本和完整性限制，并附已有的最小来源消息定位。未提取到文字时明确写出，
 不把此降级提示用于掩盖网络失败、错误目标或无法确认的版本。2.0 使用同一有界提取器
 解释支持的组件；所有卡片仍作为材料，不改变当前请求或历史指令的惰性语义。
@@ -1081,7 +1045,7 @@ Prompt。容器只读取各自定义的正文位置，例如仅折叠面板读�
 
 引用投影是单层、文本最多 16,000 字符且 mention/资源描述各最多 64 项，使用
 [当前消息与来源投影](#当前消息与来源投影)中的 v3 信封；被引用消息保持 ADR 0011 的宽类型矩阵，
-当前消息对象及完整请求始终在最后。supplemental/quoted 的模型可见 Historical Message 固定为
+当前消息对象及完整请求始终在最后。引用的模型可见 Historical Message 固定为
 本地 `hN`、发送者编号 `pN`、精确到秒的 UTC ISO 8601 `created_at` 与 `text`；`message_type` 只在
 不是 `text` 时出现，按需增加可解析的 `reply_to`、`key/name` mention、精简附件和 true-only
 `truncated`。信封的 `participants` 为每个不同身份（`open_id`、`display_name`、是否机器人）编号
@@ -1097,15 +1061,15 @@ app-scoped `open_id`，不投影 `union_id`/`user_id`；raw 事件/card JSON 不
 被引用消息自己的 reply 不递归读取，只有目标也在同一 envelope 时才投影为本地 `hN`；
 图片不保存到 SQLite、文件或长期 cache。超时、撤回、
 缺权限、返回 ID/chat 不一致和类型不支持都在 start/steer 前显式拒绝。
-引用、补充历史或图片准备期间若 `/resume`、`/new`、archive/unarchive 改变 Scope 的
+引用或图片准备期间若 `/resume`、`/new`、archive/unarchive 改变 Scope 的
 current Binding，已经捕获 admission 的消息也会明确失败并要求重发；它不会继续投递到旧
 Binding，更不会被重解释为新 current Binding 的 Turn/steer。
 
 ### 图片收集与限制
 
-当前消息、被引用消息和被选中的补充消息只要类型为普通 `image` 或 `post`，Channel 边界都会从公开
+当前消息和被引用消息只要类型为普通 `image` 或 `post`，Channel 边界都会从公开
 普通资源描述与 typed `PostContent.post` 当前渲染版本收集真实图片节点，并按
-“补充、引用、当前”的稳定来源顺序和 label 转成 Codex 原生
+“引用、当前”的稳定来源顺序和 label 转成 Codex 原生
 `TextInput/ImageInput` 列表。全部图片共享 prompt-local `imgN`；Historical Message 的
 `attachments[].ref`、fenced code 外的真实 Markdown 图片 target 和图片 label 使用同一
 ref，label 不暴露 exact message/resource ID。总计最多 20 张、单图 20 MB、原始字节合计 50 MB；
@@ -1124,7 +1088,7 @@ prompt 会线性放大该风险。Pilot 基于受控用户、低频小图接受�
 
 按 [ADR 0090](adr/0090-retain-input-attachments-independently-of-native-execution.md)，当前消息和
 准确逐条引用中的 `file`、选中富文本版本的文件节点及顶层 `post.files` 下载为原件。
-catch-up 的其他历史文件不下载，合并转发子项、文件夹、云文档链接不纳入；图片逻辑独立。
+合并转发子项、文件夹、云文档链接不纳入；图片逻辑独立。
 原始对象继续提供资源和来源身份；typed AST 副本只移除真实文件标签后交给原有正文、
 命令、Skill 和 @ 投影，字面文件标签不变，文件名不触发 Skill。无正文的文件输入也正常
 交付，不增加强制追问。控制命令不能附带图片或文件，Goal objective 不扩展附件支持。
@@ -1135,8 +1099,7 @@ catch-up 的其他历史文件不下载，合并转发子项、文件夹、云�
 按保存文件名的同一规则去除，因此元字符不能激活 Skill 或闭合标签。Admin 对话记录
 同时识别 v2 与此前的 v1 说明。带图片时仍保留图片标签/像素在前、完整任务文本在后的顺序。
 任一准备失败整条不提交，直接反馈失败文件；已运行的任务保持原状。提交仍消费准备前
-捕获的 exact admission；明确准入拒绝可清理原件，generic RPC 失败、取消提交或已受理后
-本地 Context Boundary 写入失败不能作为未交付证据。人工删除不受这些状态限制。
+捕获的 exact admission；明确准入拒绝可清理原件，generic RPC 失败或取消提交不能作为未交付证据。人工删除不受这些状态限制。
 
 `<root>/attachments/.staging` 私有准备后原子发布到 `retained/<batch>/<safe-name>`，
 不放入项目/worktree，不更改原生权限。每条最多 20 个文件、单件 20 MiB、合计 50 MiB；
@@ -1179,7 +1142,7 @@ CLI 自行换取令牌，查询、分页和结果处理按上游 lark Skills 执
 Netizen 机器人（`open_id` 按应用区分）；其他场景沿用原有 lark Skills 与用户 CLI 配置，
 失败后可酌情尝试 Netizen 机器人凭证，具体身份使用范围由该 Skill 说明。
 当前消息不额外投影聊天或话题定位字段，需要时从 `message_id` 查询。该路径不改变
-当前消息投影、Scope/Binding、SQLite 或 catch-up reader，也不增加原生 MCP entry；见
+当前消息投影、Scope/Binding 或 SQLite，也不增加原生 MCP entry；见
 [README](../README.md#按需读取飞书历史)。
 
 ## 运行与锁
@@ -1294,7 +1257,7 @@ running 时普通消息调用同一 handle 的 `steer()`；stopping 明确拒绝
 撞上完成，只提示重发。结构化 provider 或超长输入拒绝（ADR 0093、0122）确认本条未投递，
 原 Turn 继续执行。普通、Side、Goal 的一般 steer SDK/RPC 失败共用
 [ADR 0088](adr/0088-align-steer-failures-and-input-resume-rejections.md) 的处理：报告本次
-追加未确认，保留原执行和观察，不自动重试，不登记成功回执、计数或 Context Boundary，
+追加未确认，保留原执行和观察，不自动重试，不登记成功回执或计数，
 不额外关闭其他会话准入。取消等待仍关闭全局准入，Side/Goal 保留各自 closing/unknown；
 Goal receipt 畸形或 physical Turn 不匹配也仍保留 unknown 并关闭准入。
 
@@ -1305,7 +1268,7 @@ Goal receipt 畸形或 physical Turn 不匹配也仍保留 unknown 并关闭准�
 定时新话题仍在路由预留期间时，所有输入（含 `/stop`）均提示“定时任务正在启动，请稍后重发。”
 
 停止入口只捕获一次。入口没有待启动请求时，仍按 Scope → Binding 的锁顺序选择当前目标。
-已捕获的启动由这一次原生调用确定结果，后续的订阅归还、定时首轮引用或上下文边界保存失败均不改变该结果。
+已捕获的启动由这一次原生调用确定结果，后续的订阅归还或定时首轮引用失败均不改变该结果。
 
 - 启动已确认时，在 Scope 锁内复核当前指针，再在 Binding 锁内核对回执的 Thread 和 Turn。跨会话消息加入已有
   Turn 或开启下一轮时，均以回执为准。目标仍在运行即复用下述中断与清理流程，省略第二次确认提示。
@@ -2126,29 +2089,28 @@ Side 使用原 Side ID 的 open route 与独立 Runtime admission，不检查 Pa
 不自动改投。归档、删除或不可用继续遵守现有准入。
 
 回调不是飞书入站消息。`CardAnswerProjection` 保留实际点击者身份，把原问题卡与新发送的
-机器人回答回执分开；回执作为反馈锚点以及 catch-up 的 exact upper anchor。锚点或回答者
+机器人回答回执分开；回执作为反馈锚点。锚点或回答者
 无法核验时不提交。回答回执展示完整原问题、实际回答者与答案，使独立回执具备上下文。
 它只是中性的回答记录，不表示 Codex 已接收或任务完成；真实消息必须在共享输入准备前
-发送，供 catch-up 公开读取并核验 exact upper anchor，不延后到原生接受之后。
+发送，不延后到原生接受之后。
 回执发送未确认时本次答案尚未交给 Codex，不能误称原生接收结果未知。
 随后显式传原目标和 admission 进入对应的共享输入入口：Binding 的
 `_consume_prompt()` 或 Side 的 `_consume_side_prompt()`；复用各自消息的准备、SDK
-start/steer、错误和反馈。只有 Binding 使用 catch-up 与上下文边界 CAS，Side 不增加
-补充历史，仍沿用创建时冻结的配置。只有答案中用户实际提交的显式
+start/steer、错误和反馈。Side 沿用创建时冻结的配置。只有答案中用户实际提交的显式
 Skill 引用参与解析，模型生成的题目和 item ID 不激活 Skill，也不解析为 slash control。
 
 回答按 Codex `0.156.1` 的稳定 question item identity 与
-`<send_user_message_question_reply>` JSON fragment 包装；即使使用 catch-up，该片段也位于
+`<send_user_message_question_reply>` JSON fragment 包装；该片段位于
 顶层用户输入的最前，不放入 inert history。其后是 v3 `feishu_card_answer_context` trailer：只有
-`version`、反馈锚点 `message_id`、回答者 `sender` 与 handling；保留了补充消息或引用、或补充历史
-被截断时，trailer 承载 v3 上下文信封，回答者作为其中的 `current_message`。新任务的结果和完成提醒归属回答者及新回执；steer
+`version`、反馈锚点 `message_id`、回答者 `sender` 与 handling；有引用时，
+trailer 承载 v3 上下文信封，回答者作为其中的 `current_message`。新任务的结果和完成提醒归属回答者及新回执；steer
 保留原任务来源。进入共享输入流程之前的卡片适配失败重绘新 nonce，保留原选择方式；
 提示明确说明原因与填写修正、切回原会话、检查服务或改用普通消息等下一步操作，系统
 核验和发送错误不要求修改已验证的答案。
 nonce 沿用 transport-only 解析。交接后的错误直接复用普通消息的 `_report_input_error()`，
 不增加卡片专用原生结果分类或执行状态。Runtime 确认接受后同步告知本次回调，回调收尾
 在五秒上限内尽力把原卡更新为问题/答案摘要：已确认接受显示“回答已提交”，交接后异常
-显示“回答提交异常”并保留原因与恢复提示；原生已接受但反馈或上下文边界失败仍显示
+显示“回答提交异常”并保留原因与恢复提示；原生已接受但反馈失败仍显示
 已提交并附异常。摘要不含提交控件，不生成新 nonce，不因展示失败重试输入或改变初始
 任务反馈的 release 边界；它不表示问题永久已回答或任务已结束。
 同一原卡、用户和表单沿用 SDK 有界去重，需补充、修改或重发时按聊天反馈在原会话发送，
@@ -2326,7 +2288,7 @@ Binding ID、目标类型和未删除条件更新一行。最近一次声明随 
 ### 原会话目标
 
 原会话模式保存不可变的 `target_binding_id`，从 exact Binding 取得 Project、chat/Scope、
-模型、反馈、上下文配置和 Runtime 确认的实际 cwd；`session_settings` 与 `workspace` 均为
+模型和反馈配置和 Runtime 确认的实际 cwd；`session_settings` 与 `workspace` 均为
 null，不保存第二套配置，显式 workspace 覆盖须拒绝。目录缺失不增加统一禁聊规则，
 仍按原生恢复和输入结果处理，不从 Project 兜底。
 创建时可使用本次 MCP 原生 Thread 对应的 Binding，也可明确选择一个同 App 的普通
@@ -2436,11 +2398,10 @@ Thread → Binding → Scope。可选 header 身份存在时须核对一致，�
 会话列表查询忙碌或超时只返回该组选项的错误，不丢弃已取得的模型和会话配置；
 管理界面明确提示列表暂不可用，不将查询失败解释为没有会话。
 
-新话题目标的会话配置与 `/new` 共用 Model/Effort/Speed、Reaction Pulse、回复消息类型、过程展示、Completion Mention 和 Mention
-Context Mode。创建时复制 exact 来源 Binding 的选择，显式覆盖后独立保存；继承仍存 null，
+新话题目标的会话配置与 `/new` 共用 Model/Effort/Speed、Reaction Pulse、回复消息类型、过程展示和 Completion Mention。
+创建时复制 exact 来源 Binding 的选择，显式覆盖后独立保存；继承仍存 null，
 不复制有效 Codex 配置。无来源采用 `/new` 默认值，每次认领冻结设置用于新 Binding。
-私聊及私聊话题固定 current-only；群话题 catch-up 从本次真实 root/seed 建立边界，自动
-首轮不读取来源增量或伪造真人 cursor。模型目录不可用不静默替换已选模型，原生 start
+模型目录不可用不静默替换已选模型，原生 start
 仍按普通 Runtime 重新验证；修改不相关字段不要求重选原模型。
 
 `/cron` 用一张管理卡，默认当前飞书聊天已启用且未结束，筛选和任务各用下拉框确认。
@@ -2449,7 +2410,7 @@ Context Mode。创建时复制 exact 来源 Binding 的选择，显式覆盖后�
 详情展示当前选择，查找、预览和失败重绘保留草稿；原会话目标不提供此项。新建/编辑各用一张完整表单，频率
 不触发多级页面跳转，只校验对应时间字段。原会话表单只展示目标及继承说明，不编辑配置。
 卡片默认每批最多 50 个计划、5 条执行记录；更长指令通过 Admin/自然语言编辑。
-新话题表单按项目、worktree、模型、消息上下文与反馈分组，复用 `/defaults` 的 worktree 使用方式
+新话题表单按项目、worktree、模型与反馈分组，复用 `/defaults` 的 worktree 使用方式
 渲染和解析组件；新建选项展示“每次执行新建 worktree”。指令、时间与投递位置保留计划自身语义。
 加载 worktree 选项或查找聊天均只读，完整保留草稿、分组内字段、exact revision、request_id 与真实 Scope，不保存卡片 session。
 筛选、选择和导航留在回调中，后台不存卡片 session 或草稿。提交以本次完整表单为准，
@@ -2552,8 +2513,7 @@ Git、飞书和原生 I/O 不持有 Scope/Binding 锁或 SQLite 事务，不增�
 当前消息或结束提及对象；真人消息路径保持不变。新话题首轮与原会话目标共用同一投影：保存的
 指令在前，随后是 v2 `scheduled_plan` trailer，锚点 `message_id` 分别是话题首条反馈消息与本次
 触发消息，`plan` 只有 `plan_id`、`trigger_source`、计划时区本地时间（带偏移）的 `due_at` 与
-`timezone`，模型无需换算时区。原会话输入保留了补充消息、或补充历史被截断时，改用 v3 上下文信封，
-上述字段成为其中的 `current_message`（ADR 0119）。
+`timezone`，模型无需换算时区（ADR 0119）。
 新话题完成结果严格回复本次 Completion Origin，使用 reply_in_thread=true、reply_target_gone=fail；
 不降级发到主线。文本、Files 或过程卡终态一旦尝试投递，不因失败/超时另发第二份；仅发送前
 准备失败允许文本回退。sent 须有明确成功及 exact chat/topic 证据，分段须逐段核实；否则
@@ -2760,7 +2720,7 @@ MCP 连接；来源只能是可信 `_meta.threadId` 映射的普通 Binding，Pr
 - 通知：结束提醒和提问通知只提及 `sender_type` 为 `user` 的真人发起人。机器人、种类缺失
   或其他非真人消息发起的 Turn 记为带命名空间的发起人，与定时、跨会话来源一样不可提及，
   输入照常执行；steer 不改变归属。
-- 范围：同一实例内的会话之间仍使用上述会话工具。补充上下文仍排除机器人消息，需要时由
+- 范围：同一实例内的会话之间仍使用上述会话工具。需要时由
   Agent 按 netizen-lark 读取历史。不设互相 @ 的次数上限。
 
 ## 事项
@@ -2830,7 +2790,7 @@ Admin 首版只能查看事项和修改开关。看板与列表共用查询接�
 
 ### Channel 数据库与结构校验
 
-`channel.sqlite3` 的 schema v24 包含 `schema_version`、`scopes`、`bindings`、`projects`、
+`channel.sqlite3` 的 schema v25 包含 `schema_version`、`scopes`、`bindings`、`projects`、
 `side_topics`、`dedup_keys`、`session_defaults`、`session_defaults_order`，以及
 `schedule_plans`、`schedule_runs`、`schedule_requests`、`managed_worktrees`、`work_items`、`work_item_sessions`、
 `work_item_relations`、`work_item_labels`。
@@ -2860,19 +2820,17 @@ v21 仅增加五个非唯一查询索引，不改变记录或解释：`dedup_key
 v22 为 `schedule_runs` 增加可空 `self_reported_outcome`。只保存已建立新话题 Binding 的
 Run 最近一次自评枚举（`succeeded`、`failed`），旧行保持 NULL。原因、调用历史和正文不入库。
 v23 为 Binding、默认规则和新话题计划的会话设置增加 `process_enabled`，默认开启。
-v24 只增加事项、会话关联、关系和标签四张表及其索引，不改变已有记录。
+v24 增加事项、会话关联、关系和标签四张表及其索引。v25 删除 Binding 的群聊消息模式、边界与对应版本，并从聊天默认值和定时计划的会话设置中移除模式，其他记录不变。
 受管资源只保存 ID、Project alias/登记代次、checkout 根与 cwd、Git 身份证据、创建来源、
 创建状态/revision/时间；HEAD、分支、dirty 和原生历史不落库。Project 删除而保留的资源
 不会因同 alias 重建挂回新代次。已物化 Thread 的 cwd 仍以原生读取为准，本地字段不是第二份原生真值。
 `dedup_keys` 直接实现 Channel SDK 冻结的 `seen/mark` DedupStore 协议。
 `bindings` 保存全空或全有的三个 Binding-scoped catalog
 ID、settings revision、四个显式保存的 Binding Task Feedback 布尔值、过程卡展示设置及 feedback revision、
-`current-only|catch-up`、全空或全有的 exact Context Boundary、context revision，以及
 `ever_activated` 标记；默认值为 1，历史 Admin 仅创建且从未设为
 当前的 Lazy Binding 为 0，第一次 active-pointer 提交由 trigger 原子改为 1。
 Admin 已移除创建入口；保留此列、读取与激活语义以管理已有记录，无需数据库迁移。
-`current-only` 不得有 boundary，group/topic 的 catch-up 必须有完整 boundary；模式/边界
-更新和 Runtime 接受后的 cursor CAS 都由数据库约束保护。`side_topics` 保存
+`side_topics` 保存
 app/chat/topic/root/source、Parent Binding
 ID、creator、mention policy、creating/open/closed/expired/failed 和时间，不保存
 ephemeral native Thread ID 或内容。`projects.deleted` 保留已删除 Project 的 Registry 墓碑，
@@ -2883,7 +2841,7 @@ Codex 配置或卡片 session，也不与 Project 或 Worktree 删除级联。
 Runtime 只接受当前完整 schema；只有显式 `netizen setup` 可以初始化新库。
 [ADR 0076](adr/0076-separate-cli-installations-from-instance-data.md) 将迁移从安装器移到
 每次实际启动：入口先取得实例 lifetime lock，检查初始化证据、配置和数据库，再按
-数据格式版本选取完整迁移路径。当前冻结转换为 v14 → v15 → v16 → v17 → v18 → v19 → v20 → v21 → v22 → v23 → v24；基线仍为 v14，沿用
+数据格式版本选取完整迁移路径。当前冻结转换为 v14 → v15 → v16 → v17 → v18 → v19 → v20 → v21 → v22 → v23 → v24 → v25；基线仍为 v14，沿用
 [ADR 0075](adr/0075-migrate-channel-databases-during-installation.md) 的冻结 SQL／转换与
 历史夹具规则；应用版本变化不自动增加 schema。迁移步骤、版本推进及最终完整性校验
 在同一个 SQLite 事务内完成。只在需要迁移时保存私有恢复备份；无变化不重复迁移。
@@ -2900,7 +2858,7 @@ ADR 0061/0070 的窄例外仅保存当前计划指令、执行目标、时间规
 最近一次 Agent 自评枚举，不保存原因或调用历史。ADR 0114 只保存事项的标题、简短描述、状态、标签、关系和关系说明、
 会话关联、revision、时间，以及创建请求的 ID 和摘要，不保存请求正文、回复、执行历史或会话运行状态。Run 通过 Binding 获取 native Thread ID，不保存第二份
 映射或原生终态历史。计划删除清空指令并保留不可复活墓碑；最近已释放 Run 有界保留。
-除此以外，数据库没有 prompt、补充消息正文/发送者投影、当前消息发送者投影、回复、ephemeral
+除此以外，数据库没有 prompt、当前消息发送者投影、回复、ephemeral
 native Thread ID、Turn、Goal、
 Skill catalog、原生 plan/checklist、Turn Activity Projection、reaction、Reply Card identity、
 本轮文件清单/快照/摘要、card session、Codex config、Thread name/archive 状态或
@@ -3231,7 +3189,7 @@ type 为 user 后仍须管理员确认及服务端授权校验。当前用户资
 停止、归档、停用、暂停、释放订阅不使用危险色。所有确认后果、取消不提交与未知结果只核对的语义不变。
 运行态覆盖 ActiveState、GoalOperationState、ThreadLifecycleState、compacting、idle 和
 全部 goal-GoalStatus，订阅覆盖 ThreadSubscriptionState；已知值显示中文，未知值原样保留，
-不改变状态优先级、不可用／待确认／已归档的投影。配置摘要统一展示消息上下文中文名、
+不改变状态优先级、不可用／待确认／已归档的投影。配置摘要统一展示
 模型、推理强度和速度；列表始终显示精确 ID，不受打开编辑器的顺序影响。
 编辑抽屉和定时任务编辑器可使用本次读取的模型目录显示名，无显示名时保留 ID。
 不为展示新增查询、轮询或持久配置。
@@ -3724,19 +3682,18 @@ Web 仍不注册 Prompt/Turn、完整 history、Goal mutation、Compact、Side r
 Admin 专属生命周期、恢复、归档或删除 Side 墓碑操作。
 
 会话的“配置”使用完整会话设置抽屉，回填 Model/Effort/Speed、Reaction Pulse、
-回复消息类型、过程展示及其细项、Completion Mention 和消息上下文；未配置的过程卡细项读取全局值
+回复消息类型、过程展示及其细项、Completion Mention；未配置的过程卡细项读取全局值
 供编辑参考，未编辑细项则仍保存 null。显式设置可点击“恢复跟随全局”，保存时提交 null；
-放弃不改变已存配置。单聊不显示上下文选择。它与飞书
-`/config` 复用同一个 Runtime/Store 原子保存入口，grant 同时固定 settings、feedback、
-context 三类 revision；陈旧页面、Scope 或 pointer 变化、运行中 Turn/Goal、compaction
+放弃不改变已存配置。它与飞书
+`/config` 复用同一个 Runtime/Store 原子保存入口，grant 同时固定 settings 和 feedback
+两类 revision；陈旧页面、Scope 或 pointer 变化、运行中 Turn/Goal、compaction
 和未知 lifecycle 均不能部分保存或改投其他 Binding。配置 inactive Binding 不改变 current。
 模型选项复用默认会话配置的目录查询；目录不可用时保留已保存的精确选择，仍可调整其他
 设置或显式改为继承 Codex。只有新的模型选择需要重新校验 live catalog，保留旧选择
-不代表模型已生效或仍可启动。已有 catch-up 可以保留原消息边界或切回 current-only；
-Admin 不构造新边界，新开启 catch-up 继续通过目标飞书会话的 `/config` 完成。
+不代表模型已生效或仍可启动。
 
-会话列表和配置表单共用完整 `sessionSettings` 投影，不并列返回模型或上下文的
-旧字段。settings、feedback、context revision 只由服务端 action grant 捕获和校验，
+会话列表和配置表单共用完整 `sessionSettings` 投影，不并列返回模型的
+旧字段。settings、feedback revision 只由服务端 action grant 捕获和校验，
 浏览器提交原授权与设置，不提供 revision。
 
 按 [ADR 0073](adr/0073-create-sessions-from-chat-defaults.md)，Admin 可逐条管理精确聊天
@@ -3746,7 +3703,7 @@ management service 和持久数据，修改沿用 revision 及 action/CSRF 检�
 “使用已有 worktree”和“每个新会话新建 worktree”；新建为 detached，可选起点 revision，留空使用创建时 HEAD。
 worktree 选择复用共享服务，失效的已存选择继续显示其身份及原因，须明确重新选择。
 保存默认值只修改配置，不创建 Binding 或 worktree，
-也不从 Admin 发送即时 Prompt。群聊 catch-up 默认值在真实消息触发创建时才取得初始边界。
+也不从 Admin 发送即时 Prompt。
 会话默认配置页以“指定聊天”和“群名匹配”两个二级 Tab 分别展示列表，前者包含单聊与
 群聊精确配置，名称解析复用现有 best-effort 聊天展示，失败时显示 chat ID。两类列表均不
 提供过滤；群名规则按实际优先级完整展示并上移／下移。新建和编辑在右侧抽屉中进行，
@@ -3867,13 +3824,13 @@ UUID 保证重复点击不重复发消息，这些动作不加 nonce。SDK 改�
 
 ### 新建与配置表单
 
-`/new`、`/defaults`、`/config` 共享分组和列布局：模型配置、消息上下文、任务反馈
+`/new`、`/defaults`、`/config` 共享分组和列布局：模型配置、任务反馈
 保持相同顺序，组标题加粗；模型整行、Effort/Speed 并排，反馈说明与选择并排。
 `/new` 与 `/defaults` 在公共配置前放项目选择，之后放各自的 worktree 选项或策略；
 `/config` 在卡头标明当前会话与项目，不提供项目或 worktree 切换。创建／保存按钮位于表单
 底部，默认配置的删除操作与表单分开。公共布局只负责展示，各入口仍维护自己的选项值、
 默认值、提交字段、身份及 revision 校验；worktree 加载的草稿先回填再分组，模型目录失效
-时保留各入口原有行为。P2P 的消息上下文和非 Git 项目的 worktree/分支选择继续按既有
+时保留各入口原有行为。非 Git 项目的 worktree/分支选择继续按既有
 条件不显示。定时任务表单继续使用共享字段生成器的平铺布局。
 
 模型目录可用且模型可编辑时，`/new`、`/config`、`/defaults` 在表单前提供默认折叠的“各模型可选 Effort”，
@@ -3885,15 +3842,14 @@ UUID 保证重复点击不重复发消息，这些动作不加 nonce。SDK 改�
 不兼容的强度会被拒绝并列出该模型的可选值；只有目录中存在的取值才写进报错，agent 提交的其他文本不回显。`/new` 和 `/config` 的目录错误卡提示重新发送对应命令打开表单。
 
 `/new` 卡片只保留一个 form 和一个 Project 下拉框，包含全部 enabled Projects，以及
-Model、Effort、Speed、Reaction Pulse、回复消息类型、过程展示和 Completion Mention；群聊和群话题再增加 Mention
-Context Mode。Reaction Pulse 默认关闭，回复消息类型默认为普通消息，过程展示和 Completion Mention 默认开启，四项可独立修改。
+Model、Effort、Speed、Reaction Pulse、回复消息类型、过程展示和 Completion Mention。
+Reaction Pulse 默认关闭，回复消息类型默认为普通消息，过程展示和 Completion Mention 默认开启，四项可独立修改。
 已有 Binding 保留各自的选择；
-结束提及的默认值与升级见 ADR 0063。默认 mode 是
-`current-only`，P2P 不显示 mode 字段。Model 下拉包含稳定的 `inherit Codex` sentinel；
+结束提及的默认值与升级见 ADR 0063。Model 下拉包含稳定的 `inherit Codex` sentinel；
 选择实际模型时三项必须完整并经
-live catalog resolve。模型目录不可用时仍展示 Project、Task Feedback、Context Mode 和
+live catalog resolve。模型目录不可用时仍展示 Project、Task Feedback 和
 inherit 的 minimal form，不要求用户改走命令。提交后创建 lazy Binding，不物化原生 Thread，并把原卡重绘为
-包含 Project、会话短 ID、Model 来源、Task Feedback、Mention Context Mode 和下一步的绿色
+包含 Project、会话短 ID、Model 来源、Task Feedback 和下一步的绿色
 终态；业务失败显示红色原因。若完整 Project card 被飞书平台拒绝，明确说明没有静默截断、
 分页或快捷创建兜底。若公开卡片更新返回失败或抛错，回调在同一聊天或话题回复等价结果，
 避免已提交的 Binding 没有反馈。完整决定见
@@ -3903,7 +3859,7 @@ inherit 的 minimal form，不要求用户改走命令。提交后创建 lazy Bi
 不依赖 SDK 未透传的 select change 回调。“加载 worktree 选项”按钮及状态/错误说明放在
 底部“worktree”分组，使用同一 form 的 Project 选择；通过公开 callback value 区分只读加载
 与创建，不凭按钮 name 路由。加载只替换 worktree 选项并重置为项目目录，不校验旧 worktree 的
-创建参数；本次提交的 Model/Effort/Speed、上下文和反馈选择随卡片回填，不写持久状态。
+创建参数；本次提交的 Model/Effort/Speed 和反馈选择随卡片回填，不写持久状态。
 模型目录变化或暂不可用时保留已选值，由实际创建时的原有校验判断，不静默改成默认模型。
 worktree 选项查询失败在该分组内提示并保留配置表单，不创建会话；非 Git 或尚未加载时仍保留加载
 入口，便于换项目后查询。非 Git 项目不显示 worktree/分支控件；Git 项目
@@ -3917,7 +3873,7 @@ session、无额外原生 Thread 或 Prompt。worktree 细则见 ADR 0085。
 Binding，在普通话题中操作也作用于所属聊天。表单明确显示作用范围与配置来源：有精确
 配置时回填它；没有精确配置但命中群名规则时回填该规则，并说明保存会创建本聊天的精确
 配置；均未命中时显示未配置，Project 保持待选，其余取现有创建默认值。字段复用 Project、
-Model/Effort/Speed、Task Feedback 和群聊 Context Mode 的已有选择语义，另有独立的
+Model/Effort/Speed 和 Task Feedback 的已有选择语义，另有独立的
 “worktree 使用方式”：项目目录（不使用 worktree）、使用已有 worktree、每个新会话新建 worktree（detached，可选 ref）。
 worktree 选项使用所选 Project 的受管资源；加载与保存不创建目录，保存时和实际使用时均
 校验选择。失效资源保持可见，不通过回填悄悄改成项目目录。
@@ -3928,11 +3884,11 @@ Binding，两者不受默认值回填影响。
 
 `/config` 是独立的会话配置卡片，与实例级 `/projects` 项目管理入口分开；它用同一组
 Model inherit/explicit 语义更新当前 active Binding 的持久设置，并允许独立切换
-Reaction Pulse、回复消息类型、过程展示与 Completion Mention；群聊/群话题还可切换 Mention Context Mode。不要求任务、不创建
+Reaction Pulse、回复消息类型、过程展示与 Completion Mention。不要求任务、不创建
 Turn。配置其他 Binding 必须先 `/resume` 切换。完整 Binding ID、settings revision、
-feedback revision 与 context revision 编码在版本化 option reference 中；三类设置在一笔
-Store transaction 内校验和保存，即使 active Binding 已切换、另一张卡先提交或 catch-up
-anchor 读取失败，旧卡也会零 mutation 地失败，不会部分保存。running Turn 仍明确拒绝
+feedback revision 编码在版本化 option reference 中；两类设置在一笔
+Store transaction 内校验和保存。active Binding 已切换或另一张卡先提交时，
+旧卡会零 mutation 地失败，不会部分保存。running Turn 仍明确拒绝
 `/config`；已开始 Turn 沿用 admission 时捕获的 Task Feedback。
 
 ### 会话列表与生命周期控制
@@ -4070,10 +4026,9 @@ SDK `0.154.0` 的 `update_plan` 工具默认关闭；需要原生 checklist 时�
 不完整且无法公开翻页，必须整体拒绝而不是把第一页伪装成完整选项。`default` 是 App
 Server 显式回到 Standard 服务层的协议值，其余 Speed
 完全来自模型目录。Fast 仍是同一模型的 Service Tier，不能与独立 Codex Spark Model
-合并。配置表单携带完整 Binding ID、settings revision、feedback revision 和 context
-revision；若打开后
-active Binding 被 `/new`/`/resume` 切换，或配置/Context Boundary 已被另一张卡或成功
-Prompt 修改，本次操作失败。running/
+合并。配置表单携带完整 Binding ID、settings revision 和 feedback revision；若打开后
+active Binding 被 `/new`/`/resume` 切换，或配置已被另一张卡
+修改，本次操作失败。running/
 stopping Turn 同样拒绝，不转成 steer、queue 或延迟重放。卡片提交本身没有 Turn
 receipt/completion 生命周期；后续普通消息按该 Binding 保存的 Task Feedback 进入统一的
 reaction/progress presenter 与终态路径。
@@ -4176,7 +4131,7 @@ SDK/Adapter 变更须验证 discovery、进程间额外根不串线及普通 sta
 [与其他飞书机器人协作](#与其他飞书机器人协作)。
 共享输入准备把它作为纯文本块 `<netizen_runtime_guidance>` 附在每条带来源包装的输入中，
 紧跟当前输入的来源元数据或上下文信封，有文件附件时附件清单仍在最后；覆盖范围与
-[来源元数据](#当前消息与来源投影)相同。一条输入只带一次，不进入引用、补充上下文或材料
+[来源元数据](#当前消息与来源投影)相同。一条输入只带一次，不进入引用或材料
 内部，两个后端收到相同文本。Admin 对话记录把它与来源元数据一起识别，不显示在请求正文中；
 来源元数据本身无法识别的输入整条原样显示。Agent 用的 `read_thread` 采用同一识别规则，另带唯一一条显式
 引用的正文（见[会话协作](#普通会话协作)）。
@@ -4256,7 +4211,7 @@ SDK/App Server 升级的检查集合、触发条件和顺序统一见
 | Admin mutation response loss/cancellation | grant 已消费，只报告已知结果 | 不自动重试；native 操作按下列各自范围隔离 | [管理动作](#管理动作与确认) |
 | Project 删除部分失败/超时/取消 | 保留停用 Project 与完成/剩余项；未知限 exact Binding/Side | 不回滚已删对象、不在重启后续删，重新预览确认 | [Project 删除](#project-删除与交接) |
 | 引用回查或 sender 姓名不可解析 | 本条明确失败、不调用 Codex；回查非持久 | 不自动重试、不用“未知发送者”；群引用需 `im:message.group_msg`；roster 缺 `im:chat.members:read`、权限未随版本发布或仍缺名均拒绝，撤回/超时/身份变化按输入规则 | [引用](#引用读取与-sdk-内容适配)、[sender](#当前消息与来源投影) |
-| start/resume、Context Boundary 提交副作用未知 | 按对应规则保留占用、关闭进程级 admission；已验证的 resume 拒绝、结构化 provider 拒绝（ADR 0093）及 turn/start 超长输入拒绝（ADR 0122）只拒绝本次操作 | 保留 Binding，不新建替代 Thread/自动重放；直接 resume unknown 不套用 unarchive 的局部边界 | [身份](#scopebinding-与会话配置)、[生命周期](#普通会话生命周期)、[边界](#补充历史与上下文边界) |
+| start/resume副作用未知 | 按对应规则保留占用、关闭进程级 admission；已验证的 resume 拒绝、结构化 provider 拒绝（ADR 0093）及 turn/start 超长输入拒绝（ADR 0122）只拒绝本次操作 | 保留 Binding，不新建替代 Thread/自动重放；直接 resume unknown 不套用 unarchive 的局部边界 | [身份](#scopebinding-与会话配置)、[生命周期](#普通会话生命周期) |
 | ordinary 权威观测暂不可得 | 一次≤5 秒/3 次 I/O 恢复；仍未知则 Binding-local `turn-observation-unavailable`、无周期 I/O | exact active/inProgress 恢复无时限轮询；可经 `/sessions` 重检、停止、归档/删除，lifecycle 不等观察恢复 | [普通终态](#普通-turn-终态与观测恢复) |
 | completion 请求窗口／read recovery | `handle.run()` 请求窗口通知保留与公开 read recovery 均有 synthetic 门禁 | 普通持久 Thread 用公开 read；Side 仅唯一 `handle.stream()`、不加持久 recovery；[证据](deployment.md#代码门禁与按需实时兼容性验证) | [普通终态](#普通-turn-终态与观测恢复)、[Side](#side-运行与关闭) |
 | ordinary/Side/Goal 一般 steer 错误 | 原执行/观察保持、本次追加未确认，不改变 Side/Goal 状态或其他 Binding 准入 | 不重试/登记成功；取消仍全局关闭、Side closing/Goal unknown；Goal receipt 畸形或 physical Turn 不符同样 unknown/关闭 | [共享 steer 规则](#普通-turn-停止与压缩)（ADR 0088） |
