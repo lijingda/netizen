@@ -407,7 +407,6 @@ class CommandChannel(CardControlChannel):
         await self._reply(message, card)
 
     async def _command_resume(self, message: Any, intent: ControlIntent) -> None:
-        self._bindings.resolve_reference(scope_key=intent.scope.key, reference=intent.arguments[0])
         binding = await self._management.resume_current_binding(
             scope_key=intent.scope.key,
             reference=intent.arguments[0],
@@ -418,7 +417,6 @@ class CommandChannel(CardControlChannel):
         )
 
     async def _command_unarchive(self, message: Any, intent: ControlIntent) -> None:
-        self._bindings.resolve_reference(scope_key=intent.scope.key, reference=intent.arguments[0])
         binding = await self._management.restore_current_binding(
             scope_key=intent.scope.key,
             reference=intent.arguments[0],
