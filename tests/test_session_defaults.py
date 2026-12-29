@@ -17,7 +17,6 @@ from netizen_cli.chat_targets import ChatTargetError
 from netizen_cli.defaults import DefaultConfigurationError
 from netizen_cli.worktrees.policy import WorkspacePolicy, WorkspacePolicyError
 from netizen_cli.defaults.service import SessionDefaultsService
-from netizen_cli.domain import MentionContextMode
 from netizen_cli.model_settings import DEFAULT_EFFORT_ID, EffortOption, ModelCatalog, ModelOption
 from netizen_cli.management import InstanceManagementService, ScopeCoordinator
 from netizen_cli.projects import ProjectRegistry
@@ -293,14 +292,11 @@ class SessionDefaultsTest(unittest.IsolatedAsyncioTestCase):
         await self.service.validate(await self.service.resolve("oc_chat"))
         self.runtime.model_catalog.assert_not_awaited()
 
-    async def test_invalid_model_and_direct_catch_up_rejected(self):
+    async def test_invalid_model_rejected(self):
         invalid = SessionSettings(turn_settings=BindingTurnSettings("missing", "high", "default"))
         with self.assertRaises(DefaultConfigurationError) as raised:
             await self.save(session_settings=invalid.to_dict())
         self.assertEqual(raised.exception.code, "invalid_model_settings")
-        self.chats.get_chat_info.return_value = SimpleNamespace(chat_mode="p2p")
-        with self.assertRaisesRegex(DefaultConfigurationError, "单聊"):
-            await self.save(session_settings=SessionSettings(message_context_mode=MentionContextMode.CATCH_UP).to_dict())
 
     async def test_save_rechecks_project_after_model_validation_await(self):
         entered = asyncio.Event()
@@ -336,7 +332,6 @@ class SessionDefaultsTest(unittest.IsolatedAsyncioTestCase):
     async def test_options_p2p_and_model_outage(self):
         options = await self.service.manage({"mode": "options"})
         self.assertIsNone(options["chat_kind"])
-        self.assertTrue(options["context_mode_available"])
         self.assertEqual(options["models"][0]["id"], "model")
         self.assertEqual(options["session_settings"]["turn_settings"]["model_id"], "model")
         self.assertFalse(options["session_settings"]["progress_card_enabled"])
@@ -344,7 +339,6 @@ class SessionDefaultsTest(unittest.IsolatedAsyncioTestCase):
         self.chats.get_chat_info.return_value = SimpleNamespace(chat_mode="p2p")
         options = await self.service.manage({"mode": "options", "chat_id": "oc_chat"})
         self.assertEqual(options["chat_kind"], "p2p")
-        self.assertFalse(options["context_mode_available"])
         self.assertEqual(options["models"], [])
         self.assertIsNotNone(options["model_catalog_error"])
         self.assertIsNone(options["session_settings"]["turn_settings"])

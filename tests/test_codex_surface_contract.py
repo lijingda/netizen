@@ -293,6 +293,27 @@ class CodexSurfaceContract(unittest.IsolatedAsyncioTestCase):
             for button in _elements(card, "button"):
                 snapshot = button["behaviors"][0]["value"]["snapshot"]
                 self.assertEqual(snapshot.pop("background_line"), line)
+        # ADR 0126 removes one form section, one revision and the group history setting.
+        for name in ("lazy", "active", "archived_with_row"):
+            del expected["admin"][name][1]["items"][0]["sessionSettings"]["message_context_mode"]
+        for name in ("degraded_help", "full_menu"):
+            args = expected["channel"][name]["delivery"][0][1]
+            args[1] = args[1].replace("、任务反馈和群聊消息范围", "和任务反馈")
+        for name in ("lazy_status", "named_status", "explicit_status"):
+            card = expected["channel"][name]["delivery"][0][1][1]["card"]
+            for button in _elements(card, "button"):
+                snapshot = button["behaviors"][0]["value"]["snapshot"]
+                snapshot["feedback_lines"] = snapshot.pop("context_mode_lines")
+        defaults = expected["channel"]["defaults_group"]["delivery"][0][1][1]["card"]
+        form, = _elements(defaults, "form")
+        removed = form["elements"].pop(2)
+        self.assertEqual([item["name"] for item in _elements(removed, "select_static")],
+                         ["defaults_session_context_mode"])
+        config = expected["channel"]["lazy_config"]["delivery"][0][1][1]["card"]
+        model, = [item for item in _elements(config, "select_static") if item["name"] == "config_model"]
+        model["initial_option"] = model["initial_option"].replace(":1:1:1:", ":1:1:")
+        for option in model["options"]:
+            option["value"] = option["value"].replace(":1:1:1:", ":1:1:")
         for section in expected:
             with self.subTest(section=section):
                 self.assertEqual(expected[section], actual[section])

@@ -7,13 +7,12 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
-from netizen_cli.backends import CapabilityItem
 from netizen_cli.cards.callbacks import _new_model_reference
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from netizen_cli.cards.scheduled import _element_count, read_schedule_form
 from netizen_cli.cards.workspace import workspace_reference
 from netizen_cli.chat_targets import ChatTargetError
-from netizen_cli.domain import FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind
+from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.management.chat_directory import AvailableChat, AvailableChatPage
 from netizen_cli.model_settings import DEFAULT_EFFORT_ID, ModelCatalog
 from netizen_cli.schedules.models import ScheduleRule
@@ -217,10 +216,6 @@ class CronChatTargetsTest(unittest.IsolatedAsyncioTestCase):
         # display, not silently replaced with the management card's chat.
         self.management.query_available_chats.reset_mock()
         self.management.validate_available_chat = AsyncMock(return_value=self.other)
-        # The saved group must still be selected when catch-up is unavailable.
-        policy = self.management.schedules._policy
-        declaration = replace(policy.declaration, items=policy.declaration.items - {CapabilityItem.CATCH_UP})
-        self.management.schedules._policy = replace(policy, declaration=declaration)
         edited = await self.editor(plan_id=saved.id)
         self.management.query_available_chats.assert_not_awaited()
         self.management.validate_available_chat.assert_awaited_once_with("oc_other")
@@ -267,7 +262,6 @@ class CronChatTargetsTest(unittest.IsolatedAsyncioTestCase):
             cron_target_mode="id", cron_chat_id="oc_private", cron_group_id="oc_other"))
         saved, = (await self.store.schedules.list(app_id="app"))
         self.assertEqual(saved.chat_id, "oc_private")
-        self.assertEqual(saved.session_settings.message_context_mode.value, "current-only")
         self.assertEqual(self.targets.calls, ["oc_private"])
         self.assertIn("计划已保存", str(rendered.card))
         self.assertIn("oc_private", str(rendered.card))
@@ -489,7 +483,6 @@ class CronChatTargetsTest(unittest.IsolatedAsyncioTestCase):
     async def test_unreadable_saved_target_opens_id_form_preserving_settings_and_can_be_corrected(self):
         settings = SessionSettings(
             turn_settings=BindingTurnSettings("removed-model", "high", "default"),
-            message_context_mode=MentionContextMode.CATCH_UP,
         )
         created = self.store.schedules.create(workspace=WorkspacePolicy(),
             name="保留配置", instructions="原始指令", project_alias="work", app_id="app", chat_id="oc_old",
@@ -521,8 +514,6 @@ class CronChatTargetsTest(unittest.IsolatedAsyncioTestCase):
         scope = FeishuScope("app", "oc_unknown", ScopeKind.TOPIC, "omt_known")
         source = self.store.create_channel_binding(
             scope=scope, project_alias="work", creator_id="ou_user",
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=MessageContextAnchor("om_anchor", 1000),
         )
         self.channel.chat_types[scope.chat_id] = "unknown"
         card = await self.editor(scope=scope)
@@ -536,7 +527,6 @@ class CronChatTargetsTest(unittest.IsolatedAsyncioTestCase):
         await self.action(form=values, scope=scope)
         saved, = (await self.store.schedules.list(app_id="app"))
         self.assertEqual(saved.chat_id, "oc_other")
-        self.assertEqual(saved.session_settings.message_context_mode, MentionContextMode.CATCH_UP)
         self.assertEqual(self.store.get(source.id), source)
 
     async def test_unreadable_chat_does_not_bypass_mainline_identity_or_fixed_target(self):

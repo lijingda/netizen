@@ -182,11 +182,10 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertIn(declaration.stop_scope.summary, help_text)
         self.assertIn("查看共享 Antigravity 账号的剩余额度和重置时间", help_text)
         self.assertIn("任务状态、后台工作和上下文用量", help_text)
-        for unavailable in ("archived", "速度", "群聊消息范围"):
+        for unavailable in ("archived", "速度"):
             self.assertNotIn(unavailable, help_text)
         new = await command("/new", chat_type="group", chat_id="oc_group")
         self.assertTrue(elements(new.card, "form"))
-        self.assertNotIn("new_context_mode", str(new.card))
         self.assertNotIn("new_speed", str(new.card))
         directory = (await command("/sessions")).card
         self.assertNotIn("排序", str(directory["header"]))
@@ -211,7 +210,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.assertNotIn("Thread", str(delete["body"]))
         self.assertEqual(delete["header"]["template"], "red")
 
-    async def test_group_form_options_keep_chat_kind_without_catch_up(self):
+    async def test_group_form_options_keep_chat_kind(self):
         await self.assembled(*catalogue(self.login_cwd), *catalogue(), login=())
         management = self.core._management
         self.channel.chat_types["oc_group"] = "topic"
@@ -219,7 +218,6 @@ class AgyAssemblyTests(ScriptedAcpTest):
             with self.subTest(service=type(service).__name__):
                 options = await service.manage({"mode": "options", "chat_id": "oc_group"})
                 self.assertEqual(options["chat_kind"], "group")
-                self.assertIs(options["context_mode_available"], False)
 
     async def test_context_usage_and_background_work_on_status_are_scoped_to_the_attachment(self):
         from netizen_cli.session_views import Availability
@@ -958,7 +956,7 @@ class AgyAssemblyTests(ScriptedAcpTest):
             if steer:
                 human = await runtime.submit(binding=binding, cwd=self.directory, input=PreparedPrompt("human"),
                     owner_id="ou_user", origin=FakeMessage("human", message_id="human"),
-                    admission=await runtime.capture_submission_admission(binding.id), context_commit=None, skill_names=())
+                    admission=await runtime.capture_submission_admission(binding.id), skill_names=())
             target = {"workspace": None, "target_binding_id": binding.id, "session_settings": None}
             anchor = sent_result("anchor", chat_id="chat")
         else:

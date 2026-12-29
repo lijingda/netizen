@@ -27,7 +27,7 @@ def _session_card(**overrides):
         "metadata_lines": ("名称：打招呼", "会话预览：哈喽"),
         "git_branch_lines": ("工作目录：/srv/project", "Git Branch：main...origin/main [ahead 2]"),
         "context_window_line": "上下文窗口：24,500 / 100,000 tokens（24.5% 已用）",
-        "context_mode_lines": (),
+        "feedback_lines": (),
         "model_lines": ("Model：gpt-6.1-sol", "Effort：low", "Speed：Standard", "配置来源：Netizen 会话配置"),
         "progress_lines": (),
         "subscription_line": "Netizen 订阅：本进程未订阅（服务重启不会重建空闲计时）",
@@ -102,7 +102,7 @@ class StatusCardTest(unittest.TestCase):
             project_alias=literal,
             metadata_lines=(f"名称：{literal}", f"会话预览：{literal}"),
             git_branch_lines=(f"Git Branch：{literal}",),
-            context_mode_lines=(f"@ 时读取的消息范围：{literal}",),
+            feedback_lines=(f"回复方式：{literal}",),
             model_lines=(f"Model：{literal}", f"Effort：{literal}", f"Speed：{literal}", "配置来源：Codex"),
             progress_lines=("任务进展", "已接收调整：1 次", f"→ {literal}"),
         )
@@ -112,7 +112,7 @@ class StatusCardTest(unittest.TestCase):
         for label in ("名称", "会话预览", "Project", "Git Branch", "Model", "Effort", "Speed"):
             self.assertIn(f"{label}：{literal}", plain)
         self.assertIn(f"→ {literal}", plain)
-        self.assertIn(f"@ 时读取的消息范围：{literal}", plain)
+        self.assertIn(f"回复方式：{literal}", plain)
 
     def test_state_color_does_not_imply_unknown_or_running_is_complete(self):
         for state, color in (

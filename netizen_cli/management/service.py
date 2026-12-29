@@ -37,7 +37,6 @@ from ..chat_targets import ValidatedChatTarget
 from .coordination import ScopeCoordinator
 from .updates import UpdateService
 from ..bindings import (
-    BindingContextRevisionConflict,
     BindingCursor,
     BindingFeedbackRevisionConflict,
     BindingInventoryRecord,
@@ -62,7 +61,6 @@ from ..bindings import (
     ThreadBinding,
 )
 from ..runtime.codex.runtime import CodexRuntime
-from ..session_settings import SessionSettingsError
 from ..ordinary_sessions import OrdinarySessionPort, StopPreview
 from ..runtime.turn_start import StartedTurn, TurnStartAttempt
 from ..runtime.contracts import (
@@ -92,8 +90,6 @@ from ..runtime.contracts import (
 from ..domain import (
     FeishuScope,
     GoalStatus,
-    MessageContextAnchor,
-    MentionContextMode,
     NativeCapability,
     SESSION_IDLE_STATE,
     session_stop_available,
@@ -455,12 +451,11 @@ class ClosedSide:
 
 
 class BindingControls(Protocol):
-    async def activate_exact(self, binding_id: str, *, context_anchor: MessageContextAnchor | None = None) -> ThreadBinding: ...
+    async def activate_exact(self, binding_id: str) -> ThreadBinding: ...
 
     async def configure_context_exact(
-        self, *, binding_id: str, expected_settings_revision: int, expected_context_revision: int,
+        self, *, binding_id: str, expected_settings_revision: int,
         expected_feedback_revision: int, settings: BindingTurnSettings | None, task_feedback: BindingTaskFeedback,
-        message_context_mode: MentionContextMode, context_anchor: MessageContextAnchor | None,
     ) -> ThreadBinding: ...
 
 
@@ -510,33 +505,24 @@ class ManagementRuntimePort:
         *,
         binding_id: str,
         expected_settings_revision: int,
-        expected_context_revision: int,
         expected_feedback_revision: int,
         settings: BindingTurnSettings | None,
         task_feedback: BindingTaskFeedback,
-        message_context_mode: MentionContextMode,
-        context_anchor: MessageContextAnchor | None,
     ) -> ThreadBinding:
         return await self.__controls.configure_context_exact(
             binding_id=binding_id,
             expected_settings_revision=expected_settings_revision,
-            expected_context_revision=expected_context_revision,
             expected_feedback_revision=expected_feedback_revision,
             settings=settings,
             task_feedback=task_feedback,
-            message_context_mode=message_context_mode,
-            context_anchor=context_anchor,
         )
 
     async def activate_exact(
         self,
         binding_id: str,
-        *,
-        context_anchor: MessageContextAnchor | None = None,
     ) -> ThreadBinding:
         return await self.__controls.activate_exact(
             binding_id,
-            context_anchor=context_anchor,
         )
 
     def stored_model_settings(self) -> StoredModelSettings:
@@ -551,12 +537,9 @@ class ManagementRuntimePort:
     async def restore_as_current_exact(
         self,
         binding_id: str,
-        *,
-        context_anchor: MessageContextAnchor | None = None,
     ) -> ThreadBinding:
         return await self.__runtime.restore_as_current_exact(
             binding_id,
-            context_anchor=context_anchor,
         )
 
     async def delete_lazy_exact(self, binding_id: str) -> ThreadBinding:
@@ -948,7 +931,6 @@ class InstanceManagementService:
             self.policy.allows,
             inherited_source=self.policy.inherited_model_label,
             backend_name=self.policy.display_name,
-            catch_up=self.policy.supports(CapabilityItem.CATCH_UP),
         )
 
     def title_writer_for(self) -> ManualTitleWriter:
@@ -1745,21 +1727,18 @@ class InstanceManagementService:
         expected_project_revision: int | None = None,
         turn_settings: BindingTurnSettings | None = None,
         task_feedback: BindingTaskFeedback = BindingTaskFeedback(),
-        message_context_mode: MentionContextMode = MentionContextMode.CURRENT_ONLY,
-        context_anchor: MessageContextAnchor | None = None,
         deadline: float | None = None,
         only_if_empty: bool = False,
         worktree_id: str | None = None,
         worktree_create: dict[str, Any] | None = None,
     ) -> CreatedBinding:
-        self.session_form.validate(turn_settings is not None, task_feedback, message_context_mode)
+        self.session_form.validate(turn_settings is not None, task_feedback)
         if worktree_id is not None or worktree_create is not None:
             self.policy.require(OperationId.WORKTREES)
         parameters = dict(
             scope=scope, creator_id=creator_id, project_alias=project_alias,
             expected_project_revision=expected_project_revision,
             turn_settings=turn_settings, task_feedback=task_feedback,
-            message_context_mode=message_context_mode, context_anchor=context_anchor,
             deadline=deadline, only_if_empty=only_if_empty,
             worktree_id=worktree_id, worktree_create=worktree_create,
         )
@@ -1808,8 +1787,6 @@ class InstanceManagementService:
         expected_project_revision: int | None,
         turn_settings: BindingTurnSettings | None,
         task_feedback: BindingTaskFeedback,
-        message_context_mode: MentionContextMode,
-        context_anchor: MessageContextAnchor | None,
         deadline: float | None,
         only_if_empty: bool,
         worktree_id: str | None,
@@ -1858,8 +1835,6 @@ class InstanceManagementService:
                     ),
                     turn_settings=turn_settings,
                     task_feedback=task_feedback,
-                    message_context_mode=message_context_mode,
-                    context_anchor=context_anchor,
                     working_cwd=workspace.cwd if workspace is not None else None,
                     worktree_id=workspace.id if workspace is not None else None,
                 )
@@ -1910,7 +1885,6 @@ class InstanceManagementService:
         *,
         scope_key: str,
         reference: str,
-        context_anchor: MessageContextAnchor | None = None,
     ) -> ThreadBinding:
         async with self._scope_coordinator.hold(scope_key):
             previous_id = self._active_id(scope_key)
@@ -1921,7 +1895,6 @@ class InstanceManagementService:
             try:
                 activated = await self._runtime.activate_exact(
                     binding.id,
-                    context_anchor=context_anchor,
                 )
             except ThreadResumeNotFound as error:
                 raise NativeThreadMissing(
@@ -1935,7 +1908,6 @@ class InstanceManagementService:
         *,
         scope_key: str,
         reference: str,
-        context_anchor: MessageContextAnchor | None = None,
     ) -> ThreadBinding:
         self.policy.require(OperationId.UNARCHIVE)
         async with self._scope_coordinator.hold(scope_key):
@@ -1946,7 +1918,6 @@ class InstanceManagementService:
             )
             restored = await self._runtime.restore_as_current_exact(
                 binding.id,
-                context_anchor=context_anchor,
             )
             await self.binding_pointer_changed(previous_id, restored.id)
             return restored
@@ -1956,25 +1927,19 @@ class InstanceManagementService:
         *,
         target: CurrentBindingTarget,
         expected_settings_revision: int,
-        expected_context_revision: int,
         expected_feedback_revision: int,
         settings: BindingTurnSettings | None,
         task_feedback: BindingTaskFeedback,
-        message_context_mode: MentionContextMode,
-        context_anchor: MessageContextAnchor | None,
     ) -> ThreadBinding:
-        self.session_form.validate(settings is not None, task_feedback, message_context_mode)
+        self.session_form.validate(settings is not None, task_feedback)
         async with self._scope_coordinator.hold(target.scope_key):
             binding = self._require_current(target)
             return await self._runtime.configure_context_exact(
                 binding_id=binding.id,
                 expected_settings_revision=expected_settings_revision,
-                expected_context_revision=expected_context_revision,
                 expected_feedback_revision=expected_feedback_revision,
                 settings=settings,
                 task_feedback=task_feedback,
-                message_context_mode=message_context_mode,
-                context_anchor=context_anchor,
             )
 
     async def generate_current_binding_name(
@@ -2115,28 +2080,17 @@ class InstanceManagementService:
         *,
         target: ExactBindingTarget,
         expected_settings_revision: int,
-        expected_context_revision: int,
         expected_feedback_revision: int,
         settings: BindingTurnSettings | None,
         task_feedback: BindingTaskFeedback,
-        message_context_mode: MentionContextMode,
     ) -> ThreadBinding:
-        self.session_form.validate(settings is not None, task_feedback, message_context_mode)
+        self.session_form.validate(settings is not None, task_feedback)
         async with self._scope_coordinator.hold(target.scope_key):
             binding, _ = self._require_exact(target)
             if binding.settings_revision != expected_settings_revision:
                 raise BindingSettingsRevisionConflict(binding.id)
-            if binding.context_revision != expected_context_revision:
-                raise BindingContextRevisionConflict(binding.id)
             if binding.feedback_revision != expected_feedback_revision:
                 raise BindingFeedbackRevisionConflict(binding.id)
-            if (
-                binding.message_context_mode is MentionContextMode.CURRENT_ONLY
-                and message_context_mode is MentionContextMode.CATCH_UP
-            ):
-                raise SessionSettingsError(
-                    "开启补齐未读上下文需要飞书消息边界，请在目标会话发送 /config。"
-                )
             if settings is not None and settings != binding.turn_settings:
                 settings = await self.resolve_turn_settings(
                     model_id=settings.model_id,
@@ -2146,12 +2100,9 @@ class InstanceManagementService:
             return await self._runtime.configure_context_exact(
                 binding_id=binding.id,
                 expected_settings_revision=expected_settings_revision,
-                expected_context_revision=expected_context_revision,
                 expected_feedback_revision=expected_feedback_revision,
                 settings=settings,
                 task_feedback=task_feedback,
-                message_context_mode=message_context_mode,
-                context_anchor=None,
             )
 
     async def generate_exact_binding_name(

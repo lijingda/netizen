@@ -3,11 +3,11 @@ import sqlite3
 from pathlib import Path
 
 from .defaults.store import require_schema as require_defaults_schema
-from .migrations.v24 import validate as validate_work_item_schema
+from .migrations.v25 import validate as validate_v25
 from .schedules.store import require_schema
 
 
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 
 
 def validate_channel_database(path: str | Path, *, allow_empty: bool = False) -> None:
@@ -40,7 +40,7 @@ def _require_current_schema(connection: sqlite3.Connection) -> None:
     _require_project_metadata_schema(connection)
     require_schema(connection)
     require_defaults_schema(connection)
-    validate_work_item_schema(connection)
+    validate_v25(connection)
 
 
 def _require_project_metadata_schema(
@@ -92,10 +92,6 @@ def _require_binding_columns(connection: sqlite3.Connection) -> None:
         for row in connection.execute("PRAGMA table_info(bindings)").fetchall()
     }
     required = {
-        "message_context_mode",
-        "context_anchor_message_id",
-        "context_anchor_create_time_ms",
-        "context_revision",
         "task_reactions_enabled",
         "progress_card_enabled",
         "process_enabled",

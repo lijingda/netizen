@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from netizen_cli import database_migrations as migrations
 from netizen_cli.bindings import BindingStore, validate_channel_database
-from netizen_cli.domain import FeishuScope, MentionContextMode, ScopeKind
+from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.migrations import v19
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.schedules.models import ScheduleRule
@@ -57,7 +57,7 @@ class OptionalProgressCardSettingsMigrationTest(unittest.TestCase):
                              ProgressCardSettings())
             self.assertEqual(store.schedules.get("plan-topic").session_settings.task_feedback.progress_card_settings, custom)
         before_noop = self.contents()
-        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=24)["steps"], [])
+        self.assertEqual(migrations.migrate_channel_database(self.path, expected_source_version=25)["steps"], [])
         self.assertEqual(self.contents(), before_noop)
 
     def test_old_version_rejects_null_intent_without_silently_reinterpreting_data(self):
@@ -114,8 +114,8 @@ class OptionalProgressCardSettingsStorageTest(unittest.TestCase):
                     session_settings=SessionSettings.from_binding(binding),
                 )
                 arguments = dict(binding_id=binding.id, expected_settings_revision=1,
-                                 expected_context_revision=1, settings=None,
-                                 message_context_mode=MentionContextMode.CURRENT_ONLY, context_anchor=None)
+                                 settings=None,
+                                 )
                 self.assertEqual(store.set_configuration(**arguments, expected_feedback_revision=1,
                                                         task_feedback=binding.task_feedback), binding)
                 explicit = dataclasses.replace(binding.task_feedback, progress_card_settings=ProgressCardSettings())

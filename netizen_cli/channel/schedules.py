@@ -57,7 +57,6 @@ from ..runtime.contracts import (
 )
 from ..domain import (
     FeishuScope,
-    MentionContextMode,
     ChatConversation,
     ScheduledBindingOrigin,
     ScheduledConversation,
@@ -72,7 +71,7 @@ from ..prompt_projection import (
     render_plain_prompt,
 )
 from ..projects import ProjectError
-from ..message_history import (
+from ..topic_reply_anchor import (
     MessageHistoryUnavailable,
 )
 from ..skill_references import parse_skill_references
@@ -135,8 +134,6 @@ class ScheduleChannel(SessionToolChannel):
                 raise ScheduleError("无法确认目标是可访问的飞书会话，本次定时任务未启动。")
             if not group_rule.allows(run.chat_id, chat_kind):
                 raise GroupNotEnabled()
-            if plan.session_settings.message_context_mode is MentionContextMode.CATCH_UP and chat_kind != "group":
-                raise ScheduleError("私聊不支持读取群聊增量，请修改计划的消息读取范围。")
             assert plan.workspace is not None
             worktrees = self._management.worktrees
             if plan.workspace.mode != "project":
@@ -190,11 +187,6 @@ class ScheduleChannel(SessionToolChannel):
                                      ScheduledConversation(origin_message.thread_id), plan.id, run.id,
                                      auto_archive=plan.auto_archive, root_id=root.message_id)
             store.set_run(run.id, topic_id=scope.topic_id, origin_message_id=origin_message.message_id)
-            context_anchor = (
-                await self._resolve_context_anchor(scope, origin_message.message_id)
-                if plan.session_settings.message_context_mode is MentionContextMode.CATCH_UP
-                else None
-            )
             if plan.workspace.mode == "new":
                 workspace_creating = True
                 resource = await worktrees.create(
@@ -212,7 +204,7 @@ class ScheduleChannel(SessionToolChannel):
             async with self._scope_coordinator.hold(scope.key):
                 binding = self._bindings.create_scheduled_binding(
                     run_id=run.id, scope=scope, creator_id="scheduled_plan:" + plan.id,
-                    session_settings=plan.session_settings, context_anchor=context_anchor,
+                    session_settings=plan.session_settings,
                     expected_project_revision=project.revision,
                     working_cwd=workspace.cwd if workspace is not None else None,
                     worktree_id=workspace.id if workspace is not None else None,
@@ -271,13 +263,11 @@ class ScheduleChannel(SessionToolChannel):
                 raise ScheduleError("计划所属飞书应用不一致。")
             store.require_binding_target(plan)
             binding = self._bindings.get(plan.target_binding_id)
-            if binding.message_context_mode is MentionContextMode.CATCH_UP:
-                self._policy.require_item(CapabilityItem.CATCH_UP, "群聊消息补齐")
             scope_record = self._bindings.get_scope(binding.scope_key)
             scope = FeishuScope(scope_record.app_id, scope_record.chat_id,
                                 scope_record.kind, scope_record.topic_id)
             # Capture before publishing/reading: these awaits must not turn an
-            # idle input into a later steer or use a replaced context boundary.
+            # idle input into a later steer.
             admission = None
             admission_error: Exception | None = None
             try:
@@ -292,10 +282,9 @@ class ScheduleChannel(SessionToolChannel):
                 raise GroupNotEnabled()
             reply_to = None
             if scope.kind is ScopeKind.TOPIC:
-                if self._message_history is None:
+                if self._topic_reply_anchor is None:
                     raise MessageHistoryUnavailable("话题消息读取能力不可用，本次未执行。")
-                anchor = await self._message_history.resolve_topic_reply_anchor(scope)
-                reply_to = anchor.message_id
+                reply_to = await self._topic_reply_anchor.resolve_topic_reply_anchor(scope)
             store.require_binding_target(plan)
             store.begin_publication(run.id)
             trigger = "手动触发" if run.trigger_source == "manual" else "定时触发"
@@ -332,7 +321,7 @@ class ScheduleChannel(SessionToolChannel):
                 plan=scheduled_plan_metadata(plan, run),
             )
             await self._consume_prompt(
-                binding=binding, scope=scope, message=origin, current=projection,
+                binding=binding, message=origin, current=projection,
                 owner_id="scheduled_plan:" + plan.id,
                 skill_names=parse_skill_references(plan.instructions),
                 scheduled_run_id=run.id, admission=admission,
@@ -516,7 +505,6 @@ class ScheduleChannel(SessionToolChannel):
                     session_settings=(options["session_settings"] if options["source_binding_id"]
                                       else self._session_form.card_defaults(catalog)), catalog=catalog,
                     catalog_error=catalog_error.get("message") if catalog_error else None,
-                    allow_context_mode=options["context_mode_available"] is not False,
                     workspace_options=options.get("workspace_options"),
                     workspace_error=workspace_error.get("message") if workspace_error else None,
                     navigation=navigation,

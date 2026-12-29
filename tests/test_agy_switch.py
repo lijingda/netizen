@@ -52,7 +52,7 @@ class AgySwitchTests(AgyChannelFixture, ScriptedAcpTest):
         origin = FakeMessage("input", message_id=session, chat_id=self.store.get_scope(binding.scope_key).scope.chat_id)
         async with asyncio.timeout(5):
             write = await self.runtime.submit(binding=binding, cwd=None, input=PreparedPrompt("input"), owner_id="ou_user",
-                origin=origin, admission=admission, context_commit=None, skill_names=())
+                origin=origin, admission=admission, skill_names=())
             accepted = await write.wait_accepted()
             accepted.release_receipt_attempt()
             self.assertEqual((accepted.disposition, accepted.thread_id), (SubmitDisposition.STARTED, session))

@@ -15,7 +15,7 @@ from netizen_cli.bindings import (
     BindingStore, ProjectDeleting, ProjectDisabled, ProjectInventoryConflict,
     ScopeConflict, ScopeNotFound, SideTopicState, validate_channel_database,
 )
-from netizen_cli.domain import FeishuScope, ScopeKind, MentionContextMode, MessageContextAnchor
+from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.session_settings import SessionSettings, BindingTurnSettings, BindingTaskFeedback
 from netizen_cli.schedules.models import (
@@ -938,7 +938,7 @@ class ScheduleStorageTest(unittest.TestCase):
             BindingTurnSettings("model-a", "high", "priority"),
             BindingTaskFeedback(True, True, False, ProgressCardSettings(
                 show_plan=False, commentary_limit=8, operation_max_chars=240, organization="time",
-            )), MentionContextMode.CATCH_UP,
+            )),
         )
         plan = self.create(session_settings=copied)
         claim = self.claim(plan.plan_id)
@@ -950,22 +950,17 @@ class ScheduleStorageTest(unittest.TestCase):
         self.assertEqual(changed.session_settings.task_feedback, BindingTaskFeedback(False, True))
         self.assertEqual(claim.plan.session_settings, copied)
         self.schedules.set_run(claim.run.id, phase="publishing_topic", root_message_id="root", topic_id="topic", origin_message_id="seed")
-        anchor = MessageContextAnchor("seed", 123456)
         binding = self.store.create_scheduled_binding(
             run_id=claim.run.id, scope=FeishuScope("app", "chat", ScopeKind.TOPIC, "topic"),
-            session_settings=claim.plan.session_settings, context_anchor=anchor,
+            session_settings=claim.plan.session_settings,
         )
         self.assertEqual(SessionSettings.from_binding(binding), copied)
-        self.assertEqual(binding.context_anchor, anchor)
         self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=binding.settings_revision,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=None,
             task_feedback=binding.task_feedback,
-            message_context_mode=binding.message_context_mode,
-            context_anchor=None,
         )
         self.assertEqual(self.schedules.get(plan.plan_id).session_settings, changed.session_settings)
 
@@ -1005,17 +1000,6 @@ class ScheduleStorageTest(unittest.TestCase):
         self.schedules.delete(plan.plan_id, expected_revision=1, request_id=self.request())
         self.assertIsNone(self.store._connection.execute("SELECT session_settings_json FROM schedule_plans WHERE plan_id=?", (plan.plan_id,)).fetchone()[0])
         self.assertEqual(self.schedules.get(plan.plan_id, include_deleted=True).session_settings, SessionSettings())
-
-    def test_catch_up_execution_requires_its_own_exact_anchor(self):
-        settings = SessionSettings(message_context_mode=MentionContextMode.CATCH_UP)
-        claim = self.claim(self.create(session_settings=settings).plan_id)
-        self.schedules.set_run(claim.run.id, phase="publishing_topic", root_message_id="root", topic_id="topic", origin_message_id="seed")
-        with self.assertRaises(ValueError):
-            self.store.create_scheduled_binding(
-                run_id=claim.run.id, scope=FeishuScope("app", "chat", ScopeKind.TOPIC, "topic"),
-                session_settings=claim.plan.session_settings,
-            )
-        self.assertIsNone(self.schedules.get_run(claim.run.id).binding_id)
 
     def test_busy_unknown_and_other_plans_are_independent(self):
         plan, other = self.create(), self.create()
@@ -1390,7 +1374,7 @@ class ScheduleMigrationTest(unittest.TestCase):
             path = Path(directory) / "channel.db"
             store = BindingStore(path, wall_clock=lambda: 100)
             store.register_project(alias="p", cwd="/tmp/project")
-            settings = SessionSettings(BindingTurnSettings("m", "high", "default"), BindingTaskFeedback(True, False), MentionContextMode.CATCH_UP)
+            settings = SessionSettings(BindingTurnSettings("m", "high", "default"), BindingTaskFeedback(True, False))
             plan = store.schedules.create(workspace=WorkspacePolicy(), name="report", instructions="task definition", project_alias="p", app_id="app", chat_id="chat", schedule=ScheduleRule("interval", "UTC", every_minutes=1, anchor=100), request_id="create", session_settings=settings)
             claim = store.schedules.claim_due(plan.plan_id, app_id="app", now=160)
             store.schedules.begin_publication(claim.run.id)

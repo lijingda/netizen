@@ -73,7 +73,7 @@ class WorktreeChannelCwdTest(unittest.IsolatedAsyncioTestCase):
         )
         self.runtime.admission = SubmissionAdmission(
             self.binding.id, 7, "native", "running-turn", self.binding.settings_revision,
-            self.binding.context_revision, self.binding.feedback_revision,
+            self.binding.feedback_revision,
         )
         self.runtime.submission = Submission(SubmitDisposition.STEERED, self.binding.id, "native", "running-turn")
         await self.app.handle_message(FakeMessage("adjust", message_id="om_steer"))
@@ -289,7 +289,7 @@ class WorktreeChannelCwdTest(unittest.IsolatedAsyncioTestCase):
         project = self.store.get_project("test")
         source = ForkSource(
             self.binding.id, "native", self.binding.settings_revision,
-            self.binding.context_revision, self.binding.feedback_revision, project.revision,
+            self.binding.feedback_revision, project.revision,
         )
 
         @asynccontextmanager

@@ -18,7 +18,6 @@ from .binding_records import (
     BindingConflict,
     BindingNotFound,
     BindingSettingsRevisionConflict,
-    BindingContextRevisionConflict,
     BindingFeedbackRevisionConflict,
     AmbiguousBinding,
     ProjectConflict,
@@ -55,15 +54,11 @@ from .binding_records import (
     _BINDING_SELECT,
     _binding,
     _progress_card_settings,
-    _mention_context_mode,
-    _message_context_anchor,
     _now,
 )
 from .binding_schema import SCHEMA_VERSION, _require_current_schema, validate_channel_database
 from .domain import (
     FeishuScope,
-    MentionContextMode,
-    MessageContextAnchor,
     ScopeKind,
 )
 from .defaults.store import (
@@ -84,113 +79,6 @@ from .migrations.v24 import apply as create_work_item_schema
 PROJECT_DELETE_LIMIT = 1000
 # Logical expiry stays exact in seen(); each mark reclaims a small indexed batch.
 _DEDUP_EXPIRY_BATCH = 16
-
-
-_CONTEXT_INTEGRITY_TRIGGERS = (
-    """
-    CREATE TRIGGER IF NOT EXISTS bindings_context_shape_insert
-    BEFORE INSERT ON bindings
-    WHEN NOT (
-        (
-            NEW.message_context_mode = 'current-only'
-            AND NEW.context_anchor_message_id IS NULL
-            AND NEW.context_anchor_create_time_ms IS NULL
-        ) OR (
-            NEW.message_context_mode = 'catch-up'
-            AND NEW.context_anchor_message_id IS NOT NULL
-            AND length(NEW.context_anchor_message_id) > 0
-            AND NEW.context_anchor_create_time_ms IS NOT NULL
-            AND typeof(NEW.context_anchor_create_time_ms) = 'integer'
-            AND NEW.context_anchor_create_time_ms > 0
-        )
-    )
-    BEGIN
-        SELECT RAISE(
-            ABORT,
-            'Binding context must match its mode'
-        );
-    END
-    """,
-    """
-    CREATE TRIGGER IF NOT EXISTS bindings_context_shape_update
-    BEFORE UPDATE OF message_context_mode,
-        context_anchor_message_id, context_anchor_create_time_ms
-    ON bindings
-    WHEN NOT (
-        (
-            NEW.message_context_mode = 'current-only'
-            AND NEW.context_anchor_message_id IS NULL
-            AND NEW.context_anchor_create_time_ms IS NULL
-        ) OR (
-            NEW.message_context_mode = 'catch-up'
-            AND NEW.context_anchor_message_id IS NOT NULL
-            AND length(NEW.context_anchor_message_id) > 0
-            AND NEW.context_anchor_create_time_ms IS NOT NULL
-            AND typeof(NEW.context_anchor_create_time_ms) = 'integer'
-            AND NEW.context_anchor_create_time_ms > 0
-        )
-    )
-    BEGIN
-        SELECT RAISE(
-            ABORT,
-            'Binding context must match its mode'
-        );
-    END
-    """,
-    """
-    CREATE TRIGGER IF NOT EXISTS bindings_context_scope_insert
-    BEFORE INSERT ON bindings
-    WHEN NEW.message_context_mode = 'catch-up'
-         AND EXISTS (
-             SELECT 1
-             FROM scopes
-             WHERE scope_key = NEW.scope_key
-               AND kind = 'direct'
-         )
-    BEGIN
-        SELECT RAISE(
-            ABORT,
-            'direct Binding cannot use catch-up context'
-        );
-    END
-    """,
-    """
-    CREATE TRIGGER IF NOT EXISTS bindings_context_scope_update
-    BEFORE UPDATE OF scope_key, message_context_mode,
-        context_anchor_message_id, context_anchor_create_time_ms
-    ON bindings
-    WHEN NEW.message_context_mode = 'catch-up'
-         AND EXISTS (
-             SELECT 1
-             FROM scopes
-             WHERE scope_key = NEW.scope_key
-               AND kind = 'direct'
-         )
-    BEGIN
-        SELECT RAISE(
-            ABORT,
-            'direct Binding cannot use catch-up context'
-        );
-    END
-    """,
-    """
-    CREATE TRIGGER IF NOT EXISTS scopes_context_kind_update
-    BEFORE UPDATE OF kind ON scopes
-    WHEN NEW.kind = 'direct'
-         AND EXISTS (
-             SELECT 1
-             FROM bindings
-             WHERE scope_key = NEW.scope_key
-               AND message_context_mode = 'catch-up'
-         )
-    BEGIN
-        SELECT RAISE(
-            ABORT,
-            'direct Scope cannot contain catch-up Binding'
-        );
-    END
-    """,
-)
 
 
 class BindingStore(BindingReader):
@@ -305,17 +193,6 @@ class BindingStore(BindingReader):
                     service_tier_id TEXT,
                     settings_revision INTEGER NOT NULL DEFAULT 1
                         CHECK(settings_revision >= 1),
-                    message_context_mode TEXT NOT NULL DEFAULT 'current-only'
-                        CHECK(
-                            message_context_mode IN ('current-only', 'catch-up')
-                        ),
-                    context_anchor_message_id TEXT,
-                    context_anchor_create_time_ms INTEGER,
-                    context_revision INTEGER NOT NULL DEFAULT 1
-                        CHECK(
-                            typeof(context_revision) = 'integer'
-                            AND context_revision >= 1
-                        ),
                     task_reactions_enabled INTEGER NOT NULL DEFAULT 0
                         CHECK(
                             typeof(task_reactions_enabled) = 'integer'
@@ -353,20 +230,6 @@ class BindingStore(BindingReader):
                             model_id IS NOT NULL
                             AND effort_id IS NOT NULL
                             AND service_tier_id IS NOT NULL
-                        )
-                    ),
-                    CHECK(
-                        (
-                            message_context_mode = 'current-only'
-                            AND context_anchor_message_id IS NULL
-                            AND context_anchor_create_time_ms IS NULL
-                        ) OR (
-                            message_context_mode = 'catch-up'
-                            AND context_anchor_message_id IS NOT NULL
-                            AND length(context_anchor_message_id) > 0
-                            AND context_anchor_create_time_ms IS NOT NULL
-                            AND typeof(context_anchor_create_time_ms) = 'integer'
-                            AND context_anchor_create_time_ms > 0
                         )
                     )
                 );
@@ -471,8 +334,6 @@ class BindingStore(BindingReader):
                     END
                     """
                 )
-                for statement in _CONTEXT_INTEGRITY_TRIGGERS:
-                    self._connection.execute(statement)
                 self._connection.execute(
                     """
                     CREATE TRIGGER IF NOT EXISTS scopes_activate_binding
@@ -536,8 +397,6 @@ class BindingStore(BindingReader):
         expected_project_revision: int | None = None,
         turn_settings: BindingTurnSettings | None = None,
         task_feedback: BindingTaskFeedback = BindingTaskFeedback(),
-        message_context_mode: MentionContextMode = MentionContextMode.CURRENT_ONLY,
-        context_anchor: MessageContextAnchor | None = None,
         empty_topic_root_message_id: str | None = None,
         working_cwd: str | None = None,
         worktree_id: str | None = None,
@@ -556,8 +415,6 @@ class BindingStore(BindingReader):
             creator_id=creator_id,
             turn_settings=turn_settings,
             task_feedback=task_feedback,
-            message_context_mode=message_context_mode,
-            context_anchor=context_anchor,
             expected_project_revision=expected_project_revision,
             empty_topic_root_message_id=empty_topic_root_message_id,
             working_cwd=working_cwd,
@@ -574,7 +431,6 @@ class BindingStore(BindingReader):
         creator_id: str,
         expected_project_revision: int,
         target_chat_kind: str,
-        context_anchor: MessageContextAnchor | None = None,
     ) -> BindingCreation:
         """Bind a fork, atomically capturing any replaced main-line pointer."""
 
@@ -590,16 +446,10 @@ class BindingStore(BindingReader):
             raise ValueError("fork requires a new native Thread and a distinct valid destination")
         if self.get_scope(source.scope_key).app_id != scope.app_id:
             raise ScopeConflict("分支必须属于同一个飞书应用。")
-        context_mode = (
-            MentionContextMode.CURRENT_ONLY if target_chat_kind == "p2p"
-            else source.message_context_mode
-        )
         try:
             return self._create_binding(
                 scope=scope, project_alias=source.project_alias, creator_id=creator_id,
                 turn_settings=source.turn_settings, task_feedback=source.task_feedback,
-                message_context_mode=context_mode,
-                context_anchor=context_anchor if context_mode is MentionContextMode.CATCH_UP else None,
                 expected_project_revision=expected_project_revision,
                 native_thread_id=native_thread_id,
                 empty_topic_root_message_id=root_message_id if scope.kind is ScopeKind.TOPIC else None,
@@ -617,8 +467,6 @@ class BindingStore(BindingReader):
         creator_id: str,
         turn_settings: BindingTurnSettings | None,
         task_feedback: BindingTaskFeedback,
-        message_context_mode: MentionContextMode,
-        context_anchor: MessageContextAnchor | None,
         expected_project_revision: int | None,
         scheduled_run_id: str | None = None,
         native_thread_id: str | None = None,
@@ -632,16 +480,10 @@ class BindingStore(BindingReader):
             not isinstance(working_cwd, str) or not Path(working_cwd).is_absolute()
         ):
             raise ValueError("Binding working cwd must be an absolute path")
-        _validate_context_state(
-            scope_kind=scope.kind,
-            mode=message_context_mode,
-            anchor=context_anchor,
-        )
         binding_id = self._id_factory()
         now = _now()
         settings_values = _settings_values(turn_settings)
         feedback_values = _feedback_values(task_feedback)
-        context_values = _context_values(context_anchor)
         with self._transaction():
             if empty_topic_root_message_id is not None:
                 if self._connection.execute(
@@ -741,15 +583,13 @@ class BindingStore(BindingReader):
                 INSERT INTO bindings(
                     binding_id, scope_key, project_alias, native_thread_id,
                     model_id, effort_id, service_tier_id, settings_revision,
-                    message_context_mode, context_anchor_message_id,
-                    context_anchor_create_time_ms, context_revision,
                     task_reactions_enabled, progress_card_enabled,
                     completion_mention_enabled, process_enabled, progress_card_settings_json,
                     feedback_revision,
                     creator_id, created_at, activated_at, ever_activated,
                     working_cwd, worktree_id
                 ) VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 1, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?
                 )
                 """,
                 (
@@ -758,8 +598,6 @@ class BindingStore(BindingReader):
                     project_alias,
                     native_thread_id,
                     *settings_values,
-                    message_context_mode.value,
-                    *context_values,
                     *feedback_values,
                     creator_id,
                     now,
@@ -787,7 +625,6 @@ class BindingStore(BindingReader):
         self, *, run_id: str, scope: FeishuScope,
         creator_id: str = "scheduled_plan",
         session_settings: SessionSettings = SessionSettings(),
-        context_anchor: MessageContextAnchor | None = None,
         working_cwd: str | None = None, worktree_id: str | None = None,
         expected_project_revision: int | None = None,
     ) -> ThreadBinding:
@@ -798,8 +635,7 @@ class BindingStore(BindingReader):
             scope=scope, project_alias=run.project_alias, creator_id=creator_id,
             turn_settings=session_settings.turn_settings,
             task_feedback=session_settings.task_feedback,
-            message_context_mode=session_settings.message_context_mode,
-            context_anchor=context_anchor, expected_project_revision=expected_project_revision,
+            expected_project_revision=expected_project_revision,
             working_cwd=working_cwd, worktree_id=worktree_id,
             scheduled_run_id=run_id,
         ).binding
@@ -878,28 +714,16 @@ class BindingStore(BindingReader):
         *,
         binding_id: str,
         expected_settings_revision: int,
-        expected_context_revision: int,
         expected_feedback_revision: int,
         settings: BindingTurnSettings | None,
         task_feedback: BindingTaskFeedback,
-        message_context_mode: MentionContextMode,
-        context_anchor: MessageContextAnchor | None,
     ) -> ThreadBinding:
-        """Atomically replace Turn settings, context, and task feedback.
-
-        Supplying an anchor is only meaningful when changing from
-        ``current-only`` to ``catch-up``.  A model-only update on an existing
-        catch-up Binding retains its exact boundary.
-        """
+        """Atomically replace Turn settings and task feedback."""
 
         if expected_settings_revision < 1:
             raise ValueError("expected settings revision must be positive")
-        if expected_context_revision < 1:
-            raise ValueError("expected context revision must be positive")
         if expected_feedback_revision < 1:
             raise ValueError("expected feedback revision must be positive")
-        if not isinstance(message_context_mode, MentionContextMode):
-            raise ValueError("message context mode must be a MentionContextMode")
         settings_values = _settings_values(settings)
         feedback_values = _feedback_values(task_feedback)
         with self._transaction():
@@ -907,13 +731,10 @@ class BindingStore(BindingReader):
                 """
                 SELECT
                     b.model_id, b.effort_id, b.service_tier_id,
-                    b.settings_revision, b.message_context_mode,
-                    b.context_anchor_message_id,
-                    b.context_anchor_create_time_ms, b.context_revision,
+                    b.settings_revision,
                     b.task_reactions_enabled, b.progress_card_enabled,
                     b.completion_mention_enabled, b.process_enabled, b.progress_card_settings_json,
-                    b.feedback_revision,
-                    s.kind AS scope_kind
+                    b.feedback_revision
                 FROM bindings b
                 JOIN scopes s ON s.scope_key = b.scope_key
                 WHERE b.binding_id = ?
@@ -924,8 +745,6 @@ class BindingStore(BindingReader):
                 raise BindingNotFound(binding_id)
             if row["settings_revision"] != expected_settings_revision:
                 raise BindingSettingsRevisionConflict(binding_id)
-            if row["context_revision"] != expected_context_revision:
-                raise BindingContextRevisionConflict(binding_id)
             if row["feedback_revision"] != expected_feedback_revision:
                 raise BindingFeedbackRevisionConflict(binding_id)
 
@@ -934,28 +753,6 @@ class BindingStore(BindingReader):
                 row["effort_id"],
                 row["service_tier_id"],
             )
-            current_mode = _mention_context_mode(row["message_context_mode"])
-            current_anchor = _message_context_anchor(
-                row["context_anchor_message_id"],
-                row["context_anchor_create_time_ms"],
-            )
-            scope_kind = ScopeKind(row["scope_kind"])
-            if message_context_mode is current_mode:
-                if context_anchor is not None:
-                    raise ValueError(
-                        "context anchor may only reset when context mode changes"
-                    )
-                next_anchor = current_anchor
-                context_changed = False
-            else:
-                next_anchor = context_anchor
-                context_changed = True
-            _validate_context_state(
-                scope_kind=scope_kind,
-                mode=message_context_mode,
-                anchor=next_anchor,
-            )
-
             settings_changed = current_settings != settings_values
             current_feedback = (
                 row["task_reactions_enabled"],
@@ -967,22 +764,13 @@ class BindingStore(BindingReader):
             feedback_changed = current_feedback != (
                 *feedback_values[:4], task_feedback.progress_card_settings,
             )
-            if (
-                not settings_changed
-                and not context_changed
-                and not feedback_changed
-            ):
+            if not settings_changed and not feedback_changed:
                 return self.get(binding_id)
-            anchor_values = _context_values(next_anchor)
             cursor = self._connection.execute(
                 """
                 UPDATE bindings
                 SET model_id = ?, effort_id = ?, service_tier_id = ?,
                     settings_revision = settings_revision + ?,
-                    message_context_mode = ?,
-                    context_anchor_message_id = ?,
-                    context_anchor_create_time_ms = ?,
-                    context_revision = context_revision + ?,
                     task_reactions_enabled = ?,
                     progress_card_enabled = ?,
                     completion_mention_enabled = ?,
@@ -991,20 +779,15 @@ class BindingStore(BindingReader):
                     feedback_revision = feedback_revision + ?
                 WHERE binding_id = ?
                   AND settings_revision = ?
-                  AND context_revision = ?
                   AND feedback_revision = ?
                 """,
                 (
                     *settings_values,
                     int(settings_changed),
-                    message_context_mode.value,
-                    *anchor_values,
-                    int(context_changed),
                     *feedback_values,
                     int(feedback_changed),
                     binding_id,
                     expected_settings_revision,
-                    expected_context_revision,
                     expected_feedback_revision,
                 ),
             )
@@ -1012,70 +795,17 @@ class BindingStore(BindingReader):
                 raise BindingConflict("会话配置已被其他操作修改")
         return self.get(binding_id)
 
-    def commit_context_anchor(
-        self,
-        *,
-        binding_id: str,
-        expected_context_revision: int,
-        anchor: MessageContextAnchor,
-    ) -> ThreadBinding:
-        """Advance one catch-up boundary after native submission is accepted."""
-
-        if expected_context_revision < 1:
-            raise ValueError("expected context revision must be positive")
-        anchor_values = _context_values(anchor)
-        with self._transaction():
-            row = self._connection.execute(
-                """
-                SELECT b.message_context_mode, b.context_revision,
-                       s.kind AS scope_kind
-                FROM bindings b
-                JOIN scopes s ON s.scope_key = b.scope_key
-                WHERE b.binding_id = ?
-                """,
-                (binding_id,),
-            ).fetchone()
-            if row is None:
-                raise BindingNotFound(binding_id)
-            if row["context_revision"] != expected_context_revision:
-                raise BindingContextRevisionConflict(binding_id)
-            mode = _mention_context_mode(row["message_context_mode"])
-            if mode is not MentionContextMode.CATCH_UP:
-                raise BindingConflict(
-                    "current-only Binding has no context anchor to commit"
-                )
-            _validate_context_state(
-                scope_kind=ScopeKind(row["scope_kind"]),
-                mode=mode,
-                anchor=anchor,
-            )
-            cursor = self._connection.execute(
-                """
-                UPDATE bindings
-                SET context_anchor_message_id = ?,
-                    context_anchor_create_time_ms = ?,
-                    context_revision = context_revision + 1
-                WHERE binding_id = ? AND context_revision = ?
-                """,
-                (*anchor_values, binding_id, expected_context_revision),
-            )
-            if cursor.rowcount != 1:
-                raise BindingContextRevisionConflict(binding_id)
-        return self.get(binding_id)
-
     def activate(
         self,
         *,
         scope_key: str,
         binding_id: str,
-        context_anchor: MessageContextAnchor | None = None,
     ) -> ThreadBinding:
         now = _now()
         with self._transaction():
             owner = self._connection.execute(
                 """
-                SELECT b.scope_key, b.message_context_mode,
-                       s.kind AS scope_kind, s.active_binding_id
+                SELECT b.scope_key, s.active_binding_id
                 FROM bindings b
                 JOIN scopes s ON s.scope_key = b.scope_key
                 WHERE b.binding_id = ?
@@ -1086,34 +816,14 @@ class BindingStore(BindingReader):
                 raise BindingNotFound(binding_id)
             if owner["active_binding_id"] != binding_id:
                 self.schedules._resume_binding(binding_id)
-            mode = _mention_context_mode(owner["message_context_mode"])
-            _validate_context_state(
-                scope_kind=ScopeKind(owner["scope_kind"]),
-                mode=mode,
-                anchor=context_anchor,
+            self._connection.execute(
+                """
+                UPDATE bindings
+                SET activated_at = ?, ever_activated = 1
+                WHERE binding_id = ?
+                """,
+                (now, binding_id),
             )
-            if mode is MentionContextMode.CATCH_UP:
-                anchor_values = _context_values(context_anchor)
-                self._connection.execute(
-                    """
-                    UPDATE bindings
-                    SET activated_at = ?, ever_activated = 1,
-                        context_anchor_message_id = ?,
-                        context_anchor_create_time_ms = ?,
-                        context_revision = context_revision + 1
-                    WHERE binding_id = ?
-                    """,
-                    (now, *anchor_values, binding_id),
-                )
-            else:
-                self._connection.execute(
-                    """
-                    UPDATE bindings
-                    SET activated_at = ?, ever_activated = 1
-                    WHERE binding_id = ?
-                    """,
-                    (now, binding_id),
-                )
             self._connection.execute(
                 """
                 UPDATE scopes
@@ -2234,10 +1944,6 @@ _BINDING_INVENTORY_SELECT = """
         b.effort_id,
         b.service_tier_id,
         b.settings_revision,
-        b.message_context_mode,
-        b.context_anchor_message_id,
-        b.context_anchor_create_time_ms,
-        b.context_revision,
         b.task_reactions_enabled,
         b.progress_card_enabled,
         b.completion_mention_enabled, b.process_enabled, b.progress_card_settings_json,
@@ -2337,35 +2043,6 @@ def _feedback_values(
             separators=(",", ":"),
         ),
     )
-
-
-def _context_values(
-    anchor: MessageContextAnchor | None,
-) -> tuple[str | None, int | None]:
-    if anchor is None:
-        return (None, None)
-    if not isinstance(anchor, MessageContextAnchor):
-        raise ValueError("context anchor must be a MessageContextAnchor")
-    return (anchor.message_id, anchor.create_time_ms)
-
-
-def _validate_context_state(
-    *,
-    scope_kind: ScopeKind,
-    mode: MentionContextMode,
-    anchor: MessageContextAnchor | None,
-) -> None:
-    if not isinstance(mode, MentionContextMode):
-        raise ValueError("message context mode must be a MentionContextMode")
-    _context_values(anchor)
-    if mode is MentionContextMode.CURRENT_ONLY:
-        if anchor is not None:
-            raise ValueError("current-only context must not have an anchor")
-        return
-    if scope_kind is ScopeKind.DIRECT:
-        raise ValueError("direct Binding cannot use catch-up context")
-    if anchor is None:
-        raise ValueError("catch-up context requires an exact message anchor")
 
 
 def _project_record(row: sqlite3.Row) -> ProjectRecord:

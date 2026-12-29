@@ -17,8 +17,6 @@ from ...bindings import (
 from ...domain import (
     ActiveState,
     GoalOperationState,
-    MessageContextAnchor,
-    MentionContextMode,
 )
 from ..contracts import (
     NativeThread,
@@ -29,7 +27,6 @@ from ..contracts import (
     ThreadNotMaterialized,
     ThreadLifecycleError,
     TurnObservationUnavailable,
-    ContextAnchorRequired,
     ThreadLifecycleStateUnknown,
     ThreadRestoreRejected,
     ThreadNotArchived,
@@ -199,15 +196,12 @@ class ThreadLifecycleRuntime(TurnActivityRuntime):
     async def restore_as_current_exact(
         self,
         binding_id: str,
-        *,
-        context_anchor: MessageContextAnchor | None = None,
     ) -> ThreadBinding:
         """Restore one archived Binding and select it in its Scope."""
 
         return await self._restore_exact(
             binding_id,
             activate=True,
-            context_anchor=context_anchor,
         )
 
     async def _restore_exact(
@@ -215,7 +209,6 @@ class ThreadLifecycleRuntime(TurnActivityRuntime):
         binding_id: str,
         *,
         activate: bool,
-        context_anchor: MessageContextAnchor | None = None,
     ) -> ThreadBinding:
         if not self._accepting:
             raise RuntimeClosed("服务正在停止，暂不能恢复归档会话。")
@@ -224,25 +217,6 @@ class ThreadLifecycleRuntime(TurnActivityRuntime):
                 raise RuntimeClosed("服务正在停止，暂不能恢复归档会话。")
             self._guard_no_lifecycle_locked(binding_id)
             binding = self._bindings.get(binding_id)
-            if activate:
-                if (
-                    binding.message_context_mode is MentionContextMode.CATCH_UP
-                    and not binding.active
-                    and context_anchor is None
-                ):
-                    raise ContextAnchorRequired(
-                        "该会话启用了 @ 时补充上下文；请从飞书恢复卡片操作，"
-                        "以建立新的消息边界。"
-                    )
-                if (
-                    binding.message_context_mode is MentionContextMode.CURRENT_ONLY
-                    and context_anchor is not None
-                ):
-                    raise ValueError(
-                        "current-only restore cannot carry a context anchor"
-                    )
-            elif context_anchor is not None:
-                raise ValueError("non-current restore cannot carry a context anchor")
             if binding.native_thread_id is None:
                 raise ThreadNotArchived("Lazy 会话不是归档会话。")
             if binding.id in self._compacting:
@@ -326,7 +300,6 @@ class ThreadLifecycleRuntime(TurnActivityRuntime):
                     self._bindings.activate(
                         scope_key=binding.scope_key,
                         binding_id=binding.id,
-                        context_anchor=context_anchor,
                     )
                     if activate and not binding.active
                     else self._bindings.get(binding.id)

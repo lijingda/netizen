@@ -14,14 +14,14 @@ from ...backends import AGY_STOP
 from ...turn_activity import sanitize_activity_text
 from ...schedules.deferred import DeferredRunHandoff
 from ...bindings import BindingStore, BindingTaskFeedback, BindingTurnSettings, ThreadBinding
-from ...domain import ActiveState, MentionContextMode, MessageContextAnchor
+from ...domain import ActiveState
 from ...model_settings import effort_label
 from ...ordinary_sessions import PreparedPrompt, StopPreview
 from ...progress_card_settings import ProgressCardSettings
 from ..admission import OrdinaryAdmission, PendingInput, require_unchanged_revisions, revisions
 from ..contracts import (
     CompactSubmission, CompactionFailed, CompactionOutcome, CompactionStateUnknown, ThreadCompacting, ThreadNotMaterialized,
-    ActiveTurnSnapshot, ContextCursorCommit, InputRejected, RuntimeClosed, SteerRace, StopAcknowledger,
+    ActiveTurnSnapshot, InputRejected, RuntimeClosed, SteerRace, StopAcknowledger,
     StopDisposition, SubmissionAdmission, ThreadActivityChanged, ThreadStopping, TurnActivitySnapshot,
     ScheduledInitialStartConflict, ThreadRunningConfiguration, TurnObservationUnavailable, TurnProgressSnapshot,
 )
@@ -73,13 +73,11 @@ class AgyOrdinarySessions(AgySessions):
         for stream in self.attached.values():
             stream.end_background()
 
-    async def activate_exact(self, binding_id: str, *, context_anchor: MessageContextAnchor | None = None) -> ThreadBinding:
+    async def activate_exact(self, binding_id: str) -> ThreadBinding:
         async with self.lock(binding_id):
             self.lifecycle.require_open()
             self.lifecycle.guard(binding_id)
             binding = self._bindings.get(binding_id)
-            if context_anchor is not None or binding.message_context_mode is not MentionContextMode.CURRENT_ONLY:
-                raise InputRejected("当前会话不支持群聊消息补齐。")
             if binding.native_thread_id is not None:
                 await self.attach_locked(binding_id, None, before_attach=lambda: self._require_available(binding_id))
             self.lifecycle.require_open()
@@ -90,23 +88,20 @@ class AgyOrdinarySessions(AgySessions):
                 self._admission.advance(binding_id)
 
     async def configure_context_exact(
-        self, *, binding_id: str, expected_settings_revision: int, expected_context_revision: int,
+        self, *, binding_id: str, expected_settings_revision: int,
         expected_feedback_revision: int, settings: BindingTurnSettings | None, task_feedback: BindingTaskFeedback,
-        message_context_mode: MentionContextMode, context_anchor: MessageContextAnchor | None,
     ) -> ThreadBinding:
         async with self.lock(binding_id):
             self.lifecycle.require_open()
             self.lifecycle.guard(binding_id)
-            if message_context_mode is not MentionContextMode.CURRENT_ONLY or context_anchor is not None:
-                raise InputRejected("当前会话不支持补齐群聊消息。")
             if self.is_compacting(binding_id):
                 raise ThreadCompacting("当前会话正在压缩上下文，完成前不能修改会话配置。")
             if self.active_turn(binding_id) is not None:
                 raise ThreadRunningConfiguration("当前任务正在执行，请在完成后修改会话设置。")
             updated = self._bindings.set_configuration(binding_id=binding_id, expected_settings_revision=expected_settings_revision,
-                expected_context_revision=expected_context_revision, expected_feedback_revision=expected_feedback_revision,
-                settings=settings, task_feedback=task_feedback, message_context_mode=message_context_mode, context_anchor=None)
-            if revisions(updated) != (expected_settings_revision, expected_context_revision, expected_feedback_revision):
+                expected_feedback_revision=expected_feedback_revision,
+                settings=settings, task_feedback=task_feedback)
+            if revisions(updated) != (expected_settings_revision, expected_feedback_revision):
                 self._admission.advance(binding_id)
             return updated
 
@@ -265,8 +260,6 @@ class AgyOrdinarySessions(AgySessions):
             raise SteerRace("当前会话已切换，请重新发送。")
         if self.is_compacting(binding_id):
             raise ThreadCompacting("当前会话正在压缩上下文，完成前暂不接受新消息。")
-        if binding.message_context_mode is MentionContextMode.CATCH_UP:
-            raise InputRejected("当前会话不支持群聊消息补齐。")
         active = self.active_turn(binding_id)
         if active is not None and active.state is ActiveState.STOPPING:
             raise ThreadStopping("当前任务正在停止，请稍后重发。")
@@ -285,7 +278,7 @@ class AgyOrdinarySessions(AgySessions):
         self._bindings.require_scheduled_initial(run_id, binding.id)
         try:
             return await self.submit(binding=binding, cwd=cwd, input=PreparedPrompt(input), owner_id=owner_id, origin=origin,
-                skill_names=skill_names, context_commit=None, admission=self._capture(binding.id, initial_run_id=run_id),
+                skill_names=skill_names, admission=self._capture(binding.id, initial_run_id=run_id),
                 initial_run_id=run_id)
         except BaseException:
             # Fail a pre-dispatch refusal while we still own the binding_ready reservation.
@@ -294,11 +287,11 @@ class AgyOrdinarySessions(AgySessions):
 
     async def submit(
         self, *, binding: ThreadBinding, cwd: Path | None, input: PreparedPrompt, owner_id: str,
-        origin: object, admission: SubmissionAdmission, context_commit: ContextCursorCommit | None,
+        origin: object, admission: SubmissionAdmission,
         skill_names: tuple[str, ...], initial_run_id: str | None = None,
     ) -> PendingInput:
-        if skill_names or context_commit is not None:
-            raise InputRejected("当前会话不支持指定技能或补齐群聊消息。")
+        if skill_names:
+            raise InputRejected("当前会话不支持指定技能。")
         bid = binding.id
 
         def revalidate(session_id: str | None) -> None:

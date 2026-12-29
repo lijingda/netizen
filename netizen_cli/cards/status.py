@@ -96,7 +96,7 @@ def _decode_snapshot(target_kind: str, value: Any) -> dict[str, Any]:
                    "context_window_line", "subscription_line"}
         # Ordinary status includes cwd, an optional Git header, and a warning
         # if the directory disappears after the Git probe.
-        lines = {"metadata_lines": 2, "git_branch_lines": 3, "context_mode_lines": 4, "model_lines": 4, "progress_lines": 32}
+        lines = {"metadata_lines": 2, "git_branch_lines": 3, "feedback_lines": 4, "model_lines": 4, "progress_lines": 32}
     if not isinstance(value, Mapping) or set(value) != strings | lines.keys():
         raise CardActionError("状态卡展示快照无效，请重新发送 /status。")
     if any(
@@ -154,7 +154,7 @@ def session_status_card(
     metadata_lines: tuple[str, str],
     git_branch_lines: tuple[str, ...],
     context_window_line: str,
-    context_mode_lines: tuple[str, ...],
+    feedback_lines: tuple[str, ...],
     model_lines: tuple[str, str, str, str],
     progress_lines: tuple[str, ...],
     subscription_line: str,
@@ -167,13 +167,13 @@ def session_status_card(
     snapshot = dict(short_id=short_id, project_alias=project_alias, native_thread_id=native_thread_id, state=state,
                     background_line=background_line,
                     metadata_lines=metadata_lines, git_branch_lines=git_branch_lines, context_window_line=context_window_line,
-                    context_mode_lines=context_mode_lines, model_lines=model_lines, progress_lines=progress_lines,
+                    feedback_lines=feedback_lines, model_lines=model_lines, progress_lines=progress_lines,
                     subscription_line=subscription_line)
     view = SessionStatusView(
         project_alias=project_alias, state=state, state_label=state, background_line=background_line,
         metadata_lines=metadata_lines,
         workspace_lines=git_branch_lines, model_rows=tuple(tuple(line for line in row if line) for row in (model_lines[:1], model_lines[1:3], model_lines[3:]) if any(row)),
-        context_lines=tuple(line for line in (context_window_line, *context_mode_lines) if line), progress_lines=progress_lines,
+        context_lines=tuple(line for line in (context_window_line, *feedback_lines) if line), progress_lines=progress_lines,
         identity_lines=session_identity_lines(short_id=short_id, native_thread_id=native_thread_id, backend=backend),
         subscription_lines=(subscription_line,) if subscription_line else (),
     )

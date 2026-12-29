@@ -17,7 +17,7 @@ from netizen_cli.sessions.policy import SessionPolicyService
 from netizen_cli.work_items.service import WorkItemService
 from netizen_cli.work_items.settings import WorkItemConfigService, WorkItemSettings
 from netizen_cli.worktrees.settings import WorktreeSettingsService
-from tests.support.channel_messages import FakeChannel, FakeMessage, FakeMessageHistory
+from tests.support.channel_messages import FakeChannel, FakeMessage, FakeTopicReplyAnchor
 from tests.support.channel_results import sent_result
 from tests.support.chat_targets import FakeChatTargetDirectory
 from tests.support.process_transport import ProcessTransport
@@ -56,7 +56,7 @@ class AgyChannelFixture:
         self.app = ChannelApplication(
             app_id=app_id, channel=self.transport, ordinary=backend.ordinary, modules=backend.modules,
             bindings=self.store, projects=projects, management=self.management,
-            process_messages=ProcessTransport([]).port, message_history=FakeMessageHistory(),
+            process_messages=ProcessTransport([]).port, topic_reply_anchor=FakeTopicReplyAnchor(),
             instance_root=self.directory, attachment_store=attachments,
         )
         cleanup.push_async_callback(self.app.close)

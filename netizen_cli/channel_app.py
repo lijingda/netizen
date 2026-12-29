@@ -58,8 +58,8 @@ from .management import (
 )
 from .projects import ProjectRegistry
 from .group_access import GroupAccessService
-from .message_history import (
-    MessageHistoryReader,
+from .topic_reply_anchor import (
+    TopicReplyAnchorResolver,
 )
 from .turn_files import (
     TurnFileError,
@@ -120,7 +120,7 @@ class ChannelApplication(ChannelEntry):
         bindings: BindingStore,
         projects: ProjectRegistry,
         management: InstanceManagementService,
-        message_history: MessageHistoryReader | None = None,
+        topic_reply_anchor: TopicReplyAnchorResolver | None = None,
         process_messages: ProcessMessages | None = None,
         admin_urls: tuple[str, ...] = (),
         admin_loopback_only: bool | None = None,
@@ -148,7 +148,7 @@ class ChannelApplication(ChannelEntry):
         self._ordinary = ordinary
         self._bindings = bindings
         self._projects = projects
-        self._message_history = message_history
+        self._topic_reply_anchor = topic_reply_anchor
         self._admin_urls = admin_urls
         self._admin_loopback_only = admin_loopback_only
         self._instance_root = instance_root

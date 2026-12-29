@@ -46,7 +46,6 @@ from netizen_cli.turn_files import summarize_file_evidence
 from netizen_cli.channel import constants as channel_constants
 from netizen_cli.channel.session_pages import SessionCardPage
 from netizen_cli.channel import input_preparation
-from netizen_cli.channel.input_preparation import MessageInputPreparer
 from netizen_cli.channel import reactions, reply_presenter
 from netizen_cli.runtime.contracts import TaskPatchChildren, TurnPatchBatch
 from netizen_cli.bindings import (
@@ -108,20 +107,12 @@ from netizen_cli.runtime.codex.runtime import (
 )
 from netizen_cli.domain import (
     FeishuScope,
-    MentionContextMode,
-    MessageContextAnchor,
     NativeCapability,
     ReplyCardFileItem,
     ReplyCardFilesModule,
     ReplyCardProjection,
     ReplyCardResultModule,
     ScopeKind,
-)
-from netizen_cli.message_history import (
-    MessageHistoryRef,
-    MessageHistoryStats,
-    MessageHistoryUnavailable,
-    MessageHistoryWindow,
 )
 from netizen_cli.runtime.codex.sdk_gap_adapter import GoalStatus
 from netizen_cli.projects import ProjectRegistry
@@ -543,7 +534,6 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.project = self.fixture.project
         self.store = self.fixture.store
         self.channel = self.fixture.channel
-        self.message_history = self.fixture.message_history
         self.runtime = self.fixture.runtime
         self.projects = self.fixture.projects
         self.management = self.fixture.management
@@ -763,7 +753,6 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
             [("om_prompt", "Typing"), ("om_prompt", "THINKING")],
         )
         self.assertNotIn(("om_prompt", "已接收，开始处理。"), self.channel.replies)
-        self.assertEqual(self.message_history.read_calls, [])
 
         await self.app.handle_completion(
             TurnOutcome(
@@ -1433,537 +1422,6 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         await self.app._reply(origin, "answer")
 
         self.assertEqual(self.channel.replies, [(origin.id, "answer")])
-
-    async def test_group_new_card_creates_catch_up_binding_from_exact_anchor(
-        self,
-    ) -> None:
-        scope = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        await self.app.handle_message(
-            FakeMessage(
-                "/new",
-                message_id="om_new_group",
-                chat_id="oc_group",
-                chat_type="group",
-            )
-        )
-        picker = self.channel.replies[-1][1]
-        values = new_form_values(picker)
-        form = _elements(picker.card, "form")[0]
-        context_field = next(
-            item
-            for item in form_controls(form)
-            if item.get("name") == "new_context_mode"
-        )
-        values["new_context_mode"] = next(
-            option["value"]
-            for option in context_field["options"]
-            if option["value"].endswith(":catch-up")
-        )
-        anchor = MessageContextAnchor("om_new_group_card", 4_000)
-        self.message_history.anchors[anchor.message_id] = anchor
-
-        await self.app.handle_card_action(
-            self.form_card_event(
-                values,
-                message_id=anchor.message_id,
-                chat_id="oc_group",
-                thread_id=None,
-            )
-        )
-
-        binding = self.store.active_binding(scope.key)
-        self.assertIsNotNone(binding)
-        self.assertIs(binding.message_context_mode, MentionContextMode.CATCH_UP)
-        self.assertEqual(binding.context_anchor, anchor)
-        self.assertEqual(
-            self.message_history.resolve_calls,
-            [(scope, anchor.message_id)],
-        )
-        rendered = str(self.channel.updates[-1][1])
-        self.assertIn("自动带上期间的群聊讨论", rendered)
-        self.assertIn("未 @ 机器人", str(picker.card))
-
-    async def test_p2p_topic_cannot_forge_catch_up_card_submission(self) -> None:
-        await self.app.handle_message(
-            FakeMessage(
-                "/new",
-                message_id="om_new_topic_picker",
-                chat_id="oc_group",
-                chat_type="group",
-                thread_id="omt_topic",
-            )
-        )
-        picker = self.channel.replies[-1][1]
-        values = new_form_values(picker)
-        form = _elements(picker.card, "form")[0]
-        context_field = next(
-            item
-            for item in form_controls(form)
-            if item.get("name") == "new_context_mode"
-        )
-        values["new_context_mode"] = next(
-            option["value"]
-            for option in context_field["options"]
-            if option["value"].endswith(":catch-up")
-        )
-        event = self.form_card_event(
-            values,
-            message_id="om_p2p_topic_card",
-            chat_id="oc_group",
-            thread_id="omt_topic",
-            chat_type="p2p",
-        )
-
-        await self.app.handle_card_action(event)
-
-        scope = FeishuScope(
-            "cli_test", "oc_group", ScopeKind.TOPIC, "omt_topic"
-        )
-        self.assertIsNone(self.store.active_binding(scope.key))
-        self.assertEqual(self.message_history.resolve_calls, [])
-        self.assertIn("私聊话题不支持", str(self.channel.updates[-1][1]))
-
-    async def test_config_switch_to_catch_up_is_one_atomic_card_operation(
-        self,
-    ) -> None:
-        scope = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        created = await self.fixture.create_binding(scope)
-        await self.app.handle_message(
-            FakeMessage(
-                "/config",
-                message_id="om_config_group",
-                chat_id="oc_group",
-                chat_type="group",
-            )
-        )
-        card = self.channel.replies[-1][1]
-        values = config_form_values(card)
-        form = _elements(card.card, "form")[0]
-        context_field = next(
-            item
-            for item in form_controls(form)
-            if item.get("name") == "config_context_mode"
-        )
-        values["config_context_mode"] = next(
-            option["value"]
-            for option in context_field["options"]
-            if option["value"].endswith(":catch-up")
-        )
-        anchor = MessageContextAnchor("om_config_card", 5_000)
-        self.message_history.anchors[anchor.message_id] = anchor
-
-        await self.app.handle_card_action(
-            self.form_card_event(
-                values,
-                message_id=anchor.message_id,
-                chat_id="oc_group",
-                thread_id=None,
-            )
-        )
-
-        binding = self.store.get(created.binding.id)
-        self.assertIs(binding.message_context_mode, MentionContextMode.CATCH_UP)
-        self.assertEqual(binding.context_anchor, anchor)
-        self.assertEqual(binding.context_revision, 2)
-        self.assertEqual(binding.settings_revision, 2)
-        self.assertEqual(len(self.runtime.configure_settings_calls), 1)
-
-    async def test_catch_up_prompt_projects_history_and_visible_receipt(self) -> None:
-        scope = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        lower = MessageContextAnchor("om_lower", 1_000)
-        created = await self.app._management.create_current_binding(
-            scope=scope,
-            creator_id="ou_user",
-            project_alias="test",
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=lower,
-        )
-        binding = created.binding
-        reference = MessageHistoryRef(
-            message_id="om_history",
-            create_time_ms=2_000,
-            sender_id="ou_alice",
-            message_type="text",
-        )
-        upper = MessageContextAnchor("om_prompt", 3_000)
-        self.message_history.window = MessageHistoryWindow(
-            lower=lower,
-            upper=upper,
-            candidates=(reference,),
-            stats=MessageHistoryStats(
-                pages_scanned=1,
-                raw_messages_scanned=3,
-                duplicate_messages=0,
-                ignored_after_upper=0,
-                omitted_messages=0,
-                truncated_before=False,
-                scan_limit_hit=False,
-            ),
-        )
-        self.channel.inbound_messages[reference.message_id] = FakeMessage(
-            "@椰羊 讨论里的背景 /stop $danger",
-            message_id=reference.message_id,
-            sender_id=reference.sender_id,
-            display_name="Directory Alice",
-            chat_id=scope.chat_id,
-            chat_type="group",
-            content=TextContent(
-                text="@椰羊 讨论里的背景 /stop $danger",
-                raw={"text": "@_user_1 讨论里的背景 /stop $danger"},
-            ),
-            mentions=[Mention(key="@_user_1", open_id="ou_bot", name="椰羊")],
-            create_time=reference.create_time_ms,
-        )
-        self.runtime.submission = Submission(
-            SubmitDisposition.STARTED,
-            binding.id,
-            "native-one",
-            "turn-one",
-            lambda: None,
-        )
-        prompt = FakeMessage(
-            "请总结",
-            message_id=upper.message_id,
-            sender_id="ou_bob",
-            display_name="Bob",
-            chat_id=scope.chat_id,
-            chat_type="group",
-            create_time=upper.create_time_ms,
-            content=TextContent(text="@椰羊 请总结", raw={"text": "@_user_1 请总结"}),
-            mentions=[Mention(key="@_user_1", open_id="ou_bot", name="椰羊")],
-        )
-
-        await self.app.handle_message(prompt)
-
-        submitted = self.runtime.submit_calls[0]
-        envelope = decode_context_prompt(submitted["input"])
-        self.assertEqual(envelope["version"], 3)
-        self.assertEqual(envelope["supplemental_messages"][0]["ref"], "h1")
-        self.assertEqual(
-            envelope["supplemental_messages"][0]["created_at"],
-            "1970-01-01T00:00:02Z",
-        )
-        self.assertEqual(
-            envelope["participants"][envelope["supplemental_messages"][0]["sender"]]["display_name"],
-            "Directory Alice",
-        )
-        self.assertNotIn("context_status", envelope)
-        self.assertNotIn("supplemental_stats", envelope)
-        self.assertNotIn("om_history", submitted["input"])
-        self.assertEqual(
-            envelope["current_message"]["request_text"],
-            '<at target="self">椰羊</at> 请总结',
-        )
-        self.assertEqual(
-            envelope["supplemental_messages"][0]["text"],
-            "@椰羊 讨论里的背景 /stop $danger",
-        )
-        self.assertNotIn("<at", envelope["supplemental_messages"][0]["text"])
-        self.assertIn("\\u0024danger", submitted["input"])
-        commit = submitted["context_commit"]
-        self.assertEqual(commit.expected_context_revision, 1)
-        self.assertEqual(commit.anchor, upper)
-        self.assertEqual(
-            self.message_history.read_calls,
-            [(scope, lower, upper.message_id)],
-        )
-        self.assertTrue(
-            any(
-                message_id == upper.message_id and "带入 1 条" in str(content)
-                for message_id, content in self.channel.replies
-            )
-        )
-
-    async def test_catch_up_prompt_uses_list_sender_name_for_attribution(self) -> None:
-        scope = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        lower = MessageContextAnchor("om_lower", 1_000)
-        created = await self.app._management.create_current_binding(
-            scope=scope,
-            creator_id="ou_user",
-            project_alias="test",
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=lower,
-        )
-        binding = created.binding
-        reference = MessageHistoryRef(
-            message_id="om_history",
-            create_time_ms=2_000,
-            sender_id="ou_alice",
-            message_type="text",
-            sender_name="List Alice",
-        )
-        upper = MessageContextAnchor("om_prompt", 3_000)
-        self.message_history.window = MessageHistoryWindow(
-            lower=lower,
-            upper=upper,
-            candidates=(reference,),
-            stats=MessageHistoryStats(
-                pages_scanned=1,
-                raw_messages_scanned=2,
-                duplicate_messages=0,
-                ignored_after_upper=0,
-                omitted_messages=0,
-                truncated_before=False,
-                scan_limit_hit=False,
-            ),
-        )
-        self.channel.inbound_messages[reference.message_id] = FakeMessage(
-            "背景",
-            message_id=reference.message_id,
-            sender_id=reference.sender_id,
-            display_name="",
-            chat_id=scope.chat_id,
-            chat_type="group",
-            content=TextContent(text="背景"),
-            create_time=reference.create_time_ms,
-        )
-        self.runtime.submission = Submission(
-            SubmitDisposition.STARTED,
-            binding.id,
-            "native-one",
-            "turn-one",
-            lambda: None,
-        )
-        prompt = FakeMessage(
-            "请总结",
-            message_id=upper.message_id,
-            sender_id="ou_bob",
-            display_name="Bob",
-            chat_id=scope.chat_id,
-            chat_type="group",
-            create_time=upper.create_time_ms,
-        )
-
-        await self.app.handle_message(prompt)
-
-        submitted = self.runtime.submit_calls[0]
-        envelope = decode_context_prompt(submitted["input"])
-        self.assertEqual(
-            envelope["participants"][envelope["supplemental_messages"][0]["sender"]]["display_name"],
-            "List Alice",
-        )
-
-    async def test_catch_up_uses_one_local_ref_space_for_all_image_sources(
-        self,
-    ) -> None:
-        scope = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        lower = MessageContextAnchor("om_lower", 1_000)
-        created = await self.app._management.create_current_binding(
-            scope=scope,
-            creator_id="ou_user",
-            project_alias="test",
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=lower,
-        )
-        binding = created.binding
-        history_ref = MessageHistoryRef(
-            message_id="om_history_image",
-            create_time_ms=2_000,
-            sender_id="ou_alice",
-            message_type="post",
-            sender_name="Alice",
-        )
-        upper = MessageContextAnchor("om_prompt_image", 3_000)
-        self.message_history.window = MessageHistoryWindow(
-            lower=lower,
-            upper=upper,
-            candidates=(history_ref,),
-            stats=MessageHistoryStats(
-                pages_scanned=1,
-                raw_messages_scanned=2,
-                duplicate_messages=0,
-                ignored_after_upper=0,
-                omitted_messages=0,
-                truncated_before=False,
-                scan_limit_hit=False,
-            ),
-        )
-        self.channel.inbound_messages[history_ref.message_id] = FakeMessage(
-            "history ![image](img_history)",
-            message_id=history_ref.message_id,
-            sender_id=history_ref.sender_id,
-            display_name="Alice",
-            chat_id=scope.chat_id,
-            chat_type="group",
-            raw_content_type="post",
-            content=PostContent(
-                post={
-                    "zh_cn": {
-                        "content_v2": [[
-                            {"tag": "text", "text": "history "},
-                            {"tag": "img", "image_key": "img_history"},
-                        ]]
-                    }
-                }
-            ),
-            resources=[
-                ResourceDescriptor(type="image", file_key="img_history")
-            ],
-            create_time=history_ref.create_time_ms,
-        )
-        self.channel.inbound_messages["om_quote_image"] = FakeMessage(
-            "![image](img_quote)",
-            message_id="om_quote_image",
-            sender_id="ou_carol",
-            display_name="Carol",
-            chat_id=scope.chat_id,
-            chat_type="group",
-            raw_content_type="image",
-            content=ImageContent(image_key="img_quote"),
-            resources=[ResourceDescriptor(type="image", file_key="img_quote")],
-            create_time=2_500,
-        )
-        for message_id, file_key in (
-            ("om_history_image", "img_history"),
-            ("om_quote_image", "img_quote"),
-            ("om_prompt_image", "img_current"),
-        ):
-            self.channel.resource_bodies[(message_id, file_key)] = PNG
-        self.runtime.submission = Submission(
-            SubmitDisposition.STARTED,
-            binding.id,
-            "native-one",
-            "turn-one",
-            lambda: None,
-        )
-        prompt = FakeMessage(
-            "compare ![image](img_current)",
-            message_id=upper.message_id,
-            sender_id="ou_bob",
-            display_name="Bob",
-            chat_id=scope.chat_id,
-            chat_type="group",
-            raw_content_type="post",
-            content=PostContent(
-                post={
-                    "zh_cn": {
-                        "content_v2": [[
-                            {"tag": "text", "text": "compare "},
-                            {"tag": "img", "image_key": "img_current"},
-                        ]]
-                    }
-                }
-            ),
-            resources=[
-                ResourceDescriptor(type="image", file_key="img_current")
-            ],
-            reply_id="om_quote_image",
-            raw={"parent_id": "om_quote_image", "root_id": "om_root"},
-            create_time=upper.create_time_ms,
-        )
-
-        await self.app.handle_message(prompt)
-
-        native_input = self.runtime.submit_calls[0]["input"]
-        self.assertIsInstance(native_input, list)
-        labels = [json.loads(native_input[index].text) for index in (0, 2, 4)]
-        self.assertEqual(
-            [(label["source"], label["ref"]) for label in labels],
-            [
-                ("supplemental_message", "img1"),
-                ("quoted_message", "img2"),
-                ("current_message", "img3"),
-            ],
-        )
-        self.assertTrue(
-            all(
-                "file_key" not in label and "message_id" not in label
-                for label in labels
-            )
-        )
-        envelope = decode_context_prompt(native_input[-1].text)
-        self.assertEqual(envelope["version"], 3)
-        self.assertEqual(
-            envelope["supplemental_messages"][0]["attachments"],
-            [{"type": "image", "ref": "img1"}],
-        )
-        self.assertEqual(
-            envelope["supplemental_messages"][0]["text"],
-            "history ![image](img1)",
-        )
-        self.assertEqual(envelope["quoted_message"]["ref"], "h2")
-        self.assertEqual(
-            envelope["quoted_message"]["attachments"],
-            [{"type": "image", "ref": "img2"}],
-        )
-        self.assertEqual(
-            envelope["current_message"]["request_text"],
-            "compare ![image](img3)",
-        )
-        for raw_identifier in (
-            "om_history_image",
-            "om_quote_image",
-            "img_history",
-            "img_quote",
-            "img_current",
-        ):
-            self.assertNotIn(raw_identifier, native_input[-1].text)
-
-    def test_history_candidate_keeps_stable_sender_identity_gate(self) -> None:
-        scope = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        reference = MessageHistoryRef(
-            message_id="om_history",
-            create_time_ms=2_000,
-            sender_id="ou_alice",
-            message_type="text",
-        )
-        mismatches = (
-            {"sender_id": "ou_other"},
-            {"is_bot": True},
-            {"sender_type": "bot"},
-        )
-
-        for mismatch in mismatches:
-            with self.subTest(mismatch=mismatch):
-                message = FakeMessage(
-                    "背景",
-                    message_id=reference.message_id,
-                    sender_id=str(mismatch.get("sender_id", reference.sender_id)),
-                    display_name="Directory Alice",
-                    sender_type=str(mismatch.get("sender_type", "user")),
-                    is_bot=bool(mismatch.get("is_bot", False)),
-                    chat_id=scope.chat_id,
-                    chat_type="group",
-                    create_time=reference.create_time_ms,
-                )
-
-                with self.assertRaisesRegex(
-                    MessageHistoryUnavailable,
-                    "发送者与历史索引不一致",
-                ):
-                    MessageInputPreparer._validate_history_candidate(scope, reference, message)
-
-    async def test_resume_catch_up_binding_resets_boundary_to_control_message(
-        self,
-    ) -> None:
-        scope = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        first = await self.app._management.create_current_binding(
-            scope=scope,
-            creator_id="ou_user",
-            project_alias="test",
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=MessageContextAnchor("om_old", 1_000),
-        )
-        await self.fixture.create_binding(scope)
-        reset = MessageContextAnchor("om_resume", 6_000)
-        self.message_history.anchors[reset.message_id] = reset
-
-        await self.app.handle_message(
-            FakeMessage(
-                f"/resume {first.binding.short_id}",
-                message_id=reset.message_id,
-                chat_id=scope.chat_id,
-                chat_type="group",
-            )
-        )
-
-        resumed = self.store.active_binding(scope.key)
-        self.assertEqual(resumed.id, first.binding.id)
-        self.assertEqual(resumed.context_anchor, reset)
-        self.assertEqual(
-            self.message_history.resolve_calls,
-            [(scope, reset.message_id)],
-        )
 
     async def test_completed_turn_with_files_is_one_answer_and_file_card(
         self,
@@ -3868,7 +3326,6 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         await self.fixture.new(message_id="om_new_one")
         scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
         first = self.store.active_binding(scope.key)
-        first_context_revision = first.context_revision
         self.runtime.materialize(first.id, "native-one", cwd=self.project)
         self.runtime.thread_metadata_values["native-one"] = NativeThreadMetadata(
             "native-one", "First", "task one",
@@ -3898,124 +3355,9 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
             self.runtime.active_binding_change_calls[-1],
             (second.id, first.id),
         )
-        activated = self.store.get(first.id)
-        self.assertIsNone(activated.context_anchor)
-        self.assertEqual(activated.context_revision, first_context_revision)
-        self.assertEqual(self.message_history.resolve_calls, [])
         updated = self.channel.updates[-1][1]
         self.assertIn("已恢复并切换到会话", str(updated))
         self.assertIn("● 当前", str(updated))
-
-    async def test_sessions_activate_catch_up_resets_boundary_to_exact_card(
-        self,
-    ) -> None:
-        scope = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        old_anchor = MessageContextAnchor("om_old_boundary", 1_000)
-        target = await self.app._management.create_current_binding(
-            scope=scope,
-            creator_id="ou_user",
-            project_alias="test",
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=old_anchor,
-        )
-        current = await self.fixture.create_binding(scope)
-        await self.app.handle_message(
-            FakeMessage(
-                "/sessions",
-                message_id="om_sessions_request",
-                chat_id=scope.chat_id,
-                chat_type="group",
-            )
-        )
-        card = await self.app._sessions_card(
-            scope=scope, session_cursor=SessionCardPage("lazy").encode(scope),
-        )
-        activate = next(
-            button
-            for button in _elements(card.card, "button")
-            if button["text"]["content"] == "设为当前"
-            and button["behaviors"][0]["value"]["binding_id"]
-            == f"binding:v1:{target.binding.id}"
-        )
-        exact_card_anchor = MessageContextAnchor("om_sessions_card", 7_000)
-        self.message_history.anchors[exact_card_anchor.message_id] = exact_card_anchor
-
-        await self.app.handle_card_action(
-            self.group_button_event(
-                activate["behaviors"][0]["value"],
-                message_id=exact_card_anchor.message_id,
-                chat_id=scope.chat_id,
-            )
-        )
-
-        activated = self.store.active_binding(scope.key)
-        self.assertEqual(activated.id, target.binding.id)
-        self.assertEqual(activated.context_anchor, exact_card_anchor)
-        self.assertEqual(
-            activated.context_revision,
-            target.binding.context_revision + 1,
-        )
-        self.assertEqual(
-            self.message_history.resolve_calls,
-            [(scope, exact_card_anchor.message_id)],
-        )
-        self.assertEqual(
-            self.runtime.active_binding_change_calls[-1],
-            (current.binding.id, target.binding.id),
-        )
-        self.assertIn("已切换到会话", str(self.channel.updates[-1][1]))
-
-    async def test_sessions_activate_catch_up_fails_before_pointer_change_when_anchor_is_unavailable(
-        self,
-    ) -> None:
-        scope = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        old_anchor = MessageContextAnchor("om_old_boundary", 1_000)
-        target = await self.app._management.create_current_binding(
-            scope=scope,
-            creator_id="ou_user",
-            project_alias="test",
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=old_anchor,
-        )
-        current = await self.fixture.create_binding(scope)
-        await self.app.handle_message(
-            FakeMessage(
-                "/sessions",
-                message_id="om_sessions_request",
-                chat_id=scope.chat_id,
-                chat_type="group",
-            )
-        )
-        card = await self.app._sessions_card(
-            scope=scope, session_cursor=SessionCardPage("lazy").encode(scope),
-        )
-        activate = next(
-            button
-            for button in _elements(card.card, "button")
-            if button["text"]["content"] == "设为当前"
-            and button["behaviors"][0]["value"]["binding_id"]
-            == f"binding:v1:{target.binding.id}"
-        )
-        pointer_changes = list(self.runtime.active_binding_change_calls)
-
-        with patch.object(self.app, "_message_history", None):
-            await self.app.handle_card_action(
-                self.group_button_event(
-                    activate["behaviors"][0]["value"],
-                    message_id="om_sessions_card",
-                    chat_id=scope.chat_id,
-                )
-            )
-
-        self.assertEqual(self.store.active_binding(scope.key).id, current.binding.id)
-        unchanged = self.store.get(target.binding.id)
-        self.assertEqual(unchanged.context_anchor, old_anchor)
-        self.assertEqual(
-            unchanged.context_revision,
-            target.binding.context_revision,
-        )
-        self.assertEqual(self.runtime.active_binding_change_calls, pointer_changes)
-        self.assertIn("群聊上下文读取能力尚不可用", str(self.channel.updates[-1][1]))
 
     async def test_sessions_activate_does_not_stop_old_running_turn(self) -> None:
         await self.fixture.new(message_id="om_new_one")
@@ -5390,12 +4732,9 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=binding.settings_revision,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=BindingTurnSettings('future-model', 'ultra', 'priority-v2'),
             task_feedback=binding.task_feedback,
-            message_context_mode=binding.message_context_mode,
-            context_anchor=None,
         )
 
         await self.app.handle_message(
@@ -5446,12 +4785,9 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=binding.settings_revision,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=BindingTurnSettings('future-model', 'ultra', 'priority-v2'),
             task_feedback=binding.task_feedback,
-            message_context_mode=binding.message_context_mode,
-            context_anchor=None,
         )
         self.runtime.model_catalog_error = RuntimeError("catalog down")
 
@@ -5479,12 +4815,9 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=binding.settings_revision,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=BindingTurnSettings('removed-model', 'removed-effort', 'removed-tier'),
             task_feedback=binding.task_feedback,
-            message_context_mode=binding.message_context_mode,
-            context_anchor=None,
         )
 
         await self.app.handle_message(
@@ -7008,12 +6341,9 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         binding = self.store.set_configuration(
             binding_id=binding.id,
             expected_settings_revision=1,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=settings,
             task_feedback=binding.task_feedback,
-            message_context_mode=binding.message_context_mode,
-            context_anchor=None,
         )
         await self.app.handle_message(FakeMessage("/config", message_id="om_config"))
         card = self.channel.replies[-1][1]

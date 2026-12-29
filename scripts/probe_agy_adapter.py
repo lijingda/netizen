@@ -188,7 +188,7 @@ class Probe:
         binding = self.store.get(self.binding.id)
         return await self.runtime.submit(binding=binding, cwd=self.cwd, input=PreparedPrompt(prompt),
             owner_id="probe", origin="probe", admission=await self.runtime.capture_submission_admission(binding.id),
-            context_commit=None, skill_names=())
+            skill_names=())
 
     async def finish(self, write, status="completed"):
         proof = await write.wait_accepted()
@@ -404,9 +404,8 @@ class Probe:
         async def save(settings):
             binding = self.store.get(self.binding.id)
             return await self.runtime.configure_context_exact(binding_id=binding.id,
-                expected_settings_revision=binding.settings_revision, expected_context_revision=binding.context_revision,
-                expected_feedback_revision=binding.feedback_revision, settings=settings, task_feedback=binding.task_feedback,
-                message_context_mode=binding.message_context_mode, context_anchor=None)
+                expected_settings_revision=binding.settings_revision,
+                expected_feedback_revision=binding.feedback_revision, settings=settings, task_feedback=binding.task_feedback)
 
         def current(session):
             options = self.runtime.attached[session].model_options

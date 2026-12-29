@@ -24,7 +24,7 @@ const fixtureSession = () => ({
   projectAlias: "netizen", chatId: "oc_group", chatName: "Group", sessionType: "message", topicId: null,
   nativeThreadId: changedTarget ? "different-native" : "native-exact", nativeTitle: "Original name",
   pointerState: "current", catalogState: "active", runtime: { primaryStatus: "idle" },
-  sessionSettings: { turn_settings: null, message_context_mode: "current-only", reaction_pulse_enabled: true,
+  sessionSettings: { turn_settings: null, reaction_pulse_enabled: true,
     progress_card_enabled: true, process_enabled: true, completion_mention_enabled: true, progress_card_settings: null },
   actions: { rename: grant("rename"), generateName: grant("generate-name") },
 });

@@ -56,7 +56,6 @@ class SessionSettingsUiTest(unittest.TestCase):
             "global_preview_without_models",
             "inheritance_and_explicit_defaults",
             "missing_default_effort",
-            "context_and_private_chat",
             "unavailable_catalog",
             "duplicate_save_and_failure",
             "cancel_and_stale_options",

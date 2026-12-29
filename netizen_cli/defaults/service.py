@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 from ..bindings import BindingQueryBusy, BindingQueryClosed, BindingQueryTimeout, BindingStore
 from ..channel.messages import public_chat_kind
 from ..chat_targets import ChatTargetError, ChatTargetValidator
-from ..domain import MentionContextMode
 from ..model_settings import ModelCatalogError, STANDARD_SERVICE_TIER_ID, StoredModelSettings, catalog_failure_text
 from ..projects import Project, ProjectError, ProjectRegistry
 from ..worktrees.policy import WorkspacePolicy, WorkspacePolicyError
@@ -99,7 +98,7 @@ class SessionDefaultsService:
 
     async def _validate_rule(self, rule: DefaultRule, expected_project_revision: int | None) -> tuple[Project, SessionSettings]:
         settings = rule.session_settings
-        self._form.validate(settings.turn_settings is not None, settings.task_feedback, settings.message_context_mode)
+        self._form.validate(settings.turn_settings is not None, settings.task_feedback)
         if rule.app_id != self.app_id:
             raise DefaultConfigurationError("当前应用下没有这个默认配置。", code="not_found")
         try:
@@ -249,11 +248,9 @@ class SessionDefaultsService:
             if self._chat_target_validator is None:
                 raise DefaultConfigurationError("飞书聊天校验暂不可用，请稍后重试。", code="chat_query_unavailable")
             try:
-                chat_kind = (await self._chat_target_validator(chat_id)).chat_kind
+                await self._chat_target_validator(chat_id)
             except ChatTargetError as error:
                 raise DefaultConfigurationError(str(error), code=error.code) from error
-            if chat_kind == "p2p" and settings.message_context_mode is MentionContextMode.CATCH_UP:
-                raise DefaultConfigurationError("单聊默认配置只支持 current-only。")
         candidate = DefaultRule(
             rule_id or "", self.app_id, kind, chat_id, keyword, project, settings, expected or 1, None, workspace,
         )
@@ -295,7 +292,7 @@ class SessionDefaultsService:
                 workspace_error = "worktree 选项暂不可用，请稍后刷新。"
         return {"models": _models(catalog, speed=self._form.speed), "session_settings": self._form.defaults(catalog).to_dict(),
                 "chat_kind": kind,
-                "context_mode_available": self._form.catch_up and kind != "p2p", "model_catalog_error": error,
+                "model_catalog_error": error,
                 "workspace_options": workspace_options, "workspace_options_error": workspace_error}
 
 

@@ -11,7 +11,6 @@ from typing import Any
 
 from ..runtime.modules import required
 from ..bindings import (
-    BindingContextRevisionConflict,
     BindingFeedbackRevisionConflict,
     BindingNotFound,
     BindingSettingsRevisionConflict,
@@ -26,7 +25,6 @@ from ..cards import (
     binding_configured_card,
     binding_created_card,
     binding_lifecycle_result_card,
-    context_mode_display,
     error_card,
     goal_generation,
     scope_from_fetched_card,
@@ -44,7 +42,6 @@ from ..runtime.contracts import (
 from ..domain import (
     CardControlIntent,
     CardControlName,
-    MentionContextMode,
     SettingsSection,
     ScopeKind,
 )
@@ -215,7 +212,6 @@ class CardControlChannel(TurnFileChannel):
             bool(intent.model_id or intent.effort_id or intent.service_tier_id),
             BindingTaskFeedback(progress_card_enabled=bool(intent.progress_card_enabled),
                                 progress_card_settings=intent.progress_card_settings),
-            intent.message_context_mode,
         )
         handler = self._card_control_handlers().get(intent.name)
         if handler is None:
@@ -345,11 +341,9 @@ class CardControlChannel(TurnFileChannel):
     async def _card_prepare_new_workspace(self, intent: CardControlIntent) -> None:
         assert intent.project_alias is not None
         assert intent.expected_revision is not None
-        chat_kind = _public_chat_kind(await self._channel.get_chat_info(intent.scope.chat_id))
         card = await self._new_binding_picker(
             scope=intent.scope, initial_project_alias=intent.project_alias,
             expected_project_revision=intent.expected_revision,
-            allow_context_mode=chat_kind == "group",
             settings_draft=intent.new_settings_draft,
         )
         if not await self._safe_update_card(intent.source_id, card):
@@ -364,15 +358,6 @@ class CardControlChannel(TurnFileChannel):
         assert intent.progress_card_enabled is not None
         assert intent.process_enabled is not None
         assert intent.completion_mention_enabled is not None
-        message_context_mode = (
-            intent.message_context_mode or MentionContextMode.CURRENT_ONLY
-        )
-        context_anchor = None
-        if message_context_mode is MentionContextMode.CATCH_UP:
-            context_anchor = await self._resolve_context_anchor(
-                intent.scope,
-                intent.source_id,
-            )
         settings = await self._resolve_card_model_settings(intent)
         turn_settings = _binding_turn_settings(settings)
         task_feedback = BindingTaskFeedback(
@@ -389,8 +374,6 @@ class CardControlChannel(TurnFileChannel):
             expected_revision=intent.expected_revision,
             turn_settings=turn_settings,
             task_feedback=task_feedback,
-            message_context_mode=message_context_mode,
-            context_anchor=context_anchor,
             worktree_id=intent.worktree_id,
             worktree_create=intent.worktree_create,
         )
@@ -405,7 +388,6 @@ class CardControlChannel(TurnFileChannel):
                 project_alias=project.alias,
                 settings=settings,
                 task_feedback=binding.task_feedback,
-                message_context_mode=binding.message_context_mode,
                 workspace_cwd=workspace_cwd,
                 form_view=self._session_form,
             ),
@@ -417,8 +399,6 @@ class CardControlChannel(TurnFileChannel):
                 f"并创建、切换到会话 `{binding.short_id}`。"
                 f"{workspace_summary}"
                 f"Model 来源：{self._session_form.inherited_source if settings is None else '显式配置'}；"
-                f"@ 时读取的消息范围："
-                f"{context_mode_display(binding.message_context_mode)}。"
                 f"执行中表情闪烁："
                 f"{'开启' if binding.task_feedback.reaction_pulse_enabled else '关闭'}；"
                 f"回复消息类型：{binding.task_feedback.reply_type_label}；过程展示：{binding.task_feedback.process_label}；"
@@ -442,7 +422,6 @@ class CardControlChannel(TurnFileChannel):
             ) from error
         except (
             BindingSettingsRevisionConflict,
-            BindingContextRevisionConflict,
             BindingFeedbackRevisionConflict,
         ) as error:
             raise CardActionError(
@@ -455,7 +434,6 @@ class CardControlChannel(TurnFileChannel):
                 project_alias=binding.project_alias,
                 settings=settings,
                 task_feedback=binding.task_feedback,
-                message_context_mode=binding.message_context_mode,
                 form_view=self._session_form,
             ),
         )
@@ -464,8 +442,6 @@ class CardControlChannel(TurnFileChannel):
                 intent,
                 f"✅ 会话 `{binding.short_id}` 配置已保存："
                 f"Model 来源：{self._session_form.inherited_source if settings is None else '显式配置'}；"
-                f"@ 时读取的消息范围："
-                f"{context_mode_display(binding.message_context_mode)}。"
                 f"执行中表情闪烁："
                 f"{'开启' if binding.task_feedback.reaction_pulse_enabled else '关闭'}；"
                 f"回复消息类型：{binding.task_feedback.reply_type_label}；过程展示：{binding.task_feedback.process_label}；"
@@ -477,9 +453,7 @@ class CardControlChannel(TurnFileChannel):
     async def _save_card_binding_settings(self, intent: CardControlIntent, settings: TurnModelSettings | None) -> ThreadBinding:
         assert intent.binding_id is not None
         assert intent.expected_settings_revision is not None
-        assert intent.expected_context_revision is not None
         assert intent.feedback_revision is not None
-        assert intent.message_context_mode is not None
         assert intent.reaction_pulse_enabled is not None
         assert intent.progress_card_enabled is not None
         assert intent.process_enabled is not None
@@ -492,24 +466,12 @@ class CardControlChannel(TurnFileChannel):
             process_enabled=intent.process_enabled,
             completion_mention_enabled=bool(intent.completion_mention_enabled),
         )
-        context_anchor = None
-        if (
-            before.message_context_mode is MentionContextMode.CURRENT_ONLY
-            and intent.message_context_mode is MentionContextMode.CATCH_UP
-        ):
-            context_anchor = await self._resolve_context_anchor(
-                intent.scope,
-                intent.source_id,
-            )
         return await self._management.configure_current_binding(
             target=CurrentBindingTarget(intent.scope.key, intent.binding_id),
             expected_settings_revision=intent.expected_settings_revision,
-            expected_context_revision=intent.expected_context_revision,
             expected_feedback_revision=intent.feedback_revision,
             settings=_binding_turn_settings(settings),
             task_feedback=task_feedback,
-            message_context_mode=intent.message_context_mode,
-            context_anchor=context_anchor,
         )
 
     async def _card_generate_binding_name(self, intent: CardControlIntent) -> None:
@@ -644,16 +606,9 @@ class CardControlChannel(TurnFileChannel):
         binding = self._bindings.get(intent.binding_id)
         if binding.scope_key != intent.scope.key:
             raise BindingNotFound(intent.binding_id)
-        context_anchor = None
-        if binding.message_context_mode is MentionContextMode.CATCH_UP:
-            context_anchor = await self._resolve_context_anchor(
-                intent.scope,
-                intent.source_id,
-            )
         restored = await self._management.restore_current_binding(
             scope_key=intent.scope.key,
             reference=binding.id,
-            context_anchor=context_anchor,
         )
         updated = await self._safe_update_card(
             intent.source_id,
@@ -675,16 +630,9 @@ class CardControlChannel(TurnFileChannel):
         binding = self._bindings.get(intent.binding_id)
         if binding.scope_key != intent.scope.key:
             raise BindingNotFound(intent.binding_id)
-        context_anchor = None
-        if binding.message_context_mode is MentionContextMode.CATCH_UP:
-            context_anchor = await self._resolve_context_anchor(
-                intent.scope,
-                intent.source_id,
-            )
         activated = await self._management.resume_current_binding(
             scope_key=intent.scope.key,
             reference=binding.id,
-            context_anchor=context_anchor,
         )
         success_notice = (
             f"✅ {'已恢复并切换' if activated.native_thread_id else '已切换'}到会话 {activated.short_id}"

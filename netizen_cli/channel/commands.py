@@ -21,7 +21,6 @@ from ..cards import (
     CardActionError,
     archive_binding_card,
     config_card,
-    context_mode_display,
     fetched_card_topic_id,
     scope_from_fetched_card,
     delete_binding_card,
@@ -47,7 +46,6 @@ from ..domain import (
     ControlIntent,
     ControlName,
     GoalStatus,
-    MentionContextMode,
 )
 from ..experience import (
     InvalidInteraction,
@@ -64,7 +62,6 @@ from . import constants
 from .app_values import (
     _CardReplyConversation,
     _CardReplyTarget,
-    _message_chat_type,
     _message_turn_owner_id,
 )
 from .base import (
@@ -338,13 +335,8 @@ class CommandChannel(CardControlChannel):
                 settings_revision=binding.settings_revision,
                 turn_settings=binding.turn_settings,
                 catalog=catalog,
-                context_revision=binding.context_revision,
-                message_context_mode=binding.message_context_mode,
                 feedback_revision=binding.feedback_revision,
                 task_feedback=binding.task_feedback,
-                allow_context_mode=(
-                    _message_chat_type(message) == "group"
-                ),
                 catalog_error=catalog_error,
             ),
         )
@@ -382,7 +374,6 @@ class CommandChannel(CardControlChannel):
         card = await self._new_binding_picker(
             scope=intent.scope,
             initial_project_alias=initial_project_alias,
-            allow_context_mode=(_message_chat_type(message) == "group"),
         )
 
         try:
@@ -416,21 +407,10 @@ class CommandChannel(CardControlChannel):
         await self._reply(message, card)
 
     async def _command_resume(self, message: Any, intent: ControlIntent) -> None:
-        target = self._bindings.resolve_reference(
-            scope_key=intent.scope.key,
-            reference=intent.arguments[0],
-        )
-        context_anchor = None
-        if target.message_context_mode is MentionContextMode.CATCH_UP:
-            self._require_catch_up_message_scope(message, intent.scope)
-            context_anchor = await self._resolve_context_anchor(
-                intent.scope,
-                intent.source_id,
-            )
+        self._bindings.resolve_reference(scope_key=intent.scope.key, reference=intent.arguments[0])
         binding = await self._management.resume_current_binding(
             scope_key=intent.scope.key,
             reference=intent.arguments[0],
-            context_anchor=context_anchor,
         )
         await self._reply(
             message,
@@ -438,21 +418,10 @@ class CommandChannel(CardControlChannel):
         )
 
     async def _command_unarchive(self, message: Any, intent: ControlIntent) -> None:
-        target = self._bindings.resolve_reference(
-            scope_key=intent.scope.key,
-            reference=intent.arguments[0],
-        )
-        context_anchor = None
-        if target.message_context_mode is MentionContextMode.CATCH_UP:
-            self._require_catch_up_message_scope(message, intent.scope)
-            context_anchor = await self._resolve_context_anchor(
-                intent.scope,
-                intent.source_id,
-            )
+        self._bindings.resolve_reference(scope_key=intent.scope.key, reference=intent.arguments[0])
         binding = await self._management.restore_current_binding(
             scope_key=intent.scope.key,
             reference=intent.arguments[0],
-            context_anchor=context_anchor,
         )
         await self._reply(
             message,
@@ -648,22 +617,16 @@ class CommandChannel(CardControlChannel):
             binding,
             required(source.subscription)(binding.id),
         ) if self._policy.supports(CapabilityItem.SUBSCRIPTION_STATUS) else ""
-        context_mode_lines = (
-            ()
-            if _message_chat_type(message) == "p2p" or not self._session_form.catch_up
-            else (
-                "@ 时读取的消息范围："
-                f"{context_mode_display(binding.message_context_mode)}",
-            )
-        )
         await self._reply(
             message,
             session_status_card(
                 backend=self._policy.declaration, scope=intent.scope, binding_id=binding.id, short_id=binding.short_id, project_alias=binding.project_alias,
                 native_thread_id=binding.native_thread_id, state=state, metadata_lines=thread_metadata_lines,
                 background_line=background_line, git_branch_lines=git_branch_lines, context_window_line=context_line,
-                context_mode_lines=(*context_mode_lines, f"回复消息类型：{binding.task_feedback.reply_type_label}",
-                                    f"过程展示：{binding.task_feedback.process_label}"),
+                feedback_lines=(
+                    f"回复消息类型：{binding.task_feedback.reply_type_label}",
+                    f"过程展示：{binding.task_feedback.process_label}",
+                ),
                 model_lines=model_lines,
                 progress_lines=progress_lines, subscription_line=subscription_line,
             ),

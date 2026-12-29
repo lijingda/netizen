@@ -84,7 +84,6 @@ async def submit(runtime, channel, binding, base, prompt, record):
             owner_id="eval",
             origin="eval",
             admission=await runtime.capture_submission_admission(binding.id),
-            context_commit=None,
             skill_names=(),
         )
         proof = await write.wait_accepted()

@@ -40,7 +40,7 @@ from netizen_cli.runtime.codex.runtime import (
     CodexRuntime, ThreadLifecycleError, ThreadSubscriptionState,
 )
 from netizen_cli.domain import (
-    FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind,
+    FeishuScope, ScopeKind,
 )
 from netizen_cli.model_settings import ModelCatalog, STANDARD_SERVICE_TIER_ID
 from netizen_cli.runtime.codex.sdk_gap_adapter import (
@@ -142,8 +142,6 @@ async def _scenario(
                     model.id, model.default_effort_id, STANDARD_SERVICE_TIER_ID,
                 ),
                 task_feedback=BindingTaskFeedback(True, True, True),
-                message_context_mode=MentionContextMode.CATCH_UP,
-                context_anchor=MessageContextAnchor("source-seed", 1000),
             )
             parent = await codex.thread_start(cwd=str(cwd), model=model.model)
             owned.states[parent.id] = "created"
@@ -163,7 +161,6 @@ async def _scenario(
                     root_message_id="probe-root-card", creator_id="probe-owner",
                     expected_project_revision=revision,
                     target_chat_kind="group",
-                    context_anchor=MessageContextAnchor("destination-seed", 2000),
                 ).binding
                 await runtime.adopt_fork(branch, fork)
                 assert runtime._subscriptions[branch.id].thread is fork
@@ -173,13 +170,12 @@ async def _scenario(
             assert store.active_binding(target_scope.key).id == branch.id
             assert branch.turn_settings == source.turn_settings
             assert branch.task_feedback == source.task_feedback
-            assert branch.context_anchor == MessageContextAnchor("destination-seed", 2000)
             inherited = await fork.read(include_turns=True)
             assert [turn.id for turn in inherited.thread.turns] == [seed.id]
             evidence.update(
                 same_fork_handle_adopted=True, source_current_unchanged=True,
                 complete_destination_binding=True, explicit_intent_copied=True,
-                destination_context_anchor=True, no_fork_own_turn=True,
+                no_fork_own_turn=True,
             )
         finally:
             runtime.close_admission()
@@ -188,9 +184,7 @@ async def _scenario(
     async with AsyncCodex(config) as cold:
         runtime = _runtime(cold, store, owned)
         try:
-            restored = await runtime.activate_exact(
-                branch.id, context_anchor=MessageContextAnchor("resume-message", 3000),
-            )
+            restored = await runtime.activate_exact(branch.id)
             _config_checkpoint(evidence, "cold_resume")
             assert restored.native_thread_id == fork.id
             inherited = await AsyncThread(cold, fork.id).read(include_turns=True)

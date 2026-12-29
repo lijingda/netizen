@@ -44,7 +44,6 @@ from netizen_cli.runtime.codex.runtime import (
     TurnActivitySnapshot,
 )
 from netizen_cli.runtime.contracts import BindingRuntimeSnapshot, GoalSnapshot
-from netizen_cli.domain import MentionContextMode, MessageContextAnchor
 from netizen_cli.model_settings import (
     EffortOption,
     ModelCatalog,
@@ -265,7 +264,6 @@ class StubRuntime:
             None,
             None,
             binding.settings_revision,
-            binding.context_revision,
             binding.feedback_revision,
         )
 
@@ -411,8 +409,6 @@ class StubRuntime:
     async def activate_exact(
         self,
         binding_id: str,
-        *,
-        context_anchor: MessageContextAnchor | None = None,
     ):
         assert self.binding_store is not None
         binding = self.binding_store.get(binding_id)
@@ -420,8 +416,7 @@ class StubRuntime:
             raise ThreadArchived("该会话已归档，请先恢复后再切换。")
         return self.binding_store.activate(
             scope_key=binding.scope_key,
-            binding_id=binding.id,
-            context_anchor=context_anchor,
+            binding_id=binding_id,
         )
 
     def lifecycle_state(self, binding_id: str):
@@ -549,8 +544,6 @@ class StubRuntime:
     async def restore_as_current_exact(
         self,
         binding_id: str,
-        *,
-        context_anchor: MessageContextAnchor | None = None,
     ):
         assert self.binding_store is not None
         binding = self.binding_store.get(binding_id)
@@ -558,7 +551,6 @@ class StubRuntime:
         return self.binding_store.activate(
             scope_key=binding.scope_key,
             binding_id=binding.id,
-            context_anchor=context_anchor,
         )
 
     async def resolve_model_settings(
@@ -583,35 +575,26 @@ class StubRuntime:
         *,
         binding_id: str,
         expected_settings_revision: int,
-        expected_context_revision: int,
         expected_feedback_revision: int,
         settings: BindingTurnSettings | None,
         task_feedback: BindingTaskFeedback,
-        message_context_mode: MentionContextMode,
-        context_anchor: MessageContextAnchor | None,
     ):
         self.configure_settings_calls.append(
             {
                 "binding_id": binding_id,
                 "expected_revision": expected_settings_revision,
-                "expected_context_revision": expected_context_revision,
                 "expected_feedback_revision": expected_feedback_revision,
                 "settings": settings,
                 "task_feedback": task_feedback,
-                "message_context_mode": message_context_mode,
-                "context_anchor": context_anchor,
             }
         )
         assert self.binding_store is not None
         return self.binding_store.set_configuration(
             binding_id=binding_id,
             expected_settings_revision=expected_settings_revision,
-            expected_context_revision=expected_context_revision,
             expected_feedback_revision=expected_feedback_revision,
             settings=settings,
             task_feedback=task_feedback,
-            message_context_mode=message_context_mode,
-            context_anchor=context_anchor,
         )
 
     def active_turn(self, binding_id: str) -> ActiveTurnSnapshot | None:

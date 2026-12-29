@@ -536,8 +536,6 @@ def command_help(
     if policy.supports(CapabilityItem.SPEED):
         fields.append("速度")
     fields.append("任务反馈")
-    if policy.supports(CapabilityItem.CATCH_UP):
-        fields.append("群聊消息范围")
     config = "调整当前会话的" + "、".join(fields[:-1]) + ("和" if len(fields) > 1 else "") + fields[-1]
     if policy.supports(CapabilityItem.MODEL_INTENT):
         config += "，后续新任务生效"

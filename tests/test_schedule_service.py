@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, reset_tzpath
 
 from netizen_cli.bindings import BindingQueryBusy, BindingQueryClosed, BindingQueryTimeout, BindingStore, ScopeNotFound, BindingTurnSettings, BindingTaskFeedback
 from netizen_cli.chat_targets import ChatTargetError
-from netizen_cli.domain import FeishuScope, ScopeKind, MentionContextMode, MessageContextAnchor
+from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.model_settings import DEFAULT_EFFORT_ID, ModelCatalog, ModelOption, EffortOption, ServiceTierOption
 from netizen_cli.session_settings import SessionSettings
 from netizen_cli.progress_card_settings import ProgressCardSettings
@@ -196,12 +196,9 @@ class ScheduleServiceTest(unittest.IsolatedAsyncioTestCase):
         changed = self.store.set_configuration(
             binding_id=source.id,
             expected_settings_revision=source.settings_revision,
-            expected_context_revision=source.context_revision,
             expected_feedback_revision=source.feedback_revision,
             settings=None,
             task_feedback=source.task_feedback,
-            message_context_mode=source.message_context_mode,
-            context_anchor=None,
         )
         viewed = await self.service.manage({"mode": "view", "plan_id": plan["id"]})
         self.assertEqual(viewed["plan"]["effective_session_settings"], SessionSettings.from_binding(changed).to_dict())
@@ -436,8 +433,7 @@ class ScheduleServiceTest(unittest.IsolatedAsyncioTestCase):
             turn_settings=BindingTurnSettings("model-a", "low", "default"),
             task_feedback=BindingTaskFeedback(True, True, progress_card_settings=ProgressCardSettings(
                 organization="time", commentary_limit=8, operation_max_chars=240,
-            )), message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=MessageContextAnchor("source-anchor", 1000),
+            )),
         )
         self.store.assign_native_thread_id(binding.id, thread_id)
         return self.store.get(binding.id)
@@ -458,12 +454,9 @@ class ScheduleServiceTest(unittest.IsolatedAsyncioTestCase):
         self.store.set_configuration(
             binding_id=source.id,
             expected_settings_revision=source.settings_revision,
-            expected_context_revision=source.context_revision,
             expected_feedback_revision=source.feedback_revision,
             settings=None,
             task_feedback=source.task_feedback,
-            message_context_mode=source.message_context_mode,
-            context_anchor=None,
         )
         self.assertEqual(self.store.schedules.get(plan["id"]).session_settings.to_dict(), expected)
 
@@ -525,25 +518,6 @@ class ScheduleServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(reset["ok"], reset)
         self.assertEqual(reset["plan"]["session_settings"], {**expected, "turn_settings": None})
         self.assertEqual(self.runtime.catalog_calls, calls)
-
-    async def test_private_target_normalizes_copied_context_but_rejects_explicit_catch_up(self):
-        self.session_catalog()
-        source = self.configured_binding()
-        self.chats.types["private-target"] = ("private", "p2p")
-        plan = await self.create(native_thread_id=source.native_thread_id, chat_id="private-target")
-        self.assertEqual(plan["session_settings"]["message_context_mode"], "current-only")
-        self.assertTrue(plan["session_settings"]["progress_card_enabled"])
-        rejected = await self.service.manage(self.create_request(chat_id="private-target", session_settings={"message_context_mode": "catch-up"}), native_thread_id=source.native_thread_id)
-        self.assertEqual(rejected["error"]["code"], "invalid_session_settings")
-        options = await self.service.options(native_thread_id=source.native_thread_id, chat_id="private-target")
-        self.assertEqual(options["chat_kind"], "p2p")
-        self.assertFalse(options["context_mode_available"])
-        self.assertEqual(options["session_settings"]["message_context_mode"], "current-only")
-        group = await self.create(native_thread_id=source.native_thread_id)
-        moved = await self.service.manage({"mode": "update", "plan_id": group["id"], "expected_revision": 1,
-            "request_id": "move-to-private", "chat_id": "private-target"})
-        self.assertTrue(moved["ok"], moved)
-        self.assertEqual(moved["plan"]["session_settings"]["message_context_mode"], "current-only")
 
     async def test_options_share_catalog_and_preserve_source_settings_during_catalog_failure(self):
         catalog = self.session_catalog()
@@ -616,7 +590,6 @@ class ScheduleServiceTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(options["session_settings"], SessionSettings.from_binding(source).to_dict())
                 self.assertEqual(options["models"][0]["id"], "model-a")
                 self.assertIsNone(options["chat_kind"])
-                self.assertIsNone(options["context_mode_available"])
                 self.assertIsNone(options["model_catalog_error"])
                 self.assertEqual(options["chat_info_error"]["code"], code)
                 self.assertNotIn("private transport details", str(options))
@@ -634,7 +607,6 @@ class ScheduleServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(options["session_settings"], SessionSettings.from_binding(source).to_dict())
         self.assertEqual(options["chat_info_error"]["code"], "chat_kind_unknown")
         self.assertEqual(options["model_catalog_error"]["code"], "model_catalog_unavailable")
-        self.assertIsNone(options["context_mode_available"])
         self.assertEqual(options["models"], [])
 
     async def test_form_invalid_target_or_query_is_rejected_before_external_reads(self):

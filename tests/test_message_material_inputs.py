@@ -30,8 +30,6 @@ from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.runtime.codex.runtime import Submission, SubmitDisposition
 from netizen_cli.domain import (
     FeishuScope,
-    MentionContextMode,
-    MessageContextAnchor,
     NativeCapability,
     ScopeKind,
 )
@@ -41,16 +39,10 @@ from netizen_cli.management import (
     ManagementRuntimePort,
     ScopeCoordinator,
 )
-from netizen_cli.message_history import (
-    MessageHistoryRef,
-    MessageHistoryStats,
-    MessageHistoryWindow,
-)
 from netizen_cli.projects import ProjectRegistry
 from tests.support.channel_messages import (
     FakeChannel,
     FakeMessage,
-    FakeMessageHistory,
     plain_prompt_projection,
 )
 from tests.support.channel_runtime import StubRuntime
@@ -117,7 +109,6 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
         self.project.mkdir()
         self.store = BindingStore()
         self.channel = FakeChannel()
-        self.history = FakeMessageHistory()
         self.runtime = StubRuntime()
         self.runtime.binding_store = self.store
         self.runtime.available_capabilities = frozenset(
@@ -144,7 +135,6 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
             bindings=self.store,
             projects=self.projects,
             management=self.management,
-            message_history=self.history,
         )
 
     async def asyncTearDown(self) -> None:
@@ -194,71 +184,25 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
         self.channel.fetch_quoted_calls.clear()
         request_raw = {"user_agent": f"LarkLocale/{request_language}"} if request_language else {}
         material_raw = {"user_agent": f"LarkLocale/{material_language}"} if material_language else {}
-        if source in {"current", "quoted"}:
-            await self.binding()
-            message = material_message(
-                content, message_id=f"om_material_{case}",
-                raw=request_raw if source == "current" else material_raw,
-            )
-            if normalized_text is not None:
-                message.content_text = message.body_text = normalized_text
-            if source == "current":
-                await self.app.handle_message(message)
-            else:
-                self.channel.inbound_messages[message.id] = message
-                await self.app.handle_message(
-                    FakeMessage(
-                        "Inspect this material",
-                        message_id=f"om_request_{case}",
-                        reply_id=message.id,
-                        raw=request_raw,
-                    )
-                )
-            return
-
-        self.assertEqual(source, "supplemental")
-        scope = FeishuScope("cli_test", f"oc_group_{case}", ScopeKind.GROUP)
-        lower = MessageContextAnchor("om_lower", 1_000)
-        upper = MessageContextAnchor(f"om_request_{case}", 3_000)
-        await self.binding(
-            scope,
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=lower,
-        )
+        await self.binding()
         message = material_message(
-            content,
-            message_id=f"om_material_{case}",
-            chat_id=scope.chat_id,
-            chat_type="group",
-            create_time=2_000,
-            raw=material_raw,
+            content, message_id=f"om_material_{case}",
+            raw=request_raw if source == "current" else material_raw,
         )
         if normalized_text is not None:
             message.content_text = message.body_text = normalized_text
-        self.channel.inbound_messages[message.id] = message
-        self.history.window = MessageHistoryWindow(
-            lower=lower,
-            upper=upper,
-            candidates=(
-                MessageHistoryRef(
-                    message_id=message.id,
-                    create_time_ms=message.create_time,
-                    sender_id="ou_user",
-                    message_type=message.raw_content_type,
-                ),
-            ),
-            stats=MessageHistoryStats(1, 3, 0, 0, 0, False, False),
-        )
-        await self.app.handle_message(
-            FakeMessage(
-                "Inspect this material",
-                message_id=upper.message_id,
-                chat_id=scope.chat_id,
-                chat_type="group",
-                create_time=upper.create_time_ms,
-                raw=request_raw,
+        if source == "current":
+            await self.app.handle_message(message)
+        else:
+            self.channel.inbound_messages[message.id] = message
+            await self.app.handle_message(
+                FakeMessage(
+                    "Inspect this material",
+                    message_id=f"om_request_{case}",
+                    reply_id=message.id,
+                    raw=request_raw,
+                )
             )
-        )
 
     def submitted_material(self, source: str) -> dict[str, object]:
         call = self.submitted()
@@ -266,11 +210,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
             request, _ = plain_prompt_projection(call["input"])
             return json.loads(request.split("\n\n", 1)[1])
         envelope = decode_context_prompt(call["input"])
-        return (
-            envelope["quoted_message"]
-            if source == "quoted"
-            else envelope["supplemental_messages"][0]
-        )
+        return envelope["quoted_message"]
 
     async def test_direct_card_preserves_current_provenance(self) -> None:
         binding = await self.binding()
@@ -391,75 +331,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("$current_material", call["input"])
         self.assertFalse(call.get("skill_names"))
 
-    async def test_catch_up_and_quote_dedup_keep_materials_in_original_roles(self) -> None:
-        scope = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        lower = MessageContextAnchor("om_lower", 1_000)
-        await self.binding(
-            scope,
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=lower,
-        )
-        upper = MessageContextAnchor("om_current", 4_000)
-        history_card = material_message(
-            card_content("$old_card Card background"),
-            message_id="om_history_card",
-            chat_id=scope.chat_id,
-            chat_type="group",
-            create_time=2_000,
-        )
-        quoted_forward = material_message(
-            forwarded_content(TextContent(text="$old_forward Forward background")),
-            message_id="om_history_forward",
-            chat_id=scope.chat_id,
-            chat_type="group",
-            create_time=3_000,
-        )
-        candidates = (history_card, quoted_forward)
-        self.history.window = MessageHistoryWindow(
-            lower=lower,
-            upper=upper,
-            candidates=tuple(
-                MessageHistoryRef(
-                    message_id=message.id,
-                    create_time_ms=message.create_time,
-                    sender_id="ou_user",
-                    message_type=message.raw_content_type,
-                )
-                for message in candidates
-            ),
-            stats=MessageHistoryStats(1, 4, 0, 0, 0, False, False),
-        )
-        self.channel.inbound_messages.update(
-            {message.id: message for message in candidates}
-        )
-
-        await self.app.handle_message(
-            material_message(
-                card_content("Current material"),
-                message_id=upper.message_id,
-                chat_id=scope.chat_id,
-                chat_type="group",
-                create_time=upper.create_time_ms,
-                reply_id=quoted_forward.id,
-            )
-        )
-
-        call = self.submitted()
-        envelope = decode_context_prompt(call["input"])
-        self.assertEqual(envelope["version"], 3)
-        self.assertEqual(len(envelope["supplemental_messages"]), 1)
-        self.assertEqual(envelope["supplemental_messages"][0]["ref"], "h1")
-        self.assertEqual(envelope["quoted_message"]["ref"], "h2")
-        self.assertIn("Card background", envelope["supplemental_messages"][0]["text"])
-        self.assertIn("Forward background", envelope["quoted_message"]["text"])
-        self.assertIn("Current material", envelope["current_message"]["request_text"])
-        self.assertNotIn("context_status", envelope)
-        self.assertEqual(call["context_commit"].anchor, upper)
-        self.assertFalse(call.get("skill_names"))
-        self.assertNotIn("$old_card", call["input"])
-        self.assertNotIn("$old_forward", call["input"])
-
-    async def test_same_material_text_is_shared_by_current_quote_and_history(self) -> None:
+    async def test_same_material_text_is_shared_by_current_and_quote(self) -> None:
         for content in (
             card_content("Shared status <example>\n$historical /new"),
             forwarded_content(
@@ -510,70 +382,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                     "Compare this material",
                 )
 
-                self.runtime.submit_calls.clear()
-                scope = FeishuScope(
-                    "cli_test", f"oc_group_{content.kind}", ScopeKind.GROUP
-                )
-                lower = MessageContextAnchor("om_lower", 1_000)
-                upper = MessageContextAnchor(f"om_catchup_{content.kind}", 3_000)
-                await self.binding(
-                    scope,
-                    message_context_mode=MentionContextMode.CATCH_UP,
-                    context_anchor=lower,
-                )
-                historical = material_message(
-                    content,
-                    message_id=f"om_history_{content.kind}",
-                    chat_id=scope.chat_id,
-                    chat_type="group",
-                    create_time=2_000,
-                )
-                self.channel.inbound_messages[historical.id] = historical
-                self.history.window = MessageHistoryWindow(
-                    lower=lower,
-                    upper=upper,
-                    candidates=(
-                        MessageHistoryRef(
-                            message_id=historical.id,
-                            create_time_ms=historical.create_time,
-                            sender_id="ou_user",
-                            message_type=content.kind,
-                        ),
-                    ),
-                    stats=MessageHistoryStats(
-                        pages_scanned=1,
-                        raw_messages_scanned=3,
-                        duplicate_messages=0,
-                        ignored_after_upper=0,
-                        omitted_messages=0,
-                        truncated_before=False,
-                        scan_limit_hit=False,
-                    ),
-                )
-                await self.app.handle_message(
-                    FakeMessage(
-                        "Compare this material",
-                        message_id=upper.message_id,
-                        chat_id=scope.chat_id,
-                        chat_type="group",
-                        create_time=upper.create_time_ms,
-                    )
-                )
-                catch_up = decode_context_prompt(self.submitted()["input"])
-                self.assertEqual(catch_up["version"], 3)
-                self.assertEqual(len(catch_up["supplemental_messages"]), 1)
-                supplemental = catch_up["supplemental_messages"][0]
-                self.assertEqual(supplemental["message_type"], content.kind)
                 self.assertIn(direct.id, material["text"])
-                self.assertIn(historical.id, supplemental["text"])
-                self.assertEqual(
-                    supplemental["text"], material["text"].replace(direct.id, historical.id),
-                )
-                self.assertEqual(supplemental["ref"], "h1")
-                self.assertEqual(
-                    catch_up["current_message"]["request_text"],
-                    "Compare this material",
-                )
                 self.assertEqual(self.channel.download_resource_calls, [])
 
     async def test_forward_loading_and_fetch_failure_do_not_submit_partial_content(self) -> None:
@@ -667,7 +476,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.fetch_quoted_calls, [])
 
     async def test_v2_raw_body_replaces_nonempty_sdk_summary_in_every_source(self) -> None:
-        for source in ("current", "quoted", "supplemental"):
+        for source in ("current", "quoted"):
             for forwarded in (False, True):
                 with self.subTest(source=source, forwarded=forwarded):
                     content = card_content("Fresh original body")
@@ -689,7 +498,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                 "i18n_content": {"en_us": "English requested body", "ja_jp": "Historical author's language"},
             }]},
         }, card_version="v2")
-        for source in ("current", "quoted", "supplemental"):
+        for source in ("current", "quoted"):
             for forwarded in (False, True):
                 with self.subTest(source=source, forwarded=forwarded):
                     await self.handle_material_source(
@@ -717,7 +526,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                     },
                 }]},
             }, card_version="v2")
-            for entry in ("current", "quoted", "supplemental", "forward"):
+            for entry in ("current", "quoted", "forward"):
                 with self.subTest(entry=entry, selected_has_image=selected_has_image):
                     source = "current" if entry == "forward" else entry
                     case = f"markdown_image_{entry}_{selected_has_image}"
@@ -754,7 +563,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
         original["header"] = {
             "title": {"tag": "plain_text", "content": "Original card title"},
         }
-        for source in ("current", "quoted", "supplemental"):
+        for source in ("current", "quoted"):
             with self.subTest(source=source):
                 case = f"summary_v2_{source}"
                 message_id = f"om_material_{case}"
@@ -765,7 +574,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                     raw={
                         "message_id": message_id,
                         "msg_type": "interactive",
-                        "chat_id": f"oc_group_{case}" if source == "supplemental" else "oc_direct",
+                        "chat_id": "oc_direct",
                         "body": {"content": json.dumps(original)},
                     },
                 )
@@ -795,7 +604,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                 "tag": "div", "text": {"tag": "lark_md", "content": "Legacy body"},
             }],
         }
-        for source in ("current", "quoted", "supplemental"):
+        for source in ("current", "quoted"):
             with self.subTest(source=source):
                 case = f"summary_v1_{source}"
                 message_id = f"om_material_{case}"
@@ -806,7 +615,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                     raw={
                         "message_id": message_id,
                         "msg_type": "interactive",
-                        "chat_id": f"oc_group_{case}" if source == "supplemental" else "oc_direct",
+                        "chat_id": "oc_direct",
                         "body": {"content": json.dumps(original)},
                     },
                 )
@@ -831,7 +640,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
             card_version="v1",
         )
         untitled = InteractiveContent(card={"elements": body}, card_version="v1")
-        for source in ("current", "quoted", "supplemental"):
+        for source in ("current", "quoted"):
             for shape, content in (
                 ("titled", titled),
                 ("untitled", untitled),
@@ -854,7 +663,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(self.channel.fetch_quoted_calls, [])
 
     async def test_empty_v1_card_delivers_notice_in_every_source(self) -> None:
-        for source in ("current", "quoted", "supplemental"):
+        for source in ("current", "quoted"):
             with self.subTest(source=source):
                 case = f"empty_v1_{source}"
                 await self.handle_material_source(
@@ -873,7 +682,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
         for _ in range(4):
             deep = forwarded_content(deep)
             sdk_limited = forwarded_content(sdk_limited)
-        for source in ("current", "quoted", "supplemental"):
+        for source in ("current", "quoted"):
             for shape, content in (("depth4", deep), ("sdk_error", sdk_limited)):
                 with self.subTest(source=source, shape=shape):
                     await self.handle_material_source(
@@ -931,7 +740,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                 },
             )
         )
-        for source in ("current", "quoted", "supplemental"):
+        for source in ("current", "quoted"):
             with self.subTest(source=source):
                 await self.handle_material_source(
                     content, source=source, case=f"visible_post_{source}"
@@ -942,11 +751,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                     material = json.loads(request.split("\n\n", 1)[1])
                 else:
                     envelope = decode_context_prompt(call["input"])
-                    material = (
-                        envelope["quoted_message"]
-                        if source == "quoted"
-                        else envelope["supplemental_messages"][0]
-                    )
+                    material = envelope["quoted_message"]
                 self.assertIn("Current visible body", material["text"])
                 self.assertIn("visible-attachment.pdf", material["text"])
                 self.assertEqual(
@@ -1184,7 +989,6 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.store.get_side_topic(record.id).state, SideTopicState.OPEN)
                 self.assertEqual(self.runtime.close_side_calls, [])
                 self.assertEqual(self.runtime.submit_calls, [])
-                self.assertEqual(self.history.read_calls, [])
 
     async def test_current_card_fallback_keeps_original_admission_across_binding_switch(self) -> None:
         first = await self.binding()

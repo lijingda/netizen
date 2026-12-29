@@ -9,7 +9,6 @@ from lark_channel import SendOpts
 
 from .base import CHANNEL_LOGGER_NAME
 from ..bindings import (
-    BindingContextRevisionConflict,
     BindingNotFound,
 )
 from ..cards import (
@@ -36,7 +35,6 @@ from ..cards.fork import (
 from ..runtime.contracts import (
     GoalControlError,
     TerminalStateUnknown,
-    ContextAnchorRequired,
     GoalNotFound,
     GoalNotMaterialized,
     GoalStateUnknown,
@@ -64,9 +62,6 @@ from ..management import (
     NativeThreadMissing,
 )
 from ..projects import ProjectError
-from ..message_history import (
-    MessageHistoryError,
-)
 
 from .app_values import (
     _CardCallbackContext,
@@ -96,7 +91,7 @@ class ChannelEntry(CommandChannel):
             if not group_rule.allows(scope.chat_id, _message_chat_type(message)):
                 if bool(getattr(message, "mentioned_bot", False)):
                     # Inspect only current message text. Parsing is local and
-                    # never prepares quotes, history, images or attachments.
+                    # never prepares quotes, images or attachments.
                     text = _body_text(message, bot_open_id=_channel_bot_open_id(self._channel)).strip()
                     head = text[1:].lstrip().split(maxsplit=1) if text.startswith("/") else []
                     if head and head[0].lower() == "enable":
@@ -226,15 +221,12 @@ class ChannelEntry(CommandChannel):
             BackendUnsupported,
             CardActionError,
             SessionSettingsError,
-            BindingContextRevisionConflict,
             BindingNotFound,
-            ContextAnchorRequired,
             GoalControlError,
             GoalNotFound,
             GoalNotMaterialized,
             GoalStateUnknown,
             ModelCatalogError,
-            MessageHistoryError,
             NativeThreadMissing,
             TerminalStateUnknown,
             ProjectError,

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 from ..bindings import BindingStore, ThreadBinding
 from ..schedules.models import ScheduleConflict
 from .contracts import (
-    ContextBoundaryCommitFailed, ContextCursorCommit, InputProof, InputProofHandler, InputRejected, InputResultUnknown,
+    InputProof, InputProofHandler, InputRejected, InputResultUnknown,
     ScheduledInitialStartConflict, SteerRace, Submission, SubmissionAdmission, SubmitDisposition, ThreadActivityChanged, TurnStartFailed,
 )
 from .turn_start import StartedTurn
@@ -30,16 +30,15 @@ class InputWrite(Protocol):
 
 
 class PendingInput:
-    """Own one dispatched write's cursor and Run handoff until native proof arrives."""
+    """Own one dispatched write's Run handoff until native proof arrives."""
 
     def __init__(
         self, admission: OrdinaryAdmission, target: StartedTurn, *,
-        cursor: ContextCursorCommit | None = None, initial_run_id: str | None = None,
+        initial_run_id: str | None = None,
         handoff: DeferredRunHandoff | None = None, scheduled_run_id: str | None = None,
     ) -> None:
         self._admission = admission
         self._target = target
-        self._cursor = cursor
         self._initial_run_id = initial_run_id
         self._handoff = handoff
         self._run_id = initial_run_id or scheduled_run_id
@@ -79,7 +78,7 @@ class PendingInput:
             raise ValueError("scheduled input must open its execution")
         try:
             if isinstance(proof, Submission):
-                self._admission.accept(proof, cursor=self._cursor, initial_run_id=self._initial_run_id)
+                self._admission.accept(proof, initial_run_id=self._initial_run_id)
             elif self._initial_run_id is not None:
                 self._admission.record_initial_failure(self._initial_run_id, self._target.binding_id, proof)
             self._result = proof
@@ -161,16 +160,15 @@ class PendingInput:
 
 _REVISION_RACES = (
     "准备本条消息期间会话配置已变化，本条消息未执行，请重新发送。",
-    "准备本条消息期间上下文边界已变化，本条消息未执行，请重新发送。",
     "准备本条消息期间任务反馈配置已变化，本条消息未执行，请重新发送。",
 )
 
 
-def revisions(record: ThreadBinding | SubmissionAdmission) -> tuple[int, int, int]:
-    return (record.settings_revision, record.context_revision, record.feedback_revision)
+def revisions(record: ThreadBinding | SubmissionAdmission) -> tuple[int, int]:
+    return (record.settings_revision, record.feedback_revision)
 
 
-def require_unchanged_revisions(expected: tuple[int, int, int], actual: tuple[int, int, int]) -> None:
+def require_unchanged_revisions(expected: tuple[int, int], actual: tuple[int, int]) -> None:
     for before, after, message in zip(expected, actual, _REVISION_RACES):
         if before != after:
             raise SteerRace(message)
@@ -242,8 +240,6 @@ class OrdinaryAdmission:
         binding = self._bindings.get(binding_id)
         if admission.settings_revision != binding.settings_revision:
             raise SteerRace(_REVISION_RACES[0])
-        if admission.context_revision != binding.context_revision:
-            raise SteerRace(_REVISION_RACES[1])
 
     def require_identity(self, captured: object, current: object, *, identity_race: str | None = None) -> None:
         if captured != current:
@@ -284,32 +280,19 @@ class OrdinaryAdmission:
         _fail_initial(self._bindings, run_id, binding_id, begun=begun, rejected=rejected)
 
     def accept(
-        self, receipt: Submission, *, cursor: ContextCursorCommit | None = None, initial_run_id: str | None = None,
+        self, receipt: Submission, *, initial_run_id: str | None = None,
     ) -> Submission:
         """Commit native positive proof before the adapter can deliver a terminal."""
+        if initial_run_id is None:
+            return receipt
         try:
-            if initial_run_id is not None:
-                try:
-                    record_run_proof(self._bindings, initial_run_id, receipt.binding_id, receipt, initial=True, handoff=self.handoff)
-                except BaseException as error:
-                    raise TurnStartFailed(
-                        f"{self._backend_label} 已接受本次定时任务，但首次 Turn 引用未能持久化；"
-                        "服务已停止接收新任务，请重启后对账。"
-                    ) from error
-            if cursor is not None:
-                try:
-                    self._bindings.commit_context_anchor(
-                        binding_id=receipt.binding_id, expected_context_revision=cursor.expected_context_revision,
-                        anchor=cursor.anchor,
-                    )
-                except BaseException as error:
-                    raise ContextBoundaryCommitFailed(
-                        f"任务已被 {self._backend_label} 接受，但 @ 上下文边界未能持久化；"
-                        "服务已停止接收新任务，请重启后对账。"
-                    ) from error
-        except BaseException:
+            record_run_proof(self._bindings, initial_run_id, receipt.binding_id, receipt, initial=True, handoff=self.handoff)
+        except BaseException as error:
             self._close()
             if receipt.release_receipt_attempt is not None:
                 receipt.release_receipt_attempt()
-            raise
+            raise TurnStartFailed(
+                f"{self._backend_label} 已接受本次定时任务，但首次 Turn 引用未能持久化；"
+                "服务已停止接收新任务，请重启后对账。"
+            ) from error
         return receipt

@@ -20,11 +20,10 @@ from netizen_cli.runtime.codex.runtime import (
     ScheduledTurnReadError, SkillReferenceError, SubmitDisposition, ThreadLifecycleState,
     ThreadLifecycleStateUnknown, TurnObservationUnavailable, TurnStartFailed,
 )
-from netizen_cli.domain import FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind
+from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.model_settings import ModelCatalogError
 from netizen_cli.ordinary_sessions import PreparedPrompt, PromptImage
 from netizen_cli.progress_card_settings import ProgressCardSettings
-from netizen_cli.runtime.contracts import ContextCursorCommit
 from netizen_cli.schedules.models import ScheduleConflict, ScheduleRule
 from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettings
 from tests.test_codex_runtime import (
@@ -71,7 +70,7 @@ class ScheduledRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.store.close()
         self.directory.cleanup()
 
-    def occurrence(self, *, session_settings=SessionSettings(), context_anchor=None, app_id="app"):
+    def occurrence(self, *, session_settings=SessionSettings(), app_id="app"):
         self.sequence += 1
         suffix = str(self.sequence)
         plan = self.store.schedules.create(workspace=WorkspacePolicy(),
@@ -90,7 +89,7 @@ class ScheduledRuntimeTest(unittest.IsolatedAsyncioTestCase):
         binding = self.store.create_scheduled_binding(
             run_id=claim.run.id,
             scope=FeishuScope(app_id, "chat", ScopeKind.TOPIC, topic),
-            session_settings=session_settings, context_anchor=context_anchor,
+            session_settings=session_settings,
         )
         return claim.run.id, binding
 
@@ -302,38 +301,6 @@ class ScheduledRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.outcomes), 1)
         self.assertEqual(self.outcomes[0].turn_id, submission.turn_id)
 
-    async def test_catch_up_initial_preserves_new_topic_anchor_and_followup_requires_cursor(self):
-        anchor = MessageContextAnchor("seed-1", 100_000)
-        run_id, binding = self.occurrence(
-            session_settings=SessionSettings(message_context_mode=MentionContextMode.CATCH_UP),
-            context_anchor=anchor,
-        )
-        initial = await self.start(run_id, binding)
-        initial.release_receipt_attempt()
-        self.assertEqual(self.codex.turn_inputs[0][1], "Inspect the project")
-        self.assertEqual(self.store.get(binding.id).context_anchor, anchor)
-        self.assertEqual(self.store.get(binding.id).context_revision, binding.context_revision)
-        self.codex.handles[0].complete()
-        self.assertTrue(await self.runtime.wait_idle(timeout=1))
-
-        with self.assertRaisesRegex(ValueError, "catch-up submission requires"):
-            await self.runtime.submit(binding=binding, cwd=self.cwd, input="Follow-up",
-                owner_id="person", origin=object())
-        admission = await self.runtime.capture_submission_admission(binding.id)
-        with self.assertRaisesRegex(ValueError, "catch-up submission requires"):
-            await self.runtime.submit(binding=binding, cwd=self.cwd, input="Follow-up",
-                owner_id="person", origin=object(), admission=admission)
-        self.assertEqual(len(self.codex.turn_inputs), 1)
-        upper = MessageContextAnchor("human-followup", 101_000)
-        followup = await self.runtime.submit(binding=binding, cwd=self.cwd, input="Follow-up",
-            owner_id="person", origin=object(), admission=admission,
-            context_commit=ContextCursorCommit(admission.context_revision, upper))
-        followup.release_receipt_attempt()
-        self.assertEqual(self.store.get(binding.id).context_anchor, upper)
-        self.assertEqual(self.store.schedules.get_run(run_id).initial_turn_id, initial.turn_id)
-        self.assertEqual(self.store.schedules.get_run(run_id).barrier, "released")
-        self.assertEqual(self.codex.resume_calls, [(initial.thread_id, {"include_turns": False})])
-
     async def test_initial_model_and_feedback_settings_apply_and_followup_uses_ordinary_configuration(self):
         effort = SimpleNamespace(value="dynamic-effort")
         self.codex.model_response = SimpleNamespace(data=[SimpleNamespace(
@@ -358,10 +325,9 @@ class ScheduledRuntimeTest(unittest.IsolatedAsyncioTestCase):
         # Binding is subsequently configured for ordinary follow-up Turns.
         current = self.store.set_configuration(binding_id=binding.id,
             expected_settings_revision=binding.settings_revision,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision, settings=settings,
-            task_feedback=BindingTaskFeedback(), message_context_mode=MentionContextMode.CURRENT_ONLY,
-            context_anchor=None)
+            task_feedback=BindingTaskFeedback(),
+            )
         self.codex.handles[0].complete()
         self.assertTrue(await self.runtime.wait_idle(timeout=1))
         self.assertEqual(self.outcomes[0].task_feedback, captured_feedback)

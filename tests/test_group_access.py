@@ -419,8 +419,7 @@ class EnableGroupChannelTest(unittest.IsolatedAsyncioTestCase):
         with ExitStack() as stack:
             forbidden = [stack.enter_context(patch.object(self.app, method, new_callable=AsyncMock))
                          for method in ("_prompt", "_side_message")]
-            forbidden.extend(stack.enter_context(patch.object(self.app._input_preparer, method, new_callable=AsyncMock))
-                             for method in ("prepare", "prepare_catch_up"))
+            forbidden.append(stack.enter_context(patch.object(self.app._input_preparer, "prepare", new_callable=AsyncMock)))
             forbidden.append(stack.enter_context(patch.object(self.app, "_side_route")))
             forbidden.append(stack.enter_context(patch.object(self.fixture.store.schedules, "pending_route")))
             await self.app.handle_message(message)

@@ -126,7 +126,7 @@ class VerificationAreasTest(unittest.TestCase):
             ("netizen_cli/lark_app.py", {"feishu-app-setup"}),
             ("netizen_cli/feishu_app_onboarding.py", {"feishu-app-setup"}),
             ("netizen_cli/card_content.py", {"runtime"}),
-            ("netizen_cli/message_history.py", {"runtime"}),
+            ("netizen_cli/topic_reply_anchor.py", {"runtime"}),
             ("netizen_cli/admin/credentials.py", {"admin-login"}),
             ("netizen_cli/admin/login.py", {"admin-login"}),
             ("netizen_cli/admin/static/login.js", {"admin-login"}),

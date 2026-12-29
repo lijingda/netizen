@@ -77,9 +77,9 @@ class HostedTurnChannel(CompletionPresentationChannel):
             return None
         anchor = None
         if scope.topic_id:
-            if self._message_history is None:
+            if self._topic_reply_anchor is None:
                 return None
-            anchor = (await self._message_history.resolve_topic_reply_anchor(scope)).message_id
+            anchor = await self._topic_reply_anchor.resolve_topic_reply_anchor(scope)
         return BindingDestination(scope, anchor)
 
     async def _send_to_binding(self, dest: BindingDestination, content: OutboundCard | str) -> SendResult:

@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 from netizen_cli.bindings import BindingTaskFeedback
 from netizen_cli.cards.reply import turn_progress_card
 from netizen_cli.channel.reply_events import PresentationKey, TurnSuperseded
-from netizen_cli.domain import FeishuScope, MessageContextAnchor, ScopeKind
+from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.ordinary_sessions import BackgroundActivity, ExecutionHostGone
 from netizen_cli.process_activity import ObservedProcessItem
 from netizen_cli.process_messages import Created, Ok
@@ -85,7 +85,7 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_closed_activity_or_disabled_process_never_reads_the_topic_or_opens_a_card(self):
         turn = self.observe(self.binding(FeishuScope("cli_test", "group", ScopeKind.TOPIC, "topic")), "open")
-        lookup = self.f.message_history.resolve_topic_reply_anchor = AsyncMock()
+        lookup = self.f.topic_reply_anchor.resolve_topic_reply_anchor = AsyncMock()
         self.assertFalse(await self.app.open_background_turn(turn, replace(self.feedback, process_enabled=False)))
         policy = self.app._policy
         self.app._policy = replace(policy, declaration=replace(policy.declaration, items=frozenset()))
@@ -100,7 +100,7 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
             self.binding(scope)
             turn = self.observe(binding, "spontaneous")
             self.f.runtime.turn_activity_values[binding.id] = background_snapshot(turn, "agent text spontaneous <at id=all></at>")
-            lookup = self.f.message_history.resolve_topic_reply_anchor = AsyncMock(return_value=MessageContextAnchor("anchor", 1))
+            lookup = self.f.topic_reply_anchor.resolve_topic_reply_anchor = AsyncMock(return_value="anchor")
             self.f.channel.send_results.append(sent_result("card", chat_id=scope.chat_id, thread_id=topic,
                 parent_id="anchor" if topic else None, root_id="root" if topic else None))
             self.assertTrue(await self.app.open_background_turn(turn, self.feedback))
@@ -170,7 +170,7 @@ class BackgroundTurnTest(unittest.IsolatedAsyncioTestCase):
         binding = self.binding(scope)
         turn = self.observe(binding, "wake")
         self.binding(scope)  # The current pointer changed while the old Binding was active.
-        self.f.message_history.resolve_topic_reply_anchor = AsyncMock(return_value=MessageContextAnchor("anchor", 1))
+        self.f.topic_reply_anchor.resolve_topic_reply_anchor = AsyncMock(return_value="anchor")
         self.f.channel.send_results.append(sent_result("result", chat_id="group", thread_id="topic",
                                                       parent_id="anchor", root_id="root"))
         with patch.object(self.app, "_present_run_end") as run_end:

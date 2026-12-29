@@ -32,7 +32,7 @@ from netizen_cli.projects import ProjectRegistry
 from netizen_cli.runtime.contracts import GoalSnapshot, Submission, SubmitDisposition
 from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.schedules.scheduler import Scheduler
-from tests.support.channel_messages import FakeChannel, FakeMessage, FakeMessageHistory
+from tests.support.channel_messages import FakeChannel, FakeMessage, FakeTopicReplyAnchor
 from tests.support.channel_results import sent_result
 from tests.support.channel_runtime import StubRuntime
 from tests.support.chat_targets import FakeChatTargetDirectory
@@ -48,7 +48,7 @@ class ChannelFixture:
     projects: ProjectRegistry
     management: InstanceManagementService
     app: CodexTestChannel
-    message_history: FakeMessageHistory | None
+    topic_reply_anchor: FakeTopicReplyAnchor | None
 
     async def new(self, *, message_id: str = "om_new") -> FakeMessage:
         message = FakeMessage("/new", message_id=message_id)
@@ -168,7 +168,7 @@ class ScheduledChannelFixture(ChannelFixture):
 async def _assembled_channel(
     root: Path, project: Path, store: BindingStore, *, app_id: str,
     project_alias: str, fixture_type: type[ChannelFixture],
-    history: FakeMessageHistory | None, ordinary: OrdinarySessionPort | None = None,
+    topic_reply_anchor: FakeTopicReplyAnchor | None, ordinary: OrdinarySessionPort | None = None,
     policy: BackendPolicy = BackendPolicy("codex"), stored_models: StoredModelSettings | None = None,
     handoffs: SessionHandoffs | None = None,
     deletion_factory: Callable[[BindingStore], SessionDeletion] | None = None,
@@ -189,10 +189,10 @@ async def _assembled_channel(
         resources.push_async_callback(management.close)
         app = CodexTestChannel(
             app_id=app_id, channel=channel, runtime=runtime, ordinary=ordinary, bindings=store,
-            projects=projects, management=management, message_history=history,
+            projects=projects, management=management, topic_reply_anchor=topic_reply_anchor,
         )
         resources.push_async_callback(app.close)
-        fixture = fixture_type(root, project, store, channel, runtime, projects, management, app, history)
+        fixture = fixture_type(root, project, store, channel, runtime, projects, management, app, topic_reply_anchor)
         yield fixture
 
 
@@ -200,7 +200,7 @@ async def _assembled_channel(
 async def channel_fixture(*, ordinary: OrdinarySessionPort | None = None, policy: BackendPolicy = BackendPolicy("codex"),
                           stored_models: StoredModelSettings | None = None,
                           handoffs: SessionHandoffs | None = None, deletion_factory: Callable[[BindingStore], SessionDeletion] | None = None):
-    """The standard direct/group Channel fixture, including message history."""
+    """The standard direct/group Channel fixture, including topic reply lookup."""
     ids = iter((
         "11111111-0000-0000-0000-000000000001",
         "22222222-0000-0000-0000-000000000002",
@@ -213,7 +213,7 @@ async def channel_fixture(*, ordinary: OrdinarySessionPort | None = None, policy
         project.mkdir()
         async with _assembled_channel(
             root, project, store, app_id="cli_test", project_alias="test",
-            fixture_type=ChannelFixture, history=FakeMessageHistory(), handoffs=handoffs, deletion_factory=deletion_factory, ordinary=ordinary, policy=policy, stored_models=stored_models,
+            fixture_type=ChannelFixture, topic_reply_anchor=FakeTopicReplyAnchor(), handoffs=handoffs, deletion_factory=deletion_factory, ordinary=ordinary, policy=policy, stored_models=stored_models,
         ) as fixture:
             yield fixture
 
@@ -227,7 +227,7 @@ async def side_channel_fixture():
         project.mkdir()
         async with _assembled_channel(
             root, project, store, app_id="cli_test", project_alias="test",
-            fixture_type=SideChannelFixture, history=None,
+            fixture_type=SideChannelFixture, topic_reply_anchor=None,
         ) as fixture:
             fixture.runtime.available_capabilities = frozenset({NativeCapability.SIDE})
             yield fixture
@@ -239,7 +239,7 @@ async def scheduled_channel_fixture():
         root = Path(directory)
         async with _assembled_channel(
             root, root, store, app_id="app", project_alias="work",
-            fixture_type=ScheduledChannelFixture, history=FakeMessageHistory(),
+            fixture_type=ScheduledChannelFixture, topic_reply_anchor=FakeTopicReplyAnchor(),
         ) as fixture:
             fixture.runtime.submit_initial = fixture.submit_initial
             scheduler = Scheduler(store, fixture.runtime, "app", fixture.app.dispatch_scheduled_run,

@@ -439,7 +439,7 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
                 return (await self.runtime.thread_conversation("thread")).turns[0].inputs
 
         for sources in (("current_message",), ("current_message", "current_message"),
-                        ("supplemental_message", "quoted_message", "current_message")):
+                        ("quoted_message", "current_message")):
             prompt = compose_multimodal_input("authored request", images=tuple(
                 PreparedImage(ImageReference(source, f"message-{i}", f"key-{i}"), "image/png", 10, "data:image/png;base64,eA==")
                 for i, source in enumerate(sources)
@@ -454,8 +454,14 @@ class ConversationPageTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(all(not part.raw for part in inputs))
             self.assertTrue(all("feishu_image_input" not in part.text and "data:" not in part.text for part in inputs))
             for source, part in zip(sources, inputs):
-                self.assertIn({"current_message": "当前消息", "quoted_message": "引用", "supplemental_message": "补充上下文"}[source], part.text)
+                self.assertIn({"current_message": "当前消息", "quoted_message": "引用"}[source], part.text)
         label = json.loads(content[0].text)
+        # Earlier native histories can also contain images from a group window.
+        legacy = SimpleNamespace(type="text", text=json.dumps({**label, "source": "supplemental_message"}))
+        inputs = await project([legacy, content[1], *content])
+        self.assertEqual(len(inputs), len(sources) + 2)
+        self.assertIn("补充上下文", inputs[0].text)
+        self.assertFalse(inputs[0].raw)
         for changes in ({"extra": True}, {"count": "1"}, {"index": True}, {"size_bytes": None},
                         {"source": "future"}, {"ref": None}, {"mime_type": 1}):
             raw = json.dumps({**label, **changes})

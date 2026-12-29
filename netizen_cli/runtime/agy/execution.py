@@ -19,7 +19,7 @@ from ...prompt_inputs import PreparedPrompt
 from ...turn_activity import sanitize_activity_text
 from ..admission import PendingInput
 from ..contracts import (
-    ContextCursorCommit, ContextWindowUsage, InputRejected, InputRejectedWithResult, InputResultUnknown, InputResultUnknownWithResult,
+    ContextWindowUsage, InputRejected, InputRejectedWithResult, InputResultUnknown, InputResultUnknownWithResult,
     ScheduledInitialStartConflict, StopDisposition, Submission,
     SubmitDisposition, ThreadStopping, TurnActivitySnapshot, TurnObservationUnavailable,
 )
@@ -226,7 +226,7 @@ class SessionStream:
 
     async def prompt(
         self, input: PreparedPrompt, owner_id: str, origin: object, dispatched: Callable[[PendingInput], None], *,
-        cursor: ContextCursorCommit | None = None, initial_run_id: str | None = None,
+        initial_run_id: str | None = None,
         before_open: Callable[[], None] | None = None,
     ) -> None:
         blocks = _blocks(input)
@@ -247,7 +247,7 @@ class SessionStream:
             segment = self._open(origin, owner_id)
         execution = segment.execution
         try:
-            write = self._host.input(execution, cursor=cursor, initial_run_id=initial_run_id,
+            write = self._host.input(execution, initial_run_id=initial_run_id,
                 scheduled_run_id=origin.run_id if isinstance(origin, ScheduledBindingOrigin) else None)
         except Exception:
             if opening:

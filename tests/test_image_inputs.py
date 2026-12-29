@@ -113,7 +113,6 @@ class ImageReferenceTest(unittest.TestCase):
 
         current = current_message_image_references(standalone)
         quoted = image_references(post, source="quoted_message")
-        supplemental = image_references(post, source="supplemental_message")
 
         self.assertEqual(
             current,
@@ -124,13 +123,6 @@ class ImageReferenceTest(unittest.TestCase):
             (
                 ImageReference("quoted_message", "om_post", "img_two"),
                 ImageReference("quoted_message", "om_post", "img_three"),
-            ),
-        )
-        self.assertEqual(
-            supplemental,
-            (
-                ImageReference("supplemental_message", "om_post", "img_two"),
-                ImageReference("supplemental_message", "om_post", "img_three"),
             ),
         )
 
@@ -508,7 +500,7 @@ class MultimodalCompositionTest(unittest.TestCase):
             "literal img_quote",
         )
 
-    def test_labels_are_grouped_supplemental_then_quoted_then_current(self) -> None:
+    def test_labels_are_grouped_quoted_then_current(self) -> None:
         images = tuple(
             PreparedImage(
                 reference,
@@ -518,9 +510,8 @@ class MultimodalCompositionTest(unittest.TestCase):
             )
             for reference in (
                 ImageReference("current_message", "om_current", "img_current"),
-                ImageReference("supplemental_message", "om_two", "img_two"),
+                ImageReference("quoted_message", "om_quote", "img_second"),
                 ImageReference("quoted_message", "om_quote", "img_quote"),
-                ImageReference("supplemental_message", "om_one", "img_one"),
             )
         )
 
@@ -536,15 +527,14 @@ class MultimodalCompositionTest(unittest.TestCase):
         self.assertEqual(
             [label["source"] for label in labels],
             [
-                "supplemental_message",
-                "supplemental_message",
+                "quoted_message",
                 "quoted_message",
                 "current_message",
             ],
         )
-        self.assertEqual([label["index"] for label in labels], [1, 2, 1, 1])
-        self.assertEqual([label["count"] for label in labels], [2, 2, 1, 1])
-        self.assertEqual([label["ref"] for label in labels], ["img1", "img2", "img3", "img4"])
+        self.assertEqual([label["index"] for label in labels], [1, 2, 1])
+        self.assertEqual([label["count"] for label in labels], [2, 2, 1])
+        self.assertEqual([label["ref"] for label in labels], ["img1", "img2", "img3"])
         self.assertTrue(
             all("message_id" not in label and "file_key" not in label for label in labels)
         )

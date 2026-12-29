@@ -28,7 +28,7 @@ const workspaceErrors = new Map();
 let runRecords = null;
 let unavailableProject = null;
 const defaultSessionSettings = { turn_settings: { model_id: "native-default", effort_id: "medium", service_tier_id: "default" },
-  reaction_pulse_enabled: false, progress_card_enabled: false, process_enabled: true, completion_mention_enabled: true, message_context_mode: "current-only",
+  reaction_pulse_enabled: false, progress_card_enabled: false, process_enabled: true, completion_mention_enabled: true,
   progress_card_settings: { show_commentary: false, show_operations: true, show_plan: true,
     commentary_limit: 8, operation_limit: 16, commentary_max_chars: 320, operation_max_chars: 240,
     organization: "time" } };
@@ -38,7 +38,6 @@ const models = [{ id: "native-default", display_name: "Native default", default_
 let catalogError = null;
 let chatInfoError = null;
 let chatKind = "group";
-let contextAvailable = true;
 const fixturePlan = () => ({
   id: "plan-exact", revision: 7, name: "<b>Report</b>",
   project_alias: "project-one", chat_id: "oc_other",
@@ -95,7 +94,6 @@ async function fixtureResponse(path, options = {}) {
     const result = { ok: true, session_settings: structuredClone(defaultSessionSettings),
       models: catalogError ? [] : structuredClone(models),
       chat_kind: !chatInfoError && query.has("chat_id") ? chatKind : null,
-      context_mode_available: chatInfoError ? null : contextAvailable,
       chat_info_error: chatInfoError,
       model_catalog_error: catalogError, workspace_options: workspaceOptions.get(query.get("project")) || null,
       workspace_options_error: workspaceErrors.get(query.get("project")) || null };
@@ -599,13 +597,11 @@ async function chooseScheduleTarget(value) {
   changeScheduleSessionSettings("progress");
   scheduleInput("completion-mention").checked = false;
   changeScheduleSessionSettings("completion-mention");
-  scheduleInput("context").value = "catch-up";
-  changeScheduleSessionSettings("context");
   assert.equal(scheduleInput("save").disabled, false);
   await previewSchedule();
   const previewQuery = new URL(gets.at(-1), "http://localhost").searchParams;
   const selectedSettings = { turn_settings: { model_id: "native-default", effort_id: "high", service_tier_id: "priority" },
-    reaction_pulse_enabled: true, progress_card_enabled: true, process_enabled: false, completion_mention_enabled: false, message_context_mode: "catch-up",
+    reaction_pulse_enabled: true, progress_card_enabled: true, process_enabled: false, completion_mention_enabled: false,
     progress_card_settings: defaultSessionSettings.progress_card_settings };
   assert.deepEqual(JSON.parse(previewQuery.get("session_settings")), selectedSettings);
   await saveSchedule({ preventDefault() {} });
@@ -672,16 +668,9 @@ async function chooseScheduleTarget(value) {
   changeScheduleSessionSettings("model");
   assert.deepEqual(scheduleSessionPatch(), { turn_settings: null });
   catalogError = null;
-  chatKind = "p2p";
-  contextAvailable = false;
-  await openScheduleEditor(fixturePlan());
-  assert.equal(scheduleInput("context").value, "current-only");
-  assert(scheduleInput("context").querySelectorAll("option").find((option) => option.value === "catch-up").disabled);
-  assert.match(scheduleInput("session-note").textContent, /私聊.*不支持/);
 
   // Recurring deadlines are canonicalized by the backend and shown in summaries.
   chatKind = "group";
-  contextAvailable = true;
   const deadlinePlan = fixturePlan();
   deadlinePlan.schedule = { ...deadlinePlan.schedule, end_at: "2030-03-01T18:00+08:00" };
   deadlinePlan.end_local_at = "2030-03-01T18:00";
@@ -1150,7 +1139,6 @@ async function chooseScheduleTarget(value) {
 
   // The new-topic flow uses the same group picker and an explicit, explained p2p mode.
   chatKind = "group";
-  contextAvailable = true;
   await openScheduleEditor();
   assert.equal(scheduleInput("chat-kind").value, "group");
   assert.equal(scheduleInput("group-picker").hidden, false);
@@ -1160,14 +1148,12 @@ async function chooseScheduleTarget(value) {
   assert.equal(scheduleInput("group-picker").querySelector(".chat-picker-empty-option"), null);
   scheduleInput("group").click();
   await flush();
-  contextAvailable = false; // Group on a backend without catch-up.
   scheduleInput("group-picker").querySelector(".chat-picker-option").click();
   await flush();
   assert.equal(scheduleInput("chat").value, "oc_picker");
   assert.equal(scheduleInput("chat-kind").value, "group");
   assert.equal(scheduleInput("group-picker").hidden, false);
   assert.doesNotMatch(scheduleInput("session-note").textContent, /单聊|私聊/);
-  contextAvailable = true;
   assert.equal(scheduleInput("group-picker").querySelector(".chat-picker-selected-avatar").querySelector("img").src,
     "https://example.feishucdn.com/schedule.jpg");
   scheduleInput("group").click();
@@ -1212,7 +1198,6 @@ async function chooseScheduleTarget(value) {
   await closeScheduleEditor();
 
   chatKind = null;
-  contextAvailable = null;
   await openScheduleEditor(fixturePlan());
   assert.equal(scheduleInput("chat-kind").value, "unknown");
   assert.equal(scheduleInput("chat-field").hidden, false);
@@ -1220,7 +1205,6 @@ async function chooseScheduleTarget(value) {
   assert.match(scheduleInput("chat-help").textContent, /保留原聊天 ID/);
   assert.equal(idHelp.hidden, false, "unresolved editable targets must retain their ID help");
   chatKind = "p2p";
-  contextAvailable = false;
   await loadScheduleSessionOptions();
   assert.equal(scheduleInput("chat-kind").value, "p2p");
   assert.equal(scheduleInput("chat").value, "oc_other");
@@ -1230,12 +1214,10 @@ async function chooseScheduleTarget(value) {
   await openScheduleEditor(p2pPlan);
   assert.equal(scheduleInput("chat-kind").value, "p2p");
   assert.equal(scheduleInput("chat-field").hidden, false);
-  assert.equal(scheduleInput("context-field").hidden, true);
   await closeScheduleEditor();
 
   // Duplicate submissions are rejected before an outstanding group-validation read.
   chatKind = "group";
-  contextAvailable = true;
   await openNewScheduleEditor();
   await previewSchedule();
   const beforeValidationPost = posts.length;
@@ -1519,14 +1501,10 @@ async function chooseScheduleTarget(value) {
   // A chat lookup error is independent: preserve drafts and the other option groups.
   chatInfoError = { code: "chat_info_unavailable", message: "聊天信息读取超时，请稍后重试" };
   const chatUnknownPlan = fixturePlan();
-  chatUnknownPlan.session_settings.message_context_mode = "catch-up";
   chatUnknownPlan.workspace = { mode: "existing", worktree_id: "wt-project-one" };
   await openScheduleEditor(chatUnknownPlan);
-  assert.equal(scheduleEditor.contextAvailable, null);
   assert.equal(scheduleInput("chat-kind").value, "unknown");
   assert(scheduleInput("session-note").textContent.includes("聊天信息读取超时"));
-  assert.equal(scheduleInput("context").value, "catch-up");
-  assert.equal(scheduleInput("context").querySelectorAll("option").find((option) => option.value === "catch-up").disabled, false);
   assert(scheduleInput("model").querySelectorAll("option").some((option) => option.value === "native-default"));
   assert.equal(scheduleInput("worktree").value, "wt-project-one");
   assert.equal(scheduleInput("workspace").querySelectorAll("option").find((option) => option.value === "existing").disabled, false);
@@ -1539,7 +1517,6 @@ async function chooseScheduleTarget(value) {
   assert.equal(scheduleInput("name").value, "preserved chat error draft");
   assert.equal(scheduleInput("instructions").value, "preserved instructions");
   assert.equal(scheduleInput("effort").value, "high");
-  assert.equal(scheduleInput("context").value, "catch-up");
   assert.equal(scheduleInput("worktree").value, "wt-project-one");
   await closeScheduleEditor();
   chatInfoError = null;

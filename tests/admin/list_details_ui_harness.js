@@ -13,7 +13,7 @@ const session = {
   nativeTitle: "<b>会话名称</b>", nativePreview: "<img src=x onerror=alert(1)>", scopeKind: "group",
   chatLabelResolved: true, chatLabel: "研发群", chatMode: "group", topicOpenUrl: "https://applink.feishu.cn/topic",
   scopeKey: "group:exact", catalogState: "active", actions: {},
-  sessionSettings: { message_context_mode: "current-only", turn_settings: null,
+  sessionSettings: { turn_settings: null,
     reaction_pulse_enabled: true, progress_card_enabled: true, process_enabled: true, completion_mention_enabled: true,
     progress_card_settings: { show_commentary: true, show_operations: true, show_plan: true,
       commentary_limit: 8, operation_limit: 16, commentary_max_chars: 320,
@@ -42,13 +42,13 @@ async function fixtureResponse(path, options = {}) {
     return { message: "done" };
   }
   if (url.pathname === "/api/v1/sessions/options") return {
-    models: [], model_catalog_error: null, context_mode_available: true,
+    models: [], model_catalog_error: null,
   };
   if (url.pathname === "/api/v1/sessions") return sessionAnswer();
   if (url.pathname === "/api/v1/projects/options") return { items: [], nextCursor: null };
   assert.equal(url.pathname, "/api/v1/schedules");
   if (url.searchParams.get("mode") === "list") return { plans: [], default_timezone: "UTC", actions: { create: { actionToken: "create" } } };
-  if (url.searchParams.get("mode") === "options") return { models: [], context_mode_available: true };
+  if (url.searchParams.get("mode") === "options") return { models: [] };
   requests.push(url.searchParams);
   return respond(url.searchParams);
 }

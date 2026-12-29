@@ -14,10 +14,8 @@ from tests.support.prompt_wrappers import decode_trailer
 
 from netizen_cli.cards.questions import render_question_card
 from netizen_cli.channel.question_inputs import CardAnswerOrigin
-from netizen_cli.domain import FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind
-from netizen_cli.message_history import MessageHistoryStats, MessageHistoryWindow
+from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.runtime.contracts import (
-    ContextBoundaryCommitFailed,
     GoalControlError,
     SteerRace,
     Submission,
@@ -201,11 +199,10 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.replies[-1], ("om_answer", "原 Turn 已结束，请重发。"))
         self.assert_submission_summary(accepted=False)
 
-    async def test_native_errors_keep_shared_guidance_and_confirmed_acceptance_on_original_card(self):
+    async def test_native_errors_keep_shared_guidance_on_original_card(self):
         errors = (
             GoalControlError("无法确认当前 Thread 是否存在 active Goal；本条消息未执行。"),
             TurnStartFailed("Codex Turn 启动结果未确认；服务已停止接收新任务，请重启服务。"),
-            ContextBoundaryCommitFailed("输入已被 Codex 接受，但上下文边界未持久化；请重启后对账。"),
         )
         for error in errors:
             with self.subTest(error=type(error).__name__):
@@ -214,7 +211,7 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
                 await self.app.handle_card_action(self.event())
                 self.runtime.submit.assert_awaited_once()
                 self.assertEqual(self.channel.replies[-1], ("om_answer", str(error)))
-                self.assert_submission_summary(accepted=isinstance(error, ContextBoundaryCommitFailed))
+                self.assert_submission_summary(accepted=False)
                 self.assertIn(str(error), str(self.updated_card().card))
 
     async def test_unconfirmed_native_submit_uses_shared_error_feedback(self):
@@ -342,23 +339,15 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.send_calls, [])
         self.assertIn("姓名", str(self.updated_card().card))
 
-    async def test_catch_up_uses_answer_anchor_and_keeps_native_reply_unescaped(self):
+    async def test_group_uses_answer_anchor_and_keeps_native_reply_unescaped(self):
         group = FeishuScope("cli_test", "oc_group", ScopeKind.GROUP)
-        lower = MessageContextAnchor("om_lower", 1000)
-        upper = MessageContextAnchor("om_answer", 9000)
         self.binding = self.fx.store.create_channel_binding(
             scope=group, project_alias="test", creator_id="ou_creator",
-            message_context_mode=MentionContextMode.CATCH_UP, context_anchor=lower,
-        )
-        self.fx.message_history.window = MessageHistoryWindow(
-            lower, upper, (), MessageHistoryStats(1, 2, 0, 0, 0, False, False),
         )
         self.runtime.submission = Submission(SubmitDisposition.STEERED, self.binding.id, "thread", "turn")
         self.queue_anchor(scope=group)
         await self.app.handle_card_action(self.event(scope=group))
-        self.assertEqual(self.fx.message_history.read_calls, [(group, lower, "om_answer")])
         submit, = self.runtime.submit_calls
-        self.assertEqual(submit["context_commit"].anchor, upper)
         prompt = submit["input"]
         self.assertTrue(prompt.startswith("<send_user_message_question_reply>\n"))
         fragment = prompt.split("\n", 1)[1].split("\n</send_user_message_question_reply>")[0]

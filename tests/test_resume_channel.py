@@ -59,7 +59,7 @@ class ResumeChannelTest(unittest.IsolatedAsyncioTestCase):
                                     f"/unarchive {target.short_id}", message_id="om_restore",
                                 ))
                                 notice = fixture.channel.replies[-1][1]
-                            restore.assert_awaited_once_with(target.id, context_anchor=None)
+                            restore.assert_awaited_once_with(target.id)
                             unexpected.assert_not_called()
                         self.assertIn(str(error), notice)
                         self.assertNotIn("会话已恢复并切换", notice)
@@ -167,7 +167,7 @@ class ResumeChannelTest(unittest.IsolatedAsyncioTestCase):
                                 f"/resume {target.short_id}", message_id="om_resume",
                             ))
                             notice = fixture.channel.replies[-1][1]
-                        resume.assert_awaited_once_with(target.id, context_anchor=None)
+                        resume.assert_awaited_once_with(target.id)
                         unexpected.assert_not_called()
                     self.assertIn("可恢复记录", notice)
                     self.assertIn("本次未切换", notice)

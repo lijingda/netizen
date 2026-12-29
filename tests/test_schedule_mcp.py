@@ -285,7 +285,7 @@ class ScheduleMcpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.requests[-1], (create, "exact-settings-thread"))
         for settings in ({}, {"process_enabled": False}, {"turn_settings": None}, {"progress_card_enabled": False}, {"completion_mention_enabled": False}, {
             "turn_settings": {"model_id": "model-a", "effort_id": "low", "service_tier_id": "default"},
-            "reaction_pulse_enabled": True, "message_context_mode": "catch-up",
+            "reaction_pulse_enabled": True,
         }):
             request = {"mode": "update", "plan_id": "plan-one", "expected_revision": 3,
                 "request_id": "settings-request", "session_settings": settings}
@@ -504,7 +504,6 @@ class ScheduleMcpSchemaTests(unittest.TestCase):
         validator = Draft202012Validator(schema)
         for settings in ({}, {"process_enabled": False}, {"turn_settings": None}, {"progress_card_enabled": False}, {"completion_mention_enabled": False}, {
             "turn_settings": {"model_id": "model-a", "effort_id": "low", "service_tier_id": "default"},
-            "message_context_mode": "catch-up",
         }):
             validator.validate({**CREATE_EXAMPLE, "session_settings": settings})
         for settings in (None, {"progress_card_enabled": None}, {"reaction_pulse_enabled": 1},

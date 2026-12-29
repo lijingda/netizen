@@ -37,8 +37,6 @@ from netizen_cli.domain import (
     ChatConversation,
     ScheduledBindingOrigin,
     ScheduledOrigin,
-    MentionContextMode,
-    MessageContextAnchor,
 )
 from netizen_cli.runtime.contracts import (
     ActiveState,
@@ -97,7 +95,6 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.app = self.fixture.app
         self.submissions = self.fixture.submissions
         self.receipts = self.fixture.receipts
-        self.history = self.fixture.message_history
 
 
     def claim(self, instructions="检查明确资源", *, session_settings=SessionSettings(), auto_archive=False, timezone="UTC"):
@@ -273,7 +270,6 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.active_binding(group.key).id, previous.id)
         run = self.store.schedules.get_run(claim.run.id)
         binding = self.store.get(run.binding_id)
-        self.assertEqual(binding.message_context_mode.value, "current-only")
         self.assertIsNone(binding.turn_settings)
         self.assertFalse(binding.task_feedback.progress_card_enabled)
         self.assertFalse(binding.task_feedback.reaction_pulse_enabled)
@@ -364,46 +360,22 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seed[2].reply_target_gone, "fail")
         self.assertEqual(self.submissions[0]["origin"].message_id, "om_seed")
 
-    async def assert_catch_up_snapshot(self, *, promote):
+    async def assert_settings_snapshot(self, *, promote):
         settings = SessionSettings(turn_settings=BindingTurnSettings("chosen-model", "high", "default"),
-            message_context_mode=MentionContextMode.CATCH_UP)
+            )
         claim = self.claim(session_settings=settings)
         self.store.schedules.update(claim.plan.id, expected_revision=1, request_id="changed-after-claim",
             changes={"session_settings": SessionSettings()}, now=161)
-        message_id = "om_seed" if promote else "om_root"
-        anchor = MessageContextAnchor(message_id, 12345)
-        self.history.anchors[message_id] = anchor
         self.queue_topic(promote=promote)
         await self.app.dispatch_scheduled_run(claim)
         binding = self.submissions[0]["binding"]
         self.assertEqual(SessionSettings.from_binding(binding), settings)
-        self.assertEqual(binding.context_anchor, anchor)
-        self.assertEqual(self.history.resolve_calls, [(FeishuScope("app", "oc_group", ScopeKind.TOPIC, "omt_fresh"), message_id)])
-        self.assertEqual(self.history.read_calls, [])
-        self.assertNotIn("context_commit", self.submissions[0])
 
-    async def test_claimed_settings_and_new_group_topic_seed_anchor_are_frozen(self):
-        await self.assert_catch_up_snapshot(promote=True)
+    async def test_claimed_settings_are_frozen_for_promoted_topic(self):
+        await self.assert_settings_snapshot(promote=True)
 
-    async def test_topic_group_uses_its_exact_new_root_as_context_boundary(self):
-        await self.assert_catch_up_snapshot(promote=False)
-
-    async def test_missing_context_evidence_does_not_start_native_task(self):
-        claim = self.claim(session_settings=SessionSettings(message_context_mode=MentionContextMode.CATCH_UP))
-        self.queue_topic(promote=True)
-        self.app._message_history = None
-        await self.app.dispatch_scheduled_run(claim)
-        self.assertFalse(self.submissions)
-        run = self.store.schedules.get_run(claim.run.id)
-        self.assertEqual(run.barrier, "released")
-        self.assertIsNone(run.binding_id)
-
-    async def test_private_target_never_enables_catch_up_even_with_saved_group_settings(self):
-        claim = self.claim(session_settings=SessionSettings(message_context_mode=MentionContextMode.CATCH_UP))
-        self.channel.chat_types["oc_group"] = "p2p"
-        await self.app.dispatch_scheduled_run(claim)
-        self.assertFalse(self.channel.send_calls)
-        self.assertFalse(self.submissions)
+    async def test_claimed_settings_are_frozen_for_topic_group(self):
+        await self.assert_settings_snapshot(promote=False)
 
     async def progress_fixture(self):
         settings = SessionSettings(task_feedback=BindingTaskFeedback(True, True))
@@ -1295,8 +1267,8 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         run_before = self.store.schedules.get_run(claim.run.id)
         feedback = BindingTaskFeedback(progress_card_enabled=True)
         self.store.set_configuration(binding_id=binding.id, expected_settings_revision=binding.settings_revision,
-            expected_context_revision=binding.context_revision, expected_feedback_revision=binding.feedback_revision,
-            settings=binding.turn_settings, task_feedback=feedback, message_context_mode=binding.message_context_mode, context_anchor=None)
+            expected_feedback_revision=binding.feedback_revision,
+            settings=binding.turn_settings, task_feedback=feedback)
         self.app._progress_cards = reply_presenter._ReplyCardPresenter(self.channel, poll_seconds=0.01)
         source_activity = turn_activity_snapshot(binding_id=source.id, thread_id="native-source", turn_id="turn-followup",
             steps=(TurnPlanStepSnapshot("source scope activity", TurnPlanStepState.IN_PROGRESS),))
@@ -1554,7 +1526,7 @@ class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.store.schedules.list(app_id="app")), ())
         await self.app.close()
         self.app = CodexTestChannel(app_id="app", channel=self.channel, runtime=self.runtime,
-            bindings=self.store, projects=self.projects, management=self.management, message_history=self.history)
+            bindings=self.store, projects=self.projects, management=self.management, topic_reply_anchor=self.fixture.topic_reply_anchor)
         self.addAsyncCleanup(self.app.close)
         result = await self.card_action(form=values)
         plans = (await self.store.schedules.list(app_id="app"))

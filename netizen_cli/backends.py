@@ -64,7 +64,6 @@ class CapabilityItem(str, Enum):
 
     STEER = "steer"
     IMAGE_INPUT = "image-input"
-    CATCH_UP = "catch-up"
     MODEL_STATUS = "model-status"
     CONTEXT_USAGE = "context-usage"
     BACKGROUND_WORK = "background-work"
@@ -197,7 +196,7 @@ class BackendDeclaration:
         return "、".join(subjects) + f"和{records}，无法恢复。"
 
 CODEX_DECLARATION = BackendDeclaration("codex", "Codex", frozenset({
-    CapabilityItem.STEER, CapabilityItem.IMAGE_INPUT, CapabilityItem.CATCH_UP,
+    CapabilityItem.STEER, CapabilityItem.IMAGE_INPUT,
     CapabilityItem.MODEL_STATUS, CapabilityItem.CONTEXT_USAGE, CapabilityItem.BACKGROUND_WORK,
     CapabilityItem.SUBSCRIPTION_STATUS,
     CapabilityItem.ACTIVE_DIRECTORY, CapabilityItem.ARCHIVED_DIRECTORY, CapabilityItem.SESSION_SUMMARY,

@@ -67,14 +67,14 @@ class FakeSchedules:
         if mode == "options":
             return {"ok": True, "models": self.models, "session_settings": {
                 "turn_settings": None, "reaction_pulse_enabled": False,
-                "progress_card_enabled": False, "process_enabled": True, "completion_mention_enabled": True, "message_context_mode": "current-only",
+                "progress_card_enabled": False, "process_enabled": True, "completion_mention_enabled": True,
                 "progress_card_settings": {
                     "show_commentary": True, "show_operations": True, "show_plan": True,
                     "commentary_limit": 4, "operation_limit": 8,
                     "commentary_max_chars": 160, "operation_max_chars": 120,
                     "organization": "content",
                 },
-            }, "context_mode_available": None if self.chat_info_error else False,
+            },
                 "chat_info_error": self.chat_info_error, "model_catalog_error": self.model_catalog_error,
                 "workspace_options": self.workspace_options, "workspace_options_error": self.workspace_options_error}
         if mode == "list":
@@ -325,12 +325,9 @@ class AdminSchedulesTest(unittest.IsolatedAsyncioTestCase):
         status, _, options = await self.json_get("/api/v1/schedules?mode=options&chat_id=oc_private", session)
         self.assertEqual(status, 200, options)
         self.assertEqual(self.schedules.calls[-1], ({"mode": "options", "chat_id": "oc_private"}, "admin"))
-        self.assertFalse(options["context_mode_available"])
-        self.assertEqual(options["session_settings"]["message_context_mode"], "current-only")
         self.assertNotIn("actions", options)
         settings = {"turn_settings": {"model_id": "native-model", "effort_id": "high", "service_tier_id": "default"},
-                    "reaction_pulse_enabled": True, "progress_card_enabled": True,
-                    "message_context_mode": "catch-up"}
+                    "reaction_pulse_enabled": True, "progress_card_enabled": True}
         rule = self.schedules.plan["schedule"]
         query = urlencode({"mode": "preview", "plan_id": "plan-exact", "chat_id": "oc_target",
                            "schedule": json.dumps(rule), "session_settings": json.dumps(settings)})
@@ -448,7 +445,6 @@ class AdminSchedulesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200, result)
         self.assertTrue(result["ok"])
         self.assertEqual(result["chat_info_error"], self.schedules.chat_info_error)
-        self.assertIsNone(result["context_mode_available"])
         self.assertEqual(result["models"], self.schedules.models)
         self.assertIsNone(result["model_catalog_error"])
         self.assertEqual(result["workspace_options"], self.schedules.workspace_options)
@@ -702,7 +698,7 @@ class AdminSchedulesTest(unittest.IsolatedAsyncioTestCase):
         defaults = created["plan"]["session_settings"]
         self.assertEqual(defaults, {
             "turn_settings": {"model_id": "native-model", "effort_id": "medium", "service_tier_id": "default"},
-            "reaction_pulse_enabled": False, "progress_card_enabled": False, "process_enabled": False, "completion_mention_enabled": True, "message_context_mode": "current-only",
+            "reaction_pulse_enabled": False, "progress_card_enabled": False, "process_enabled": False, "completion_mention_enabled": True,
             "progress_card_settings": None,
         })
         plan = (await self.page(session))["plans"][0]

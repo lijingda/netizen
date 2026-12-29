@@ -162,7 +162,6 @@ def defaults_card(
     settings_elements = session_settings_form_elements(
         form_view=form_view,
         prefix=_SESSION_PREFIX, settings=settings, catalog=catalog, catalog_error=catalog_error,
-        allow_context_mode=state["chat_kind"] == "group",
         grouped=True,
         settings_draft=draft["settings_draft"] if draft is not None else None,
     )
@@ -254,10 +253,6 @@ def decode_defaults_action(scope: FeishuScope, value: Any, form: Any = None, *, 
             raise CardActionError("默认会话配置 Project 版本无效。")
         fields = {key: item for key, item in form.items() if key != names[0]}
         workspace_fields = {key: fields.pop(key) for key in _WORKSPACE_FIELDS if key in fields}
-        if state["chat_kind"] == "p2p" and f"{_SESSION_PREFIX}_context_mode" in fields:
-            raise CardActionError("单聊不支持补充历史上下文。")
-        if state["chat_kind"] == "group" and form_view.catch_up and f"{_SESSION_PREFIX}_context_mode" not in fields:
-            raise CardActionError("默认会话配置表单缺少上下文设置。")
         if not (form_view.model_editable and form_view.progress_editable and form_view.speed):
             fields = permitted_form_fields(fields, _SESSION_PREFIX, form_view)
         settings = decode_session_settings_form(fields, prefix=_SESSION_PREFIX)

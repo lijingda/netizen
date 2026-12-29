@@ -996,7 +996,6 @@ async def _binding_phase(
             "steer_consumed_without_extra_turn": True, "original_completion_origin_retained": True,
             "independent_input_receipts": True, "group_main_anchor_fixture": True,
             "real_feishu_calls": False, "natural_language_binding_create_tested": False,
-            "catch_up_tested": False,
         }
     finally:
         await scheduler.close()

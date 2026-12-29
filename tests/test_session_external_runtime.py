@@ -15,7 +15,7 @@ from netizen_cli.runtime.codex.runtime import (
     ActiveState, CodexRuntime, ExternalGoalActive, GoalStateUnknown, RuntimeClosed, SteerRace,
     SubmitDisposition, ThreadLifecycleError, ThreadStopping, TurnStartFailed,
 )
-from netizen_cli.domain import FeishuScope, GoalOperationState, MentionContextMode, MessageContextAnchor, ScopeKind
+from netizen_cli.domain import FeishuScope, GoalOperationState, ScopeKind
 from netizen_cli.model_settings import ModelCatalogError
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.runtime.codex.sdk_gap_adapter import GoalStatus
@@ -356,17 +356,6 @@ class SessionExternalRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.store.get(other.id).active)
         self.assertEqual(self.codex.start_kwargs, [])
         self.assertEqual(self.codex.resume_calls, [])
-
-    async def test_external_input_does_not_consume_catchup_boundary(self):
-        anchor = MessageContextAnchor("old-message", 1000)
-        binding = self.store.create_channel_binding(
-            scope=FeishuScope("app", "group", ScopeKind.GROUP),
-            project_alias="project", creator_id="creator",
-            message_context_mode=MentionContextMode.CATCH_UP, context_anchor=anchor,
-        )
-        first = await self.send(binding=binding)
-        self.assertEqual(self.store.get(binding.id).context_anchor, anchor)
-        await self.finish(first)
 
     async def test_model_override_only_changes_native_request(self):
         configured = BindingTurnSettings("alpha", "low", "default")

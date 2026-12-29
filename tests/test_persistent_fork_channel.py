@@ -21,7 +21,7 @@ from netizen_cli.session_handoffs import SessionHandoffs
 from netizen_cli.session_providers import PersistentFork
 from netizen_cli.chat_targets import ChatTargetError, ValidatedChatTarget
 from netizen_cli.runtime.codex.runtime import ActiveState, ActiveTurnSnapshot, NativeThreadMetadata, RuntimeClosed, Submission, SubmitDisposition, ThreadLifecycleError, ThreadLifecycleStateUnknown
-from netizen_cli.domain import FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind
+from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.feishu_links import chat_open_url, topic_open_url
 from netizen_cli.management.chat_directory import AvailableChat, AvailableChatPage, ChatDirectoryError, FeishuChatDirectory
 from netizen_cli.progress_card_settings import ProgressCardSettings
@@ -39,7 +39,7 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
         self.fixture = await self.enterAsyncContext(channel_fixture())
         self.app, self.store = self.fixture.app, self.fixture.store
         self.runtime, self.channel = self.fixture.runtime, self.fixture.channel
-        self.management, self.history = self.fixture.management, self.fixture.message_history
+        self.management = self.fixture.management
         self.scope = FeishuScope("cli_test", "oc_source", ScopeKind.TOPIC, "omt_source")
         self.target_scope = FeishuScope("cli_test", "oc_source", ScopeKind.TOPIC, "omt_fork")
         self.channel.chat_types["oc_source"] = "group"
@@ -49,8 +49,6 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
             task_feedback=BindingTaskFeedback(True, True, False, ProgressCardSettings(
                 organization="time", operation_limit=16, show_plan=False,
             )),
-            message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=MessageContextAnchor("om_source_anchor", 1000),
         )
         self.runtime.materialize(self.source.id, "native-source", cwd=self.fixture.project)
         self.source = self.store.get(self.source.id)
@@ -101,8 +99,6 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
         self.management.validate_chat_target = AsyncMock(
             side_effect=lambda chat_id: ValidatedChatTarget(chat_id, "group"),
         )
-        self.history.anchors["om_root"] = MessageContextAnchor("om_root", 2000)
-        self.history.anchors["om_seed"] = MessageContextAnchor("om_seed", 2001)
 
         original_send = self.channel.send
         async def send(to, content, opts=None):
@@ -125,7 +121,7 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
     def reference(self):
         return ForkSource(
             self.source.id, self.source.native_thread_id,
-            self.source.settings_revision, self.source.context_revision,
+            self.source.settings_revision,
             self.source.feedback_revision, self.store.get_project("test").revision,
         )
 
@@ -345,8 +341,6 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(target.project_alias, self.source.project_alias)
         self.assertEqual(target.turn_settings, self.source.turn_settings)
         self.assertEqual(target.task_feedback, self.source.task_feedback)
-        self.assertEqual(target.message_context_mode, self.source.message_context_mode)
-        self.assertEqual(target.context_anchor, MessageContextAnchor("om_root", 2000))
         self.assertEqual(self.store.active_binding(self.scope.key), self.source)
         self.assertEqual(self.store.get_scope(self.target_scope.key).topic_id, "omt_fork")
         self.assertEqual(self.events, ["track", "native-fork", "send-root", "bind", "adopt", "untrack"])
@@ -364,7 +358,6 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_adopted_fork_first_human_turn_updates_its_own_card(self):
         from netizen_cli.runtime.contracts import TurnOutcome
-        from netizen_cli.message_history import MessageHistoryWindow, MessageHistoryStats
         from tests.support.channel_results import completed_turn_result, turn_activity_snapshot
         from tests.support.presenter_traces import expect_presenter_trace
 
@@ -381,8 +374,6 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
                                                      thread_id=self.target_scope.topic_id))
         message = FakeMessage("first human turn", message_id="om_fork_input", chat_id=self.target_scope.chat_id,
                               chat_type="group", thread_id=self.target_scope.topic_id)
-        self.history.window = MessageHistoryWindow(fork.context_anchor, MessageContextAnchor(message.id, 3000),
-                                                   (), MessageHistoryStats(1, 2, 0, 0, 0, False, False))
         expect_presenter_trace(self, self.fixture, "adopted_fork_first_turn")
         await self.app.handle_message(message)
         self.assertEqual(self.runtime.submit_calls[-1]["binding"].id, fork.id)
@@ -438,7 +429,6 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
         self.management.validate_chat_target.assert_awaited_once_with(target.chat_id)
         binding = self.store.active_binding(self.target_scope.key)
         self.assertIsNotNone(binding, self.updates_text())
-        self.assertEqual(binding.context_anchor, MessageContextAnchor("om_seed", 2001))
         self.assertEqual([call[0] for call in self.channel.send_calls], [target.chat_id, target.chat_id])
         self.assertEqual(self.channel.send_calls[1][2].reply_to, "om_root")
         self.assertTrue(self.channel.send_calls[1][2].reply_in_thread)
@@ -680,22 +670,18 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.send_calls, [])
         self.assertIn("已退出", self.updates_text())
 
-    async def test_id_target_p2p_normalizes_catch_up_and_ignores_inactive_group(self):
+    async def test_id_target_p2p_ignores_inactive_group(self):
         self.management.validate_chat_target.side_effect = lambda chat_id: ValidatedChatTarget(chat_id, "p2p")
         event = self.confirm_event()
         event.action.form_value.update(
             fork_mode_v6="id", fork_chat_id_v6="oc_private", fork_target_v6="oc_ignored",
         )
         self.queue_topic(chat_id="oc_private", promoted=True)
-        with patch.object(self.app, "_resolve_context_anchor", new_callable=AsyncMock) as anchor:
-            await self.app.handle_card_action(event)
-        anchor.assert_not_awaited()
+        await self.app.handle_card_action(event)
         self.management.validate_chat_target.assert_awaited_once_with("oc_private")
         destination = FeishuScope("cli_test", "oc_private", ScopeKind.TOPIC, "omt_fork")
         branch = self.store.active_binding(destination.key)
         self.assertIsNotNone(branch, self.updates_text())
-        self.assertEqual(branch.message_context_mode, MentionContextMode.CURRENT_ONLY)
-        self.assertIsNone(branch.context_anchor)
         self.assertEqual(branch.native_thread_id, self.native.id)
         self.assertEqual(branch.turn_settings, self.source.turn_settings)
         self.assertEqual(self.store.get(self.source.id), self.source)
@@ -776,8 +762,6 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
         branch = self.store.active_binding(self.target_scope.key)
         self.assertIsNotNone(branch, self.updates_text())
         self.assertEqual(branch.native_thread_id, self.native.id)
-        self.assertEqual(branch.message_context_mode, MentionContextMode.CURRENT_ONLY)
-        self.assertIsNone(branch.context_anchor)
         self.assertEqual(self.store.active_binding(self.scope.key), self.source)
         self.assert_no_execution()
 
@@ -790,7 +774,7 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.send_calls, [])
         self.assertIn("变化", self.updates_text())
         self.store.activate(scope_key=self.scope.key, binding_id=self.source.id,
-                            context_anchor=self.source.context_anchor)
+                            )
         self.source = self.store.get(self.source.id)
         event = self.confirm_event()
         self.channel.fetched_messages[event.message_id]["data"]["items"][0]["thread_id"] = "omt_other"
@@ -1037,7 +1021,6 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
         branch = self.store.active_binding(self.main_scope().key)
         self.assertIsNotNone(branch, self.updates_text())
         self.assertEqual(branch.native_thread_id, self.native.id)
-        self.assertEqual(branch.context_anchor, MessageContextAnchor("om_root", 2000))
         self.assertEqual(self.runtime.active_binding_change_calls, [(None, branch.id)])
         self.assertEqual(self.store.active_binding(self.scope.key), self.source)
         self.assertEqual(len(self.channel.send_calls), 1)
@@ -1049,18 +1032,14 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("已替换当前会话", self.updates_text())
         self.assert_no_execution()
 
-    async def test_direct_main_normalizes_catch_up_without_history_reads(self):
+    async def test_direct_main_creates_a_direct_binding(self):
         self.management.validate_chat_target.side_effect = lambda chat_id: ValidatedChatTarget(chat_id, "p2p")
         event = self.confirm_event(landing="main")
         event.action.form_value.update(fork_mode_v6="id", fork_chat_id_v6="oc_private")
         self.queue_main(chat_id="oc_private")
-        with patch.object(self.app, "_resolve_context_anchor", AsyncMock()) as anchor:
-            await self.app.handle_card_action(event)
+        await self.app.handle_card_action(event)
         branch = self.store.active_binding(self.main_scope("oc_private", kind=ScopeKind.DIRECT).key)
         self.assertIsNotNone(branch, self.updates_text())
-        self.assertEqual(branch.message_context_mode, MentionContextMode.CURRENT_ONLY)
-        self.assertIsNone(branch.context_anchor)
-        anchor.assert_not_awaited()
         self.assertEqual(branch.turn_settings, self.source.turn_settings)
         self.assertEqual(self.store.active_binding(self.scope.key), self.source)
 
@@ -1336,10 +1315,8 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
             )
             self.store.set_configuration(
                 binding_id=self.source.id, expected_settings_revision=self.source.settings_revision,
-                expected_context_revision=self.source.context_revision,
                 expected_feedback_revision=self.source.feedback_revision, settings=self.source.turn_settings,
                 task_feedback=BindingTaskFeedback(False, False, True),
-                message_context_mode=self.source.message_context_mode, context_anchor=None,
             )
             return result
         async def checked_archive(binding_id):

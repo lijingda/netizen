@@ -115,7 +115,6 @@ def new_form_values(
     )
     values: dict[str, object] = {"new_project": project_reference}
     for name in (
-        "new_context_mode",
         "new_model",
         "new_effort",
         "new_speed",
@@ -184,10 +183,6 @@ def config_form_values(
                 for option in fields[name]["options"]
                 if option["text"]["content"].startswith(label)
             )
-    if "config_context_mode" in fields:
-        values["config_context_mode"] = fields["config_context_mode"][
-            "initial_option"
-        ]
     if "config_effort" in fields:
         values["config_effort"] = (
             effort_id or fields["config_effort"]["initial_option"]

@@ -3,7 +3,7 @@ const sessionStorage = { getItem() {}, setItem() {}, removeItem() {} };
 // SHIPPED_BACKEND_MISSING_ITEMS
 if (process.argv[2] === "stored_model_without_speed") {
   document.body.dataset.backendName = "Antigravity";
-  document.body.dataset.missingItems = "speed catch-up";
+  document.body.dataset.missingItems = "speed";
 }
 let statusError = false;
 document.querySelector("#status").classList.toggle = (_name, value) => { statusError = value; };
@@ -19,7 +19,6 @@ window.addEventListener = (name, callback) => windowListeners.set(name, callback
 const baseSettings = {
   turn_settings: { model_id: "model-one", effort_id: "high", service_tier_id: "priority" },
   reaction_pulse_enabled: true, progress_card_enabled: false, process_enabled: true, completion_mention_enabled: true,
-  message_context_mode: "catch-up",
   progress_card_settings: { show_commentary: true, show_operations: true, show_plan: true,
     commentary_limit: 4, operation_limit: 8, commentary_max_chars: 160, operation_max_chars: 120,
     organization: "content" },
@@ -210,10 +209,9 @@ const cases = {
     namedModels[0].efforts.find((item) => item.id === "high").display_name = "高强度";
     const snapshot = structuredClone(baseSettings);
     const summary = sessionConfigurationSummary(baseSettings, namedModels);
-    assert.match(summary, /补齐未读上下文.*model-one.*推理 高强度.*速度 Fast/);
+    assert.match(summary, /model-one.*推理 高强度.*速度 Fast/);
     assert.match(sessionConfigurationSummary(baseSettings, []), /推理 high.*速度 priority/);
     assert.match(sessionConfigurationSummary({ ...baseSettings, turn_settings: null }), /继承 Codex/);
-    assert.match(sessionConfigurationSummary({ ...baseSettings, message_context_mode: "future-context" }), /future-context/);
     assert(scheduleSessionSummary(baseSettings, namedModels).startsWith(summary));
     assert.deepEqual(baseSettings, snapshot, "display never rewrites saved settings");
     models = namedModels;
@@ -231,7 +229,7 @@ const cases = {
   async entry_and_complete_save() {
     await loadSessions();
     assert.match(document.querySelector("#sessions-body").textContent,
-      /补齐未读上下文.*model-one.*推理 high.*速度 priority/);
+      /model-one.*推理 high.*速度 priority/);
     const page = structuredClone(sessionLists.session.snapshot().page);
     const session = sessionLists.session.snapshot().items[0];
     const action = structuredClone(session.actions.configure);
@@ -251,7 +249,6 @@ const cases = {
     assert.equal(field("reactions").checked, true);
     assert.equal(field("progress").value, "message");
     assert.equal(field("completion-mention").checked, true);
-    assert.equal(field("context").value, "catch-up");
     assert.deepEqual(gets.filter((path) => path === "/api/v1/sessions/options"), ["/api/v1/sessions/options"]);
     assert.equal(field("process").checked, true);
     change("process", false);
@@ -272,14 +269,13 @@ const cases = {
     change("reactions", false);
     change("progress", true);
     change("completion-mention", false);
-    change("context", "current-only");
     assert.deepEqual(session.sessionSettings, baseSettings);
     await submit();
     assert.equal(posts.length, 1);
     assert.deepEqual(posts[0].body, actionPayload(action, { sessionSettings: {
       turn_settings: { model_id: "model-two", effort_id: "high", service_tier_id: "default" },
       reaction_pulse_enabled: false, progress_card_enabled: true, process_enabled: false, completion_mention_enabled: false,
-      message_context_mode: "current-only", progress_card_settings: baseSettings.progress_card_settings,
+      progress_card_settings: baseSettings.progress_card_settings,
     } }));
     assert.equal(field("drawer").open, false);
     assert.equal(field("editor").hidden, true);
@@ -288,7 +284,7 @@ const cases = {
     assert.match(statusNode.textContent, /已保存/);
     assert.equal(statusError, false);
     assert.match(document.querySelector("#sessions-body").textContent,
-      /当前消息.*model-two.*推理 high.*速度 default/);
+      /model-two.*推理 high.*速度 default/);
     assertPageRetained(page);
   },
   async progress_card_configuration() {
@@ -440,9 +436,8 @@ const cases = {
   },
   async inheritance_and_explicit_defaults() {
     serverSessions[0].sessionSettings.turn_settings = null;
-    serverSessions[0].sessionSettings.message_context_mode = "current-only";
     await loadSessions();
-    assert.match(document.querySelector("#sessions-body").textContent, /当前消息.*继承 Codex/);
+    assert.match(document.querySelector("#sessions-body").textContent, /继承 Codex/);
     await openFromList();
     assert.equal(field("model").value, "");
     assert(field("effort").disabled);
@@ -479,41 +474,6 @@ const cases = {
     assert.match(field("note").textContent, /思考强度.*非空/);
     assert.equal(field("model").value, "model-two");
     assert.equal(field("effort").value, "");
-  },
-  async context_and_private_chat() {
-    serverSessions[0].sessionSettings.message_context_mode = "current-only";
-    await loadSessions();
-    await openFromList();
-    assert.equal(field("context-field").hidden, false);
-    assert(field("context").querySelectorAll("option").find((option) => option.value === "catch-up").disabled);
-    assert.match(field("context-note").textContent, /飞书 \/config/);
-    change("context", "catch-up");
-    assert.equal(sessionSettingsEditor.settings.message_context_mode, "current-only");
-    assert.equal(field("context").value, "current-only");
-    field("cancel").click(); await flush();
-    serverSessions[0].sessionSettings.message_context_mode = "catch-up";
-    await loadSessions();
-    await openFromList();
-    assert.equal(field("context").querySelectorAll("option").find((option) => option.value === "catch-up").disabled, false);
-    change("context", "current-only");
-    change("context", "catch-up");
-    await submit();
-    assert.equal(posts.at(-1).body.sessionSettings.message_context_mode, "catch-up");
-    await openFromList();
-    change("context", "current-only");
-    await submit();
-    assert.equal(posts.at(-1).body.sessionSettings.message_context_mode, "current-only");
-    for (const extra of [{ scopeKind: "direct", chatMode: null }, { scopeKind: "group", chatMode: "p2p" }]) {
-      serverSessions = [fixtureSession("binding-exact", { ...baseSettings, message_context_mode: "current-only" }, extra)];
-      await loadSessions();
-      await openFromList();
-      assert(field("context-field").hidden);
-      assert(field("context-note").hidden);
-      assert(field("context").disabled);
-      change("context", "catch-up");
-      await submit();
-      assert.equal(posts.at(-1).body.sessionSettings.message_context_mode, "current-only");
-    }
   },
   async unavailable_catalog() {
     const retired = { model_id: "retired-model", effort_id: "retired-effort", service_tier_id: "retired-tier" };

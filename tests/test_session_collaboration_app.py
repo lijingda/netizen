@@ -21,7 +21,7 @@ from netizen_cli.sessions.mcp import SessionMcpRunner
 from netizen_cli.bindings import BindingTaskFeedback, BindingTurnSettings, ProjectDisabled
 from netizen_cli.channel_app import _outcome_completion_mention_user_id
 from netizen_cli.domain import (
-    FeishuScope, MentionContextMode, MessageContextAnchor, ScopeKind, SessionAgentOrigin,
+    FeishuScope, ScopeKind, SessionAgentOrigin,
 )
 from netizen_cli.runtime.contracts import (
     GoalControlError,
@@ -137,8 +137,8 @@ class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
             root_id="om_topic_root" if topic else None, parent_id="om_reply" if topic else None,
         ))
         if topic:
-            self.app._message_history.resolve_topic_reply_anchor = AsyncMock(
-                return_value=SimpleNamespace(message_id="om_reply"),
+            self.app._topic_reply_anchor.resolve_topic_reply_anchor = AsyncMock(
+                return_value="om_reply",
             )
 
     async def side_source(self):
@@ -163,7 +163,7 @@ class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.target(topic=True)
         self.app._group_access = GroupAccessService(GroupAccessRule("only"))
         with patch.object(self.app, "_session_agent_card", new_callable=AsyncMock) as card, \
-             patch.object(self.app._message_history, "resolve_topic_reply_anchor", new_callable=AsyncMock, create=True) as history:
+             patch.object(self.app._topic_reply_anchor, "resolve_topic_reply_anchor", new_callable=AsyncMock, create=True) as history:
             for name, args, chat_id in (
                 ("create_thread", {"prompt": "create"}, "oc_source"),
                 ("send_message_to_thread", {"threadId": "native-target", "prompt": "send"}, "oc_target"),
@@ -286,8 +286,8 @@ class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_side_can_report_to_parent_but_parent_cannot_reply(self):
         side = await self.side_source()
-        self.app._message_history.resolve_topic_reply_anchor = AsyncMock(
-            return_value=SimpleNamespace(message_id="om_parent_reply"),
+        self.app._topic_reply_anchor.resolve_topic_reply_anchor = AsyncMock(
+            return_value="om_parent_reply",
         )
         self.channel.send_results.append(sent_result(
             "om_report", chat_id=self.scope.chat_id, thread_id=self.scope.topic_id,
@@ -357,17 +357,10 @@ class SessionCollaborationApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.runtime.rename_exact.assert_not_awaited()
         self.assertFalse(self.owned)
 
-    async def test_create_promotes_root_once_and_rebuilds_context_anchor(self):
-        self.store.set_configuration(
-            binding_id=self.source.id, expected_settings_revision=1, expected_context_revision=1,
-            expected_feedback_revision=1, settings=self.source.turn_settings,
-            task_feedback=self.source.task_feedback, message_context_mode=MentionContextMode.CATCH_UP,
-            context_anchor=MessageContextAnchor("om_old", 1000),
-        )
+    async def test_create_promotes_root_once_and_uses_seed_as_origin(self):
         self.queue_topic(promote=True)
         result = await self.app.create_session_thread("native-source", "任务")
-        binding = self.store.get(result["netizen"]["bindingId"])
-        self.assertEqual(binding.context_anchor.message_id, "om_seed")
+        self.assertEqual(self.submissions[0]["binding"].id, result["netizen"]["bindingId"])
         self.assertEqual(len(self.channel.send_calls), 2)
         self.assertNotEqual(self.channel.send_calls[0][2].uuid, self.channel.send_calls[1][2].uuid)
         self.assertEqual(self.channel.send_calls[1][2].reply_to, "om_root")

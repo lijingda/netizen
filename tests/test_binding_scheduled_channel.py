@@ -13,7 +13,7 @@ from uuid import UUID
 
 from lark_channel import Identity, Mention, OutboundPost, TextContent
 
-from tests.support.prompt_wrappers import decode_context_prompt, decode_trailer
+from tests.support.prompt_wrappers import decode_trailer
 
 from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback, BindingTurnSettings
@@ -21,8 +21,6 @@ from tests.support.codex_channel import CodexTestChannel
 from netizen_cli.runtime.codex.runtime import CodexRuntime
 from netizen_cli.domain import (
     FeishuScope,
-    MentionContextMode,
-    MessageContextAnchor,
     ScheduledBindingOrigin,
     ScopeKind,
 )
@@ -35,12 +33,6 @@ from netizen_cli.management import (
     ManagementRuntimePort,
     ScopeCoordinator,
 )
-from netizen_cli.message_history import (
-    MessageHistoryRef,
-    MessageHistoryStats,
-    MessageHistoryUnavailable,
-    MessageHistoryWindow,
-)
 from netizen_cli.projects import ProjectRegistry, UnknownProject
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.group_access import GroupAccessRule, GroupAccessService
@@ -48,7 +40,7 @@ from netizen_cli.schedules.models import ScheduleRule
 from netizen_cli.worktrees.policy import WorkspacePolicy
 from tests.support.codex_contract import FIXTURE
 from tests.support.channel_cards import elements
-from tests.support.channel_messages import FakeChannel, FakeMessage, FakeMessageHistory
+from tests.support.channel_messages import FakeChannel, FakeMessage, FakeTopicReplyAnchor
 from tests.support.channel_results import sent_result
 from tests.test_codex_runtime import FakeCodex, FakeGoalControl, FakeTerminalCleanup, FakeThread
 from tests.support.codex_policy import CODEX_POLICY
@@ -63,9 +55,9 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.store = self.enterContext(closing(BindingStore(wall_clock=lambda: self.now)))
         self.channel = FakeChannel()
         self.channel.reply = AsyncMock(wraps=self.channel.reply)
-        self.history = FakeMessageHistory()
+        self.history = FakeTopicReplyAnchor()
         self.history.resolve_topic_reply_anchor = AsyncMock(
-            return_value=MessageContextAnchor("om_existing_root", 1_000),
+            return_value="om_existing_root",
         )
         self.codex = FakeCodex()
         self.enterContext(patch(
@@ -90,7 +82,7 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.app = CodexTestChannel(
             app_id="app", channel=self.channel, runtime=self.runtime, ordinary=ordinary,
             bindings=self.store, projects=self.projects, management=self.management,
-            message_history=self.history,
+            topic_reply_anchor=self.history,
         )
         self.outcomes = []
 
@@ -106,14 +98,12 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         await self.app.close()
         await self.management.close()
 
-    def binding(self, *, kind=ScopeKind.GROUP, catch_up=False, materialized=True):
+    def binding(self, *, kind=ScopeKind.GROUP, materialized=True):
         chat_id = "oc_direct" if kind is ScopeKind.DIRECT else "oc_group"
         self.channel.chat_types[chat_id] = "p2p" if kind is ScopeKind.DIRECT else "group"
         scope = FeishuScope("app", chat_id, kind, "omt_existing" if kind is ScopeKind.TOPIC else None)
         binding = self.store.create_channel_binding(
             scope=scope, project_alias="work", creator_id="ou_creator",
-            message_context_mode=MentionContextMode.CATCH_UP if catch_up else MentionContextMode.CURRENT_ONLY,
-            context_anchor=MessageContextAnchor("om_boundary", 1_000) if catch_up else None,
         )
         if materialized:
             self.store.assign_native_thread_id(binding.id, "native-" + binding.id)
@@ -349,12 +339,6 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         }
         self.assertEqual(reference, json.loads(json.dumps(captured)))
 
-    def history_window(self, lower, upper, *candidates):
-        self.history.window = MessageHistoryWindow(
-            lower=lower, upper=upper, candidates=tuple(candidates),
-            stats=MessageHistoryStats(1, len(candidates), 0, 0, 0, False, False),
-        )
-
     async def test_idle_input_resumes_exact_thread_and_finishes_without_human_mention(self):
         scope, binding = self.binding(kind=ScopeKind.DIRECT)
         claim = self.claim(binding, "/stop 只是保存的检查指令")
@@ -499,10 +483,8 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         feedback = BindingTaskFeedback(True, True, True)
         self.store.set_configuration(
             binding_id=binding.id, expected_settings_revision=binding.settings_revision,
-            expected_context_revision=binding.context_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=BindingTurnSettings("selected", "high", "priority"), task_feedback=feedback,
-            message_context_mode=binding.message_context_mode, context_anchor=None,
         )
         self.queue_anchor(scope)
         self.channel.reply_results.append(sent_result("om_progress", chat_id=scope.chat_id))
@@ -600,38 +582,33 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(run.binding_id, original.id)
         self.assertEqual(run.barrier, "released")
 
-    async def test_anchor_publication_aba_rejects_original_admission_in_both_context_modes(self):
-        for catch_up in (False, True):
-            with self.subTest(catch_up=catch_up):
-                scope, original = self.binding(catch_up=catch_up, materialized=False)
-                _, other = self.binding(materialized=False)
-                async with self.management.scope_coordinator.hold(scope.key):
-                    await self.runtime.activate_exact(original.id, context_anchor=original.context_anchor)
-                original = self.store.get(original.id)
-                claim = self.claim(original)
-                self.queue_anchor(scope)
-                if catch_up:
-                    self.history_window(original.context_anchor, MessageContextAnchor("om_trigger", 3_000))
-                send = self.channel.send
+    async def test_anchor_publication_aba_rejects_original_admission(self):
+        scope, original = self.binding(materialized=False)
+        _, other = self.binding(materialized=False)
+        async with self.management.scope_coordinator.hold(scope.key):
+            await self.runtime.activate_exact(original.id)
+        original = self.store.get(original.id)
+        claim = self.claim(original)
+        self.queue_anchor(scope)
+        send = self.channel.send
 
-                async def send_after_switching_away_and_back(*args, **kwargs):
-                    async with self.management.scope_coordinator.hold(scope.key):
-                        await self.runtime.activate_exact(other.id)
-                        await self.runtime.activate_exact(original.id, context_anchor=original.context_anchor)
-                    return await send(*args, **kwargs)
+        async def send_after_switching_away_and_back(*args, **kwargs):
+            async with self.management.scope_coordinator.hold(scope.key):
+                await self.runtime.activate_exact(other.id)
+                await self.runtime.activate_exact(original.id)
+            return await send(*args, **kwargs)
 
-                with patch.object(self.channel, "send", new=send_after_switching_away_and_back):
-                    await self.app.dispatch_scheduled_run(claim)
+        with patch.object(self.channel, "send", new=send_after_switching_away_and_back):
+            await self.app.dispatch_scheduled_run(claim)
 
-                self.assertEqual(self.store.active_binding(scope.key).id, original.id)
-                self.assertEqual(self.store.get(original.id).context_anchor, original.context_anchor)
-                self.assertEqual(self.codex.start_kwargs, [])
-                self.assertEqual(self.codex.resume_calls, [])
-                self.assertEqual(self.codex.turn_inputs, [])
-                run = self.store.schedules.get_run(claim.run.id)
-                self.assertEqual((run.barrier, run.error_code), ("released", "input_rejected"))
-                self.assertIsNone(run.disposition)
-                self.assertEqual(self.channel.replies[-1][0], "om_trigger")
+        self.assertEqual(self.store.active_binding(scope.key).id, original.id)
+        self.assertEqual(self.codex.start_kwargs, [])
+        self.assertEqual(self.codex.resume_calls, [])
+        self.assertEqual(self.codex.turn_inputs, [])
+        run = self.store.schedules.get_run(claim.run.id)
+        self.assertEqual((run.barrier, run.error_code), ("released", "input_rejected"))
+        self.assertIsNone(run.disposition)
+        self.assertEqual(self.channel.replies[-1][0], "om_trigger")
 
     async def test_cancelled_anchor_send_is_unknown_without_native_input_or_future_barrier(self):
         scope, binding = self.binding()
@@ -660,53 +637,19 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(metadata["plan"]["due_at"], "1970-01-01T00:03:40+00:00")
         self.assertEqual(self.store.schedules.get_run(next_claim.run.id).disposition, "started")
 
-    async def test_catch_up_consumes_same_scope_history_and_commits_only_accepted_anchors(self):
-        scope, binding = self.binding(catch_up=True)
-        first = self.claim(binding)
-        upper = MessageContextAnchor("om_first", 3_000)
-        self.history_window(binding.context_anchor, upper, MessageHistoryRef("om_history", 2_000, "ou_other", "text"))
-        self.channel.inbound_messages["om_history"] = FakeMessage(
-            "新增的历史事实", message_id="om_history", sender_id="ou_other",
-            chat_id=scope.chat_id, chat_type="group", create_time=2_000,
-        )
-        self.queue_anchor(scope, upper.message_id)
-
-        await self.app.dispatch_scheduled_run(first)
-
-        self.assertEqual(self.history.read_calls, [(scope, binding.context_anchor, upper.message_id)])
-        self.assertEqual(self.store.get(binding.id).context_anchor, upper)
-        envelope = decode_context_prompt(self.codex.turn_inputs[0][1])
-        self.assertEqual(envelope["current_message"]["plan"]["plan_id"], first.plan.id)
-        self.assertNotIn("sender", envelope["current_message"])
-        self.assertEqual(envelope["supplemental_messages"][0]["text"], "新增的历史事实")
-        self.assertEqual(self.channel.fetch_inbound_calls, ["om_history"])
-        second = self.next_claim(first.plan.id, due=220)
-        later = MessageContextAnchor("om_second", 4_000)
-        self.history_window(upper, later)
-        self.queue_anchor(scope, later.message_id)
-
-        await self.app.dispatch_scheduled_run(second)
-
-        self.assertEqual(self.history.read_calls[-1], (scope, upper, later.message_id))
-        self.assertEqual(self.store.get(binding.id).context_anchor, later)
-        self.assertEqual(len(self.codex.turn_inputs), 1)
-        self.assertEqual(len(self.codex.handles[0].steers), 1)
-        self.assertEqual(self.store.schedules.get_run(second.run.id).disposition, "steered")
-
-    async def test_pointer_switch_during_catch_up_rejects_without_advancing_old_cursor(self):
-        scope, binding = self.binding(catch_up=True)
+    async def test_pointer_switch_during_preparation_rejects_original_input(self):
+        scope, binding = self.binding()
         claim = self.claim(binding)
-        self.history_window(binding.context_anchor, MessageContextAnchor("om_trigger", 3_000))
         self.queue_anchor(scope)
         entered, resume = asyncio.Event(), asyncio.Event()
-        read_window = self.history.read_window
+        prepare = self.app._input_preparer.prepare
 
-        async def delayed_read(*args):
+        async def delayed_read(**kwargs):
             entered.set()
             await resume.wait()
-            return await read_window(*args)
+            return await prepare(**kwargs)
 
-        self.history.read_window = delayed_read
+        self.app._input_preparer.prepare = delayed_read
         task = asyncio.create_task(self.app.dispatch_scheduled_run(claim))
         try:
             await asyncio.wait_for(entered.wait(), 1)
@@ -716,27 +659,10 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(task, 1)
 
         self.assertEqual(self.store.active_binding(scope.key).id, replacement.id)
-        self.assertEqual(self.store.get(binding.id).context_anchor, binding.context_anchor)
         self.assertEqual(self.codex.turn_inputs, [])
         self.assertEqual(self.store.schedules.get_run(claim.run.id).error_code, "input_rejected")
         self.assertEqual(self.channel.replies[-1][0], "om_trigger")
         self.assertIn("切换", str(self.channel.replies[-1][1]))
-
-    async def test_history_failure_points_to_plan_and_keeps_context_boundary(self):
-        scope, binding = self.binding(catch_up=True)
-        claim = self.claim(binding)
-        self.queue_anchor(scope)
-        self.history.read_window = AsyncMock(side_effect=MessageHistoryUnavailable("无法读取历史，请稍后重发。"))
-
-        await self.app.dispatch_scheduled_run(claim)
-
-        self.assertEqual(self.codex.turn_inputs, [])
-        self.assertEqual(self.store.get(binding.id).context_anchor, binding.context_anchor)
-        self.assertEqual(self.channel.replies, [
-            ("om_trigger", "定时任务本次未执行：无法读取历史。可通过 /cron 查看记录或立即运行。"),
-        ])
-        run = self.store.schedules.get_run(claim.run.id)
-        self.assertEqual((run.barrier, run.error_code), ("released", "input_rejected"))
 
     async def test_known_binding_rejection_keeps_the_shared_project_error_text(self):
         scope, binding = self.binding()
@@ -823,29 +749,25 @@ class BindingScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(self.outcomes[0].origin, human)
         self.assertEqual(self.outcomes[0].final_physical_turn_id, "physical-2")
 
-    async def test_turn_completion_during_catch_up_never_changes_captured_steer_to_start(self):
-        scope, binding = self.binding(catch_up=True)
+    async def test_turn_completion_during_preparation_never_changes_captured_steer_to_start(self):
+        scope, binding = self.binding()
         initial = self.claim(binding)
-        upper = MessageContextAnchor("om_first", 3_000)
-        self.history_window(binding.context_anchor, upper)
-        self.queue_anchor(scope, upper.message_id)
+        self.queue_anchor(scope, "om_first")
         await self.app.dispatch_scheduled_run(initial)
         followup = self.next_claim(initial.plan.id, due=220)
-        self.history_window(upper, MessageContextAnchor("om_second", 4_000))
         self.queue_anchor(scope, "om_second")
-        read_window = self.history.read_window
+        prepare = self.app._input_preparer.prepare
 
-        async def finish_before_read(*args):
+        async def finish_before_read(**kwargs):
             await self.finish()
-            return await read_window(*args)
+            return await prepare(**kwargs)
 
-        self.history.read_window = finish_before_read
+        self.app._input_preparer.prepare = finish_before_read
 
         await self.app.dispatch_scheduled_run(followup)
 
         self.assertEqual(len(self.codex.turn_inputs), 1)
         self.assertEqual(self.codex.handles[0].steers, [])
-        self.assertEqual(self.store.get(binding.id).context_anchor, upper)
         run = self.store.schedules.get_run(followup.run.id)
         self.assertEqual((run.barrier, run.error_code), ("released", "input_rejected"))
         self.assertEqual(self.channel.replies[-1], (

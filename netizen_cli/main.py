@@ -93,7 +93,7 @@ from .management import (
     ScopeCoordinator,
 )
 from .management.chat_directory import FeishuChatDirectory
-from .message_history import FeishuMessageHistoryReader
+from .topic_reply_anchor import FeishuTopicReplyAnchorResolver
 from .runtime.codex.account_rate_limits import AppServerAccountRateLimits
 from .projects import ProjectError, ProjectRegistry
 from .runtime.codex.sdk_gap_adapter import (
@@ -616,7 +616,7 @@ class ServiceCore:
                 bindings=self._store,
                 projects=self._projects,
                 process_messages=ProcessMessages.for_app(self._settings.app_id, self._settings.app_secret),
-                message_history=FeishuMessageHistoryReader(
+                topic_reply_anchor=FeishuTopicReplyAnchorResolver(
                     self._feishu_read_client
                 ),
                 management=self._management,

@@ -14,7 +14,7 @@ import time
 from typing import Any, Literal, Protocol
 
 from ..bindings import BindingTaskFeedback, SideTopicState
-from ..domain import ActiveState, GoalOperationState, GoalStatus, MessageContextAnchor
+from ..domain import ActiveState, GoalOperationState, GoalStatus
 from ..partial_answers import PartialAnswer
 from ..prompt_projection import ConversationInput
 from ..progress_card_settings import ProgressCardSettings
@@ -154,12 +154,6 @@ class TurnStartFailed(RuntimeError):
     pass
 
 
-class ContextBoundaryCommitFailed(RuntimeError):
-    """The native submission succeeded but its catch-up cursor did not."""
-
-    pass
-
-
 class ThreadCompactStartFailed(RuntimeError):
     pass
 
@@ -226,10 +220,6 @@ class ScheduledTurnReadError(ThreadLifecycleError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
-
-
-class ContextAnchorRequired(ThreadLifecycleError):
-    pass
 
 
 class ThreadLifecycleStateUnknown(ThreadLifecycleError):
@@ -738,7 +728,6 @@ class SubmissionAdmission:
     thread_id: str | None
     turn_id: str | None
     settings_revision: int
-    context_revision: int = 1
     feedback_revision: int = 1
 
     def __post_init__(self) -> None:
@@ -746,26 +735,12 @@ class SubmissionAdmission:
             raise ValueError("submission admission revision must be non-negative")
         if self.settings_revision < 1:
             raise ValueError("settings revision must be positive")
-        if self.context_revision < 1:
-            raise ValueError("context revision must be positive")
         if self.feedback_revision < 1:
             raise ValueError("feedback revision must be positive")
         if (self.thread_id is None) != (self.turn_id is None):
             raise ValueError(
                 "submission admission thread_id and turn_id must both be set or unset"
             )
-
-
-@dataclass(frozen=True, slots=True)
-class ContextCursorCommit:
-    """Catch-up boundary to commit after one exact native submission."""
-
-    expected_context_revision: int
-    anchor: MessageContextAnchor
-
-    def __post_init__(self) -> None:
-        if self.expected_context_revision < 1:
-            raise ValueError("expected context revision must be positive")
 
 
 @dataclass(frozen=True, slots=True)

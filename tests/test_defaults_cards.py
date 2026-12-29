@@ -10,7 +10,7 @@ from pathlib import Path
 from netizen_cli.cards.callbacks import CardActionError, _new_model_reference
 from netizen_cli.cards.controls import decode_session_settings_form, session_settings_form_elements
 from netizen_cli.cards.defaults import defaults_card, decode_defaults_action, is_defaults_card_action
-from netizen_cli.domain import FeishuScope, MentionContextMode, ScopeKind
+from netizen_cli.domain import FeishuScope, ScopeKind
 from netizen_cli.model_settings import DEFAULT_EFFORT_ID, EffortOption, ModelCatalog, ModelOption, ServiceTierOption
 from netizen_cli.projects import Project
 from netizen_cli.session_settings import BindingTaskFeedback, BindingTurnSettings, SessionSettings
@@ -28,7 +28,7 @@ class DefaultsCardsTest(unittest.TestCase):
         ),))
         self.settings = SessionSettings(
             BindingTurnSettings("model", "high", "default"),
-            BindingTaskFeedback(True, False, False), MentionContextMode.CATCH_UP,
+            BindingTaskFeedback(True, False, False),
         )
         self.record = {"id": "defaults-1", "kind": "chat", "chat_id": "oc_group", "keyword": None,
                        "project": "work", "session_settings": self.settings.to_dict(),
@@ -95,7 +95,7 @@ class DefaultsCardsTest(unittest.TestCase):
             defaults_session_task_reactions="task-feedback:v2:off",
             defaults_session_progress_card=enabled,
             defaults_session_completion_mention="task-feedback:v2:on",
-            defaults_session_context_mode="context-mode:v1:current-only")
+            )
         request = decode_defaults_action(self.scope, {}, form, form_view=CODEX_FORM)
         self.assertEqual(request["session_settings"], SessionSettings(task_feedback=BindingTaskFeedback(progress_card_enabled=True)).to_dict())
         self.assertEqual(request["expected_revision"], self.record["revision"])
@@ -162,24 +162,6 @@ class DefaultsCardsTest(unittest.TestCase):
         self.assertEqual(decode_defaults_action(self.scope, {}, form_values(card),
             form_view=CODEX_FORM)["session_settings"], settings)
 
-    def test_p2p_main_and_topic_hide_and_reject_catchup(self):
-        direct = FeishuScope("app", "oc_direct", ScopeKind.DIRECT)
-        topic = FeishuScope("app", "oc_direct", ScopeKind.TOPIC, "omt_p2p")
-        for scope in (direct, topic):
-            with self.subTest(scope=scope):
-                view = {"exact": None, "effective": None, "chat_kind": "p2p", "match_error": None}
-                card = self.card(scope=scope, view=view)
-                form = form_values(card)
-                field = self.project_field(card)
-                form[field["name"]] = field["options"][0]["value"]
-                self.assertNotIn("defaults_session_context_mode", form)
-                request = decode_defaults_action(scope, {}, form, form_view=CODEX_FORM)
-                self.assertEqual(request["chat_id"], "oc_direct")
-                self.assertEqual(request["session_settings"]["message_context_mode"], "current-only")
-                with self.assertRaises(CardActionError):
-                    decode_defaults_action(scope, {}, {**form, "defaults_session_context_mode": "context-mode:v1:catch-up"},
-                        form_view=CODEX_FORM)
-
     def test_scope_and_chat_id_cannot_be_redirected_from_form(self):
         card = self.card()
         form = form_values(card)
@@ -213,7 +195,7 @@ class DefaultsCardsTest(unittest.TestCase):
             self.replace_metadata(form, chat_kind=[]),
             self.replace_metadata(form, project="../elsewhere"),
         ]
-        for missing in ("defaults_session_context_mode", "defaults_session_completion_mention", "defaults_session_effort"):
+        for missing in ("defaults_session_completion_mention", "defaults_session_effort"):
             modified = dict(form)
             modified.pop(missing)
             malformed.append(modified)
@@ -313,7 +295,6 @@ class DefaultsCardsTest(unittest.TestCase):
                     defaults_session_effort="ultra", defaults_session_speed="priority-v2",
                     defaults_session_task_reactions="task-feedback:v2:off",
                     defaults_session_completion_mention="task-feedback:v2:on",
-                    defaults_session_context_mode="context-mode:v1:current-only",
                     defaults_worktree_ref="refs/heads/main")
         request = decode_defaults_action(self.scope, callback(card, "加载 worktree 选项"), form, form_view=CODEX_FORM)
         self.assertEqual(request["mode"], "load_workspace")
@@ -385,7 +366,6 @@ class DefaultsCardsTest(unittest.TestCase):
         self.assertEqual(groups, [
             [self.project_field(card)["name"]],
             ["defaults_session_model", "defaults_session_effort", "defaults_session_speed"],
-            ["defaults_session_context_mode"],
             ["defaults_session_task_reactions", "defaults_session_progress_card", "defaults_session_process", "defaults_session_completion_mention"],
             ["defaults_workspace_load", "defaults_workspace", "defaults_worktree_ref"],
         ])
@@ -401,24 +381,22 @@ class DefaultsCardsTest(unittest.TestCase):
     def test_grouped_and_flat_shared_settings_preserve_explicit_choices_when_catalog_is_unavailable(self):
         settings = SessionSettings(
             BindingTurnSettings("unavailable-model", "unavailable-effort", "unavailable-speed"),
-            self.settings.task_feedback, MentionContextMode.CURRENT_ONLY,
+            self.settings.task_feedback,
         )
         for catalog in (None, self.catalog):
-            for allow_context in (True, False):
-                with self.subTest(catalog=catalog, allow_context=allow_context):
-                    values = []
-                    for grouped in (False, True):
-                        controls = session_settings_form_elements(
-                            prefix="test", settings=settings, catalog=catalog,
-                            allow_context_mode=allow_context, grouped=grouped,
-                            form_view=CODEX_FORM,
-                        )
-                        fields = {item["name"]: item["initial_option"] for item in form_controls(controls)
-                                  if item["tag"] == "select_static"}
-                        values.append(fields)
-                        self.assertEqual("test_context_mode" in fields, allow_context)
-                        self.assertEqual(decode_session_settings_form(fields, prefix="test"), settings)
-                    self.assertEqual(values[0], values[1])
+            with self.subTest(catalog=catalog):
+                values = []
+                for grouped in (False, True):
+                    controls = session_settings_form_elements(
+                        prefix="test", settings=settings, catalog=catalog,
+                        grouped=grouped,
+                        form_view=CODEX_FORM,
+                    )
+                    fields = {item["name"]: item["initial_option"] for item in form_controls(controls)
+                              if item["tag"] == "select_static"}
+                    values.append(fields)
+                    self.assertEqual(decode_session_settings_form(fields, prefix="test"), settings)
+                self.assertEqual(values[0], values[1])
 
 
 if __name__ == "__main__":

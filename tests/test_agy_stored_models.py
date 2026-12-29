@@ -213,10 +213,10 @@ class StoredModelsTests(AgyChannelFixture, ScriptedAcpTest):
     async def save(self, model, effort):
         binding = self.store.get(self.binding.id)
         return await self.runtime.configure_context_exact(binding_id=binding.id,
-            expected_settings_revision=binding.settings_revision, expected_context_revision=binding.context_revision,
+            expected_settings_revision=binding.settings_revision,
             expected_feedback_revision=binding.feedback_revision,
             settings=BindingTurnSettings(model, effort, "default") if model else None,
-            task_feedback=binding.task_feedback, message_context_mode=binding.message_context_mode, context_anchor=None)
+            task_feedback=binding.task_feedback)
 
     async def test_open_join_wake_and_resumed_segment_use_native_confirmations(self):
         await self.channel()

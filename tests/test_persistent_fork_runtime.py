@@ -132,7 +132,7 @@ class PersistentForkRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_stale_source_and_lazy_binding_reject_before_native_io(self):
         for field, value in (
             ("native_thread_id", "changed"), ("settings_revision", 2),
-            ("context_revision", 2), ("feedback_revision", 2),
+            ("feedback_revision", 2),
         ):
             with self.subTest(field=field), self.assertRaises(SteerRace):
                 await self.fork(replace(self.source, **{field: value}))

@@ -34,8 +34,6 @@ from ..runtime.contracts import (
 from ..domain import (
     CardControlIntent,
     FeishuScope,
-    MessageContextAnchor,
-    MentionContextMode,
 )
 from ..worktrees.errors import WorktreeError
 from ..model_settings import TurnModelSettings, catalog_failure_text
@@ -249,8 +247,6 @@ class SessionCardChannel(BlockingRequestChannel):
         expected_revision: int | None = None,
         turn_settings: BindingTurnSettings | None = None,
         task_feedback: BindingTaskFeedback = BindingTaskFeedback(),
-        message_context_mode: MentionContextMode = MentionContextMode.CURRENT_ONLY,
-        context_anchor: MessageContextAnchor | None = None,
         worktree_id: str | None = None,
         worktree_create: dict[str, str | None] | None = None,
     ):
@@ -262,8 +258,6 @@ class SessionCardChannel(BlockingRequestChannel):
                 expected_project_revision=expected_revision,
                 turn_settings=turn_settings,
                 task_feedback=task_feedback,
-                message_context_mode=message_context_mode,
-                context_anchor=context_anchor,
                 **({"worktree_id": worktree_id, "worktree_create": worktree_create}
                    if worktree_id is not None or worktree_create is not None else {}),
             )
@@ -275,7 +269,7 @@ class SessionCardChannel(BlockingRequestChannel):
 
     async def _new_binding_picker(
         self, *, scope: FeishuScope, initial_project_alias: str | None,
-        allow_context_mode: bool, expected_project_revision: int | None = None,
+        expected_project_revision: int | None = None,
         settings_draft: Mapping[str, str] | None = None,
     ) -> OutboundCard:
         projects = self._projects.list(enabled_only=True)
@@ -303,7 +297,6 @@ class SessionCardChannel(BlockingRequestChannel):
             form_view=self._session_form,
             scope=scope, projects=projects, initial_project_alias=initial_project_alias,
             catalog=catalog, catalog_error=catalog_error,
-            allow_context_mode=allow_context_mode,
             workspace_options=workspace_options, workspace_error=workspace_error,
             allow_workspace_selection=worktrees is not None,
             settings_draft=settings_draft,

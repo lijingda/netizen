@@ -92,7 +92,7 @@ class StatusCommandsTest(unittest.IsolatedAsyncioTestCase):
             scope, card = await self.panel(chat_type="group", chat_id="oc_group", create=False)
         snapshot = _card_button_value(card, "查看状态")["snapshot"]
         self.assertEqual(len(snapshot["git_branch_lines"]), 3)
-        self.assertEqual(len(snapshot["context_mode_lines"]), 3)
+        self.assertEqual(len(snapshot["feedback_lines"]), 2)
         self.assertIn("1 项未展示", snapshot["progress_lines"][-1])
         self.assert_buttons_decode(scope, card, ["status", "stop", "config", "sessions", "archive"])
 
@@ -140,8 +140,7 @@ class StatusCommandsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(opts.reply_to, "om_status_card")
                 self.assertEqual(opts.reply_in_thread, topic is not None)
                 self.assertEqual(opts.reply_target_gone, "fail")
-                names = [item["name"] for item in _elements(configured.card, "select_static")]
-                self.assertEqual("config_context_mode" in names, chat_type == "group")
+                self.assertIn("config_model", [item["name"] for item in _elements(configured.card, "select_static")])
 
     async def test_controls_are_available_with_progress_cards_off_or_on(self):
         for enabled in (False, True):
