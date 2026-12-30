@@ -105,8 +105,8 @@ SDK 门禁见[适配边界](#sdk-适配边界)，内置与用户 Skill 的归属
 目标是让用户在一台受支持的 Linux 或 macOS 主机上，通过飞书单聊、群聊和话题使用所选原生 Agent。
 实例的使用范围须符合所选后端的部署前提。历史、工具、Skills、MCP、配置、sandbox 和认证由原生 Agent
 管理。Project Registry 可通过飞书项目管理卡片或 Admin Web 管理；当前仍不实现 Codex 原生配置
-值的 idle read/update、文件正文自动解析或音视频输入、流式 token、HA 或 durable queue。
-普通文件按[输入文件附件](#输入文件附件)保存原件并提供本地路径，由 Agent 按需读取；
+值的 idle read/update、文件正文自动解析、音视频转写或原生音视频输入、流式 token、HA 或 durable queue。
+普通文件、语音和视频按[输入文件附件](#输入文件附件)保存原件并提供本地路径，由 Agent 按需读取；
 普通 Turn 的结构化本轮文件可在终态卡片中按需发送。普通图片
 和富文本图片按 [ADR 0015](adr/0015-support-native-image-inputs-for-message-and-quote.md)
 作为原生视觉输入支持。
@@ -991,7 +991,7 @@ depth=0，允许内嵌 depth=1..3；depth>3 或 SDK `max_depth_exceeded` 整条�
 1.4.0 新增的顶层 `post.files` 位于 locale AST 之外；普通文件会进入资源描述符，
 文件夹只渲染可见标签而没有资源描述符。当前消息因此直接检查公开
 `PostContent.post` 的顶层附件区，按 [ADR 0090](adr/0090-retain-input-attachments-independently-of-native-execution.md)
-准确选择普通文件；文件夹、无法解释的附件区和音视频仍明确拒绝。升级 Channel SDK 时必须
+准确选择普通文件；文件夹和无法解释的附件区仍明确拒绝。升级 Channel SDK 时必须
 重跑根消息契约测试，原生行为修复后删除这段兼容逻辑。
 
 同一固定 SDK 还会丢掉非话题首层引用的 `ReplyRef`，因为它用
@@ -1001,7 +1001,7 @@ depth=0，允许内嵌 depth=1..3；depth>3 或 SDK `max_depth_exceeded` 整条�
 Channel SDK 公开 typed fetch 读取：文本/富文本/其他结构化类型使用归一化
 可见文本，卡片使用下述原始内容适配，合并转发使用 SDK 公共 typed 树和渲染，再施加
 ADR 0064 的全包边界；
-普通 `image` 与 `post` 图片读取真实像素，准确引用中的普通文件按输入附件规则下载原件；
+普通 `image` 与 `post` 图片读取真实像素，准确引用中的普通文件、语音和视频按输入附件规则下载原件；
 其他资源类型在内部 rich projection 保留公开 exact key 与元数据，模型可见 wire 只保留
 类型、名称、时长等可推理信息，
 `system`/未知类型 fail closed。
@@ -1090,8 +1090,11 @@ prompt 会线性放大该风险。Pilot 基于受控用户、低频小图接受�
 ### 输入文件附件
 
 按 [ADR 0090](adr/0090-retain-input-attachments-independently-of-native-execution.md)，当前消息和
-准确逐条引用中的 `file`、选中富文本版本的文件节点及顶层 `post.files` 下载为原件。
+准确逐条引用中的 `file`、`audio`、`media`、选中富文本版本的对应节点及顶层 `post.files` 下载为原件。
 合并转发子项、文件夹、云文档链接不纳入；图片逻辑独立。
+语音和视频与文件共用同一条路径：飞书没有给出文件名时使用 `voice.opus`、`video.mp4`；视频封面不作为图片输入。
+Netizen 不转写、不抽帧，也不使用后端的原生音频输入，由 Agent 用自己的工具处理原件。
+单独发送的语音和单独发送的文件一样没有正文，是否按语音内容执行由 Agent 判断，附件说明不为它另加解释。
 原始对象继续提供资源和来源身份；typed AST 副本只移除真实文件标签后交给原有正文、
 命令、Skill 和 @ 投影，字面文件标签不变，文件名不触发 Skill。无正文的文件输入也正常
 交付，不增加强制追问。控制命令不能附带图片或文件，Goal objective 不扩展附件支持。

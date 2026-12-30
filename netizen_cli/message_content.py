@@ -56,13 +56,12 @@ STRUCTURED_TYPES = frozenset(
         "hongbao",
     }
 )
+FILE_RESOURCE_TYPES = {"file": "file", "audio": "audio", "media": "video"}
 METADATA_TYPES = frozenset(
     {
         "image",
-        "file",
+        *FILE_RESOURCE_TYPES,
         "folder",
-        "audio",
-        "media",
         "sticker",
         "share_chat",
         "share_user",

@@ -9,7 +9,7 @@ import unittest
 
 from lark_channel import (
     AudioContent, FileContent, InboundConfig, InboundPipeline, PolicyConfig, PolicyGate,
-    MergeForwardContent, PostContent, ResourceDescriptor,
+    MediaContent, MergeForwardContent, PostContent, ResourceDescriptor,
 )
 from lark_channel.channel.normalize.pipeline import PipelineConfig, PipelineDeps
 
@@ -25,9 +25,14 @@ from netizen_cli.task_text import project_task_text
 
 
 def message(kind="file", *, key="file_one", name="report.pdf", post=None, resources=None):
-    content = (PostContent(post=post) if kind == "post" else
-               FileContent(file_key=key, file_name=name) if kind == "file" else
-               {"audio": AudioContent, "merge_forward": MergeForwardContent}[kind]())
+    if kind == "post":
+        content = PostContent(post=post)
+    elif kind == "audio":
+        content = AudioContent(file_key=key)
+    elif kind == "merge_forward":
+        content = MergeForwardContent()
+    else:
+        content = {"file": FileContent, "media": MediaContent}[kind](file_key=key, file_name=name)
     return FakeMessage("unchanged", message_id="om_one", raw_content_type=kind,
                        content=content, resources=resources)
 
@@ -108,7 +113,10 @@ class FileReferenceTest(unittest.TestCase):
     def test_standalone_files_use_intrinsic_key_and_exact_source(self):
         references = file_references(message(), source="quoted_message")
         self.assertEqual(references, (ref(source="quoted_message"),))
-        self.assertEqual(file_references(message("audio"), source="quoted_message"), ())
+        self.assertEqual(file_references(message("audio"), source="quoted_message"),
+                         (ref(source="quoted_message", name="voice.opus"),))
+        self.assertEqual(file_references(message("media", name="clip.mov"), source="quoted_message"),
+                         (ref(source="quoted_message", name="clip.mov"),))
         self.assertEqual(file_references(message("merge_forward"), source="current_message"), ())
         with self.assertRaises(FileInputError):
             file_references(message(), source="supplemental_message")
@@ -119,6 +127,15 @@ class FileReferenceTest(unittest.TestCase):
             message(resources=[ResourceDescriptor(type="file", file_key="different")]),
             message(resources=[ResourceDescriptor(type="file", file_key="file_one", file_name="other.pdf")]),
             message(resources=[ResourceDescriptor(type="image", file_key="file_one")]),
+            message("audio", key=""),
+            message("media", key=" "),
+            message("audio", resources=[ResourceDescriptor(type="file", file_key="file_one")]),
+            message("media", resources=[ResourceDescriptor(type="video", file_key="other")]),
+            message("post", post={"content": [[{"tag": "media", "image_key": "cover"}]]}),
+            message("post", post={"content": [[{"tag": "audio", "file_key": "same"}]]},
+                    resources=[ResourceDescriptor(type="video", file_key="same")]),
+            message("post", post={"content": [[{"tag": "audio", "file_key": "same"},
+                                               {"tag": "media", "file_key": "same"}]]}),
         ]
         missing = message()
         missing.id = ""
@@ -130,18 +147,25 @@ class FileReferenceTest(unittest.TestCase):
 
     def test_visible_v2_first_locale_and_top_zone_define_selection(self):
         post = {
-            "zh_cn": {"content": [[{"tag": "file", "file_key": "old"}]],
-                      "content_v2": [[{"tag": "file", "file_key": "visible", "file_name": "visible.txt"}]]},
-            "en_us": {"content": [[{"tag": "file", "file_key": "hidden"}]]},
+            "zh_cn": {"content": [[{"tag": "file", "file_key": "old"},
+                                   {"tag": "audio", "file_key": "old_audio"}]],
+                      "content_v2": [[{"tag": "file", "file_key": "visible", "file_name": "visible.txt"},
+                                      {"tag": "audio", "file_key": "voice"},
+                                      {"tag": "media", "file_key": "clip", "file_name": "clip.mov"}]]},
+            "en_us": {"content": [[{"tag": "file", "file_key": "hidden"},
+                                   {"tag": "media", "file_key": "hidden_video"}]]},
             "files": [{"file_key": "top", "file_name": "top.txt"},
                       {"file_key": "visible", "file_name": "visible.txt"}],
         }
         item = message("post", post=post, resources=[
             ResourceDescriptor(type="file", file_key="hidden"),
             ResourceDescriptor(type="file", file_key="old"),
+            ResourceDescriptor(type="video", file_key="hidden_video"),
+            ResourceDescriptor(type="audio", file_key="old_audio"),
         ])
         self.assertEqual(post_supported_refs(item), (
-            ref("visible", name="visible.txt"), ref("top", name="top.txt"),
+            ref("visible", name="visible.txt"), ref("voice", name="voice.opus"),
+            ref("clip", name="clip.mov"), ref("top", name="top.txt"),
         ))
 
     def test_invalid_top_zone_and_visible_folders_fail_even_without_descriptors(self):
@@ -164,10 +188,11 @@ class FileReferenceTest(unittest.TestCase):
         ]]})
         self.assertEqual(file_references(item, source="current_message"), ())
         self.assertIs(file_free_message(item), item)
-        with self.assertRaises(FileInputError):
-            file_references(message("post", post={}, resources=[
-                ResourceDescriptor(type="file", file_key="a"),
-            ]), source="current_message")
+        for kind in ("file", "audio", "video"):
+            with self.subTest(kind=kind), self.assertRaises(FileInputError):
+                file_references(message("post", post={}, resources=[
+                    ResourceDescriptor(type=kind, file_key="a"),
+                ]), source="current_message")
 
 
 class SdkFileEntryTest(unittest.IsolatedAsyncioTestCase):
@@ -199,18 +224,20 @@ class SdkFileEntryTest(unittest.IsolatedAsyncioTestCase):
         assert result is not None
         return result
 
-    async def test_plain_group_and_topic_file_still_require_real_mention(self):
+    async def test_plain_group_and_topic_attachments_still_require_real_mention(self):
         for topic in (False, True):
-            with self.subTest(topic=topic):
-                item = await self.normalized(
-                    "file", {"file_key": "file_fixture", "file_name": "report.pdf"}, topic=topic,
-                )
-                self.assertEqual(file_references(item, source="current_message"), (
-                    FileReference("current_message", "om_fixture", "file_fixture", "report.pdf"),
-                ))
-                decision = self.gate.evaluate(item)
-                self.assertFalse(decision.allowed)
-                self.assertEqual(decision.reason, "policy_no_mention")
+            for kind, name in (("file", "report.pdf"), ("audio", "voice.opus"), ("media", "video.mp4")):
+                with self.subTest(topic=topic, kind=kind):
+                    content = {"file_key": "file_fixture"}
+                    if kind == "file":
+                        content["file_name"] = name
+                    item = await self.normalized(kind, content, topic=topic)
+                    self.assertEqual(file_references(item, source="current_message"), (
+                        FileReference("current_message", "om_fixture", "file_fixture", name),
+                    ))
+                    decision = self.gate.evaluate(item)
+                    self.assertFalse(decision.allowed)
+                    self.assertEqual(decision.reason, "policy_no_mention")
 
     async def test_mixed_post_keeps_files_body_and_exact_group_or_topic_identity(self):
         content = {
@@ -258,16 +285,19 @@ class FileFreeMessageTest(unittest.IsolatedAsyncioTestCase):
         return result
 
     async def test_real_attachments_removed_without_changing_literal_labels_or_commands(self):
+        literal = '/side $real explain <file key="literal" name="$literal"/> [media:x] <audio key="y"/>'
         post = {"zh_cn": {"content": [[
-            {"tag": "text", "text": '/side $real explain <file key="literal" name="$literal"/>'},
+            {"tag": "text", "text": literal},
             {"tag": "file", "file_key": "inline", "file_name": "$untrusted-inline.txt"},
+            {"tag": "audio", "file_key": "actual_audio"},
+            {"tag": "media", "file_key": "actual_video", "image_key": "cover"},
         ]]}, "files": [{"file_key": "top", "file_name": "$untrusted-top.txt"}]}
         original = await self.normalized(post)
         saved = deepcopy(original)
         view = file_free_message(original, "ou_bot")
         self.assertIsNot(view, original)
         self.assertEqual(original, saved)
-        self.assertEqual(view.body_text, '/side $real explain <file key="literal" name="$literal"/>')
+        self.assertEqual(view.body_text, literal)
         self.assertEqual(view.content_text, view.body_text)
         self.assertNotIn("$untrusted", view.body_text)
         self.assertFalse(view.resources)
