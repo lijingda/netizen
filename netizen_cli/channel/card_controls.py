@@ -31,7 +31,8 @@ from ..cards import (
     sessions_delete_binding_card,
     rename_binding_card,
 )
-from .messages import chat_kind_from_mode
+from .messages import read_chat_kind
+from ..cards.callbacks import CardLookupError
 from ..cards.defaults import decode_defaults_action
 from ..defaults import DefaultConfigurationError
 from ..runtime.contracts import (
@@ -92,13 +93,13 @@ class CardControlChannel(TurnFileChannel):
             if getattr(action, "tag", None) != "button" or not message_id or not chat_id or not operator:
                 raise CardActionError("默认会话配置回调缺少真实卡片或操作者。")
             fetched = await self._channel.fetch_message(message_id)
-            chat_kind = chat_kind_from_mode(await self._channel.get_chat_mode(chat_id))
+            chat_kind = await read_chat_kind(self._channel, chat_id)
             scope = scope_from_fetched_card(
                 app_id=self._app_id, callback_chat_id=chat_id,
                 fetched_message=fetched, chat_type=chat_kind,
             )
             if chat_kind is None:
-                raise CardActionError("无法确认默认配置所属聊天的类型，请重新打开 /defaults。")
+                raise CardLookupError(CardLookupError.CHAT_INFO)
             request = decode_defaults_action(
                 scope, getattr(action, "value", None), getattr(action, "form_value", None),
                 form_view=self._session_form,
@@ -115,6 +116,8 @@ class CardControlChannel(TurnFileChannel):
                 )
         except (BackendUnsupported, CardActionError, DefaultConfigurationError, ProjectError, ModelCatalogError) as error:
             notice, failed = str(error), True
+            if isinstance(error, CardLookupError):
+                notice += "请重新发送 /defaults。"
         except Exception as error:
             logger.warning("default configuration callback failed", extra={"error_type": type(error).__name__})
             notice, failed = "默认会话配置操作未能确认，请重新打开 /defaults 查看。", True

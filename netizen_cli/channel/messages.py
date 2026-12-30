@@ -6,6 +6,8 @@ from collections.abc import Mapping
 
 from lark_channel import SendResult
 
+from .ports import ReplyChannel
+
 
 def public_chat_kind(chat_info: object) -> str | None:
     """Classify public ChatInfo, keeping chat visibility separate from mode."""
@@ -21,6 +23,14 @@ def chat_kind_from_mode(chat_mode: str | None) -> str | None:
     if chat_mode in {"group", "topic"}:
         return "group"
     return "p2p" if chat_mode == "p2p" else None
+
+
+async def read_chat_kind(channel: ReplyChannel, chat_id: str) -> str | None:
+    """Read the chat type; the SDK returns None for a failed lookup, so read that once more."""
+    mode = await channel.get_chat_mode(chat_id)
+    if mode is None:
+        mode = await channel.get_chat_mode(chat_id)
+    return chat_kind_from_mode(mode)
 
 
 def _object_field(value: object, name: str) -> object | None:

@@ -3803,10 +3803,13 @@ value 的 Scope envelope，因此提交时通过 Channel SDK 的公开
 区分单聊和群聊，SDK 将成功结果缓存 24 小时。固定 SDK 在 P2P 上可能返回 `chat_type=unknown`、
 `chat_mode=p2p`；`chat_type=private/public` 是群可见性，不能当作私聊。公开
 `chat_mode=group/topic` 均归一化为群聊，`p2p` 才是私聊；定时管理与 Channel 共用
-这一判断。查询失败或模式未知即 fail closed，不增加
-card-session 状态。管理表单把 alias 与 revision 编码进静态下拉选项，不依赖固定
-Channel SDK 尚未透传的单选 change option，也不读取原始回调。Projects 卡片动作只
-执行短 SQLite 事务，不获取 Codex Turn 锁。
+这一判断。SDK 只把查询失败写入日志并返回空值，因此卡片和原生请求通知读到空值时立即再读一次，
+不等待也不继续重试；仍为空或模式未知即 fail closed，不增加 card-session 状态。读取原卡片或
+聊天类型失败时，提示说明没有读到飞书信息、本次操作没有执行，再按入口给出下一步：表单会被错误卡
+替换的入口请用户重新发送命令，定时任务卡保留输入并可原样重试。
+
+管理表单把 alias 与 revision 编码进静态下拉选项，不依赖固定 Channel SDK 尚未透传的单选
+change option，也不读取原始回调。Projects 卡片动作只执行短 SQLite 事务，不获取 Codex Turn 锁。
 
 ### 可重复动作与传输去重
 

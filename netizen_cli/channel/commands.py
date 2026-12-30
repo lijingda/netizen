@@ -26,7 +26,8 @@ from ..cards import (
     delete_binding_card,
     rename_binding_card,
 )
-from .messages import chat_kind_from_mode
+from .messages import read_chat_kind
+from ..cards.callbacks import CardLookupError
 from ..cards.status import (
     context_usage_line, model_status_lines, decode_status_command, session_status_card,
 )
@@ -100,9 +101,9 @@ class CommandChannel(CardControlChannel):
             # Establish the real reply location before any further I/O. Chat
             # type is also required for /config and /status inside topics.
             origin = replace(origin, conversation=_CardReplyConversation(topic_id))
-            chat_kind = chat_kind_from_mode(await self._channel.get_chat_mode(chat_id))
+            chat_kind = await read_chat_kind(self._channel, chat_id)
             if chat_kind not in {"p2p", "group"}:
-                raise CardActionError("无法判断状态卡所在聊天类型，请重新发送 /status。")
+                raise CardLookupError(CardLookupError.CHAT_INFO)
             scope = scope_from_fetched_card(
                 app_id=self._app_id, callback_chat_id=chat_id,
                 fetched_message=fetched, chat_type=chat_kind,
@@ -135,6 +136,8 @@ class CommandChannel(CardControlChannel):
                     raise CardActionError("状态卡与当前 Side 话题不一致，本次未执行。")
                 renewed_card = decoded.card(self._policy.declaration)
                 await self._control(origin, decoded.command, expected_binding_id=decoded.target_id)
+        except CardLookupError as error:
+            await self._report_input_error(origin, InvalidInteraction(f"{error}请重新发送 /status。"))
         except CardActionError as error:
             await self._report_input_error(origin, InvalidInteraction(str(error)))
         except Exception as error:

@@ -28,6 +28,7 @@ from ..cards import (
     error_card,
     goal_card,
 )
+from ..cards.callbacks import CardLookupError
 from .messages import _send_result_error_code
 from ..file_inputs import FileInputError
 from ..defaults import DefaultConfigurationError
@@ -248,7 +249,9 @@ class ChannelReplies(ChannelState):
             intent.settings_section if intent is not None else None
         )
         detail = str(error) if isinstance(error, CardActionError) else describe_error(error)
-        if isinstance(error, ModelCatalogError) and intent is not None:
+        if isinstance(error, CardLookupError):
+            detail += "请重新发送命令，打开新卡片再试。"
+        elif isinstance(error, ModelCatalogError) and intent is not None:
             command = {CardControlName.CREATE_BINDING: "/new", CardControlName.CONFIGURE_BINDING: "/config"}.get(intent.name)
             if command:
                 detail += f"发送 {command} 可重新打开表单。"

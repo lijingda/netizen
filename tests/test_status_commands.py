@@ -127,6 +127,16 @@ class StatusCommandsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(self.channel.updates), 1)
                 self.assertEqual(without_nonces(self.channel.updates[0][1]), without_nonces(card))
 
+    async def test_status_chat_lookup_failure_does_not_run_command(self):
+        _, card = await self.panel(thread_id="omt_private")
+        self.channel.chat_types["oc_direct"] = None
+        await self.app.handle_card_action(self.event(card, "停止"))
+        self.assertEqual(self.channel.chat_mode_calls, ["oc_direct"] * 2)
+        self.assertEqual(self.runtime.stop_calls, [])
+        self.assertEqual(self.channel.updates, [])
+        self.assertEqual(self.channel.reply_targets[-1].conversation.thread_id, "omt_private")
+        self.assertIn("暂时无法从飞书读取聊天信息，本次操作没有执行。请重新发送 /status。", self.channel.replies[-1][1])
+
     async def test_callback_preserves_chat_type_and_reply_location_for_all_scopes(self):
         for chat_type, topic in (("p2p", None), ("group", None), ("p2p", "omt_private"), ("group", "omt_group")):
             with self.subTest(chat_type=chat_type, topic=topic):

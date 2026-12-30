@@ -82,6 +82,10 @@ class CardActionError(ValueError):
     pass
 
 
+class CardLookupError(CardActionError):
+    CHAT_INFO = "暂时无法从飞书读取聊天信息，本次操作没有执行。"
+
+
 class TurnFileCardLimitError(CardActionError):
     pass
 
@@ -149,7 +153,7 @@ def scope_from_fetched_card(
     elif chat_type == "group":
         kind = ScopeKind.GROUP
     else:
-        raise CardActionError("无法判断卡片来自单聊还是群聊。")
+        raise CardLookupError(CardLookupError.CHAT_INFO)
     return FeishuScope(app_id, callback_chat_id, kind)
 
 
@@ -173,7 +177,7 @@ def _fetched_card_item(
     fetched_message: Any,
 ) -> Mapping[str, Any]:
     if not isinstance(fetched_message, Mapping):
-        raise CardActionError("无法读取卡片原消息。")
+        raise CardLookupError("暂时无法从飞书读取卡片原消息，本次操作没有执行。")
     data = fetched_message.get("data")
     if not isinstance(data, Mapping):
         raise CardActionError("卡片原消息缺少 data。")

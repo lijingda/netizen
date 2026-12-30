@@ -26,7 +26,7 @@ from ..cards import (
     fetched_card_topic_id,
     scope_from_fetched_card,
 )
-from .messages import chat_kind_from_mode
+from .messages import read_chat_kind
 from .topics import TopicPublishError, complete_fresh_topic, send_topic_message
 from ..cards.chat_target import ChatSearchSnapshot
 from ..cards.fork import (
@@ -167,7 +167,7 @@ class ForkChannel(SideChannel):
                 raise CardActionError("分支卡片回调缺少真实卡片或操作者。")
             fetched = await self._channel.fetch_message(message_id)
             topic_id = fetched_card_topic_id(callback_chat_id=chat_id, fetched_message=fetched)
-            chat_kind = None if topic_id is not None else chat_kind_from_mode(await self._channel.get_chat_mode(chat_id))
+            chat_kind = None if topic_id is not None else await read_chat_kind(self._channel, chat_id)
             scope = scope_from_fetched_card(app_id=self._app_id, callback_chat_id=chat_id,
                 fetched_message=fetched, chat_type=chat_kind)
             if self._bindings.side_topic_for_message(
