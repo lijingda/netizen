@@ -10,6 +10,7 @@ from netizen_cli.backends import BackendDeclaration, BackendPolicy, CapabilityIt
 from netizen_cli.blocking_requests import Approval, Decision, PermissionOption, RequestForm, RequestTarget
 from netizen_cli.cards.reply import TURN_FILE_CARD_JSON_LIMIT_BYTES
 from netizen_cli.domain import FeishuScope, ScopeKind
+from netizen_cli.group_access import GroupAccessRule, GroupAccessService
 from netizen_cli.runtime.turn_start import StartedTurn
 from tests.support.channel_cards import elements
 from tests.support.channel_fixtures import channel_fixture
@@ -75,6 +76,15 @@ class BlockingRequestsTest(unittest.IsolatedAsyncioTestCase):
         value = elements(card.card, "button")[button]["behaviors"][0]["value"].copy()
         return SimpleNamespace(message_id=mid, chat_id=chat, operator=SimpleNamespace(open_id="ou_clicker", display_name="Clicker"),
                                action=SimpleNamespace(value=value, form_value=form))
+
+    async def test_direct_request_retries_chat_lookup_on_post_and_click(self):
+        self.f.app._group_access = GroupAccessService(GroupAccessRule("only"))
+        self.f.channel.get_chat_mode = AsyncMock(side_effect=[None, "p2p", None, "p2p"])
+        task, mid, card, _ = await self.ask()
+        await self.f.app.handle_card_action(self.event(mid, card))
+        self.assertEqual(self.f.channel.get_chat_mode.await_count, 4)
+        async with asyncio.timeout(3):
+            self.assertEqual(await task, Decision("selected", option_id="native-yes"))
 
     async def test_approval_and_repost_keep_one_decision_without_new_input(self):
         with patch.object(type(self.f.management), "question_mention_enabled", True):

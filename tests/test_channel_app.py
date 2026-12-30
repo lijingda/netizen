@@ -44,6 +44,7 @@ from netizen_cli.channel.reply_events import PresentationKey
 from tests.support.reply_events import open_card
 from netizen_cli.turn_files import summarize_file_evidence
 from netizen_cli.channel import constants as channel_constants
+from netizen_cli.channel.messages import read_chat_kind
 from netizen_cli.channel.session_pages import SessionCardPage
 from netizen_cli.channel import input_preparation
 from netizen_cli.channel import reactions, reply_presenter
@@ -6569,6 +6570,51 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(binding.task_feedback, BindingTaskFeedback(progress_card_enabled=True))
         self.assertIsNone(binding.native_thread_id)
         self.assertEqual(self.runtime.submit_calls, [])
+
+    async def test_read_chat_kind_retries_only_a_missing_mode_once(self) -> None:
+        for modes, expected in (
+            (["topic"], "group"), ([None, "p2p"], "p2p"),
+            ([None, None], None), (["unsupported"], None),
+        ):
+            with self.subTest(modes=modes):
+                self.channel.get_chat_mode = AsyncMock(side_effect=modes)
+                self.assertEqual(await read_chat_kind(self.channel, "oc_chat"), expected)
+                self.assertEqual(self.channel.get_chat_mode.await_count, len(modes))
+
+    async def test_new_form_recovers_from_one_missing_chat_mode(self) -> None:
+        await self.app.handle_message(FakeMessage("/new", message_id="om_picker"))
+        event = direct_card_event(self.channel, new_form_values(self.channel.replies[-1][1]))
+        self.channel.get_chat_mode = AsyncMock(side_effect=[None, "p2p"])
+        await self.app.handle_card_action(event)
+        scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
+        binding, = scope_bindings(self.store, scope.key)
+        (message_id, card), = self.channel.updates
+        self.assertEqual(message_id, event.message_id)
+        self.assertIn("会话创建成功", str(card))
+        self.assertIn(binding.short_id, str(card))
+
+    async def test_new_form_lookup_failure_stops_before_creation(self) -> None:
+        await self.app.handle_message(FakeMessage("/new", message_id="om_picker"))
+        form = new_form_values(self.channel.replies[-1][1])
+        scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
+        for missing, cause in (("mode", "聊天信息"), ("message", "卡片原消息")):
+            with self.subTest(missing=missing):
+                event = direct_card_event(self.channel, form, message_id=f"om_{missing}")
+                if missing == "message":
+                    self.channel.fetched_messages[event.message_id] = None
+                self.channel.chat_types[event.chat_id] = None
+                self.channel.chat_mode_calls.clear()
+                with patch.object(self.channel, "fetch_message", wraps=self.channel.fetch_message) as fetch:
+                    await self.app.handle_card_action(event)
+                fetch.assert_awaited_once_with(event.message_id)
+                self.assertEqual(self.channel.chat_mode_calls, [event.chat_id] * (2 if missing == "mode" else 0))
+                self.assertEqual(scope_bindings(self.store, scope.key), [])
+                self.assertEqual(self.runtime.resolve_model_settings_calls, [])
+                self.assertEqual(self.runtime.submit_calls, [])
+                message_id, card = self.channel.updates[-1]
+                self.assertEqual(message_id, event.message_id)
+                notices = [item["content"] for item in _elements(card, "plain_text")]
+                self.assertIn(f"暂时无法从飞书读取{cause}，本次操作没有执行。请重新发送命令，打开新卡片再试。", notices)
 
     async def test_new_form_creates_lazy_configured_binding_in_exact_topic(self) -> None:
         await self.app.handle_message(

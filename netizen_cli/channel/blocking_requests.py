@@ -13,7 +13,7 @@ from ..blocking_requests import Approval, Decision, PendingRequest
 from ..cards import CardActionError, scope_from_fetched_card
 from ..cards.blocking_requests import read_decision, request_card, submitted_card
 from .app_values import _CardReplyConversation, _CardReplyTarget, _message_id, _message_turn_owner_id
-from .messages import chat_kind_from_mode
+from .messages import read_chat_kind
 from .question_inputs import CardAnswerOrigin, card_answer_sender, card_operator_identity, fetch_exact_card
 from .questions import QuestionChannel
 from .topics import validate_topic_message
@@ -68,7 +68,7 @@ class BlockingRequestChannel(QuestionChannel):
                 return
         rule, _ = self._group_access.snapshot()
         if not rule.allows(scope.chat_id, None):
-            kind = chat_kind_from_mode(await self._channel.get_chat_mode(scope.chat_id))
+            kind = await read_chat_kind(self._channel, scope.chat_id)
             if not self._group_access.snapshot()[0].allows(scope.chat_id, kind):
                 return
         if not item.waiting or not self._owns_request(item):
@@ -94,7 +94,7 @@ class BlockingRequestChannel(QuestionChannel):
                 fetched = await fetch_exact_card(self._channel, mid)
                 if fetched is None:
                     raise CardActionError("无法核实卡片的位置，请从原卡片提交。")
-                kind = chat_kind_from_mode(await self._channel.get_chat_mode(chat))
+                kind = await read_chat_kind(self._channel, chat)
                 try:
                     scope = scope_from_fetched_card(app_id=self._app_id, callback_chat_id=chat, fetched_message=fetched, chat_type=kind)
                 except CardActionError as error:

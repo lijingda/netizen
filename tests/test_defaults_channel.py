@@ -322,6 +322,18 @@ class DefaultsChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.store.defaults.exact("cli_test", "oc_group"))
         self.assertIn("尚未配置", str(self.channel.updates[-1][1]))
 
+    async def test_defaults_chat_lookup_failure_preserves_configuration(self):
+        saved = self.save(chat_id="oc_group")
+        for topic in (None, "omt_config"):
+            with self.subTest(topic=topic):
+                card = await self.app._defaults_card(self.app._scope(self.message(thread_id=topic)))
+                event = self.card_event(value=callback(card, "删除默认配置"), topic_id=topic)
+                with patch.object(self.channel, "get_chat_mode", return_value=None) as lookup:
+                    await self.app.handle_card_action(event)
+                self.assertEqual(lookup.await_count, 2)
+                self.assertEqual(self.store.defaults.exact("cli_test", "oc_group"), saved)
+                self.assertIn("暂时无法从飞书读取聊天信息，本次操作没有执行。请重新发送 /defaults。", str(self.channel.updates.pop()))
+
     async def test_defaults_stale_form_cannot_overwrite_newer_configuration(self):
         saved = self.save(chat_id="oc_group")
         scope = self.app._scope(self.message())

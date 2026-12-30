@@ -308,6 +308,15 @@ class PersistentForkChannelTest(unittest.IsolatedAsyncioTestCase):
             chat_type="group", mentioned_bot=False))
         self.assertEqual(len(self.channel.replies), 1)
 
+    async def test_fork_chat_lookup_failure_stops_before_creation(self):
+        self.scope = self.main_scope()
+        self.source = self.main_current(scope=self.scope)
+        self.channel.chat_types[self.scope.chat_id] = None
+        await self.app.handle_card_action(self.confirm_event())
+        self.assertEqual(self.channel.chat_mode_calls, [self.scope.chat_id] * 2)
+        self.runtime.fork_exact.assert_not_awaited()
+        self.assertIn("暂时无法从飞书读取聊天信息，本次操作没有执行。请重新发送命令，打开新卡片再试。", self.updates_text())
+
     async def test_failed_callback_redraw_reports_once_without_replaying_creation(self):
         event = self.confirm_event()
         for error in (CardActionError("来源会话已变化"), RuntimeError("创建结果未确认")):

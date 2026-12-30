@@ -260,6 +260,23 @@ class ScheduleCardRetryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len((await self.fixture.store.schedules.list(app_id="app"))), 1)
         self.assertIn("计划已保存", str(self.fixture.channel.updates[-1]))
 
+    async def test_schedule_chat_lookup_failure_keeps_form_for_in_place_retry(self):
+        self.scope = FeishuScope("app", "oc_group", ScopeKind.GROUP)
+        self.fixture.channel.fetched_messages["om_card"]["data"]["items"][0]["thread_id"] = None
+        form = self.new_form()
+        with patch.object(self.fixture.channel, "get_chat_mode", return_value=None) as lookup:
+            await self.push(form=form)
+        self.assertEqual(lookup.await_count, 2)
+        self.assertFalse(await self.fixture.store.schedules.list(app_id="app"))
+        notice = str(self.fixture.channel.updates[-1])
+        self.assertIn("暂时无法从飞书读取聊天信息，本次操作没有执行。", notice)
+        self.assertNotIn("重新发送命令", notice)
+        restored = self.restored_form()
+        self.assertEqual(decode_schedule_action(scope=self.scope, value=None, form=restored),
+                         decode_schedule_action(scope=self.scope, value=None, form=form))
+        await self.push(form=restored)
+        self.assertEqual(len(await self.fixture.store.schedules.list(app_id="app")), 1)
+
     async def test_scope_lookup_failure_only_restores_ui_then_revalidates_before_write(self):
         form = self.new_form()
         fetch = self.fixture.channel.fetch_message

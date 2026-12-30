@@ -274,17 +274,20 @@ class QuestionChannelTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(expected, content)
 
     async def test_scope_verification_errors_preserve_valid_answer_and_explain_recovery(self):
-        for failure in ("unknown-chat-type", "message-chat-mismatch"):
-            with self.subTest(failure=failure):
+        chat_error = "暂时无法从飞书读取聊天信息，本次操作没有执行。"
+        for mode, reads, reason in (
+            (None, 2, chat_error),
+            ("unsupported", 1, chat_error),
+            ("p2p", 1, "卡片原消息与回调聊天不一致"),
+        ):
+            with self.subTest(mode=mode):
                 event = self.event()
-                self.channel.chat_types[self.scope.chat_id] = "p2p"
-                if failure == "unknown-chat-type":
-                    self.channel.chat_types[self.scope.chat_id] = "unsupported"
-                    reason = "无法判断卡片来自单聊还是群聊"
-                else:
+                self.channel.chat_types[self.scope.chat_id] = mode
+                self.channel.chat_mode_calls.clear()
+                if mode == "p2p":
                     self.channel.fetched_messages["om_question"]["data"]["items"][0]["chat_id"] = "oc_other"
-                    reason = "卡片原消息与回调聊天不一致"
                 await self.app.handle_card_action(event)
+                self.assertEqual(self.channel.chat_mode_calls, [self.scope.chat_id] * reads)
                 self.assertEqual(self.runtime.capture_calls, [])
                 self.assertEqual(self.runtime.submit_calls, [])
                 self.assertEqual(self.channel.send_calls, [])

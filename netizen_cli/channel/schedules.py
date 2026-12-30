@@ -29,7 +29,7 @@ from ..cards import (
     scope_from_fetched_card,
 )
 from ..group_access import GroupAccessRule, GroupNotEnabled
-from .messages import chat_kind_from_mode, public_chat_kind as _public_chat_kind
+from .messages import read_chat_kind, public_chat_kind as _public_chat_kind
 from .topics import TopicPublishError, complete_fresh_topic, send_topic_message
 from ..cards.scheduled import (
     decode_schedule_action,
@@ -437,7 +437,7 @@ class ScheduleChannel(SessionToolChannel):
                 raise CardActionError("定时任务卡片回调缺少消息或操作者。")
             fetched = await self._channel.fetch_message(message_id)
             topic_id = fetched_card_topic_id(callback_chat_id=chat_id, fetched_message=fetched)
-            chat_kind = None if topic_id is not None else chat_kind_from_mode(await self._channel.get_chat_mode(chat_id))
+            chat_kind = None if topic_id is not None else await read_chat_kind(self._channel, chat_id)
             scope = scope_from_fetched_card(app_id=self._app_id, callback_chat_id=chat_id, fetched_message=fetched, chat_type=chat_kind)
             decoded = decode_schedule_action(scope=scope, form_view=self._session_form, value=getattr(action, "value", None), form=getattr(action, "form_value", None))
             payload = decoded.payload
