@@ -137,7 +137,7 @@ class MessageMaterialInputTest(unittest.IsolatedAsyncioTestCase):
             bindings=self.store,
             projects=self.projects,
             management=self.management,
-            attachment_store=AttachmentStore(root / "attachments"),
+            attachment_store=AttachmentStore(root.resolve() / "attachments"),
         )
 
     async def asyncTearDown(self) -> None:
