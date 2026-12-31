@@ -12,7 +12,7 @@ from markdown_it import MarkdownIt
 import yaml
 
 
-BUILTIN_SKILL_NAMES = ("netizen-user-guide", "netizen-lark", "netizen-bulk-sessions")
+BUILTIN_SKILL_NAMES = ("netizen-user-guide", "netizen-lark", "netizen-admin")
 
 
 class BuiltinSkillError(RuntimeError):
@@ -65,7 +65,7 @@ def validate_builtin_skills(source_root: Path) -> Path:
         skill = raw_root / name
         if skill.is_symlink() or not skill.is_dir():
             raise BuiltinSkillError(f"built-in Skill is unavailable: {skill}")
-        if name == "netizen-bulk-sessions" and not (skill / "scripts/bulk_sessions.py").is_file():
+        if name == "netizen-admin" and not (skill / "scripts/netizen_admin.py").is_file():
             raise BuiltinSkillError(f"missing Admin Skill script: {skill}")
         entry = skill / "SKILL.md"
         if entry.is_symlink():

@@ -3197,7 +3197,7 @@ type 为 user 后仍须管理员确认及服务端授权校验。当前用户资
 ### Agent 批量整理普通会话
 
 按 [ADR 0128](adr/0128-let-agents-manage-sessions-with-approved-limited-admin-sessions.md)，
-内置 [netizen-bulk-sessions](../skills/netizen-bulk-sessions/SKILL.md) 在明确要求批量整理时，用随包脚本调用
+内置 [netizen-admin](../skills/netizen-admin/SKILL.md) 在明确要求批量整理时，用随包脚本调用
 同一 Admin HTTP 接口。登录开始请求省略 `scope` 时沿用完整登录，显式值仅接受 `sessions`。
 范围从登录尝试带到内存 session，轮询不能修改。受限登录照常复核来源、限速、尝试有效性、
 管理员资格和成员代次，不写资料或飞书用户凭证。确认后返回范围与剩余秒数，从签发起
@@ -3208,8 +3208,9 @@ type 为 user 后仍须管理员确认及服务端授权校验。当前用户资
 其他路径（含页面、静态资源和新路由）一律 403 `scope_forbidden`，仍执行同源、能力和单项授权检查。
 飞书确认页不区分两种范围，范围约束不能防范同一账号主动发起完整登录。
 
-脚本只连接进程收到的实例地址，私有临时目录保存登录 cookie 和本次工作文件。退出时即使无法
-联系服务也移除本地凭据，保留清单与结果。列表逐页读取至游标耗尽，全部成功才交付 JSONL。
+脚本只连接进程收到的实例地址，私有临时目录保存登录 cookie 和本次工作文件。有效期内可连续执行
+多次操作，Agent 不主动退出，到期由服务端拒绝。用户要求退出时，即使无法联系服务也移除本地凭据，
+保留清单与结果。列表逐页读取至游标耗尽，全部成功才交付 JSONL。
 按完整 Binding ID 去重，每组 20 个查询，按操作分别生成只读清单。删除最多 100 项，归档或恢复
 最多 1000 项。清单固定实例地址、root、操作及每项的状态、原生 ID 和更新时间。Skill 须取得用户
 对具体清单的确认，删除单独确认。服务端只核验管理授权，不记录用户是否看过清单。
@@ -4169,7 +4170,7 @@ Channel command router，也不替代动态 `/help`。[内置清单与资源校�
 定位安装资源中的 `resources/skill-root/.agents/skills`；editable 使用安装时由对应 checkout 的 `skills/` 构建的同布局资源，不依赖 cwd、PATH 或实例目录。启动同一个 AsyncCodex
 后、创建或恢复 Thread 及开放 admission 前，校验内置文件树并用上述固定适配口注册额外
 目录；资源校验或注册失败即启动失败。兼容性 discovery 探针在隔离环境中检查内置
-`netizen-user-guide`、`netizen-lark`、`netizen-bulk-sessions` 的 catalog 唯一名称和精确文件路径，不把该检查作为
+`netizen-user-guide`、`netizen-lark`、`netizen-admin` 的 catalog 唯一名称和精确文件路径，不把该检查作为
 每次启动保证，也不覆盖用户同名 Skill 的原生解析规则。
 不写 `$CODEX_HOME/skills` 或用户 config.toml，不扫描全机实例，不回滚共享 Codex 状态。
 包卸载由包管理器清理该安装的内置资源；实例移除不删除共享安装，其他用户 Skills 仍由用户维护。

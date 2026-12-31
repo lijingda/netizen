@@ -23,7 +23,7 @@ from openai_codex.errors import InvalidRequestError
 from netizen_cli.admin.auth import AdminAuth, AdminSessionScope
 from netizen_cli.admin.feishu import DeviceChallenge, UserProfile, UserTokens
 from netizen_cli.admin.login import AdminLogin
-from netizen_cli.backends import BackendPolicy
+from netizen_cli.backends import BackendPolicy, BackendUnsupported
 from netizen_cli.admin.users import AdminIdentity, AdminUsers
 from netizen_cli.admin.errors import AdminWebError
 from netizen_cli.admin.transport import Request, Response
@@ -802,7 +802,7 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
 
 
     async def skill(self, *arguments, success=True, short_timeout=False, env=None):
-        script = Path(__file__).resolve().parents[2] / "skills/netizen-bulk-sessions/scripts/bulk_sessions.py"
+        script = Path(__file__).resolve().parents[2] / "skills/netizen-admin/scripts/netizen_admin.py"
         command = [sys.executable, "-I", "-B"]
         if short_timeout:
             # Exercise a real socket timeout without spending the 180 s production budget.
@@ -1058,6 +1058,30 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         await self.runner.close_listener()
         await self.skill("logout", "--work", work, success=False)
         self.assertFalse((work / "credential.json").exists())
+
+    async def test_admin_skill_on_a_backend_without_an_archive(self):
+        work = await self.skill_login()
+        self.management.policy = self.runner.application._backend_policy = BackendPolicy("agy")
+        query = self.management.query_sessions
+
+        async def read(**kwargs):
+            if kwargs["query"].inventory_state is SessionInventoryState.ARCHIVED:
+                raise BackendUnsupported("原生会话目录")
+            return await query(**kwargs)
+
+        self.management.query_sessions = read
+        self.management.runtime_by_id["binding-native"] = self.management._runtime("binding-native", 5)
+        ids = work / "ids"
+        ids.write_text("binding-native\nbinding-lazy")
+        await self.skill("export", "--work", work, "--state", "archived", success=False)
+        self.assertEqual((await self.skill("plan", "archive", "--work", work, "--ids", ids))["count"], 0)
+        plan = await self.skill("plan", "delete", "--work", work, "--ids", ids)
+        result = await self.skill("apply", "--work", work, plan["planPath"])
+        self.assertEqual(result["counts"]["done"], 2)
+        self.assertEqual([kind for kind, _ in self.management.calls], ["delete-materialized", "delete-lazy"])
+        # One approval covers further operations until it expires.
+        self.assertEqual((await self.skill("login-status", "--work", work))["state"], "authenticated")
+        self.assertEqual((await self.skill("plan", "delete", "--work", work, "--ids", ids))["count"], 2)
 
     def limited_session(self):
         return self.auth.issue_session(self.member.identity, source_ip="127.0.0.1",

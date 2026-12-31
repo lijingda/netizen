@@ -1,22 +1,27 @@
 ---
-name: netizen-bulk-sessions
+name: netizen-admin
 description: >-
   当用户要求一次归档、恢复或删除多个 Netizen 会话时使用：经管理员授权后，跨聊天查询并批量处理。
   只涉及一个会话时不用。
 ---
 
-# 批量管理 Netizen 会话
+# 管理当前 Netizen 实例
 
-用本 Skill 目录下的 `scripts/bulk_sessions.py` 完成全部操作，不要自行调用 Admin 接口、修改 Netizen 数据库，
+目前只支持批量管理会话，其他管理操作请用户在 Admin 中完成。
+
+用本 Skill 目录下的 `scripts/netizen_admin.py` 完成全部操作，不要自行调用 Admin 接口、修改 Netizen 数据库，
 也不要用 `codex archive`、`codex delete` 或 `agy conversations clean` 代替：它们绕过 Netizen，会留下无法清理的记录。
 
 脚本只管理 `$NETIZEN_ROOT` 对应的当前实例，输出 JSON。下文用 `ADMIN` 表示
-`python3 <本 Skill 目录>/scripts/bulk_sessions.py`，参数以 `--help` 为准。
+`python3 <本 Skill 目录>/scripts/netizen_admin.py`，参数以 `--help` 为准。
 
 ## 1. 取得授权
 
 清单会列出其他聊天（包括单聊）中的会话标题。当前在群聊时，先说明这一点，建议用户改到与机器人的单聊中进行；
 用户坚持在群里处理时再继续。
+
+一次授权 30 分钟内有效，可以连续执行多次操作。本次对话已经授权过时，先用原来的 `workDir` 运行
+`ADMIN login-status --work <workDir>`，仍有效就直接继续，失效了再重新授权：
 
 1. 运行 `ADMIN login`，记下返回的 `workDir`，后续命令都要带 `--work <workDir>`。
 2. 把 `verificationUri` 和 `userCode` 原样发给用户，说明：需要本实例管理员打开链接确认；授权仅限管理会话，
@@ -51,7 +56,8 @@ description: >-
 1. 运行 `ADMIN apply <清单文件>`。正在运行、状态未确认或清单生成后又有更新的会话会自动跳过。
 2. 按返回结果汇报完成、未完成、结果未确认和未执行的数量及原因。出现“结果未确认”时脚本已经停止：请用户在
    Admin 中核对，不要重试或改用其他方式继续。
-3. 没有后续操作时运行 `ADMIN logout`，用户放弃时也要运行。
+3. 完成后不要主动退出，保留 `workDir` 供后续操作使用，授权到期会自动失效。只有用户要求结束授权时才运行
+   `ADMIN logout`。
 
 ## 无法使用时
 

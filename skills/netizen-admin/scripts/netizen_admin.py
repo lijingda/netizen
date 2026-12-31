@@ -71,7 +71,7 @@ class Admin:
             raise Error("当前实例的管理地址或目录无效。")
         ipaddress.ip_address(self.url.hostname)
         self.instance = {"url": "http://" + self.url.netloc, "root": root}
-        self.work = work.resolve() if work else Path(tempfile.mkdtemp(prefix="netizen-bulk-sessions-")).resolve()
+        self.work = work.resolve() if work else Path(tempfile.mkdtemp(prefix="netizen-admin-")).resolve()
         self.path = self.work / "credential.json"
         self.credential = {"instance": self.instance, "cookies": {}}
         if work:

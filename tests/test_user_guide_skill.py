@@ -25,7 +25,7 @@ RELEASE_SKILL = ROOT / "skills" / "netizen-user-guide"
 class BuiltinSkillsTest(unittest.TestCase):
     def test_release_skills_are_complete_and_self_contained(self) -> None:
         skills = validate_builtin_skills(ROOT)
-        self.assertEqual(set(BUILTIN_SKILL_NAMES), {"netizen-bulk-sessions", "netizen-lark", "netizen-user-guide"})
+        self.assertEqual(set(BUILTIN_SKILL_NAMES), {"netizen-admin", "netizen-lark", "netizen-user-guide"})
         for name in BUILTIN_SKILL_NAMES:
             skill = skills / name
             self.assertEqual(local_link_errors(skill, skill.rglob("*.md")), [])
@@ -74,7 +74,7 @@ class BuiltinSkillsTest(unittest.TestCase):
                 skill = source / "skills" / "netizen-user-guide"
                 guide = skill / "references" / "user-guide.md"
                 if damage == "script":
-                    (source / "skills/netizen-bulk-sessions/scripts/bulk_sessions.py").unlink()
+                    (source / "skills/netizen-admin/scripts/netizen_admin.py").unlink()
                 elif damage == "reference":
                     guide.unlink()
                 elif damage == "entrypoint":

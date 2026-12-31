@@ -29,8 +29,8 @@ REQUIRED_WHEEL_FILES = frozenset({
     "netizen_cli/__init__.py", "netizen_cli/__main__.py", "netizen_cli/cli.py",
     "netizen_cli/service_launcher.py", "netizen_cli/cli_update_worker.py",
     "netizen_cli/resources/config.example.yaml",
-    "netizen_cli/resources/skill-root/.agents/skills/netizen-bulk-sessions/SKILL.md",
-    "netizen_cli/resources/skill-root/.agents/skills/netizen-bulk-sessions/scripts/bulk_sessions.py",
+    "netizen_cli/resources/skill-root/.agents/skills/netizen-admin/SKILL.md",
+    "netizen_cli/resources/skill-root/.agents/skills/netizen-admin/scripts/netizen_admin.py",
     "netizen_cli/resources/skill-root/.agents/skills/netizen-lark/SKILL.md",
     "netizen_cli/resources/skill-root/.agents/skills/netizen-user-guide/SKILL.md",
     "netizen_cli/admin/static/index.html",
@@ -266,7 +266,7 @@ from netizen_cli.main import ServiceCore
 assert Path(netizen_cli.__file__).is_relative_to(sys.prefix)
 assert instance_backend({}) == "codex"
 assert (builtin_skill_root() / "netizen-user-guide/SKILL.md").is_file()
-assert (builtin_skill_root() / "netizen-bulk-sessions/scripts/bulk_sessions.py").is_file()
+assert (builtin_skill_root() / "netizen-admin/scripts/netizen_admin.py").is_file()
 assert resource_path("config.example.yaml").is_file()
 """)
 
