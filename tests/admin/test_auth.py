@@ -14,7 +14,7 @@ from unittest.mock import patch
 from netizen_cli.admin.auth import (
     ActionCsrfRejected, AdmissionClosed, AdminAuth, AuthCapacityExceeded, AuthLimits,
     ConsumedActionGrant, ExpectationMode, ExpectedValue, InvalidActionPayload,
-    IssuedActionGrant, IssuedSession,
+    AdminSessionScope, IssuedActionGrant, IssuedSession,
     LoginRejected, MalformedActionGrant, SessionRejected, StaleActionGrant,
     _new_token, _token_digest, normalize_source_ip,
 )
@@ -101,6 +101,31 @@ class AdminAuthTest(unittest.TestCase):
         return auth.issue_actions(
             session.token, (("test", ExactTarget("test", "one"), self.preconditions()),),
         )[0]
+
+    def test_limited_expiry_is_absolute_and_revokes_grants_at_the_boundary(self) -> None:
+        auth = self.auth(limits=AuthLimits(action_ttl=3600))
+        full = self.login(auth)
+        limited = auth.issue_session(self.identity, source_ip="192.0.2.1",
+                                     expected_add_revision=self.member.add_revision,
+                                     scope=AdminSessionScope.SESSIONS)
+        self.assertIs(limited.scope, AdminSessionScope.SESSIONS)
+        grant = self.issue_test_action(auth, limited)
+        self.issue_test_action(auth, full)
+        self.clock.advance(1799)
+        self.assertEqual(auth.authenticate(limited.token).expires_in_seconds, 1)
+        self.clock.advance(1)
+        with self.assertRaises(SessionRejected):
+            auth.redeem_action(limited.token, csrf_token=grant.csrf_token, action_token=grant.action_token,
+                               action_kind="test", target=ExactTarget("test", "one"))
+        self.assertEqual((auth.state_counts().sessions, auth.state_counts().actions), (1, 1))
+        self.assert_action_index_consistent(auth)
+        with self.assertRaises(SessionRejected):
+            self.issue_test_action(auth, limited)
+        with self.assertRaises(SessionRejected):
+            auth.authenticate(limited.token)
+        self.clock.advance(10**8)
+        self.assertIs(auth.authenticate(full.token).scope, AdminSessionScope.FULL)
+        self.assertIsNone(auth.authenticate(full.token).expires_in_seconds)
 
     def test_batch_actions_preserve_order_facts_ttl_and_single_use(self) -> None:
         auth = self.auth()

@@ -45,14 +45,15 @@ class AgyOrdinarySessions(AgySessions):
     def __init__(
         self, bindings: BindingStore, *, defaults: Callable[[], ProgressCardSettings],
         resources: AgySessionResources, blocked_by_lifecycle: Callable[[str], bool] = lambda _: False,
-        login_cwd: Path | None = None,
+        login_cwd: Path | None = None, environment: dict[str, str] | None = None,
     ) -> None:
         self._delivery = AgyDelivery()
         self.run_handoff = DeferredRunHandoff(bindings)
         admission = OrdinaryAdmission(bindings, self.close_admission, "agy", handoff=self.run_handoff)
         super().__init__(bindings, admission, HostedExecutions(admission, self._delivery.host_gone, handoff=self.run_handoff),
                          self._delivery, defaults, resources,
-                         lambda bid: self.lifecycle.blocked(bid) or blocked_by_lifecycle(bid), login_cwd=login_cwd)
+                         lambda bid: self.lifecycle.blocked(bid) or blocked_by_lifecycle(bid),
+                         login_cwd=login_cwd, environment=environment)
         self.lifecycle = AgyLifecycle(self)
         self._starting: dict[str, TurnStartAttempt] = {}
         self._feeds: set[asyncio.Task[None]] = set()

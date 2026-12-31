@@ -143,6 +143,7 @@ class VerificationAreasTest(unittest.TestCase):
             ("netizen_cli/cards/reply.py", {"cards"}),
             ("tests/fixtures/channel_v21.sql", {"migrations"}),
             ("skills/netizen-lark/SKILL.md", {"docs"}),
+            ("skills/netizen-admin/scripts/netizen_admin.py", {"admin-login"}),
             ("Makefile", {"other"}),
         ):
             with self.subTest(path=path):
@@ -260,6 +261,7 @@ class VerificationAreasTest(unittest.TestCase):
 
     def test_packaging_checks_only_skill_inclusion_rules(self) -> None:
         for path, old, edit, areas in (
+            ("MANIFEST.in", "", "global-exclude netizen_admin.py", {"platform-service", "skills-loading"}),
             ("MANIFEST.in", "graft skills", "prune skills", {"platform-service", "skills-loading"}),
             ("MANIFEST.in", "graft skills", "graft skills\ninclude config.example.yaml", {"platform-service"}),
             ("_build.py", 'for name in ("guide",):\n copytree(src / "skills" / name, dst)',

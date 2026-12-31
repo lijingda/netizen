@@ -71,7 +71,7 @@ class BuiltArtifactTests(unittest.TestCase):
             skill_root = "netizen_cli/resources/skill-root/.agents/skills/"
             self.assertEqual(
                 {name.removeprefix(skill_root).split("/")[0] for name in names if name.startswith(skill_root)},
-                {"netizen-lark", "netizen-user-guide"},
+                {"netizen-admin", "netizen-lark", "netizen-user-guide"},
             )
             for path in (ROOT / "skills").rglob("*"):
                 if path.is_file():

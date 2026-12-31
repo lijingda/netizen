@@ -87,6 +87,7 @@ class AgySessions:
         self, bindings: BindingStore, admission: OrdinaryAdmission, host: HostedExecutions, display: SegmentDisplay,
         defaults: Callable[[], ProgressCardSettings],
         resources: AgySessionResources, blocked_by_lifecycle: Callable[[str], bool], *, login_cwd: Path | None,
+        environment: dict[str, str] | None = None,
     ) -> None:
         self.resources = resources
         self._blocked = blocked_by_lifecycle
@@ -110,7 +111,8 @@ class AgySessions:
         self._uncertain: dict[str, int | None] = {}
         # Client is the SDK's full protocol. Its public router supports partial clients,
         # returning method-not-found for omitted callbacks.
-        self.process = AgyProcess(lambda n: cast(Client, _Client(self, n)), self._exited, login_cwd=login_cwd)
+        self.process = AgyProcess(lambda n: cast(Client, _Client(self, n)), self._exited,
+                                  login_cwd=login_cwd, environment=environment)
         self.directory = session_directory(self.process)
 
     def is_compacting(self, binding_id: str) -> bool:

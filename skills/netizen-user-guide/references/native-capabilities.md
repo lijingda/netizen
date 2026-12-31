@@ -18,7 +18,7 @@
 - 飞书不提供 `/skills` 浏览命令。想知道当前有哪些 Skill，可以直接用自然语言询问 Codex。
 - `$skill` 是普通 prompt 的一部分，不能和飞书 slash control 串成一个消息，也不能放进 Goal objective。
 - 本手册随该实例使用的 Python 安装包保存，Netizen 启动时只为自己的 Codex 进程加载内置
-  `netizen-user-guide` 与 `netizen-lark` Skills，不写入全局 `$CODEX_HOME/skills`。
+  `netizen-user-guide`、`netizen-lark` 与 [`netizen-admin`](admin.md#请机器人批量整理会话) Skills，不写入全局 `$CODEX_HOME/skills`。
   可以显式发送 `$netizen-user-guide <问题>`。升级包后重启实例会加载对应版本；移除实例不删除共享安装的资源，
   包卸载也不删除共享的用户 Skills。各实例仍复用服务账号的原生 Codex 登录和配置。
 

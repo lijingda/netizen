@@ -2163,9 +2163,14 @@ def _binding_inventory_statement(
         clauses.append("s.topic_id = ?")
         parameters.append(query.topic_id)
     if query.identity is not None:
-        _require_query_value("Binding identity", query.identity)
-        clauses.append("(b.binding_id = ? OR b.native_thread_id = ?)")
-        parameters.extend((query.identity, query.identity))
+        if not query.identity or isinstance(query.identity, str):
+            raise ValueError("Binding identities must be a non-empty collection")
+        for identity in query.identity:
+            _require_query_value("Binding identity", identity)
+        placeholders = ",".join("?" for _ in query.identity)
+        clauses.append(f"(b.binding_id IN ({placeholders}) OR b.native_thread_id IN ({placeholders}))")
+        parameters.extend(query.identity)
+        parameters.extend(query.identity)
     if query.materialized is not None:
         if not isinstance(query.materialized, bool):
             raise ValueError("materialized filter must be boolean")

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import tempfile
 import time
 import unittest
@@ -19,13 +20,13 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from openai_codex.errors import InvalidRequestError
 
-from netizen_cli.admin.auth import AdminAuth
+from netizen_cli.admin.auth import AdminAuth, AdminSessionScope, AuthCapacityExceeded
 from netizen_cli.admin.feishu import DeviceChallenge, UserProfile, UserTokens
 from netizen_cli.admin.login import AdminLogin
-from netizen_cli.backends import BackendPolicy
+from netizen_cli.backends import BackendPolicy, BackendUnsupported
 from netizen_cli.admin.users import AdminIdentity, AdminUsers
 from netizen_cli.admin.errors import AdminWebError
-from netizen_cli.admin.transport import Request
+from netizen_cli.admin.transport import Request, Response
 from netizen_cli.admin.presentation import (
     _chat_open_url,
     _release_disposition_message,
@@ -45,6 +46,7 @@ from netizen_cli.admin.queries import (
     _updated_range_query,
 )
 from netizen_cli.admin.web import (
+    API_ROUTES, _ADMIN_PAGE_PATHS, _STATIC_ASSETS, local_admin_url,
     AdminActionTarget,
     AdminWebRunner,
     _batches,
@@ -86,7 +88,7 @@ from netizen_cli.runtime.codex.runtime import (
     ThreadOccupied,
 )
 from netizen_cli.domain import GoalStatus, ScopeKind
-from netizen_cli.runtime.contracts import BindingRuntimeSnapshot, GoalSnapshot, ThreadCatalogError
+from netizen_cli.runtime.contracts import BindingRuntimeSnapshot, GoalSnapshot, ThreadCatalogError, ThreadRestoreRejected
 from netizen_cli.session_settings import BindingTaskFeedback, SessionSettings
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.management import (
@@ -798,6 +800,447 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
         )
         return status, headers, json.loads(content) if content else None
 
+
+    async def skill(self, *arguments, success=True, short_timeout=False, env=None):
+        script = Path(__file__).resolve().parents[2] / "skills/netizen-admin/scripts/netizen_admin.py"
+        command = [sys.executable, "-I", "-B"]
+        if short_timeout:
+            # Exercise a real socket timeout without spending the 180 s production budget.
+            command += ["-c", """
+import http.client, runpy, sys
+connect = http.client.HTTPConnection
+http.client.HTTPConnection = lambda *a, timeout: connect(*a, timeout=0.5 if timeout == 180 else timeout)
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""]
+        process = await asyncio.create_subprocess_exec(
+            *command, script, *arguments, cwd=self.root, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE, env={
+                "TMPDIR": str(self.root), "NETIZEN_ROOT": str(self.root), "NETIZEN_ADMIN_URL": self.origin,
+                "http_proxy": "http://127.0.0.1:1", "HTTP_PROXY": "http://127.0.0.1:1", **(env or {}),
+            },
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(process.communicate(), 15)
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+        for secret in ("synthetic-device-code", "synthetic-access-token", "synthetic-refresh-token",
+                       "csrfToken", "actionToken", "private-error", "netizen_admin_session", "netizen_admin_preauth"):
+            self.assertNotIn(secret.encode(), stdout + stderr)
+        self.assertEqual(stderr, b"")
+        result = json.loads(stdout)
+        self.assertIsInstance(result, dict)
+        self.assertEqual(process.returncode == 0, success, result)
+        return result
+
+    async def skill_login(self):
+        self.auth_now = time.time()
+        self.runner.open_admission()
+        login = await self.skill("login")
+        self.assertEqual(login["userCode"], "SYNTHETIC")
+        self.assertEqual(login["verificationUri"], "https://accounts.feishu.cn/synthetic")
+        work = Path(login["workDir"])
+        self.assertEqual(work.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((work / "credential.json").stat().st_mode & 0o777, 0o600)
+        self.auth_now += 2
+        status = await self.skill("login-status", "--work", work, "--wait", "3")
+        self.assertEqual((status["state"], status["minutesLeft"]), ("authenticated", 30))
+        self.assertFalse(any((self.root / "credentials").glob("admin-user-*")))
+        return work
+
+    async def test_admin_skill_end_to_end(self):
+        from netizen_cli.runtime.contracts import NativeConversationTurn, NativeConversationPage
+        from netizen_cli.management.blocking_io import BoundedBlockingIOExecutor
+
+        work = await self.skill_login()
+        await self.skill("login-status", "--work", work, "--wait", "61", success=False)
+        await self.skill("export", "--work", work, env={"NETIZEN_ROOT": "/another"}, success=False)
+        await self.skill("export", "--work", work, env={"NETIZEN_ADMIN_URL": ""}, success=False)
+        query = self.management.query_sessions
+
+        async def paginated(**kwargs):
+            page = await query(**kwargs)
+            if not kwargs["cursor"]:
+                return SessionInventoryPage((), SessionNativeCursor("more", 0))
+            return page
+
+        with patch.object(self.management, "query_sessions", paginated):
+            exported = await self.skill("export", "--work", work, "--project", "test", "--project", "other",
+                                        "--updated-from", "2020-01-01T00:00Z", "--chat", "oc_chat", "--search", "Active")
+        self.assertEqual(exported["count"], 1)
+        self.assertEqual(self.management.query_session_calls[-1]["limit"], 100)
+        self.assertEqual(self.management.query_session_calls[-1]["query"].local.project_aliases, ("other", "test"))
+        path = Path(exported["path"])
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        row = json.loads(path.read_text())
+        self.assertEqual(set(row), set(exported["fields"]))
+        self.assertEqual((row["title"], row["state"], row["running"], row["current"]), ("Active", "active", True, True))
+        self.assertTrue(datetime.fromisoformat(row["updatedAt"]).tzinfo)
+        self.assertNotIn("actions", row)
+        self.assertEqual(self.auth.state_counts().actions, 0)
+        page = await query(**self.management.query_session_calls[-1])
+        with patch.object(self.management, "query_sessions", side_effect=[
+                replace(page, next_cursor=SessionNativeCursor("more", 0)), BindingQueryLimitExceeded()]):
+            await self.skill("export", "--work", work, success=False)
+        self.assertEqual(list(work.glob("*.jsonl")), [path])
+
+        self.management.file_reads = BoundedBlockingIOExecutor(max_workers=1, capacity=2)
+        self.addAsyncCleanup(self.management.file_reads.aclose)
+        self.management.binding_conversation = AsyncMock(return_value=NativeConversationPage(
+            "native-active", (NativeConversationTurn("t", "completed", answer="文" * 5000),), "next"))
+        shown = await self.skill("show", "--work", work, "binding-native", "--cursor", "earlier")
+        self.assertEqual(shown["nextCursor"], "next")
+        self.assertTrue(shown["turns"][0]["truncated"])
+        self.assertLess(len(shown["turns"][0]["answer"]), 5000)
+        self.assertNotIn("markdownHtml", json.dumps(shown))
+        self.assertEqual(self.management.binding_conversation.await_args.kwargs["thread_id"], "native-active")
+
+        ids = work / "ids"
+        ids.write_text("binding-native\nbinding-archived\nbinding-lazy\nbinding-native\nnative-active\n")
+        excluded = await self.skill("plan", "archive", "--work", work, "--ids", ids)
+        self.assertEqual((excluded["count"], excluded["excludedCount"]), (0, 4))
+        self.assertEqual(len({item["reason"] for item in excluded["excluded"]}), 3)
+        self.management.runtime_by_id["binding-native"] = self.management._runtime("binding-native", 5)
+        for action, expected in (("archive", ["archive"]), ("unarchive", ["unarchive"]),
+                                 ("delete", ["delete-materialized", "delete-materialized", "delete-lazy"])):
+            self.management.calls.clear()
+            plan = await self.skill("plan", action, "--work", work, "--ids", ids)
+            self.assertEqual(plan["count"], len(expected))
+            self.assertTrue(Path(plan["markdownPath"]).is_file())
+            plan_path = Path(plan["planPath"])
+            self.assertEqual(plan_path.stat().st_mode & 0o777, 0o400)
+            self.assertNotIn("actionToken", plan_path.read_text())
+            with self.assertLogs("netizen_cli.admin.web", "INFO") as logs:
+                result = await self.skill("apply", "--work", work, plan_path)
+            events = [json.loads(record.getMessage()) for record in logs.records]
+            self.assertEqual([event["scope"] for event in events], ["sessions"] * len(expected))
+            self.assertNotIn("Active", str(events))
+            self.assertNotIn("Token", str(events))
+            self.assertEqual(result["counts"]["done"], len(expected))
+            await self.skill("apply", "--work", work, plan_path, success=False)
+            alias = work / (action + ".json")
+            alias.symlink_to(plan_path)
+            await self.skill("apply", "--work", work, alias, success=False)
+            self.assertEqual([kind for kind, _ in self.management.calls], expected)
+        self.assertEqual(self.auth.state_counts().sessions, 1)
+        await self.skill("logout", "--work", work)
+        self.assertEqual(self.auth.state_counts().sessions, 0)
+        self.assertFalse((work / "credential.json").exists())
+        self.assertTrue(path.exists() and Path(result["resultPath"]).is_file())
+
+    async def test_admin_skill_apply_explorer(self):
+        work = await self.skill_login()
+        ids = work / "ids"
+        keys = ["binding-native", "binding-archived", "binding-lazy"]
+        ids.write_text("\n".join(keys))
+        self.management.runtime_by_id["binding-native"] = self.management._runtime("binding-native", 5)
+        handle = self.runner.application.handle
+
+        async def inject(request):
+            if request.method != b"POST":
+                return await handle(request)
+            item = json.loads(request.body)
+            posts.append(item["target"]["targetId"])
+            secrets_seen.extend((item["csrfToken"], item["actionToken"]))
+            committed.append(len(result_path.read_text().splitlines()))
+            if len(posts) - 1 != position or outcome == 200:
+                return await handle(request)
+            if outcome == "disconnect":
+                raise asyncio.CancelledError
+            if outcome == "timeout":
+                await asyncio.Event().wait()
+            if outcome == "garbage":
+                return Response(200, body=b"private-error")
+            return Response(outcome, body=b'{"code":"rejected","message":"private-error"}')
+
+        credential = json.loads((work / "credential.json").read_text())
+        for outcome in (200, 409, 404, 401, 503, "disconnect", "timeout", "garbage"):
+            for position in range(len(keys)):
+                with self.subTest(outcome=outcome, position=position):
+                    plan = await self.skill("plan", "delete", "--work", work, "--ids", ids)
+                    result_path = Path(plan["planPath"]).with_suffix(".results.jsonl")
+                    posts, committed = [], []
+                    secrets_seen = list(credential["cookies"].values())
+                    stops = outcome not in (200, 409, 404)
+                    with patch.object(self.runner.application, "handle", inject):
+                        result = await self.skill("apply", "--work", work, plan["planPath"],
+                                                  success=not stops, short_timeout=outcome == "timeout")
+                    self.assertEqual(posts, keys[:position + 1] if stops else keys)
+                    self.assertEqual(committed, list(range(len(posts))))
+                    self.assertEqual(result["stopped"], stops)
+                    records = [json.loads(line) for line in result_path.read_text().splitlines()]
+                    self.assertEqual([record["bindingId"] for record in records], keys)
+                    expected = ["done"] * len(keys)
+                    expected[position] = {200: "done", 404: "notDone", 409: "notDone",
+                                          401: "notExecuted"}.get(outcome, "unknown")
+                    if stops:
+                        expected[position+1:] = ["notExecuted"] * (len(keys) - position - 1)
+                    self.assertEqual([record["status"] for record in records], expected)
+                    self.assertEqual(result["counts"], {
+                        status: expected.count(status) for status in ("done", "notDone", "notExecuted", "unknown")})
+                    for secret in secrets_seen:
+                        self.assertNotIn(secret, json.dumps(result) + result_path.read_text())
+
+    async def test_admin_skill_groups_recheck_updates_and_stop_on_read_failure(self):
+        work = await self.skill_login()
+        keys = [f"item-{i:02}" for i in range(41)]
+        ids = work / "ids"
+        ids.write_text("\n".join(keys))
+        items = {}
+        for key in keys:
+            binding = replace(self.management.native, id=key, native_thread_id="native-" + key)
+            self.management.runtime_by_id[key] = self.management._runtime(key, 1)
+            items[key] = SessionInventoryItem(
+                BindingInventoryRecord(binding, self.management.scope),
+                NativeThreadView(NativeThreadCatalogState.ACTIVE,
+                                 NativeThreadMetadata(binding.native_thread_id, key, "", updated_at=100)),
+                ChatLabelResolver.fallback("oc_chat"),
+            )
+        self.management.session_items_override = tuple(items.values())
+        queries = []
+
+        async def read(*, query, **kwargs):
+            queries.append(query.local.identity)
+            if len(queries) == 5:
+                raise BindingQueryLimitExceeded()
+            return SessionInventoryPage(tuple(items[key] for key in query.local.identity), None)
+
+        async def archive(**values):
+            self.management.calls.append(("archive", values))
+            return items[values["target"].binding_id].record.binding
+
+        self.management.archive_exact_binding = archive
+        self.management.query_sessions = read
+        plan = await self.skill("plan", "archive", "--work", work, "--ids", ids)
+        self.assertEqual([len(group) for group in queries], [20, 20, 1])
+        self.assertEqual(plan["count"], len(keys))
+        path = Path(plan["planPath"])
+        changed = json.loads(path.read_text())
+        changed["action"] = "delete"
+        invalid = work / "changed.json"
+        invalid.write_text(json.dumps(changed))
+        await self.skill("apply", "--work", work, invalid, success=False)
+        self.assertEqual(self.management.calls, [])
+        first = items[keys[0]]
+        items[keys[0]] = replace(first, native=replace(first.native, metadata=replace(first.native.metadata, updated_at=101)))
+        result = await self.skill("apply", "--work", work, path, success=False)
+        self.assertEqual([len(group) for group in queries], [20, 20, 1, 20, 20])
+        self.assertEqual([call["target"].binding_id for _, call in self.management.calls], keys[1:20])
+        self.assertEqual(result["counts"], {"done": 19, "notDone": 0, "notExecuted": 22, "unknown": 0})
+        results = [json.loads(line) for line in Path(result["resultPath"]).read_text().splitlines()]
+        self.assertEqual([item["bindingId"] for item in results], keys)
+        self.assertNotEqual(results[0]["reason"], results[-1]["reason"])
+
+    async def test_admin_skill_rechecks_and_failed_logout(self):
+        work = await self.skill_login()
+        ids = work / "ids"
+        for action, maximum in (("archive", 1000), ("unarchive", 20), ("delete", 100)):
+            ids.write_text("\n".join(str(i) for i in range(maximum + 1)))
+            await self.skill("plan", action, "--work", work, "--ids", ids, success=False)
+        ids.write_text("binding-native\nbinding-archived\nbinding-lazy")
+        self.management.runtime_by_id["binding-native"] = self.management._runtime("binding-native", 5)
+        plan = await self.skill("plan", "delete", "--work", work, "--ids", ids)
+        self.assertEqual(plan["count"], 3)
+        self.management.runtime_by_id["binding-native"] = self.management._runtime("binding-native", 6, running=True)
+        self.management.archived = replace(self.management.archived, native_thread_id="replacement")
+        self.management.lazy = replace(self.management.lazy, id="other")
+        self.management.runtime_by_id["other"] = self.management._runtime("other", 1)
+        result = await self.skill("apply", "--work", work, plan["planPath"])
+        self.assertEqual(result["counts"]["notExecuted"], 3)
+        self.assertEqual(len(result["reasons"]), 3)
+        self.assertFalse(self.management.calls)
+        ids.write_text("binding-archived")
+        plan = await self.skill("plan", "delete", "--work", work, "--ids", ids)
+        with patch.object(self.management, "query_sessions", side_effect=BindingQueryLimitExceeded()):
+            result = await self.skill("apply", "--work", work, plan["planPath"], success=False)
+        self.assertEqual(result["counts"]["notExecuted"], 1)
+        self.assertFalse(self.management.calls)
+        self.management.native_delete_available = False
+        unsupported = await self.skill("plan", "delete", "--work", work, "--ids", ids)
+        self.assertEqual((unsupported["count"], unsupported["excludedCount"]), (0, 1))
+        await self.runner.close_listener()
+        await self.skill("logout", "--work", work, success=False)
+        self.assertFalse((work / "credential.json").exists())
+
+    async def test_admin_skill_reads_each_session_again_before_deleting_it(self):
+        work = await self.skill_login()
+        keys = ["current", "busy", "unstarted"]
+        ids = work / "ids"
+        ids.write_text("\n".join(keys))
+        scope = replace(self.management.scope, active_binding_id="current")
+        items = {}
+        for key in keys:
+            native = "native-" + key if key != "unstarted" else None
+            self.management.runtime_by_id[key] = self.management._runtime(key, 1)
+            items[key] = SessionInventoryItem(
+                BindingInventoryRecord(replace(self.management.native, id=key, native_thread_id=native), scope),
+                NativeThreadView(NativeThreadCatalogState.ACTIVE, NativeThreadMetadata(native, key, "", updated_at=100))
+                if native else None,
+                ChatLabelResolver.fallback("oc_chat"),
+            )
+
+        async def read(*, query, **kwargs):
+            return SessionInventoryPage(tuple(
+                item for key, item in items.items()
+                if key in query.local.identity and item.inventory_state is query.inventory_state), None)
+
+        self.management.session_items_override = tuple(items.values())
+        self.management.lazy = items["unstarted"].record.binding
+        delete = self.management.delete_exact_binding
+
+        async def delete_current(**values):
+            # Deleting the current session clears the chat's pointer. Meanwhile another session starts running.
+            for key, item in items.items():
+                items[key] = replace(item, record=replace(item.record, scope=replace(scope, active_binding_id=None)))
+            self.management.runtime_by_id["busy"] = self.management._runtime("busy", 2, running=True)
+            return await delete(**values)
+
+        self.management.query_sessions = read
+        self.management.delete_exact_binding = delete_current
+        plan = await self.skill("plan", "delete", "--work", work, "--ids", ids)
+        self.assertEqual(plan["count"], 3)
+        result = await self.skill("apply", "--work", work, plan["planPath"])
+        records = [json.loads(line) for line in Path(result["resultPath"]).read_text().splitlines()]
+        self.assertEqual([record["status"] for record in records], ["done", "notExecuted", "done"])
+        self.assertEqual([kind for kind, _ in self.management.calls], ["delete-materialized", "delete-lazy"])
+        self.assertIsNone(self.management.calls[-1][1]["target"].expected_active_binding_id)
+
+    async def test_admin_skill_reports_partial_restore_and_exhausted_grants(self):
+        work = await self.skill_login()
+        ids = work / "ids"
+        ids.write_text("binding-archived")
+        plan = await self.skill("plan", "unarchive", "--work", work, "--ids", ids)
+        detail = "本次已解除归档，但未能加载。"
+        self.management.restore_exact_binding = AsyncMock(side_effect=ThreadRestoreRejected(detail, unarchived=True))
+        result = await self.skill("apply", "--work", work, plan["planPath"])
+        self.assertEqual(result["counts"]["notDone"], 1)
+        self.assertEqual(list(result["reasons"]), [detail])
+        with patch.object(self.auth, "issue_actions", side_effect=AuthCapacityExceeded()):
+            failed = await self.skill("plan", "unarchive", "--work", work, "--ids", ids, success=False)
+        self.assertIn("10 分钟", failed["message"])
+
+    async def test_admin_skill_wait_never_drops_a_started_poll(self):
+        self.auth_now = time.time()
+        self.runner.open_admission()
+        work = (await self.skill("login"))["workDir"]
+        self.auth_now += 2
+        handle = self.runner.application.handle
+
+        async def slow(request):
+            await asyncio.sleep(2)
+            return await handle(request)
+
+        with patch.object(self.runner.application, "handle", slow):
+            status = await self.skill("login-status", "--work", work, "--wait", "2")
+        self.assertEqual(status["state"], "authenticated")
+
+    async def test_admin_skill_on_a_backend_without_an_archive(self):
+        work = await self.skill_login()
+        self.management.policy = self.runner.application._backend_policy = BackendPolicy("agy")
+        query = self.management.query_sessions
+
+        async def read(**kwargs):
+            if kwargs["query"].inventory_state is SessionInventoryState.ARCHIVED:
+                raise BackendUnsupported("原生会话目录")
+            return await query(**kwargs)
+
+        self.management.query_sessions = read
+        self.management.runtime_by_id["binding-native"] = self.management._runtime("binding-native", 5)
+        ids = work / "ids"
+        ids.write_text("binding-native\nbinding-lazy")
+        await self.skill("export", "--work", work, "--state", "archived", success=False)
+        self.assertEqual((await self.skill("plan", "archive", "--work", work, "--ids", ids))["count"], 0)
+        plan = await self.skill("plan", "delete", "--work", work, "--ids", ids)
+        result = await self.skill("apply", "--work", work, plan["planPath"])
+        self.assertEqual(result["counts"]["done"], 2)
+        self.assertEqual([kind for kind, _ in self.management.calls], ["delete-materialized", "delete-lazy"])
+        # One approval covers further operations until it expires.
+        self.assertEqual((await self.skill("login-status", "--work", work))["state"], "authenticated")
+        self.assertEqual((await self.skill("plan", "delete", "--work", work, "--ids", ids))["count"], 2)
+
+    def limited_session(self):
+        return self.auth.issue_session(self.member.identity, source_ip="127.0.0.1",
+                                       expected_add_revision=self.member.add_revision,
+                                       scope=AdminSessionScope.SESSIONS).token
+
+    async def test_limited_route_boundary(self):
+        self.runner.open_admission()
+        token = self.limited_session()
+        allowed = {
+            ("GET", "/sessions"), ("GET", "/sessions/conversation"),
+            ("POST", "/sessions/archive"), ("POST", "/sessions/unarchive"),
+            ("POST", "/sessions/delete-materialized"), ("POST", "/sessions/delete-lazy"),
+        }
+        self.assertLessEqual(allowed, API_ROUTES.keys())
+        forbidden = [(method, "/api/v1" + path) for method, path in API_ROUTES.keys() - allowed]
+        forbidden.extend(("GET", path) for path in _ADMIN_PAGE_PATHS)
+        forbidden.extend(("GET", "/static/" + name) for name in _STATIC_ASSETS)
+        forbidden.extend(("GET", path) for path in (
+            "/login", "/api/v1/login/state", "/static/login.js", "/static/admin.css", "/static/netizen.svg",
+            "/health/ready", "/api/v1/unknown", "/unknown", "/sessions", "/logout", "/api/v1/sessions/archive",
+        ))
+        for method, path in forbidden:
+            with self.subTest(method=method, path=path):
+                status, _, body = await self.request(method, path, headers=[
+                    ("Cookie", f"netizen_admin_session={token}"), ("Origin", self.origin)])
+                self.assertEqual(status, 403)
+                self.assertEqual(json.loads(body)["code"], "scope_forbidden")
+        self.assertEqual((await self.json_post("/logout", token, {}))[0], 204)
+        self.assertEqual((await self.json_get("/api/v1/sessions", token))[0], 401)
+
+    async def test_limited_grants_only_for_exact_identities(self):
+        self.runner.open_admission()
+        token = self.limited_session()
+        for state, keys in (("active", {"archive", "deleteMaterialized"}),
+                            ("archived", {"unarchive", "deleteMaterialized"}), ("lazy", {"deleteLazy"})):
+            url = f"/api/v1/sessions?inventoryState={state}"
+            before = self.auth.state_counts().actions
+            status, _, data = await self.json_get(url, token)
+            self.assertEqual(status, 200)
+            row, = data["items"]
+            self.assertEqual(row["actions"], {})
+            self.assertEqual(self.auth.state_counts().actions, before)
+            ids = [row["bindingId"], "another", row["bindingId"]]
+            status, _, data = await self.json_get(url + "&" + urlencode({"identity": ids}, doseq=True), token)
+            self.assertEqual(status, 200)
+            self.assertEqual(self.management.query_session_calls[-1]["query"].local.identity, tuple(sorted(set(ids))))
+            actions = data["items"][0]["actions"]
+            self.assertEqual(set(actions), keys)
+            self.assertEqual(self.auth.state_counts().actions, before + len(keys))
+            for action in actions.values():
+                self.assertTrue(action["actionToken"] and action["csrfToken"])
+        for count, expected in ((100, 200), (101, 400)):
+            query = urlencode({"identity": [*range(count), 0]}, doseq=True)
+            self.assertEqual((await self.json_get("/api/v1/sessions?" + query, token))[0], expected)
+
+    async def test_limited_login_scope_only_accepted_at_start(self):
+        self.runner.open_admission()
+        preauth, nonce, _ = await self.login_form()
+        headers = [("Cookie", f"netizen_admin_preauth={preauth}"), ("Origin", self.origin),
+                   ("Content-Type", "application/json")]
+        for scope in ("full", "", None, {}, 1, "sessions"):
+            status, _, _ = await self.request("POST", "/api/v1/login/start", headers=headers,
+                                              body=json.dumps({"nonce": nonce, "scope": scope}).encode())
+            self.assertEqual(status, 200 if scope == "sessions" else 400)
+        self.auth_now += 2
+        self.assertEqual((await self.request("GET", "/api/v1/login/state?scope=full", headers=headers))[0], 400)
+        status, cookies, result = await self.request("GET", "/api/v1/login/state", headers=headers)
+        self.assertEqual((status, json.loads(result)["scope"]), (200, "sessions"))
+        token = _cookie_value(cookies, "netizen_admin_session")
+        self.assertIs(self.auth.authenticate(token).scope, AdminSessionScope.SESSIONS)
+
+    def test_local_url_prefers_reachable_loopback_and_exact_socket_port(self):
+        for addresses, authority in (
+            ([("::", 81), ("0.0.0.0", 82)], "127.0.0.1:82"),
+            ([("::", 81, 0, 0)], "[::1]:81"),
+            ([("127.0.0.2", 82)], "127.0.0.2:82"),
+            ([("192.0.2.1", 80)], "192.0.2.1:80"),
+            ([("2001:db8::2", 83, 0, 0)], "[2001:db8::2]:83"),
+        ):
+            self.assertEqual(local_admin_url(addresses), "http://" + authority)
+            self.assertIn(authority, accepted_authorities("unused", 1234, addresses))
 
     async def test_chat_picker_queries_and_assets_require_authentication(self) -> None:
         self.runner.open_admission()

@@ -935,7 +935,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
         self.history_factory = self.enterContext(patch("netizen_cli.main.AppServerThreadHistory"))
         self.enterContext(patch("netizen_cli.builtin_skills.builtin_skill_root", return_value=self.builtin_root))
         self.enterContext(patch("netizen_cli.main.AdminWebRunner", side_effect=lambda **_kwargs: SimpleNamespace(
-            bind=AsyncMock(), close_listener=AsyncMock(), drain=AsyncMock(),
+            bind=AsyncMock(), close_listener=AsyncMock(), drain=AsyncMock(), addresses=(("0.0.0.0", 8788),),
             close_auth=Mock(), attach_management=Mock(), open_admission=Mock(),
             close_admission=Mock(), urls=(), loopback_only=True,
             config_snapshot=None,
@@ -1413,6 +1413,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
             async def bind(self) -> None:
                 events.append("admin:bind")
                 self.urls = ("http://admin.example.test:8788/",)
+                self.addresses = (("127.0.0.1", 8788),)
 
             def attach_management(self, management: object, *, session_policy: object, group_access: object) -> None:
                 self.management = management
@@ -1594,7 +1595,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                 core = self._make_core(Path(raw))
                 codex = SimpleNamespace(__aenter__=AsyncMock(), close=AsyncMock())
                 admin = SimpleNamespace(
-                    bind=AsyncMock(), close_listener=AsyncMock(), drain=AsyncMock(),
+                    bind=AsyncMock(), close_listener=AsyncMock(), drain=AsyncMock(), addresses=(("0.0.0.0", 8788),),
                     close_auth=Mock(), urls=(), loopback_only=False,
                     config_snapshot=None,
                 )
@@ -2084,6 +2085,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                         FakeDeleteControl,
                     ),
                 ):
+                    self.enterContext(patch.dict(os.environ, NETIZEN_ADMIN_URL="http://stale:1234"))
                     captured_environment = dict(os.environ)
                     await core.start()
                     self.assertTrue(core._session_policy.active)
@@ -2131,7 +2133,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
             config.env,
             captured_environment | FakeScheduleMcpRunner.app_server_env
             | FakeSessionMcpRunner.app_server_env | FakeOutcomeMcpRunner.app_server_env | FakeItemMcpRunner.app_server_env
-            | {"NETIZEN_ROOT": str(root.resolve())},
+            | {"NETIZEN_ROOT": str(root.resolve()), "NETIZEN_ADMIN_URL": "http://127.0.0.1:8788"},
         )
         self.assertEqual(len(cleanup_codex), 1)
         self.assertEqual(boundary_codex, [cleanup_codex[0]])

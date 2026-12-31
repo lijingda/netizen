@@ -151,7 +151,7 @@ class BindingQuery:
     scope_kind: ScopeKind | None = None
     chat_id: str | None = None
     topic_id: str | None = None
-    identity: str | None = None
+    identity: tuple[str, ...] | None = None
     materialized: bool | None = None
     current: bool | None = None
     created_from: str | None = None

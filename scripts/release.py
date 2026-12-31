@@ -282,11 +282,12 @@ def skill_package_rules(path: str, source: str) -> object:
         return {(package, pattern) for package, patterns in settings.get("exclude-package-data", {}).items()
                 for pattern in patterns
                 if "skills" in package or (package in {"*", "netizen_cli"} and
-                    ("skills" in pattern or fnmatchcase("resources/skill-root/.agents/skills/netizen-lark/SKILL.md", pattern)))}
+                    ("skills" in pattern or any(fnmatchcase("resources/skill-root/.agents/skills/" + name, pattern)
+                        for name in ("netizen-lark/SKILL.md", "netizen-admin/scripts/netizen_admin.py"))))}
     rules = [line.partition("#")[0].split() for line in source.splitlines()]
     return [rule for rule in rules if any("skills" in part for part in rule)
             or (rule[:1] in (["global-include"], ["global-exclude"])
-                and any(fnmatchcase("SKILL.md", pattern) for pattern in rule[1:]))]
+                and any(fnmatchcase(name, pattern) for pattern in rule[1:] for name in ("SKILL.md", "netizen_admin.py")))]
 
 
 @dataclass(frozen=True)
@@ -358,7 +359,7 @@ AREAS = (
          "login return in the browser and Feishu client.", (
              "netizen_cli/admin/login.py", "netizen_cli/admin/feishu.py", "netizen_cli/admin/credentials.py",
              # login.html/css markup is covered by the browser smoke; login.js owns the flow.
-             "netizen_cli/admin/static/login.js",
+             "netizen_cli/admin/static/login.js", "skills/netizen-admin/scripts/netizen_admin.py",
          )),
     Area("skills-loading", "manual", "Verify actual Skill execution in the affected new/cold/"
          "Side/fork/Goal/child/isolation phases, including real resource reads and failed "

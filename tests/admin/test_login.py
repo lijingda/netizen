@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from netizen_cli.admin.auth import AdminAuth, LoginRejected, SessionRejected
+from netizen_cli.admin.auth import AdminAuth, AdminSessionScope, LoginRejected, SessionRejected
 from netizen_cli.admin.credentials import AdminCredentials, credential_path
 from netizen_cli.admin.feishu import DeviceChallenge, SlowDownError, UserProfile, UserTokens
 from netizen_cli.admin.login import AdminLogin
@@ -24,7 +24,7 @@ class AdminLoginTest(unittest.IsolatedAsyncioTestCase):
         self.source = "192.0.2.1"
         self.users = AdminUsers(self.root, "cli_test")
         self.alice = self.users.add_initial("ou_alice")
-        self.auth = AdminAuth(self.users)
+        self.auth = AdminAuth(self.users, clock=lambda: self.now)
         self.tokens = UserTokens("private-access", "private-refresh", self.now + 100,
                                  self.now + 1000, ("offline_access", "component:selector"))
         self.client = SimpleNamespace(
@@ -42,16 +42,37 @@ class AdminLoginTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.login.close)
         self.path = credential_path(self.root, self.alice.identity)
 
-    async def start(self):
+    async def start(self, scope=AdminSessionScope.FULL):
         preauth = self.auth.issue_preauth(self.source)
         result = await self.login.start(cookie=preauth.cookie_token, nonce=preauth.form_nonce,
-                                        source=self.source)
+                                        source=self.source, scope=scope)
         self.assertEqual(result["state"], "pending")
         self.now += 5
         return preauth
 
     async def status(self, preauth):
         return await self.login.status(cookie=preauth.cookie_token, source=self.source)
+
+    async def test_limited_login_keeps_scope_and_never_writes_credentials(self):
+        full = await self.start()
+        result, token = await self.status(full)
+        self.assertEqual(result, {"state": "authenticated", "interval": 5})
+        self.assertIs(self.auth.authenticate(token).scope, AdminSessionScope.FULL)
+        old_file = self.path.stat()
+        self.credentials.save_login = AsyncMock(side_effect=AssertionError("unexpected credential write"))
+        limited = await self.start(AdminSessionScope.SESSIONS)
+        result, token = await self.status(limited)
+        self.assertEqual(result, {"state": "authenticated", "scope": "sessions", "interval": 5,
+                                  "expiresInSeconds": 1800})
+        self.assertIs(self.auth.authenticate(token).scope, AdminSessionScope.SESSIONS)
+        self.now += 20
+        again, same_token = await self.status(limited)
+        self.assertEqual((again["expiresInSeconds"], same_token), (1780, token))
+        self.client.user_info.return_value = UserProfile("ou_stranger", "Stranger", "")
+        denied, rejected = await self.status(await self.start(AdminSessionScope.SESSIONS))
+        self.assertEqual((denied["state"], rejected), ("denied", None))
+        self.credentials.save_login.assert_not_called()
+        self.assertEqual(self.path.stat(), old_file)
 
     async def test_verified_member_gets_opaque_session_without_browser_token_exposure(self) -> None:
         preauth = await self.start()

@@ -25,7 +25,7 @@ RELEASE_SKILL = ROOT / "skills" / "netizen-user-guide"
 class BuiltinSkillsTest(unittest.TestCase):
     def test_release_skills_are_complete_and_self_contained(self) -> None:
         skills = validate_builtin_skills(ROOT)
-        self.assertEqual(set(BUILTIN_SKILL_NAMES), {"netizen-lark", "netizen-user-guide"})
+        self.assertEqual(set(BUILTIN_SKILL_NAMES), {"netizen-admin", "netizen-lark", "netizen-user-guide"})
         for name in BUILTIN_SKILL_NAMES:
             skill = skills / name
             self.assertEqual(local_link_errors(skill, skill.rglob("*.md")), [])
@@ -67,13 +67,15 @@ class BuiltinSkillsTest(unittest.TestCase):
                 builtin_skill_root(package_file=root / "netizen_cli" / "__init__.py")
 
     def test_missing_reference_entrypoint_and_symlink_fail_closed(self) -> None:
-        for damage in ("reference", "entrypoint", "symlink", "external-reference", "empty"):
+        for damage in ("script", "reference", "entrypoint", "symlink", "external-reference", "empty"):
             with self.subTest(damage=damage), tempfile.TemporaryDirectory() as raw:
                 source = Path(raw).resolve()
                 shutil.copytree(ROOT / "skills", source / "skills")
                 skill = source / "skills" / "netizen-user-guide"
                 guide = skill / "references" / "user-guide.md"
-                if damage == "reference":
+                if damage == "script":
+                    (source / "skills/netizen-admin/scripts/netizen_admin.py").unlink()
+                elif damage == "reference":
                     guide.unlink()
                 elif damage == "entrypoint":
                     (skill / "SKILL.md").unlink()

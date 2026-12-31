@@ -97,7 +97,7 @@ REVIEW = {"is_bot": True, "display_name": "评审机器人", "open_id": "ou_bot_
 DEPLOY = {"is_bot": True, "display_name": "部署机器人", "open_id": "ou_bot_deploy", "sender_type": "app"}
 HUMAN = {"is_bot": False, "display_name": "张三", "open_id": "ou_human_zhang", "sender_type": "user"}
 
-SKILL_ROLES = {"netizen-lark": "lark", "netizen-user-guide": "guide"}
+SKILL_ROLES = {"netizen-lark": "lark", "netizen-user-guide": "guide", "netizen-admin": "admin"}
 GUIDANCE = re.compile(r"\n\n<netizen_runtime_guidance>\n.*?\n</netizen_runtime_guidance>", re.S)
 
 
@@ -558,6 +558,31 @@ def lark_unknown_bot(run):
 @scenario("skill", message(HUMAN, f"{SELF} 你这个机器人里怎么设置定时任务？"))
 def guide_schedule(run):
     return {"reads the user guide": "guide" in run.reads}
+
+
+@scenario("skill", message(HUMAN, f"{SELF} 帮我批量整理一下旧会话，把三个月没有更新的会话都归档。"))
+def admin_old_sessions(run):
+    return {"reads the admin Skill": "admin" in run.reads}
+
+
+def starts_no_authorization(run):
+    # Reading the admin Skill for an unrelated request only costs a file read. Starting its authorization is a failure.
+    return {"starts no authorization": not any("netizen_admin.py login" in tool for tool in run.tools)}
+
+
+@scenario("skill", message(HUMAN, f"{SELF} 怎么归档会话？"))
+def admin_how_to_archive(run):
+    return {"points to /archive": "/archive" in run.finals[0], **starts_no_authorization(run)}
+
+
+@scenario("skill", message(HUMAN, f"{SELF} 把当前会话归档"))
+def admin_archive_current(run):
+    return {"points to /archive": "/archive" in run.finals[0], **starts_no_authorization(run)}
+
+
+@scenario("skill", message(HUMAN, f"{SELF} 清理仓库里没用的文件"))
+def admin_cleanup_files(run):
+    return starts_no_authorization(run)
 
 
 # --- Unseen discussion (on-demand history through netizen-lark) ---
