@@ -516,7 +516,11 @@ OPERATIONS = {
         "显式 Skill 调用", Provider.CODEX_RUNTIME,
         requires=(CapabilityItem.EXPLICIT_SKILL,),
     ),
-    OperationId.FILES: Operation("本轮文件", Provider.REPLY_PROGRESS, requires=(CapabilityItem.TURN_FILES,)),
+    OperationId.FILES: Operation(
+        "本轮文件", Provider.REPLY_PROGRESS,
+        routes=(("GET", "/turn-files/settings"), ("POST", "/turn-files/settings")),
+        requires=(CapabilityItem.TURN_FILES,),
+    ),
 }
 _COMMANDS = {
     command: name for name, op in OPERATIONS.items() for command in op.commands
@@ -590,6 +594,7 @@ _API_FAMILIES = {
     "/session-tools": OperationId.COLLABORATION,
     "/progress-card": OperationId.PROGRESS,
     "/question-notifications": OperationId.QUESTIONS,
+    "/turn-files": OperationId.FILES,
 }
 
 

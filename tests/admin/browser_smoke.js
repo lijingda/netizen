@@ -31,6 +31,7 @@ const landmarks = {
   "/group-access": "#group-access-refreshed-at",
   "/session-tools": "#session-tools-refreshed-at",
   "/progress-card": "#progress-card-refreshed-at",
+  "/turn-files": "#turn-files-refreshed-at",
   "/question-notifications": "#question-notifications-refreshed-at",
 };
 

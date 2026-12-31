@@ -47,8 +47,8 @@ Netizen 复用原生 Codex Thread、历史、配置和工具，但飞书不是 C
 - 可通过自然语言让 agent [新建、查找、读取和联系普通会话](session-collaboration.md)。
   工具采用 Codex CLI 的原生形态，范围限定为本 Netizen 实例登记的普通会话，并按 Admin
   配置过滤；新任务呈现为当前聊天的新话题。
-- Codex App 可直接打开本机工作区文件；飞书对支持的本轮文件改为在终态卡片中按需发送
-  到话题。飞书不会自动上传整个工作区或保存 Turn 完成时文件版本。
+- Codex App 可直接打开本机工作区文件。飞书的[本轮文件](admin.md#本轮文件)默认关闭。
+  管理员在“默认配置 → 本轮文件”开启后，可从回复卡片按需发送文件到话题。发送的是点击时的文件内容。
 - Netizen 提供自己的[受管 worktree](sessions.md#选择受管-worktree) 创建、选择与 Admin
   管理；会话通过实际 cwd 使用目录，Git 管理由 Netizen 应用层完成。它不读取或写入
   App/CLI 私有托管索引，不承诺 worktree 管理、删除或自动回收互认；本版不做环境初始化、

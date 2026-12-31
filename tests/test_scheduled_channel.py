@@ -87,6 +87,7 @@ from tests.support.codex_policy import CODEX_POLICY, decode_schedule_action, sch
 class ScheduledChannelTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.fixture = await self.enterAsyncContext(scheduled_channel_fixture())
+        self.fixture.enable_turn_files()
         self.store = self.fixture.store
         self.projects = self.fixture.projects
         self.runtime = self.fixture.runtime

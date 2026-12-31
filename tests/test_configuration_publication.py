@@ -15,6 +15,7 @@ from netizen_cli.question_notifications import QuestionNotificationSettings, Que
 from netizen_cli.progress_card_config import ProgressCardConfigService
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.sessions.policy import SessionAccessPolicy, SessionAccessRule, SessionPolicyService
+from netizen_cli.turn_file_settings import TurnFilesConfigService, TurnFilesSettings
 from netizen_cli.worktrees.settings import WorktreeSettings, WorktreeSettingsService
 
 # Condition waits return as soon as the event or result is ready; the bound only
@@ -36,10 +37,13 @@ class ConfigurationPublicationTest(unittest.TestCase):
         worktrees = WorktreeSettingsService(default_root=self.root / "worktrees", config_editor=self.editor)
         policy = SessionPolicyService(config_editor=self.editor)
         questions = QuestionNotificationConfigService(config_editor=self.editor)
+        files = TurnFilesConfigService(config_editor=self.editor)
         groups = GroupAccessService(config_editor=self.editor)
         return (
             ("questionNotifications", questions, QuestionNotificationSettings(True),
              ConfigConflict, lambda: (questions.current, questions.view())),
+            ("turnFiles", files, TurnFilesSettings(True),
+             ConfigConflict, lambda: (files.current, files.view())),
             ("groupAccess", groups, GroupAccessRule("only", ("chosen",)),
              ConfigConflict, lambda: (groups.current, groups.view(), groups.snapshot())),
             ("progressCard", progress, ProgressCardSettings(organization="time", show_plan=False),
@@ -93,7 +97,7 @@ class ConfigurationPublicationTest(unittest.TestCase):
                         after = read()
                         self.assertEqual(after[0], settings)
                         self.assertNotEqual(after[1]["revision"], before[1]["revision"])
-                        if section in {"progressCard", "questionNotifications"}:
+                        if section in {"progressCard", "questionNotifications", "turnFiles"}:
                             expected_view = {"settings": settings.to_dict(), "editable": True}
                         elif section == "sessionTools":
                             expected_view = {**settings.to_dict(), "active": True}
@@ -103,7 +107,7 @@ class ConfigurationPublicationTest(unittest.TestCase):
                         else:
                             expected_view = settings.to_dict()
                         self.assertEqual(after[1], {**expected_view, "revision": after[1]["revision"]})
-                        if section not in {"progressCard", "questionNotifications"}:
+                        if section not in {"progressCard", "questionNotifications", "turnFiles"}:
                             self.assertEqual(after[2], (settings, after[1]["revision"]))
                         self.assertEqual(yaml.safe_load(self.path.read_text())[section], settings.to_dict())
 

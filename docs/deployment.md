@@ -137,7 +137,7 @@ CLI setup 的官方 SDK 浏览器流程会请求下面的应用身份权限、`i
 - Lifecycle Reaction 与可选 Reaction Pulse 由当前必需的
   `im:message` 覆盖；官方提供的
   `im:message.reactions:write_only` 是替代权限，不作为 Netizen 的另一项独立必需权限；
-- 本轮文件具备 `im:resource` 与 `im:message:send_as_bot`，允许机器人上传图片/文件并
+- “本轮文件”默认关闭，在 Admin“默认配置 → 本轮文件”开启。发送文件需具备 `im:resource` 与 `im:message:send_as_bot`，允许机器人上传图片/文件并
   回复消息；“事件与回调 → 回调配置”已开启，按钮 callback 能到达当前 WebSocket；
 - 机器人仍在目标群中，新权限已随应用版本发布而非只保存在开发者后台。
 
@@ -1687,6 +1687,8 @@ Project 删除保留原代码目录及聊天默认配置；部分失败/未知�
   不要在运维层自动重放旧消息。
 - 若图片 prompt 提示不可读、格式不支持、超过 20 张、单图 20 MB 或合计 50 MB，
   该次输入同样没有 start/steer；让用户压缩或拆分后重新发送，不做部分重放。
+- 若结果没有文件列表，先确认是 Codex 实例且投递时已在 Admin“默认配置 → 本轮文件”开启展示（默认关闭）。
+  开启后检查[本轮文件证据](design.md#本轮文件证据与发送)，正文图片预览独立于此开关。
 - 若本轮文件按钮提示文件已不可用、卡片已删除或话题关系未确认，
   原终态卡应保持不变。先检查当前文件和
   `im:resource`/`im:message:send_as_bot` 已发布权限；
@@ -1813,7 +1815,7 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
 
    | 场景／注入 | 预期观察 | 证据类型 | 当前契约 |
    | --- | --- | --- | --- |
-   | F01 保持 Pulse 关闭、选择普通消息并开启过程展示后发送首条 prompt 并 steer；覆盖三种终态 | accepted 后原消息常驻 `Typing`，有可见活动时发送独立过程消息，零 `THINKING`、进度卡、心跳；steer 成功消息有 `OnIt` 且锚点不迁移。终态先加 completed/failed/interrupted 对应 `DONE`/`ERROR`/`CrossMark` 再移除 `Typing`；无文件用富文本/静态文本，有文件仅现有“最终回复＋本轮文件”卡。手机少量独立生命周期表情消息是接受的取舍。 | 原生结果＋桌面/手机飞书 | [表情][验收13] |
+   | F01 保持 Pulse 关闭、选择普通消息并开启过程展示后发送首条 prompt 并 steer；覆盖三种终态 | accepted 后原消息常驻 `Typing`，有可见活动时发送独立过程消息，零 `THINKING`、进度卡、心跳；steer 成功消息有 `OnIt` 且锚点不迁移。终态先加 completed/failed/interrupted 对应 `DONE`/`ERROR`/`CrossMark` 再移除 `Typing`；“本轮文件”关闭（默认）或无文件时用富文本/静态文本，仅开启且有条目时用“最终回复＋本轮文件”卡。手机少量独立生命周期表情消息是接受的取舍。 | 原生结果＋桌面/手机飞书 | [表情][验收13] |
    | F02 使 `OnIt` 失败；`/config` 只开 Pulse 后启动长 Turn | 仅 native steer 成功后有文字 fallback；Lifecycle Reaction 同关闭组，`THINKING` 低频显隐，终态与 `Typing` 一起清理。 | 投递故障注入＋真实长 Turn | [表情][验收13] |
    | F03 只开 Progress，产生 checklist、无 plan、observer unavailable | accepted 后除表情外仅一张运行卡、顶部过程展开；status/checklist `✓/→/○` 更新同一 message ID；无 plan 为“尚未生成”，不可观察为“暂不可用”。无耗时/百分比/ETA、reasoning、raw command/tool output、arguments、MCP server。 | 原生 Activity＋真实卡；故障注入 | [投影][验收14]、[呈现][验收15] |
    | F04 至少一条最近进展和操作；操作 started→completed | Card 2.0 本地化日期/分钟正确，完成后切 exact completion 时间，checklist 无时间；进展最多四条，正文直接跟 `·`、无额外 `•`。 | 原生时间证据＋客户端渲染 | [投影][验收14] |
@@ -1872,7 +1874,7 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
    | --- | --- | --- | --- |
    | G01 `/goal <objective>`、查询/刷新/控制 | 管理卡静态显示当前状态，仅查询/按钮时更新，无答案/文件；任务回复独立。 | 原生 Goal＋真实飞书卡 | [Goal][验收20] |
    | G02 普通 Prompt、准备期间 rollover，以及 starting/stopping/收尾/unknown/无安全 route | 仅 steer 捕获的 exact 物理 Turn，换轮拒绝、不重投/新建；不可用状态拒绝，`/config`/`/compact` 拒绝；仅 pause/clear 后当前 Turn 仍运行则仍可 exact steer。 | 原生 rollover＋准入竞态注入 | [Goal][验收20] |
-   | G03 Progress 开/关，至少两轮 rollover、重复及旧轮迟到事件 | 一个 logical stream：开启同一普通回复卡，关闭富文本/有文件完成卡；rollover 不新发卡，Activity 换轮、partial 累计且去重，Result/Files 仅 exact final physical Turn。 | 原生多轮＋飞书展示/迟到事件注入 | [Goal][验收20]、[回复][验收15] |
+   | G03 Progress 开/关，至少两轮 rollover、重复及旧轮迟到事件 | 一个 logical stream：开启同一普通回复卡，关闭时用富文本，已开启“本轮文件”且有文件时用完成卡；rollover 不新发卡，Activity 换轮、partial 累计且去重，Result/Files 仅 exact final physical Turn。 | 原生多轮＋飞书展示/迟到事件注入 | [Goal][验收20]、[回复][验收15] |
    | G04 pause/clear、同流与旧流结束后 resume、`/stop`，含已显式 clear | pause 只暂停续跑、clear 只移除 Goal，当前 Turn 和交付继续；同流 resume 不重复回复/route，旧流结束才新回复；stop 暂停 Goal、interrupt exact 当前 Turn、cleanup，已 clear 则只停止当前执行。 | 原生控制＋回复/route 记录 | [Goal][验收20] |
    | G05 paused/blocked/usage/budget limited 与 complete；已确认显式 clear | 前四类不自动 clear；logical stream、persisted Goal、exact final Turn、Thread idle 四证齐备，complete＋final completed 才自动 clear。已确认显式 clear 可 absent，仍核验当前执行/final Turn，不丢答案/文件。 | 原生四证与 Result/Files | [Goal][验收20] |
    | G06 管理卡更新失败、旧按钮、跨重启、不同 Goal/同秒同 objective-budget 重建 | 确定回执保留，不重做 mutation；未确认终态零完成提及。旧按钮核对原生稳定标记/当前状态，不依赖旧 owner；不同 Goal 拒绝，同秒完全相同重建接受 ADR 0084 有限歧义。 | 故障注入＋重启/真实卡 | [Goal][验收20] |
@@ -1976,14 +1978,15 @@ Admin 矩阵须从另一台受信内网主机，经 `/admin` 给出的实际端�
     过期。若
     P2P 建话题返回 230071，记录为当前飞书 live gate 未通过并保持 Side unavailable，不能
     以单元测试替代。
-20. Files 按下表分别记录 native 证据、目标应用 API create/update 和真实客户端点击；
+20. 在 Admin“默认配置 → 本轮文件”开启展示（默认关闭），除 X03 的关闭场景外保持开启。
+    Files 按下表分别记录 native 证据、目标应用 API create/update 和真实客户端点击；
     API ACK、合成 manifest 或 callback 不单独证明客户端、原生生成或完整容量验收。
 
     | 场景／注入 | 预期观察 | 证据类型 | 当前契约 |
     | --- | --- | --- | --- |
     | X01 普通持久 Turn：native diff/structured items 生成 Project 内/外文件、generated-images 的 PNG/JPEG/GIF/WebP，至少 18 个；diff 含 multi-hunk、非空新增/删除、纯 rename、binary、copy/mode-only/空文件 metadata、异常 hunk | 完整 hunk 与纯 rename 的整轮/逐文件 `+N -M` 正确；图片/binary/其他 metadata-only/异常不造数字。 | 真实 native diff/items | [文件证据][验收23] |
     | X02 100/400 个带逐文件 `a/d` 的 synthetic manifest，另造 401 个 | 100/400 真实目标应用完整 create/update，下方容量 probe 任一 count 非零即失败；401 本地明确拒绝、不截断，保留目标应用 96.9 KB 返回 230099/200800 的证据。 | synthetic 边界＋目标应用容量 probe | [文件容量][验收23] |
-    | X03 Progress 开/关 × 有/无 Files、partial | 关闭时无文件仅富文本/静态文本，有文件仅一张“最终回复＋本轮文件”完成卡；开启时均更新最初运行卡，Files manifest 无 partial 用 v4、有 partial 用 v5。 | 真实飞书展示/更新 | [回复呈现][验收15] |
+    | X03 普通消息/卡片 × 本轮文件开/关 × 有/无文件、partial | 保存后下一次结果生效。关闭时普通、Side、Goal 均不列文件或生成图，无统计或超限提示，保留正文图片预览和旧卡翻页、发送。普通消息仅开启且有条目时用一张完成卡，其余用富文本/静态文本。卡片模式更新原卡。Files manifest 无 partial 用 v4、有 partial 用 v5。 | 真实飞书展示/更新 | [回复呈现][验收15] |
     | X04 Goal resumed exact final physical Turn completed 并创建临时文件，前轮也有文件 | 最终文件进同一逻辑回复卡，按 partial 选 v5/v4，不聚合 rollover 旧轮；live Goal phase 用成功 `fileChange` 验证累计行数，唯一 notification stream 的 latest aggregate diff 仅验证文件发现，旧 snapshot 不泄漏。 | 必须原生 Goal live phase＋飞书卡 | [Goal Files][验收23] |
     | X05 Side exact completed Turn | structured items 进对应完成/进度卡并显示成功 patch 累计；不补 Side aggregate diff、旧 Side Turn 或无受支持 native 事实文件。 | 原生 Side＋飞书卡 | [Side Files][验收23] |
     | X06 child/fileChange SDK 合同变更：已登录新建 child 写文件、parent 再修改；child 运行中/不可读 | 累计双方成功 patch、排除继承历史并保留原生 parent 与 Turn/item 归属，不能当净 diff；子任务未终态/不可读只省略总计、保留已知逐文件数字，completion 不等待。下方独立 child probe 无 live 条件须记未验证，不以 synthetic 替代。 | 独立真实 child probe（非常规 phases） | [子任务统计][验收23] |

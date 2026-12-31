@@ -70,6 +70,7 @@ class CompletionMentionTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.enterContext(patch.object(reply_presenter, "_TERMINAL_CARD_RETRY_SECONDS", 0.01))
         self.fixture = await self.enterAsyncContext(channel_fixture())
+        self.fixture.enable_turn_files()
         self.app = self.fixture.app
         self.channel = self.fixture.channel
         self.runtime = self.fixture.runtime

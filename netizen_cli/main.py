@@ -57,6 +57,7 @@ from .process_messages import ProcessMessages
 from .progress_card_config import ProgressCardConfigService
 from .group_access import GroupAccessService
 from .question_notifications import QuestionNotificationConfigService
+from .turn_file_settings import TurnFilesConfigService
 from .worktrees.settings import WorktreeSettingsService
 from .admin.users import AdminIdentity, AdminUsers, AdminUsersError
 from .admin.feishu import FeishuClient
@@ -577,6 +578,9 @@ class ServiceCore:
             question_notification_config = QuestionNotificationConfigService(
                 self._settings.question_notifications, config_editor=config_editor,
             )
+            turn_files_config = TurnFilesConfigService(
+                self._settings.turn_files, config_editor=config_editor,
+            )
             stage_started_at = _log_startup_timing("Admin listener", stage_started_at)
 
             self._session_policy = SessionPolicyService(self._settings.session_tools, config_editor=config_editor)
@@ -606,6 +610,7 @@ class ServiceCore:
                 attachment_store=attachment_store,
                 progress_card_config=progress_card_config,
                 question_notification_config=question_notification_config,
+                turn_files_config=turn_files_config,
             )
             self._management.enable_worktrees(settings=WorktreeSettingsService(
                 self._settings.worktrees, default_root=self._instance_root / "worktrees",

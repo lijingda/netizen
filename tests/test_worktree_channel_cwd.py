@@ -219,6 +219,7 @@ class WorktreeChannelCwdTest(unittest.IsolatedAsyncioTestCase):
             self.app._task_completion_files(codex_result(outcome), task_files)
 
     async def test_missing_turn_cwd_keeps_text_without_reading_current_native_cwd(self):
+        self.fixture.enable_turn_files()
         self.materialize()
         (self.selected / "answer.txt").write_text("must not be attributed")
         (self.selected / "image.png").write_bytes(b"not needed: must not be read")

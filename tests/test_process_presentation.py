@@ -88,6 +88,7 @@ class ProcessActivityTest(unittest.TestCase):
 
 async def short_turn_trace(*, card, files, install=None, wire=None):
     async with channel_fixture() as fx:
+        fx.enable_turn_files()
         origin = await fx.new()
         binding = fx.store.active_binding(fx.app._scope(origin).key)
         fx.runtime.materialize(binding.id, "native-one", cwd=fx.project)
@@ -142,8 +143,10 @@ def process_port():
 
 
 class ProcessDisplayDeliveryTest(unittest.IsolatedAsyncioTestCase):
-    async def trace(self, kind, card, enabled, *, shutdown=False):
+    async def trace(self, kind, card, enabled, *, shutdown=False, turn_files=True):
         async with channel_fixture() as fx, asyncio.timeout(5):
+            if turn_files:
+                fx.enable_turn_files()
             origin = await fx.new()
             binding = fx.store.active_binding(fx.app._scope(origin).key)
             fx.runtime.materialize(binding.id, "native-one", cwd=fx.project)
@@ -247,13 +250,27 @@ class ProcessDisplayDeliveryTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(fx.channel.updates[-1][0], "om_content")
                     self.assertEqual(fx.channel.send_calls[-1][2].reply_to, "om_content")
                     self.assertEqual("执行过程" in str(fx.channel.replies[0]), enabled)
-                else:
+                elif turn_files:
                     self.assertIn("<at id=ou_user></at>", str(fx.channel.replies[-1][1]))
+                else:
+                    post = fx.channel.replies[-1][1]
+                    self.assertIsInstance(post, OutboundPost)
+                    self.assertEqual(post.markdown, "最终正文")
+                    self.assertEqual([mention.open_id for mention in post.mentions], ["ou_user"])
                 trace = json.dumps(wire.content_trace(), ensure_ascii=False).replace(str(fx.project_root), "<root>")
                 self.assertIn("最终正文", trace)
-                self.assertIn("output.txt", trace)
+                if turn_files:
+                    self.assertIn("output.txt", trace)
+                else:
+                    for hidden in ("output.txt", "本轮文件", "累计修改", "turn-file.", "超过上限"):
+                        self.assertNotIn(hidden, trace)
                 self.assertIn("阶段正文", trace)
                 return json.loads(trace)
+
+    async def test_turn_files_default_off_keeps_answers_in_both_reply_types(self):
+        for kind, card in itertools.product(("ordinary", "side", "goal"), (False, True)):
+            with self.subTest(kind=kind, card=card):
+                await self.trace(kind, card, True, turn_files=False)
 
     async def test_shutdown_delivers_unknown_once_to_each_open_display(self):
         for kind, card in itertools.product(("ordinary", "side", "goal"), (False, True)):

@@ -38,6 +38,7 @@ REQUIRED_WHEEL_FILES = frozenset({
     "netizen_cli/admin/static/attachment-files.js",
     "netizen_cli/admin/static/path-files.js",
     "netizen_cli/admin/static/question-notifications.js",
+    "netizen_cli/admin/static/turn-files.js",
     "netizen_cli/admin/static/content-preview.js",
     "netizen_cli/admin/static/content-preview.css",
     "netizen_cli/admin/static/vendor/ace/ace.js",

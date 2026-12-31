@@ -21,6 +21,7 @@ from .sessions.policy import SessionAccessPolicy, SessionPolicyError
 from .worktrees.settings import WorktreeSettings, WorktreeSettingsError
 from .progress_card_settings import ProgressCardSettings
 from .question_notifications import QuestionNotificationSettings
+from .turn_file_settings import TurnFilesSettings
 
 
 class SettingsError(ValueError):
@@ -52,6 +53,7 @@ class Settings:
     config_snapshot: ConfigFileSnapshot | None = field(default=None, repr=False)
     backend: str = DEFAULT_BACKEND
     work_items: WorkItemSettings = WorkItemSettings()
+    turn_files: TurnFilesSettings = TurnFilesSettings()
 
     @classmethod
     def from_file(
@@ -101,6 +103,8 @@ class Settings:
                 QuestionNotificationSettings.from_dict(loaded["questionNotifications"])
                 if "questionNotifications" in loaded else QuestionNotificationSettings()
             )
+            turn_files = (TurnFilesSettings.from_dict(loaded["turnFiles"])
+                          if "turnFiles" in loaded else TurnFilesSettings())
         except ValueError as error:
             raise SettingsError(str(error)) from error
         raw_projects = loaded.get("projects", {})
@@ -153,6 +157,7 @@ class Settings:
             worktrees=worktrees,
             progress_card=progress_card,
             question_notifications=question_notifications,
+            turn_files=turn_files,
             config_path=config_path,
             config_snapshot=config_snapshot,
         )

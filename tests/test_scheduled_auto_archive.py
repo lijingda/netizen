@@ -209,6 +209,7 @@ class ScheduledAutoArchiveTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_files_card_is_delivered_unchanged_before_archive(self):
         fixture, _, outcome = await self.start()
+        fixture.enable_turn_files()
         (fixture.project_root / "report.txt").write_text("report")
         self.confirmed(fixture)
         await fixture.app.handle_completion(replace(outcome,

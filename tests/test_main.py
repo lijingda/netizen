@@ -1189,7 +1189,8 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
             profile.chmod(0o600)
             config = root / "config.yaml"
             config.write_text(f"instance:\n  projectRoot: {root}\n  dataDir: {root}/data\n"
-                              f"projects:\n  test: {root}/project\nsessionTools:\n  enabled: false\n")
+                              f"projects:\n  test: {root}/project\nsessionTools:\n  enabled: false\n"
+                              "turnFiles:\n  enabled: true\n")
             core._settings = Settings.from_file(config, {})
             codex = SimpleNamespace(close=AsyncMock(), __aenter__=AsyncMock())
             cleanup = SimpleNamespace(clean_thread=AsyncMock(), has_running=AsyncMock(), unsubscribe=AsyncMock())
@@ -1201,6 +1202,7 @@ class ServiceCoreTest(unittest.IsolatedAsyncioTestCase):
                 await core.start()
                 try:
                     core.open_admission()
+                    self.assertTrue(core._management.turn_files_enabled)
                     self.item_constructor.assert_not_called()
                     self.assertNotIn("work-item", core._mcp)
                     items = core._management.work_items.config.view()

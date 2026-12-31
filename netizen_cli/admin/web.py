@@ -185,6 +185,7 @@ from ..work_items.models import DependencyFilter, RelationType, Status, item_num
 from ..work_items.settings import WorkItemSettings
 from ..progress_card_settings import ProgressCardSettings
 from ..question_notifications import QuestionNotificationSettings
+from ..turn_file_settings import TurnFilesSettings
 
 
 logger = logging.getLogger(__name__)
@@ -206,7 +207,7 @@ _AUTO_PORTS = range(8787, 8887)
 # Served only after authentication; the sign-in page has its own public files.
 _STATIC_ASSETS = (
     "admin.js", "admin-ui.js", "config-editor.js", "chat-picker.js", "chat-picker.css", "identity.js",
-    "session-access.js", "group-access.js", "worktrees.js", "progress-card.js", "question-notifications.js",
+    "session-access.js", "group-access.js", "worktrees.js", "progress-card.js", "question-notifications.js", "turn-files.js",
     "work-items.js",
     "content-preview.js", "content-preview.css", "file-browser.js", "project-files.js", "attachment-files.js", "path-files.js", "conversation.js", "time-range.js", "session-lists.js", "session-batch.js",
     "vendor/ace/ace.js",
@@ -217,7 +218,7 @@ _STATIC_ASSETS = (
 _ADMIN_PAGE_PATHS = frozenset({
     "/", "/projects", "/sessions/ordinary", "/sessions/temporary",
     "/schedules", "/defaults", "/maintenance", "/system", "/worktrees",
-    "/attachments", "/progress-card", "/question-notifications", "/admins",
+    "/attachments", "/progress-card", "/question-notifications", "/turn-files", "/admins",
     "/group-access", "/session-tools", "/items",
 })
 
@@ -293,6 +294,7 @@ class AdminActionPreconditions:
     question_notification_revision: ExpectedValue[str] = ExpectedValue.dont_check()
     group_access_revision: ExpectedValue[str] = ExpectedValue.dont_check()
     work_items_revision: ExpectedValue[str] = ExpectedValue.dont_check()
+    turn_files_revision: ExpectedValue[str] = ExpectedValue.dont_check()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1493,6 +1495,25 @@ class AdminWebApplication:
                 expected_revision=_expected_value(conditions.question_notification_revision, "question notification revision"),
             ))
         return self._question_notification_settings(context)
+
+    def _turn_files_settings(self, context: _RequestContext) -> Response:
+        _require_query_keys(context.query, set())
+        view = self._management.turn_files_settings()
+        save = self._config_action(context, "turn-files.settings", "turn-files-settings", view["editable"],
+            _empty_preconditions(turn_files_revision=ExpectedValue.expect(view["revision"])))
+        return _json_response(200, {**view, "actions": {"save": save} if save else {}, "requestId": context.request.request_id})
+
+    async def _turn_files_save_settings(self, context: _RequestContext) -> Response:
+        _require_query_keys(context.query, set())
+        await self._save_config(context, action="turn-files.settings", resource="turn-files-settings",
+            fields={"settings"}, invalid="invalid_turn_files_settings",
+            stale=("stale_turn_files_settings", "本轮文件配置已被修改，请刷新后再保存。"),
+            unavailable="无法保存本轮文件配置，当前配置未更新。",
+            prepare=lambda payload, conditions: partial(self._management.update_turn_files_settings,
+                TurnFilesSettings.from_dict(payload["settings"]),
+                expected_revision=_expected_value(conditions.turn_files_revision, "turn files revision"),
+            ))
+        return self._turn_files_settings(context)
 
     async def _worktree_delete_preview(self, context: _RequestContext) -> Response:
         _require_query_keys(context.query, set())
@@ -2919,6 +2940,7 @@ API_ROUTES: dict[
     ("GET", "/projects"): AdminWebApplication._projects,
     ("GET", "/projects/options"): AdminWebApplication._project_options,
     ("GET", "/question-notifications/settings"): AdminWebApplication._question_notification_settings,
+    ("GET", "/turn-files/settings"): AdminWebApplication._turn_files_settings,
     ("GET", "/runtime-snapshots"): AdminWebApplication._runtime_snapshots,
     ("GET", "/schedules"): AdminWebApplication._schedules,
     ("GET", "/session-tool-access"): AdminWebApplication._session_tool_access,
@@ -2949,6 +2971,7 @@ API_ROUTES: dict[
     ("POST", "/projects/register"): AdminWebApplication._project_register,
     ("POST", "/projects/set-enabled"): AdminWebApplication._project_set_enabled,
     ("POST", "/question-notifications/settings"): AdminWebApplication._question_notification_save_settings,
+    ("POST", "/turn-files/settings"): AdminWebApplication._turn_files_save_settings,
     ("POST", "/schedules/create"): AdminWebApplication._schedule_create,
     ("POST", "/schedules/delete"): AdminWebApplication._schedule_delete,
     ("POST", "/schedules/run-now"): AdminWebApplication._schedule_run_now,
@@ -3611,6 +3634,7 @@ def _empty_preconditions(
     question_notification_revision: ExpectedValue[str] | None = None,
     group_access_revision: ExpectedValue[str] | None = None,
     work_items_revision: ExpectedValue[str] | None = None,
+    turn_files_revision: ExpectedValue[str] | None = None,
 ) -> AdminActionPreconditions:
     return AdminActionPreconditions(
         active_binding_id or ExpectedValue.dont_check(),
@@ -3638,6 +3662,7 @@ def _empty_preconditions(
         question_notification_revision or ExpectedValue.dont_check(),
         group_access_revision or ExpectedValue.dont_check(),
         work_items_revision or ExpectedValue.dont_check(),
+        turn_files_revision or ExpectedValue.dont_check(),
     )
 
 
