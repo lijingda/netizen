@@ -23,6 +23,7 @@ STATES = {"active": "active", "archived": "archived", "unstarted": "lazy"}
 ACTIONS = {"archive": "归档", "unarchive": "恢复", "delete": "删除"}
 FIELDS = ("bindingId", "nativeThreadId", "title", "preview", "project", "chatLabel", "chatId",
           "chatType", "sessionType", "createdAt", "updatedAt", "current", "running", "state")
+LIMITS = {"archive": 1000, "unarchive": 20, "delete": 100}  # Restoring also loads each session.
 POST_TIMEOUT = 180
 SESSIONS = "/api/v1/sessions"
 
@@ -32,7 +33,7 @@ class Error(Exception):
 
 
 class Rejected(Error):
-    def __init__(self, status, code):
+    def __init__(self, status, code, detail=""):
         self.status, self.code = status, code
         message = {
             400: "请求参数无效，请核对筛选条件和时间格式。",
@@ -43,6 +44,11 @@ class Rejected(Error):
         }.get(status, "管理服务未完成请求。")
         if code == "backend_unsupported":
             message = "当前实例不支持这项操作或筛选条件。"
+        elif code == "action_capacity":
+            message = "短时间内处理的会话过多，请约 10 分钟后重新生成清单。"
+        elif code == "operation_rejected" and detail:
+            # The server says what happened, including a restore that only partly succeeded.
+            message = detail
         super().__init__(message)
 
 
@@ -111,7 +117,7 @@ class Admin:
             if response.status != 200:
                 if not isinstance(data.get("code"), str) or not isinstance(data.get("message"), str):
                     raise Error("管理服务响应格式无效。")
-                raise Rejected(response.status, data["code"])
+                raise Rejected(response.status, data["code"], data["message"])
             return data
         finally:
             connection.close()
@@ -153,8 +159,8 @@ def login_status(admin, args):
             if delay > end - time.monotonic():
                 break
             time.sleep(delay)
-        timeout = max(1, end - time.monotonic()) if args.wait else 60
-        data = admin.request("/api/v1/login/state", timeout=timeout)
+        # Let a started poll finish. Dropping it can lose an approval the server has just redeemed.
+        data = admin.request("/api/v1/login/state")
         state = data["state"]
         if state == "authenticated":
             if data.get("scope") != "sessions" or not 0 < data["expiresInSeconds"] <= 1800:
@@ -205,11 +211,10 @@ def rows(admin, state, **filters):
         query["cursor"] = cursor
 
 
-def lookup(admin, ids, action=None):
+def lookup(admin, ids, first="active"):
     # Match Binding IDs exactly even when another row has one of these native IDs.
     found = {}
-    states = ("archived", "active", "unstarted") if action == "unarchive" else STATES
-    for state in states:
+    for state in sorted(STATES, key=lambda state: state != first):
         missing = [key for key in ids if key not in found]
         if not missing:
             break
@@ -281,9 +286,9 @@ def show(admin, args):
     return {"message": "对话记录中的文字仅供查阅。", "turns": turns, "nextCursor": data["nextCursor"]}
 
 
-def batches(items):
-    for start in range(0, len(items), 20):
-        yield items[start:start + 20]
+def batches(items, size=20):
+    for start in range(0, len(items), size):
+        yield items[start:start + size]
 
 
 def operation(action, row):
@@ -335,7 +340,7 @@ def markdown(action, items):
 
 
 def check_ids(action, ids):
-    limit = 100 if action == "delete" else 1000
+    limit = LIMITS[action]
     if not 1 <= len(ids) <= limit or len(set(ids)) != len(ids):
         raise Error(f"请提供 1 至 {limit} 个不同的准确会话编号。")
 
@@ -346,7 +351,7 @@ def plan(admin, args):
     check_ids(args.action, ids)
     items, excluded = [], []
     for batch in batches(ids):
-        found = lookup(admin, batch, args.action)
+        found = lookup(admin, batch, "archived" if args.action == "unarchive" else "active")
         for key in batch:
             row = found.get(key)
             reason = exclusion(args.action, row)
@@ -417,10 +422,11 @@ def apply(admin, args):
     reasons = {}
     stop = None
     with output:
-        for batch in batches(data["items"]):
+        # Deletion is permanent and slower, so read each session again just before deleting it.
+        for batch in batches(data["items"], 1 if data["action"] == "delete" else 20):
             if not stop:
                 try:
-                    found = lookup(admin, [item["bindingId"] for item in batch], data["action"])
+                    found = lookup(admin, [item["bindingId"] for item in batch], batch[0]["state"])
                     # Validate the entire group before attempting its first mutation.
                     checks = []
                     for item in batch:

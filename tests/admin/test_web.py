@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from openai_codex.errors import InvalidRequestError
 
-from netizen_cli.admin.auth import AdminAuth, AdminSessionScope
+from netizen_cli.admin.auth import AdminAuth, AdminSessionScope, AuthCapacityExceeded
 from netizen_cli.admin.feishu import DeviceChallenge, UserProfile, UserTokens
 from netizen_cli.admin.login import AdminLogin
 from netizen_cli.backends import BackendPolicy, BackendUnsupported
@@ -88,7 +88,7 @@ from netizen_cli.runtime.codex.runtime import (
     ThreadOccupied,
 )
 from netizen_cli.domain import GoalStatus, ScopeKind
-from netizen_cli.runtime.contracts import BindingRuntimeSnapshot, GoalSnapshot, ThreadCatalogError
+from netizen_cli.runtime.contracts import BindingRuntimeSnapshot, GoalSnapshot, ThreadCatalogError, ThreadRestoreRejected
 from netizen_cli.session_settings import BindingTaskFeedback, SessionSettings
 from netizen_cli.progress_card_settings import ProgressCardSettings
 from netizen_cli.management import (
@@ -1007,13 +1007,18 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                 raise BindingQueryLimitExceeded()
             return SessionInventoryPage(tuple(items[key] for key in query.local.identity), None)
 
+        async def archive(**values):
+            self.management.calls.append(("archive", values))
+            return items[values["target"].binding_id].record.binding
+
+        self.management.archive_exact_binding = archive
         self.management.query_sessions = read
-        plan = await self.skill("plan", "delete", "--work", work, "--ids", ids)
+        plan = await self.skill("plan", "archive", "--work", work, "--ids", ids)
         self.assertEqual([len(group) for group in queries], [20, 20, 1])
         self.assertEqual(plan["count"], len(keys))
         path = Path(plan["planPath"])
         changed = json.loads(path.read_text())
-        changed["action"] = "archive"
+        changed["action"] = "delete"
         invalid = work / "changed.json"
         invalid.write_text(json.dumps(changed))
         await self.skill("apply", "--work", work, invalid, success=False)
@@ -1031,7 +1036,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     async def test_admin_skill_rechecks_and_failed_logout(self):
         work = await self.skill_login()
         ids = work / "ids"
-        for action, maximum in (("archive", 1000), ("delete", 100)):
+        for action, maximum in (("archive", 1000), ("unarchive", 20), ("delete", 100)):
             ids.write_text("\n".join(str(i) for i in range(maximum + 1)))
             await self.skill("plan", action, "--work", work, "--ids", ids, success=False)
         ids.write_text("binding-native\nbinding-archived\nbinding-lazy")
@@ -1058,6 +1063,78 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         await self.runner.close_listener()
         await self.skill("logout", "--work", work, success=False)
         self.assertFalse((work / "credential.json").exists())
+
+    async def test_admin_skill_reads_each_session_again_before_deleting_it(self):
+        work = await self.skill_login()
+        keys = ["current", "busy", "unstarted"]
+        ids = work / "ids"
+        ids.write_text("\n".join(keys))
+        scope = replace(self.management.scope, active_binding_id="current")
+        items = {}
+        for key in keys:
+            native = "native-" + key if key != "unstarted" else None
+            self.management.runtime_by_id[key] = self.management._runtime(key, 1)
+            items[key] = SessionInventoryItem(
+                BindingInventoryRecord(replace(self.management.native, id=key, native_thread_id=native), scope),
+                NativeThreadView(NativeThreadCatalogState.ACTIVE, NativeThreadMetadata(native, key, "", updated_at=100))
+                if native else None,
+                ChatLabelResolver.fallback("oc_chat"),
+            )
+
+        async def read(*, query, **kwargs):
+            return SessionInventoryPage(tuple(
+                item for key, item in items.items()
+                if key in query.local.identity and item.inventory_state is query.inventory_state), None)
+
+        self.management.session_items_override = tuple(items.values())
+        self.management.lazy = items["unstarted"].record.binding
+        delete = self.management.delete_exact_binding
+
+        async def delete_current(**values):
+            # Deleting the current session clears the chat's pointer. Meanwhile another session starts running.
+            for key, item in items.items():
+                items[key] = replace(item, record=replace(item.record, scope=replace(scope, active_binding_id=None)))
+            self.management.runtime_by_id["busy"] = self.management._runtime("busy", 2, running=True)
+            return await delete(**values)
+
+        self.management.query_sessions = read
+        self.management.delete_exact_binding = delete_current
+        plan = await self.skill("plan", "delete", "--work", work, "--ids", ids)
+        self.assertEqual(plan["count"], 3)
+        result = await self.skill("apply", "--work", work, plan["planPath"])
+        records = [json.loads(line) for line in Path(result["resultPath"]).read_text().splitlines()]
+        self.assertEqual([record["status"] for record in records], ["done", "notExecuted", "done"])
+        self.assertEqual([kind for kind, _ in self.management.calls], ["delete-materialized", "delete-lazy"])
+        self.assertIsNone(self.management.calls[-1][1]["target"].expected_active_binding_id)
+
+    async def test_admin_skill_reports_partial_restore_and_exhausted_grants(self):
+        work = await self.skill_login()
+        ids = work / "ids"
+        ids.write_text("binding-archived")
+        plan = await self.skill("plan", "unarchive", "--work", work, "--ids", ids)
+        detail = "本次已解除归档，但未能加载。"
+        self.management.restore_exact_binding = AsyncMock(side_effect=ThreadRestoreRejected(detail, unarchived=True))
+        result = await self.skill("apply", "--work", work, plan["planPath"])
+        self.assertEqual(result["counts"]["notDone"], 1)
+        self.assertEqual(list(result["reasons"]), [detail])
+        with patch.object(self.auth, "issue_actions", side_effect=AuthCapacityExceeded()):
+            failed = await self.skill("plan", "unarchive", "--work", work, "--ids", ids, success=False)
+        self.assertIn("10 分钟", failed["message"])
+
+    async def test_admin_skill_wait_never_drops_a_started_poll(self):
+        self.auth_now = time.time()
+        self.runner.open_admission()
+        work = (await self.skill("login"))["workDir"]
+        self.auth_now += 2
+        handle = self.runner.application.handle
+
+        async def slow(request):
+            await asyncio.sleep(2)
+            return await handle(request)
+
+        with patch.object(self.runner.application, "handle", slow):
+            status = await self.skill("login-status", "--work", work, "--wait", "2")
+        self.assertEqual(status["state"], "authenticated")
 
     async def test_admin_skill_on_a_backend_without_an_archive(self):
         work = await self.skill_login()
