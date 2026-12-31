@@ -104,11 +104,17 @@ class InvalidActionPayload(ValueError):
         )
 
 
+class AdminSessionScope(str, Enum):
+    FULL = "full"
+    SESSIONS = "sessions"
+
+
 @dataclass(frozen=True, slots=True)
 class AuthLimits:
     """Resource and lifetime limits for process-local authentication state."""
 
     action_ttl: float = 10 * 60
+    limited_session_ttl: float = 30 * 60
     login_window: float = 5 * 60
     login_failures_per_source: int = 5
     login_failures_global: int = 20
@@ -126,6 +132,7 @@ class AuthLimits:
     def __post_init__(self) -> None:
         durations = (
             self.action_ttl,
+            self.limited_session_ttl,
             self.login_window,
         )
         if any(
@@ -170,6 +177,7 @@ class IssuedSession:
     generation: int
     identity: AdminIdentity
     add_revision: int
+    scope: AdminSessionScope
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +186,8 @@ class AuthenticatedSession:
     generation: int
     identity: AdminIdentity
     add_revision: int
+    scope: AdminSessionScope
+    expires_in_seconds: int | None
 
 
 class ExpectationMode(str, Enum):
@@ -258,13 +268,15 @@ class _PreauthRecord:
     generation: int
 
 
-@dataclass(slots=True, repr=False)
+@dataclass(frozen=True, slots=True, repr=False)
 class _SessionRecord:
     source: str
     log_handle: str
     generation: int
     identity: AdminIdentity
     add_revision: int
+    scope: AdminSessionScope
+    expires_at: float | None
 
 
 @dataclass(slots=True, repr=False)
@@ -458,8 +470,11 @@ class AdminAuth:
 
     def issue_session(
         self, identity: AdminIdentity, *, source_ip: str, expected_add_revision: int,
+        scope: AdminSessionScope = AdminSessionScope.FULL,
     ) -> IssuedSession:
         """Trusted server-only handoff after Feishu identity and attempt validation."""
+        if not isinstance(scope, AdminSessionScope):
+            raise LoginRejected()
         with self._lock:
             self._require_admission_locked()
             now = self._now_locked()
@@ -472,8 +487,7 @@ class AdminAuth:
                 if rate_allowed:
                     self._record_login_failure_locked(source, now)
                 raise LoginRejected()
-            # Sessions do not expire with time. A verified new login reclaims
-            # the oldest session at capacity, including abandoned browser cookies.
+            # A verified login reclaims the oldest session at capacity.
             source_sessions = [
                 digest
                 for digest, record in self._sessions.items()
@@ -491,6 +505,8 @@ class AdminAuth:
                 generation=self._generation,
                 identity=identity,
                 add_revision=member.add_revision,
+                scope=scope,
+                expires_at=now + self._limits.limited_session_ttl if scope is AdminSessionScope.SESSIONS else None,
             )
             return IssuedSession(
                 token=token,
@@ -498,20 +514,21 @@ class AdminAuth:
                 generation=self._generation,
                 identity=identity,
                 add_revision=member.add_revision,
+                scope=scope,
             )
 
     def authenticate(
         self,
         session_token: object,
     ) -> AuthenticatedSession:
-        """Authenticate a process-local session until it is explicitly revoked."""
+        """Authenticate a process-local session without extending its lifetime."""
 
         with self._lock:
             self._require_admission_locked()
             now = self._now_locked()
             self._prune_locked(now)
             _, record = self._authenticate_session_locked(session_token)
-            return self._authenticated_session(record)
+            return self._authenticated_session(record, now)
 
     def logout(self, session_token: object) -> bool:
         with self._lock:
@@ -705,6 +722,10 @@ class AdminAuth:
             raise LoginRejected() from None
 
     def _prune_locked(self, now: float) -> None:
+        # Every session lookup runs after this sweep under the same lock.
+        for key, session in tuple(self._sessions.items()):
+            if session.expires_at is not None and session.expires_at <= now:
+                self._drop_session_locked(key)
         # A single TTL plus the monotonic clock makes insertion order expiry
         # order. OrderedDict keeps head lookup and arbitrary deletion O(1),
         # including after many removals; consumed grants retain their position.
@@ -787,12 +808,15 @@ class AdminAuth:
     def _authenticated_session(
         self,
         record: _SessionRecord,
+        now: float,
     ) -> AuthenticatedSession:
         return AuthenticatedSession(
             log_handle=record.log_handle,
             generation=record.generation,
             identity=record.identity,
             add_revision=record.add_revision,
+            scope=record.scope,
+            expires_in_seconds=None if record.expires_at is None else math.ceil(record.expires_at - now),
         )
 
     def _drop_session_locked(self, session_digest: bytes) -> None:

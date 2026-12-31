@@ -1377,7 +1377,7 @@ class BindingStoreQueryTest(unittest.IsolatedAsyncioTestCase):
                 chat_id="oc_group",
                 topic_id="omt_topic",
                 materialized=True,
-                identity=second.native_thread_id,
+                identity=(second.native_thread_id,),
                 created_from="2030-01-02T00:00:00+00:00",
                 created_before="2030-01-03T00:00:00+00:00",
             )
@@ -1502,14 +1502,19 @@ class BindingStoreQueryTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(reader_threads[0], threading.get_ident())
 
         items = await self.store.query_bindings_by_native_thread_ids(
-            thread_ids=(current.native_thread_id,), query=BindingQuery(identity=older.id),
+            thread_ids=(current.native_thread_id,), query=BindingQuery(identity=(older.id,)),
         )
         self.assertEqual(items, ())
         items = await self.store.query_bindings_by_native_thread_ids(
             thread_ids=(current.native_thread_id, current.native_thread_id, "unknown"),
-            query=BindingQuery(identity=current.native_thread_id),
+            query=BindingQuery(identity=(current.native_thread_id,)),
         )
         self.assertEqual([item.binding.id for item in items], [current.id])
+
+        page = await self.store.query_bindings(
+            query=BindingQuery(identity=(older.id, current.native_thread_id, "missing", "' OR 1=1 --")),
+        )
+        self.assertEqual({item.binding.id for item in page.items}, {older.id, current.id})
 
     async def test_binding_native_page_lookup_rejects_unbounded_or_invalid_ids(self) -> None:
         for thread_ids in (("",), (None,), (1,), tuple(f"native-{index}" for index in range(101))):

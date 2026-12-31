@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import io
 import json
+import os
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -130,6 +131,14 @@ class AgyAssemblyTests(ScriptedAcpTest):
         self.addAsyncCleanup(self.core.close)
         self.core.open_admission()
         return self.core.application, self.core._backend.ordinary
+
+    async def test_native_process_uses_the_bound_admin_listener(self):
+        with patch.dict(os.environ, NETIZEN_ADMIN_URL="http://stale:1234"):
+            _, runtime = await self.assembled()
+            self.assertEqual(os.environ["NETIZEN_ADMIN_URL"], "http://stale:1234")
+        _, port = self.core._admin.addresses[0]
+        self.assertEqual(runtime.process._published_environment["NETIZEN_ADMIN_URL"], f"http://127.0.0.1:{port}")
+        self.assertEqual(runtime.process._published_environment["NETIZEN_ROOT"], str(self.directory))
 
     async def test_missing_login_warns_at_startup_and_input_retries_from_native(self):
         with self.assertLogs("netizen_cli.main", level="WARNING") as logs:

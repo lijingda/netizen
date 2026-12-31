@@ -120,7 +120,9 @@ linked design section or ADR; read them before changing that boundary.
   (ADR 0031). It never creates ordinary Bindings or upgrades the program; the one-shot
   restart process is its sole deployment exception and never performs browser authorization. The sole in-process Scheduler uses
   the same boundary; Admin may request manual runs of saved plans but never submit
-  arbitrary immediate Prompts.
+  arbitrary immediate Prompts. The bundled `netizen-bulk-sessions` Skill uses an administrator-approved,
+  short-lived session with a default-deny route allowlist and exact Binding grants (ADR 0128).
+  Keep its operations on the same Admin and management paths.
 - Feishu app availability and chat membership govern Channel admission, with optional
   group access (ADR 0092). Administrators have equal authority; their only extra Feishu
   command is `/enable`. Keep multi-role RBAC and Project ACLs out.

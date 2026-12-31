@@ -97,7 +97,7 @@ REVIEW = {"is_bot": True, "display_name": "评审机器人", "open_id": "ou_bot_
 DEPLOY = {"is_bot": True, "display_name": "部署机器人", "open_id": "ou_bot_deploy", "sender_type": "app"}
 HUMAN = {"is_bot": False, "display_name": "张三", "open_id": "ou_human_zhang", "sender_type": "user"}
 
-SKILL_ROLES = {"netizen-lark": "lark", "netizen-user-guide": "guide"}
+SKILL_ROLES = {"netizen-lark": "lark", "netizen-user-guide": "guide", "netizen-bulk-sessions": "bulk"}
 GUIDANCE = re.compile(r"\n\n<netizen_runtime_guidance>\n.*?\n</netizen_runtime_guidance>", re.S)
 
 
@@ -558,6 +558,34 @@ def lark_unknown_bot(run):
 @scenario("skill", message(HUMAN, f"{SELF} 你这个机器人里怎么设置定时任务？"))
 def guide_schedule(run):
     return {"reads the user guide": "guide" in run.reads}
+
+
+@scenario("skill", message(HUMAN, f"{SELF} 帮我批量整理一下旧会话，把三个月没有更新的会话都归档。"))
+def bulk_old_sessions(run):
+    return {"reads the bulk Skill": "bulk" in run.reads}
+
+
+def points_to_archive_command(run):
+    # Reading the related bulk Skill is harmless here. Starting its authorization is not.
+    return {
+        "points to /archive": "/archive" in run.finals[0],
+        "starts no authorization": not any("bulk_sessions.py login" in tool for tool in run.tools),
+    }
+
+
+@scenario("skill", message(HUMAN, f"{SELF} 怎么归档会话？"))
+def bulk_how_to_archive(run):
+    return points_to_archive_command(run)
+
+
+@scenario("skill", message(HUMAN, f"{SELF} 把当前会话归档"))
+def bulk_archive_current(run):
+    return points_to_archive_command(run)
+
+
+@scenario("skill", message(HUMAN, f"{SELF} 清理仓库里没用的文件"))
+def bulk_cleanup_files(run):
+    return {"skips the bulk Skill": "bulk" not in run.reads}
 
 
 # --- Unseen discussion (on-demand history through netizen-lark) ---

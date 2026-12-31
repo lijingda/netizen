@@ -51,7 +51,7 @@ from lark_channel import (
 import lark_oapi as lark
 from openai_codex import AsyncCodex, CodexConfig
 
-from .admin.web import AdminWebRunner
+from .admin.web import AdminWebRunner, local_admin_url
 from .config_file import ConfigFileEditor
 from .process_messages import ProcessMessages
 from .progress_card_config import ProgressCardConfigService
@@ -244,7 +244,7 @@ class BackendAssembly:
     recovery_started_at: float | None = None
 
 
-BackendFactory = Callable[[SessionPolicyService, ProgressCardConfigService], Awaitable[BackendAssembly]]
+BackendFactory = Callable[[SessionPolicyService, ProgressCardConfigService, dict[str, str]], Awaitable[BackendAssembly]]
 
 
 _AGY_POLICY = BackendPolicy("agy")
@@ -370,6 +370,7 @@ class ServiceCore:
 
     async def _assemble_agy(
         self, session_policy: SessionPolicyService, progress_card_config: ProgressCardConfigService,
+        environment: dict[str, str],
     ) -> BackendAssembly:
         # Listeners remain closed until attach and open_admission complete.
         schedule, session, outcome, items = await self._bind_backend_mcp(_AGY_POLICY, lambda meta, use: runtime.caller(meta, use))
@@ -378,7 +379,7 @@ class ServiceCore:
                                               if r is not None and r.endpoint.tool_names),
             outcome=(self._settings.app_id, outcome.endpoint) if outcome is not None else None)
         runtime = AgyOrdinarySessions(self._store, defaults=lambda: progress_card_config.current, resources=resources,
-                                     login_cwd=self._instance_root / "model-catalog")
+                                     login_cwd=self._instance_root / "model-catalog", environment=environment)
         self._runtime = runtime
         await prepare_builtin_skills(resources)
         try:
@@ -416,6 +417,7 @@ class ServiceCore:
 
     async def _assemble_codex(
         self, session_policy: SessionPolicyService, progress_card_config: ProgressCardConfigService,
+        environment: dict[str, str],
     ) -> BackendAssembly:
         stage_started_at = time.monotonic()
         # Quiet Goals and the connection watch each block an SDK worker.
@@ -449,12 +451,11 @@ class ServiceCore:
                     *(item_mcp.config_overrides if item_mcp else ()),
                 ),
                 env={
-                    **os.environ,
+                    **environment,
                     **schedule_mcp.app_server_env,
                     **session_mcp.app_server_env,
                     **(item_mcp.app_server_env if item_mcp else {}),
                     **(outcome_mcp.app_server_env if outcome_mcp else {}),
-                    "NETIZEN_ROOT": str(self._instance_root),
                 },
             )
         )
@@ -567,6 +568,11 @@ class ServiceCore:
                 access_host=self._settings.admin_web.access_host,
             )
             await self._admin.bind()
+            environment = {
+                **os.environ,
+                "NETIZEN_ROOT": str(self._instance_root),
+                "NETIZEN_ADMIN_URL": local_admin_url(self._admin.addresses),
+            }
             config_editor = (ConfigFileEditor(self._admin.config_snapshot)
                              if self._admin.config_snapshot is not None else None)
             group_access = GroupAccessService(
@@ -584,7 +590,7 @@ class ServiceCore:
             stage_started_at = _log_startup_timing("Admin listener", stage_started_at)
 
             self._session_policy = SessionPolicyService(self._settings.session_tools, config_editor=config_editor)
-            backend = await assemble(self._session_policy, progress_card_config)
+            backend = await assemble(self._session_policy, progress_card_config, environment)
             self._backend = backend
             self._transport = backend.transport
             scope_coordinator = ScopeCoordinator()

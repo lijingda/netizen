@@ -3162,7 +3162,7 @@ addRevision、一份 UAT/RT、期限、scope 和刷新尝试标记；仅通过�
 飞书登录生成新格式，管理员名单、Project 与原生会话数据不变。显式 purge 可按准确清单
 清理旧文件及新格式文件。
 
-session 仍只在内存，不设闲置或绝对 TTL；cookie 为 HttpOnly、SameSite=Strict 的会话
+完整范围的浏览器 session 仍只在内存，不设闲置或绝对 TTL；cookie 为 HttpOnly、SameSite=Strict 的会话
 cookie，无 Expires/Max-Age。服务重启要求重新确认身份，磁盘有效 token 不证明当前
 浏览器身份。名称带 canonical root 摘要；保留全局/逐来源容量、新合法登录回收最早
 session 并撤销 grants、失败登录不得驱逐等边界。preauth 保留来源与 cookie/nonce 配对，
@@ -3193,6 +3193,32 @@ type 为 user 后仍须管理员确认及服务端授权校验。当前用户资
 缺管理员提示 setup 而不等待授权。删除旧 secret 认证、生成和启动依赖，旧文件不自动
 删除；本轮不保留旧 enabled/secret 配置及服务模板兼容。协议 SDK 缺口与移除条件见 ADR
 0080，平台真人验收状态见部署记录，不以合成测试或旧 demo 冒充正式版本验收。
+
+### Agent 批量整理普通会话
+
+按 [ADR 0128](adr/0128-let-agents-manage-sessions-with-approved-limited-admin-sessions.md)，
+内置 [netizen-bulk-sessions](../skills/netizen-bulk-sessions/SKILL.md) 在明确要求批量整理时，用随包脚本调用
+同一 Admin HTTP 接口。登录开始请求省略 `scope` 时沿用完整登录，显式值仅接受 `sessions`。
+范围从登录尝试带到内存 session，轮询不能修改。受限登录照常复核来源、限速、尝试有效性、
+管理员资格和成员代次，不写资料或飞书用户凭证。确认后返回范围与剩余秒数，从签发起
+30 分钟失效，不续期。过期、退出、移除管理员和重启均撤销相应 session 和授权。
+
+认证分发时，受限 session 仅放行 `GET /api/v1/sessions`、其下的 `GET conversation` 和
+`POST archive`、`unarchive`、`delete-materialized`、`delete-lazy`，另允许 `POST /logout`。
+其他路径（含页面、静态资源和新路由）一律 403 `scope_forbidden`，仍执行同源、能力和单项授权检查。
+飞书确认页不区分两种范围，范围约束不能防范同一账号主动发起完整登录。
+
+脚本只连接进程收到的实例地址，私有临时目录保存登录 cookie 和本次工作文件。退出时即使无法
+联系服务也移除本地凭据，保留清单与结果。列表逐页读取至游标耗尽，全部成功才交付 JSONL。
+按完整 Binding ID 去重，每组 20 个查询，按操作分别生成只读清单。删除最多 100 项，归档或恢复
+最多 1000 项。清单固定实例地址、root、操作及每项的状态、原生 ID 和更新时间。Skill 须取得用户
+对具体清单的确认，删除单独确认。服务端只核验管理授权，不记录用户是否看过清单。
+
+执行只接受本次授权下未改动、未使用的清单。按组重读后逐项串行提交，会话缺失、状态变化、
+原生 ID 或更新时间变化、不提供该操作、正在运行或状态未确认的项不执行。运行判断与浏览器批量确认
+一致，包含本地活动、活跃 Goal 和推迟或无法确认的运行态。每项先追加结果再提交下一项。
+成功记为完成，404/409 记为未完成并继续，401 或重读失败从当前项起不执行。其余失败或响应
+无法确认时记当前项结果未确认，后续不执行。不开后台任务，不重试、不续跑。
 
 ### 页面导航与未保存修改
 
@@ -3323,6 +3349,8 @@ Project、Scope 和 current 保留多选，同项取“或”、不同项取“�
 通过独立分页 options 查询包含已停用的全部未删除 Project，不读取 native archived aggregate。
 选项与会话页并行读取，选项失败只在控件处提示，不影响会话列表。
 会话页面不提供原始 ID 筛选输入框，API 保留精确 chat/topic/Binding/native ID 条件。
+`identity` 可重复，按完整 Binding ID 或原生 ID 任一匹配，去重后最多 100 个，超出返回 400。
+去重排序后的集合与其他筛选共同约束游标。
 完整 ID 收入可复制的“会话标识”折叠区，不改变身份或操作授权。来源会话／定时触发记录
 的精确 ID 链接不限时间，默认查询 Active；用户可切换“已归档”或“未开始”查找该 ID，
 不为了跳转预扫两份目录或自动改变目标状态。
@@ -3664,7 +3692,11 @@ Web 仍不注册 Prompt/Turn、完整 history、Goal mutation、Compact、Side r
 容量不足仍返回 `503 action_capacity`，不留下未交付的半页授权。单项签发复用同一入口，
 已有容量上限、十分钟 TTL、session 绑定和一次性兑换语义不变。
 
-[ADR 0100](adr/0100-batch-archive-and-delete-selected-admin-sessions.md) 只开放普通会话当前页
+[受限登录](#agent-批量整理普通会话)仅对带 `identity` 的列表请求签发归档、恢复（不设为当前）、
+删除已开始或未开始会话的现有授权，仍以每行实际可用操作为准。其余操作不返回键或占位符，
+不占授权容量。每次 `admin_mutation` 记录登录范围，不记录标题、正文和凭据。
+
+浏览器按 [ADR 0100](adr/0100-batch-archive-and-delete-selected-admin-sessions.md) 只开放普通会话当前页
 显式勾选的批量归档与删除，每页最多 100 条；未归档页提供归档和 materialized 删除，
 已归档页仅 materialized 删除，未开始页仅 Lazy 删除。点击后先用同一已应用查询和 cursor
 重新读取当前页，再按 Binding ID 匹配勾选，使用新行与新授权生成确认清单；读取失败不执行。
@@ -4111,12 +4143,16 @@ catalog 重新校验。`/goal`、`/goal <objective>`、`pause/resume/clear` 与�
 覆盖为服务定义固定的 canonical `NETIZEN_ROOT` 及派生路径；主进程入口统一解析并校验
 root，无论原变量是否存在都在启动 Codex 前写回当前进程。手工入口同样默认账号
 `~/.netizen`，不从 YAML 或状态目录反推，配置、应用凭据和状态路径冲突则拒绝启动。
-清理后保留不含 Secret 的 NETIZEN_ROOT 供工具使用。按 ADR 0023，它通过公开
+清理后保留不含 Secret 的 NETIZEN_ROOT 供工具使用。Admin 绑定后，从实际监听地址和端口选择
+本机可达的 HTTP 地址，通配地址取同族回环，优先回环、同类优先 IPv4，否则用绑定 IP。
+该地址符合 Host 和 Origin 校验，独立于 `accessHost`。传给 Codex 和 agy 的环境同时覆盖
+`NETIZEN_ROOT` 和 `NETIZEN_ADMIN_URL`，不更改用户环境策略。任一变量缺失时管理脚本明确失败。
+按 ADR 0023，Codex 通过公开
 `CodexConfig` 固定 `allow_login_shell=false`，让工具使用 ADR 0022 已捕获的账号环境，
 而不是再以 non-interactive login shell 覆盖 PATH。ADR 0061 另加入本进程专属随机 namespace
 的 MCP server entry：在 `127.0.0.1` 动态端口提供一个 `cron_manage` 工具，端点先于
 AsyncCodex 绑定，业务 admission 在完整初始化与调度恢复后开放。CodexConfig.env 完整保留
-已捕获环境，只增加随机名称的临时 bearer key；不写 config.toml、持久环境文件或用户 MCP，
+已捕获环境，除实例变量外仅增加随机名称的临时 bearer key；不写 config.toml、持久环境文件或用户 MCP，
 不传 custom binary、developer/base instructions，也不修改 `shell_environment_policy`。
 MCP namespace instructions 与工具 description 提供管理指引；全新 Thread 使用公开 API 默认
 `auto_review`，不提供 Ask/Custom 宿主选择器；持久 fork 保留原生继承权限，其余配置不由
@@ -4128,12 +4164,12 @@ Netizen 覆盖。
 自 0.178.0 起，App Server 对进程级 `--config` 覆盖逐键校验，未知字段会让 Codex 启动失败；
 这些 entry 只能使用原生已知的 MCP 字段，由定时自评与事项挂载探针覆盖。
 
-安装包通过原生 Skill 提供 Netizen 使用咨询和应用 profile／当前消息入口，不进入
+安装包通过原生 Skill 提供 Netizen 使用咨询、应用 profile／当前消息入口和[批量整理普通会话](#agent-批量整理普通会话)，不进入
 Channel command router，也不替代动态 `/help`。[内置清单与资源校验](../netizen_cli/builtin_skills.py)
 定位安装资源中的 `resources/skill-root/.agents/skills`；editable 使用安装时由对应 checkout 的 `skills/` 构建的同布局资源，不依赖 cwd、PATH 或实例目录。启动同一个 AsyncCodex
 后、创建或恢复 Thread 及开放 admission 前，校验内置文件树并用上述固定适配口注册额外
 目录；资源校验或注册失败即启动失败。兼容性 discovery 探针在隔离环境中检查内置
-`netizen-user-guide`、`netizen-lark` 的 catalog 唯一名称和精确文件路径，不把该检查作为
+`netizen-user-guide`、`netizen-lark`、`netizen-bulk-sessions` 的 catalog 唯一名称和精确文件路径，不把该检查作为
 每次启动保证，也不覆盖用户同名 Skill 的原生解析规则。
 不写 `$CODEX_HOME/skills` 或用户 config.toml，不扫描全机实例，不回滚共享 Codex 状态。
 包卸载由包管理器清理该安装的内置资源；实例移除不删除共享安装，其他用户 Skills 仍由用户维护。
@@ -4228,6 +4264,7 @@ SDK/App Server 升级的检查集合、触发条件和顺序统一见
 | --- | --- | --- | --- |
 | Codex 共享 App Server 退出或 SDK 读取线程终止 | 整个实例按停服流程收尾，仍打开的展示按结果未知处理 | 清理后失败退出，由服务管理器重启，不重放输入。主事件循环在清理结束前处理了 SIGTERM 或 SIGINT 则正常退出 | [ADR 0124](adr/0124-restart-the-service-when-the-shared-app-server-is-lost.md) |
 | Admin mutation response loss/cancellation | grant 已消费，只报告已知结果 | 不自动重试；native 操作按下列各自范围隔离 | [管理动作](#管理动作与确认) |
+| 受限清单执行中断 | 结果未确认即停，授权失效或重读失败的当前项未执行 | 已完成项保留，逐项核对，原清单不能重用 | [Agent 批量整理](#agent-批量整理普通会话) |
 | Project 删除部分失败/超时/取消 | 保留停用 Project 与完成/剩余项；未知限 exact Binding/Side | 不回滚已删对象、不在重启后续删，重新预览确认 | [Project 删除](#project-删除与交接) |
 | 引用回查或 sender 姓名不可解析 | 本条明确失败、不调用 Codex；回查非持久 | 不自动重试、不用“未知发送者”；群引用需 `im:message.group_msg`；roster 缺 `im:chat.members:read`、权限未随版本发布或仍缺名均拒绝，撤回/超时/身份变化按输入规则 | [引用](#引用读取与-sdk-内容适配)、[sender](#当前消息与来源投影) |
 | start/resume副作用未知 | 按对应规则保留占用、关闭进程级 admission；已验证的 resume 拒绝、结构化 provider 拒绝（ADR 0093）及 turn/start 超长输入拒绝（ADR 0122）只拒绝本次操作 | 保留 Binding，不新建替代 Thread/自动重放；直接 resume unknown 不套用 unarchive 的局部边界 | [身份](#scopebinding-与会话配置)、[生命周期](#普通会话生命周期) |

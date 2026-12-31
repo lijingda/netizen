@@ -30,6 +30,8 @@ from .auth import (
     AdmissionClosed,
     AdminAuth,
     AdminAuthError,
+    AdminSessionScope,
+    AuthenticatedSession,
     AuthCapacityExceeded,
     ConsumedActionGrant,
     ExpectedValue,
@@ -306,7 +308,7 @@ class _RequestContext:
     authority: str
     source_ip: str
     session_token: str | None
-    session_log_handle: str | None
+    session: AuthenticatedSession | None = None
 
 
 T = TypeVar("T")
@@ -511,10 +513,14 @@ class AdminWebApplication:
             authority=authority,
             source_ip=peer[0],
             session_token=cookies.get(self._session_cookie),
-            session_log_handle=None,
         )
 
     async def _dispatch(self, context: _RequestContext) -> Response:
+        session = self._authenticate_or_none(context) if context.session_token else None
+        if (session is not None and session.scope is AdminSessionScope.SESSIONS
+                and (context.method, context.path) not in _SESSION_ROUTES):
+            raise AdminWebError(403, "scope_forbidden", "此授权仅限普通会话管理。")
+        context = replace(context, session=session)
         if context.path == "/health/ready" and context.method == "GET":
             return Response(204 if self._ready else 503)
         if not self._ready:
@@ -536,26 +542,12 @@ class AdminWebApplication:
         if context.path.startswith("/api/v1/login/"):
             return await self._login_request(context)
 
-        if context.path in _ADMIN_PAGE_PATHS and context.method == "GET":
-            # Only known browser pages redirect to login.  API, protected
-            # assets and unknown paths continue to fail closed with JSON 401.
-            session = self._authenticate_or_none(context)
-            if session is None:
+        if session is None:
+            if context.path in _ADMIN_PAGE_PATHS and context.method == "GET":
                 target = _admin_page_target(context.request.target.decode("ascii"))
                 location = "/login" if target == "/" else f"/login?next={quote(target, safe='')}"
                 return Response(303, ((b"Location", location.encode("ascii")),))
-        else:
-            session = self._authenticate(context)
-        context = _RequestContext(
-            request=context.request,
-            method=context.method,
-            path=context.path,
-            query=context.query,
-            authority=context.authority,
-            source_ip=context.source_ip,
-            session_token=context.session_token,
-            session_log_handle=session.log_handle,
-        )
+            raise AdminWebError(401, "not_authenticated", "请先登录。")
         if context.method == "POST":
             self._require_origin(context)
         return await self._dispatch_authenticated(context)
@@ -583,7 +575,7 @@ class AdminWebApplication:
     def _login_page(self, context: _RequestContext) -> Response:
         targets = context.query.get("next", [])
         target = _admin_page_target(targets[0] if len(targets) == 1 else None)
-        if self._authenticate_or_none(context) is not None:
+        if context.session is not None:
             return Response(303, ((b"Location", target.encode("ascii")),))
         if self._login_flow is not None:
             self._login_flow.discard(_cookies(context.request).get(self._preauth_cookie))
@@ -640,10 +632,15 @@ class AdminWebApplication:
         if context.method == "POST" and context.path in {"/api/v1/login/start", "/api/v1/login/cancel"}:
             self._require_origin(context)
             payload = _parse_json(context.request)
+            scope = AdminSessionScope.FULL
+            if context.path.endswith("/start") and "scope" in payload:
+                if payload.pop("scope") != "sessions":
+                    raise AdminWebError(400, "invalid_input", "登录范围无效。")
+                scope = AdminSessionScope.SESSIONS
             _require_body_keys(payload, {"nonce"})
             nonce = _required_text(payload, "nonce", maximum=128)
             if context.path.endswith("/start"):
-                data = await flow.start(cookie=cookie, nonce=nonce, source=context.source_ip)
+                data = await flow.start(cookie=cookie, nonce=nonce, source=context.source_ip, scope=scope)
                 return _json_response(200, data)
             flow.cancel(cookie=cookie, nonce=nonce, source=context.source_ip)
             return _json_response(200, {"state": "cancelled"})
@@ -1764,9 +1761,15 @@ class AdminWebApplication:
             scope_kinds=_scope_kinds_query(context.query),
             chat_id=_optional_text_query(context.query, "chatId"),
             topic_id=_optional_text_query(context.query, "topicId"),
-            identity=_optional_text_query(context.query, "identity"),
+            identity=_text_set_query(context.query, "identity"),
             current=_current_query(context.query),
         )
+        if local.identity and len(local.identity) > 100:
+            raise AdminWebError(400, "invalid_query", "一次最多查询 100 个不同的会话标识。")
+        assert context.session is not None
+        allowed_actions = None
+        if context.session.scope is AdminSessionScope.SESSIONS:
+            allowed_actions = _SESSION_ACTIONS if local.identity else frozenset()
         inventory_state = _session_inventory_state(context.query)
         if inventory_state is not SessionInventoryState.LAZY and {"sortBy", "sortDirection"}.intersection(context.query):
             self._backend_policy.require_item(CapabilityItem.DIRECTORY_SORT, "会话排序")
@@ -1834,7 +1837,7 @@ class AdminWebApplication:
         items = []
         for item in page.items:
             binding = item.record.binding
-            row = self._session_item(grants, item, snapshots_by_id[binding.id])
+            row = self._session_item(grants, item, snapshots_by_id[binding.id], allowed_actions)
             items.append(row)
         grants.issue()
         return _json_response(
@@ -1852,6 +1855,7 @@ class AdminWebApplication:
         grants: _ActionGrantPlan,
         item: SessionInventoryItem,
         status: BindingStatusProjection,
+        allowed_actions: frozenset[str] | None,
     ) -> dict[str, object]:
         binding = item.record.binding
         scope = item.record.scope
@@ -1884,23 +1888,18 @@ class AdminWebApplication:
         delete_preconditions = _empty_preconditions(
             native_thread_id=native_expected,
         )
-        actions: dict[str, object] = {
-            "configure": grants.add(
-                "sessions.configure", target, preconditions
-            )
-        }
+        actions: dict[str, object] = {}
+
+        def offer(key: str, kind: str, conditions: AdminActionPreconditions = preconditions) -> None:
+            if allowed_actions is None or kind in allowed_actions:
+                actions[key] = grants.add(kind, target, conditions)
+
+        offer("configure", "sessions.configure")
         native_state = item.native.state if item.native is not None else None
-        if (
-            status.pointer_state != "current"
-            and native_state is not NativeThreadCatalogState.ARCHIVED
-        ):
-            actions["activate"] = grants.add(
-                "sessions.activate", target, preconditions
-            )
+        if status.pointer_state != "current" and native_state is not NativeThreadCatalogState.ARCHIVED:
+            offer("activate", "sessions.activate")
         if binding.native_thread_id is None and self._backend_policy.allows(OperationId.DELETE_BINDING):
-            actions["deleteLazy"] = grants.add(
-                "sessions.delete-lazy", target, preconditions
-            )
+            offer("deleteLazy", "sessions.delete-lazy")
         for operation in (OperationId.MANUAL_RENAME, OperationId.GENERATE_NAME):
             definition = OPERATIONS[operation]
             if not self._backend_policy.allows(operation):
@@ -1911,39 +1910,23 @@ class AdminWebApplication:
             else:
                 eligible = binding.native_thread_id is not None and native_state is NativeThreadCatalogState.ACTIVE
             if eligible:
-                actions[definition.action_key] = grants.add(definition.grant, target, preconditions)
+                offer(definition.action_key, definition.grant)
         if native_state is NativeThreadCatalogState.ACTIVE:
             if status.can_release and self._backend_policy.allows(OperationId.RELEASE, "api"):
-                actions["release"] = grants.add(
-                    "sessions.release", target, preconditions
-                )
+                offer("release", "sessions.release")
         elif native_state is NativeThreadCatalogState.ARCHIVED and self._backend_policy.allows(OperationId.UNARCHIVE):
-            actions["unarchive"] = grants.add(
-                "sessions.unarchive", target, preconditions
-            )
-            actions["unarchiveCurrent"] = grants.add(
-                "sessions.unarchive-current", target, preconditions
-            )
+            offer("unarchive", "sessions.unarchive")
+            offer("unarchiveCurrent", "sessions.unarchive-current")
         # A persistent fork may exist before it appears in native catalogs.
         # Keep exact lifecycle controls available and let the native call decide.
         if (self._backend_policy.allows(OperationId.ARCHIVE) and binding.native_thread_id is not None
                 and native_state is not NativeThreadCatalogState.ARCHIVED):
-            actions["archive"] = grants.add(
-                "sessions.archive",
-                target,
-                lifecycle_preconditions,
-            )
+            offer("archive", "sessions.archive", lifecycle_preconditions)
         if (binding.native_thread_id is not None and self._backend_policy.allows(OperationId.DELETE)
                 and self._management.native_delete_available):
-            actions["deleteMaterialized"] = grants.add(
-                "sessions.delete-materialized",
-                target,
-                delete_preconditions,
-            )
+            offer("deleteMaterialized", "sessions.delete-materialized", delete_preconditions)
         if status.can_stop:
-            actions["stop"] = grants.add(
-                "sessions.stop", target, preconditions
-            )
+            offer("stop", "sessions.stop")
         metadata = item.native.metadata if item.native is not None else None
         return {
             "bindingId": binding.id,
@@ -2851,6 +2834,9 @@ class AdminWebApplication:
         target_id: str,
         operation: Awaitable[T],
     ) -> T:
+        session = context.session
+        assert session is not None
+
         async def execute() -> T:
             started = time.monotonic()
             terminal = "success"
@@ -2881,7 +2867,8 @@ class AdminWebApplication:
                 event = {
                     "event": "admin_mutation",
                     "requestId": context.request.request_id,
-                    "session": context.session_log_handle,
+                    "session": session.log_handle,
+                    "scope": session.scope.value,
                     "action": action_kind,
                     "targetId": target_id,
                     "terminal": terminal,
@@ -2907,6 +2894,21 @@ class AdminWebApplication:
         self._mutation_tasks.discard(task)
         if not task.cancelled():
             task.exception()
+
+
+# Full paths are intentional. Pages, public assets and future APIs are closed by default.
+_SESSION_ROUTES = frozenset({
+    ("GET", "/api/v1/sessions"),
+    ("GET", "/api/v1/sessions/conversation"),
+    ("POST", "/api/v1/sessions/archive"),
+    ("POST", "/api/v1/sessions/unarchive"),
+    ("POST", "/api/v1/sessions/delete-materialized"),
+    ("POST", "/api/v1/sessions/delete-lazy"),
+    ("POST", "/logout"),
+})
+_SESSION_ACTIONS = frozenset({
+    "sessions.archive", "sessions.unarchive", "sessions.delete-materialized", "sessions.delete-lazy",
+})
 
 
 # Authenticated API routes use the path after /api/v1. Login and pages have separate admission.
@@ -3261,6 +3263,18 @@ def _bound_ports(addresses: Sequence[object]) -> tuple[int, ...]:
 def _loopback_addresses(addresses: Sequence[object]) -> bool:
     hosts = [address[0] for address in addresses if isinstance(address, tuple) and address]
     return bool(hosts) and all(ipaddress.ip_address(host).is_loopback for host in hosts)
+
+
+def local_admin_url(addresses: Sequence[object]) -> str:
+    """Choose a local endpoint using a single bound socket's IP family and port."""
+    candidates = []
+    for address in addresses:
+        if isinstance(address, tuple) and len(address) >= 2:
+            ip = ipaddress.ip_address(address[0].split("%", 1)[0])
+            if ip.is_unspecified:
+                ip = ipaddress.ip_address("127.0.0.1" if ip.version == 4 else "::1")
+            candidates.append((not ip.is_loopback, ip.version, _format_authority(str(ip), address[1])))
+    return "http://" + min(candidates)[2]
 
 
 def admin_access_urls(

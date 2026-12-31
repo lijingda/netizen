@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .auth import AdminAuth, AdminAuthError, LoginRejected, normalize_source_ip
+from .auth import AdminAuth, AdminAuthError, AdminSessionScope, LoginRejected, normalize_source_ip
 from .credentials import AdminCredentials
 from .feishu import AuthExpired, DeviceChallenge, FeishuClient, FeishuError, SlowDownError
 from .users import AdminIdentity, AdminUsers
@@ -33,6 +33,7 @@ class _Attempt:
     nonce_digest: bytes = field(repr=False)
     revision: int
     deadline: float
+    scope: AdminSessionScope
     challenge: DeviceChallenge | None = field(default=None, repr=False)
     state: str = "pending"
     interval: float = 5
@@ -77,7 +78,8 @@ class AdminLogin:
     def _current(self, key: bytes, attempt: _Attempt) -> bool:
         return not self._closed and self._attempts.get(key) is attempt and self._clock() < attempt.deadline
 
-    async def start(self, *, cookie: str | None, nonce: str, source: str) -> dict:
+    async def start(self, *, cookie: str | None, nonce: str, source: str,
+                    scope: AdminSessionScope = AdminSessionScope.FULL) -> dict:
         source = _source(source)
         self._prune()
         pending = [attempt for attempt in self._attempts.values() if attempt.state == "pending"]
@@ -90,7 +92,7 @@ class AdminLogin:
             raise LoginRejected()
         self._starts.append((self._clock(), source))
         key = _digest(cookie)
-        attempt = _Attempt(source, _digest(nonce), self.users.revision, self._clock() + 30)
+        attempt = _Attempt(source, _digest(nonce), self.users.revision, self._clock() + 30, scope)
         if len(self._attempts) >= _MAX_ATTEMPTS:
             # Retain terminal responses for browser retries while space permits.
             # Reclaiming one must not log out its already authenticated session.
@@ -146,17 +148,20 @@ class AdminLogin:
                             )
                             return True
 
-                        await self.credentials.save_login(
-                            identity, tokens, expected_add_revision=member.add_revision,
-                            is_current=current_login,
-                        )
+                        if attempt.scope is AdminSessionScope.FULL:
+                            await self.credentials.save_login(
+                                identity, tokens, expected_add_revision=member.add_revision,
+                                is_current=current_login,
+                            )
                         with self.users.lock:
-                            if not self._current(key, attempt):
+                            if not current_login():
                                 raise LoginRejected()
-                            self.users.update_profile(identity, name=profile.name, avatar_url=profile.avatar_url,
-                                                      expected_add_revision=member.add_revision)
+                            if attempt.scope is AdminSessionScope.FULL:
+                                self.users.update_profile(identity, name=profile.name, avatar_url=profile.avatar_url,
+                                                          expected_add_revision=member.add_revision)
                             issued = self.auth.issue_session(
                                 identity, source_ip=source, expected_add_revision=member.add_revision,
+                                scope=attempt.scope,
                             )
                             attempt.session_token = issued.token
                             attempt.state = "authenticated"
@@ -188,7 +193,10 @@ class AdminLogin:
             if attempt.session_token is not None:
                 # Deletion/re-addition cannot reissue a stale browser session.
                 try:
-                    self.auth.authenticate(attempt.session_token)
+                    session = self.auth.authenticate(attempt.session_token)
+                    if session.scope is AdminSessionScope.SESSIONS:
+                        return {**self._state(attempt), "scope": session.scope.value,
+                                "expiresInSeconds": session.expires_in_seconds}, attempt.session_token
                 except Exception as diagnostic_error:
                     logger.warning(
                         "administrator login session validation failed",

@@ -151,10 +151,11 @@ class AgyProcess:
         on_exit: Callable[[int], Awaitable[None]],
         *,
         login_cwd: Path | None = None,
+        environment: dict[str, str] | None = None,
         initialize_timeout: float = 30.0,
     ) -> None:
         # The service launcher has reloaded the login shell and reasserted NETIZEN_ROOT.
-        self._environment = dict(os.environ)
+        self._environment = dict(os.environ if environment is None else environment)
         self._published_environment = self._environment
         self._login_cwd = login_cwd
         self._executable: str | None = None
