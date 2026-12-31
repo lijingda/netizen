@@ -44,6 +44,10 @@ sessionTools:
 questionNotifications:
   mentionInitiator: false
 
+# Codex: Admin -> 默认配置 -> 本轮文件. Applies to future results without a restart.
+turnFiles:
+  enabled: false
+
 # Work items that agents can record and link to sessions. Off by default.
 # Admin -> Work items (事项) can change this; the change takes effect at the next restart.
 # Turning it off keeps the data.

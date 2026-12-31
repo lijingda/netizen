@@ -48,6 +48,7 @@ def button(card, intent):
 class GoalReplySeparationTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.fx = await self.enterAsyncContext(channel_fixture())
+        self.fx.enable_turn_files()
         self.app, self.runtime, self.channel = self.fx.app, self.fx.runtime, self.fx.channel
         self.scope = FeishuScope("cli_test", "oc_direct", ScopeKind.DIRECT)
         await self.fx.new()

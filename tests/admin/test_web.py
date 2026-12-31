@@ -1227,7 +1227,7 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
         for path in (
             "/projects", "/sessions/ordinary", "/sessions/temporary", "/schedules",
             "/defaults", "/maintenance", "/system", "/worktrees", "/",
-            "/attachments", "/progress-card", "/question-notifications",
+            "/attachments", "/progress-card", "/question-notifications", "/turn-files",
             "/admins", "/group-access", "/session-tools",
         ):
             target = path + "?project=netizen&project=demo&sortBy=updatedAt&sortDirection=asc"
@@ -1269,7 +1269,7 @@ class AdminWebTest(unittest.IsolatedAsyncioTestCase):
         for target in (
             "/?binding_id=binding-1", "/system", "/admins", "/attachments",
             "/items?view=list&status=done&status=cancelled&keyword=%E8%99%9A%E6%9E%84&partOf=T-1&pageSize=50",
-            "/progress-card", "/question-notifications", "/group-access", "/session-tools",
+            "/progress-card", "/question-notifications", "/turn-files", "/group-access", "/session-tools",
             "/sessions/ordinary?project=R%26D&project=%E7%A0%94%E7%A9%B6&sortDirection=asc",
         ):
             with self.subTest(target=target):

@@ -9,6 +9,7 @@ from html.parser import HTMLParser
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+import yaml
 from openai_codex import InvalidRequestError
 from openai_codex.generated.v2_all import ThreadItemsListResponse, ThreadTurnsListResponse
 
@@ -20,6 +21,8 @@ from netizen_cli.backends import (
     CORE_API_ROUTES, CORE_COMMANDS, OPERATIONS, BackendDeclaration, BackendPolicy, BackendUnsupported,
     CapabilityItem, OperationId, Provider, SessionCloseOnRelease, SessionStopScope,
 )
+from netizen_cli.config_file import ConfigFileEditor, ConfigFileSnapshot
+from netizen_cli.turn_file_settings import TurnFilesConfigService
 from netizen_cli.domain import ActiveState, CardControlName, ControlName, FeishuScope, NativeCapability, ScopeKind
 from netizen_cli.experience import COMMAND_SPECS, InvalidInteraction, parse_message
 from netizen_cli.runtime.codex.runtime import CodexRuntime
@@ -676,12 +679,49 @@ class SessionOperationTest(unittest.IsolatedAsyncioTestCase):
         reply = await self.request("/api/v1" + path)
         self.assertEqual(reply.status, 404)
 
+    async def test_admin_turn_files_save_rejects_invalid_values_and_stale_revision(self):
+        path = self.fx.project_root / "config.yaml"
+        path.write_text("instance: {}\n")
+        self.fx.management._turn_files_config = TurnFilesConfigService(
+            config_editor=ConfigFileEditor(ConfigFileSnapshot.read(path)),
+        )
+        route = "/api/v1/turn-files/settings"
+
+        async def read():
+            response = await self.request(route)
+            self.assertEqual(response.status, 200)
+            view = json.loads(response.body)
+            self.assertEqual(view["settings"], {"enabled": False})
+            return view["actions"]["save"]
+
+        old = await read()
+        invalid = await self.request(route, self.payload(await read(), settings={"enabled": 1}))
+        self.assertEqual((invalid.status, json.loads(invalid.body)["code"]), (400, "invalid_turn_files_settings"))
+        saved = await self.request(route, self.payload(await read(), settings={"enabled": True}))
+        self.assertEqual(saved.status, 200)
+        self.assertEqual(json.loads(saved.body)["settings"], {"enabled": True})
+        stale = await self.request(route, self.payload(old, settings={"enabled": False}))
+        self.assertEqual((stale.status, json.loads(stale.body)["code"]), (409, "stale_turn_files_settings"))
+        self.assertTrue(self.fx.management.turn_files_enabled)
+        self.assertEqual(yaml.safe_load(path.read_text()), {"instance": {}, "turnFiles": {"enabled": True}})
+
+    async def test_agy_admin_refuses_turn_files_and_marks_navigation_unavailable(self):
+        policy = BackendPolicy("agy")
+        with patch.object(self.admin, "_backend_policy", policy):
+            page = await self.request("/")
+            self.assertEqual(page.status, 200)
+            unavailable = page.body.split(b'data-unavailable="', 1)[1].split(b'"', 1)[0].split()
+            self.assertIn(b"files", unavailable)
+            for payload in (None, {"settings": {"enabled": True}}):
+                response = await self.request("/api/v1/turn-files/settings", payload)
+                self.assertEqual((response.status, json.loads(response.body)["code"]), (409, "backend_unsupported"))
+
     async def test_protected_api_descendants_and_delete_grant(self):
         declaration = BackendDeclaration("sample", "Sample", frozenset())
         policy = BackendPolicy("sample", declaration=declaration).bind(lambda p: p in {Provider.ORDINARY, Provider.HOST})
         with patch.object(self.admin, "_backend_policy", policy):
             for family in ("schedules", "side-topics", "session-tools", "session-tool-access", "progress-card",
-                           "question-notifications", "sessions/conversation", "sessions/delete-materialized"):
+                           "question-notifications", "turn-files", "sessions/conversation", "sessions/delete-materialized"):
                 with self.subTest(family=family):
                     reply = await self.request("/api/v1/" + family + "/future")
                     self.assertEqual((reply.status, json.loads(reply.body)["code"]), (409, "backend_unsupported"))

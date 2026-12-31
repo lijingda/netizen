@@ -75,7 +75,7 @@ fetch = async (path, options = {}) => {
   }
   if (!["/api/v1/projects", "/api/v1/schedules", "/api/v1/defaults", "/logout", "/api/v1/identity",
     "/api/v1/admin-users", "/api/v1/admin-users/selector-config", "/api/v1/worktrees", "/api/v1/worktrees/settings",
-    "/api/v1/question-notifications/settings", "/api/v1/group-access", "/api/v1/session-tool-access", "/api/v1/session-tool-access/save", "/api/v1/progress-card/settings"].includes(url.pathname)) return baseFetch(path, options);
+    "/api/v1/question-notifications/settings", "/api/v1/turn-files/settings", "/api/v1/group-access", "/api/v1/session-tool-access", "/api/v1/session-tool-access/save", "/api/v1/progress-card/settings"].includes(url.pathname)) return baseFetch(path, options);
   requests.push({ path: url.pathname, query: url.searchParams, options });
   if (expireResponse) return { ok: false, status: 401, json: async () => ({}) };
   if (failPage) throw new Error("本页读取失败");
@@ -104,6 +104,7 @@ fetch = async (path, options = {}) => {
     if (selectorConfigGate) await selectorConfigGate.promise;
     data = { openId: "fixture-admin", appId: "fixture-app", signature: "fixture-signature" };
   }
+  else if (url.pathname === "/api/v1/turn-files/settings") data = { settings: options.method === "POST" ? JSON.parse(options.body).settings : { enabled: false }, editable: true, revision: "files-first", actions: { save: adminGrant } };
   else if (url.pathname === "/api/v1/question-notifications/settings") data = { settings: { mentionInitiator: false }, editable: true, revision: "notify-first", actions: { save: adminGrant } };
   else if (url.pathname === "/api/v1/group-access") data = {mode: "all", chatIds: [], chats: [], revision: "groups-first", saveAction: adminGrant};
   else if (url.pathname.startsWith("/api/v1/session-tool-access")) {
@@ -231,7 +232,7 @@ const lastQuery = (path) => requests.findLast((request) => request.path === path
     assert(!lastQuery("/api/v1/worktrees").has("cursor"));
     return;
   }
-  const standalone = ["/admins", "/group-access", "/session-tools", "/progress-card", "/question-notifications", "/attachments"];
+  const standalone = ["/admins", "/group-access", "/session-tools", "/progress-card", "/question-notifications", "/turn-files", "/attachments"];
   if (initialUrl === "/system" || standalone.includes(initialUrl)) {
     const expected = initialUrl === "/system" ? "admins" : initialUrl.slice(1);
     assert.equal(state.tab, expected);
@@ -242,8 +243,19 @@ const lastQuery = (path) => requests.findLast((request) => request.path === path
     // Direct paths read only their own configuration. Attachments remain on demand.
     const pageReads = { admins: "/api/v1/admin-users", "group-access": "/api/v1/group-access",
       "session-tools": "/api/v1/session-tool-access", "progress-card": "/api/v1/progress-card/settings",
-      "question-notifications": "/api/v1/question-notifications/settings" };
+      "question-notifications": "/api/v1/question-notifications/settings", "turn-files": "/api/v1/turn-files/settings" };
     for (const [page, path] of Object.entries(pageReads)) assert.equal(readCount(path), page === expected ? 1 : 0);
+    if (expected === "turn-files") {
+      assert.equal(document.querySelector("#nav-turn-files").hidden, false);
+      const input = document.querySelector("#turn-files-enabled");
+      assert.equal(input.checked, false);
+      input.checked = true;
+      input.dispatch("change");
+      document.querySelector("#turn-files-form").dispatch("submit"); await flush();
+      const save = requests.find((r) => r.path === pageReads[expected] && r.options.method === "POST");
+      assert.deepEqual(JSON.parse(save.options.body).settings, { enabled: true });
+      assert.equal(document.querySelector("#turn-files-unsaved").hidden, true);
+    }
     if (initialUrl !== "/system") return;
     const unload = () => {
       const event = { prevented: false, preventDefault() { this.prevented = true; } };
@@ -296,6 +308,7 @@ const lastQuery = (path) => requests.findLast((request) => request.path === path
     const edits = [
       ["group-access", "group-access-mode", "only", "group-access-unsaved", "group-access-cancel"],
       ["progress-card", "global-card-progress-organization", "content", "global-card-unsaved", "global-card-cancel"],
+      ["turn-files", "turn-files-enabled", true, "turn-files-unsaved", "turn-files-cancel"],
       ["question-notifications", "question-notifications-enabled", true, "question-notifications-unsaved", "question-notifications-cancel"],
     ];
     for (const [page, fieldId, value, markerId, cancelId] of edits) {

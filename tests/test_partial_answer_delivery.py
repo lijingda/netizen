@@ -828,6 +828,7 @@ class OrdinarySideTerminalFallbackTest(unittest.IsolatedAsyncioTestCase):
                 ])
 
     async def test_no_progress_files_card_follows_partials_without_embedding_them(self):
+        self.fixture.enable_turn_files()
         path = self.fixture.project / "result.txt"
         path.write_text("result", encoding="utf-8")
         partial = answer("standalone partial")

@@ -531,6 +531,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self) -> None:
         self.fixture = await self.enterAsyncContext(channel_fixture())
+        self.fixture.enable_turn_files()
         self.project_root = self.fixture.project_root
         self.project = self.fixture.project
         self.store = self.fixture.store
@@ -8095,6 +8096,7 @@ class ChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
 class SideChannelApplicationTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.fixture = await self.enterAsyncContext(side_channel_fixture())
+        self.fixture.enable_turn_files()
         self.project = self.fixture.project
         self.store = self.fixture.store
         self.channel = self.fixture.channel

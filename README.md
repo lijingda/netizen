@@ -40,8 +40,8 @@
   [过程卡](skills/netizen-user-guide/references/feedback-and-files.md#飞书中的运行反馈)查看进展。
 - **带上文件、图片与讨论背景。** 支持图片、逐条引用和[按需读取群聊历史](#按需读取飞书历史)；
   [文件附件](skills/netizen-user-guide/references/messages.md#图片与其他附件)先保存原件到本地，供 Agent 按需读取。
-- **取回本轮文件（仅 Codex）。** 完成后从回复卡片中按需发送有原生执行记录的文件；发送的是点击时
-  的当前内容，详见[文件说明](skills/netizen-user-guide/references/feedback-and-files.md#查看和发送本轮文件)。
+- **取回本轮文件（仅 Codex）。** 默认关闭。管理员可在 [Admin → 默认配置 → 本轮文件](skills/netizen-user-guide/references/admin.md#本轮文件) 开启。
+  在回复卡片上点击“发送”取回文件或生成的图片，发送的是点击时的内容，详见[文件说明](skills/netizen-user-guide/references/feedback-and-files.md#查看和发送本轮文件)。
 - **保留上下文，另开一条讨论。** 用
   [持久分支](skills/netizen-user-guide/references/fork-side-goal.md#fork-持久分支)在当前聊天或其他群
   创建新话题或切到目标聊天主线，之后独立继续。
@@ -113,7 +113,7 @@ Agent／脚本使用 `netizen update --json`：stdout 只输出最终 JSON，进
 3. 发送 `/new`，在卡片中选择项目、模型和思考强度。过程卡默认开启，可按需关闭。
    Codex 和 Antigravity 都可用 `/config` 修改当前会话的模型和思考强度，用 `/defaults` 设置聊天默认值，也可为新话题定时任务单独选择。速度仅 Codex 提供。
 4. 直接发送任务，例如：**“梳理这个项目的结构，并生成一份入门说明。”**
-5. 收到回复后继续交流；如果出现“本轮文件”，点击“发送”取回需要的文件。
+5. 收到回复后可以继续交流。若管理员已开启“本轮文件”，可在文件列表中点击“发送”取回文件。
 
 不确定下一步时发送 `/help` 查看快速开始。通过 `/defaults` 或 Admin 配好
 [会话默认配置](skills/netizen-user-guide/references/sessions.md#默认会话配置与自动创建)后，
@@ -203,7 +203,7 @@ Admin 是实例必备能力；管理员可在“访问控制 → 管理员”中
   普通文件只提供附件描述。1.0 卡片尽力提取文字，并明确提示内容可能不完整；卡片未读部分会有说明。
   文件夹不作为直接输入读取；语音和视频不转写、不抽帧，由 Agent 用主机上的工具处理。
   输入原件可在 Admin 清理，删除可能影响正在执行或后续任务读取。
-  Codex 的本轮文件按原生记录发现，不扫描工作区补齐，也不自动上传。
+  Codex 的“本轮文件”默认关闭。开启后按执行记录列出文件，不扫描工作区补齐。开关不影响回答正文中的图片预览。
 - **Codex 能力有宿主差异。** 飞书复用原生会话和工具，但并非每个 App/CLI 控件都可用；
   全新会话采用 `auto_review`，持久分支沿用原生继承权限；不提供 App 的 Ask/Custom 选择器。
   [完整差异与当前限制](skills/netizen-user-guide/references/native-capabilities.md#与-codex-appcli-的差异)

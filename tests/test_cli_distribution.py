@@ -128,7 +128,8 @@ class DistributionContractTest(unittest.TestCase):
 
     def test_new_admin_assets_are_required_in_both_artifact_types(self) -> None:
         self.build()
-        for missing in ("netizen_cli/admin/static/attachment-files.js", "netizen_cli/admin/static/path-files.js"):
+        for missing in ("netizen_cli/admin/static/attachment-files.js", "netizen_cli/admin/static/path-files.js",
+                        "netizen_cli/admin/static/turn-files.js"):
             with self.subTest(missing=missing):
                 original_wheel = next(self.output.glob("*.whl"))
                 incomplete_wheel = self.directory / "incomplete-assets.whl"

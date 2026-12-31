@@ -30,6 +30,18 @@ class NavigationUiTest(unittest.TestCase):
                         result = run_harness(self, bootstrap + script, timeout=10)
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_turn_files_navigation_hidden_without_the_operation(self):
+        common, _ = read_fixture("side_sessions_ui_harness.js", "// SHIPPED_ADMIN_PAGE\n")
+        script = harness_source(
+            "index.html", None,
+            "const initialSearch = '';\n" + common
+            + "document.getElementById = id => document.querySelector('#' + id);\n"
+            + "document.body.dataset.unavailable = 'files';\n",
+            "\nassert.equal(document.querySelector('#nav-turn-files').hidden, true);",
+        )
+        result = run_harness(self, script, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_deep_links_history_applied_filters_and_cursor_pages(self) -> None:
         before, after = read_fixture("navigation_ui_harness.js", "// SHIPPED_ADMIN_PAGE\n")
         common, _ = read_fixture("side_sessions_ui_harness.js", "// SHIPPED_ADMIN_PAGE\n")
@@ -56,7 +68,7 @@ class NavigationUiTest(unittest.TestCase):
             "/schedules?project=netizen&ended=all&enabled=false",
             "/defaults?kind=group_name",
             "/system", "/admins", "/group-access", "/session-tools",
-            "/progress-card", "/question-notifications", "/attachments",
+            "/progress-card", "/question-notifications", "/turn-files", "/attachments",
         )]
         cases.extend(("/projects", kind) for kind in ("project", "worktree-create", "worktree-settings"))
         for initial_url, auth_drawer in cases:

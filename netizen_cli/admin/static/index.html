@@ -16,6 +16,7 @@
   <script src="/static/group-access.js" defer></script>
   <script src="/static/progress-card.js" defer></script>
   <script src="/static/question-notifications.js" defer></script>
+  <script src="/static/turn-files.js" defer></script>
   <script src="/static/worktrees.js" defer></script>
   <script src="/static/content-preview.js" defer></script>
   <script src="/static/file-browser.js" defer></script>
@@ -62,6 +63,7 @@
       <a id="nav-defaults" class="tab" data-tab="defaults" href="/defaults">会话默认配置</a>
       <a id="nav-progress-card" class="tab" data-tab="progress-card" href="/progress-card">全局过程卡<span id="global-card-unsaved" class="tab-unsaved" hidden>未保存</span></a>
       <a id="nav-question-notifications" class="tab" data-tab="question-notifications" href="/question-notifications">提问通知<span id="question-notifications-unsaved" class="tab-unsaved" hidden>未保存</span></a>
+      <a id="nav-turn-files" class="tab" data-tab="turn-files" href="/turn-files">本轮文件<span id="turn-files-unsaved" class="tab-unsaved" hidden>未保存</span></a>
     </div>
     <div class="nav-group"><h2>访问控制</h2>
       <a id="nav-admins" class="tab" data-tab="admins" href="/admins">管理员</a>
@@ -869,23 +871,47 @@
       <div class="section-head"><div><h2 id="question-notifications-heading">提问通知</h2><time id="question-notifications-refreshed-at" class="hint list-freshness" aria-live="polite" hidden></time></div><div class="actions"><button class="refresh" data-refresh="question-notifications">刷新</button></div></div>
       <div id="question-notifications-error" class="list-error" role="status" hidden></div>
         <p class="defaults-help">设置 Agent 提问时是否 @ 发起人。</p><details class="panel-explanation"><summary>说明</summary><p>设置 Agent 提问时的 @ 提醒，与回复消息类型及结束提醒独立，不影响问题卡显示和回答。</p></details>
-        <form id="question-notifications-form" class="card-form question-notifications-form">
-          <fieldset id="question-notifications-fields" disabled>
-            <label class="question-notifications-option">
-              <span class="question-notifications-copy">
-                <span id="question-notifications-label" class="question-notifications-title">提问时 @ 发起人</span>
+        <form id="question-notifications-form" class="card-form setting-toggle-form">
+          <fieldset id="question-notifications-fields" class="setting-toggle-fields" disabled>
+            <label class="setting-toggle-option">
+              <span class="setting-toggle-copy">
+                <span id="question-notifications-label" class="setting-toggle-title">提问时 @ 发起人</span>
                 <span id="question-notifications-description">开启后，每张新问题卡都会 @ 本轮任务发起人。</span>
               </span>
-              <span class="question-notifications-switch">
+              <span class="setting-toggle-switch">
                 <input id="question-notifications-enabled" type="checkbox" role="switch" aria-labelledby="question-notifications-label" aria-describedby="question-notifications-description question-notifications-help">
-                <span class="question-notifications-track" aria-hidden="true"></span>
+                <span class="setting-toggle-track" aria-hidden="true"></span>
               </span>
             </label>
-            <p id="question-notifications-help" class="question-notifications-help">默认关闭。无明确发起人时不提醒；提醒不代表任务会暂停等待回答。</p>
+            <p id="question-notifications-help" class="setting-toggle-help">默认关闭。无明确发起人时不提醒；提醒不代表任务会暂停等待回答。</p>
           </fieldset>
           <div class="session-access-footer">
             <p id="question-notifications-note" class="defaults-field-help" role="status"></p>
             <div class="actions"><button id="question-notifications-cancel" class="refresh" type="button" disabled>放弃修改</button><button id="question-notifications-save" class="action primary" type="submit" disabled>保存配置</button></div>
+          </div>
+        </form>
+    </section>
+    <section id="turn-files" class="panel" aria-labelledby="turn-files-heading" hidden>
+      <div class="section-head"><div><h2 id="turn-files-heading">本轮文件</h2><time id="turn-files-refreshed-at" class="hint list-freshness" aria-live="polite" hidden></time></div><div class="actions"><button class="refresh" data-refresh="turn-files">刷新</button></div></div>
+      <div id="turn-files-error" class="list-error" role="status" hidden></div>
+        <p class="defaults-help">设置本实例的任务结果是否显示文件列表。</p><details class="panel-explanation"><summary>说明</summary><p>此设置适用于普通会话、Side 和 Goal，不影响回答正文中的图片预览。</p></details>
+        <form id="turn-files-form" class="card-form setting-toggle-form">
+          <fieldset id="turn-files-fields" class="setting-toggle-fields" disabled>
+            <label class="setting-toggle-option">
+              <span class="setting-toggle-copy">
+                <span id="turn-files-label" class="setting-toggle-title">显示本轮改动的文件</span>
+                <span id="turn-files-description">开启后，任务结果会列出本轮改动的文件和生成的图片，可点击“发送”取回。</span>
+              </span>
+              <span class="setting-toggle-switch">
+                <input id="turn-files-enabled" type="checkbox" role="switch" aria-labelledby="turn-files-label" aria-describedby="turn-files-description turn-files-help">
+                <span class="setting-toggle-track" aria-hidden="true"></span>
+              </span>
+            </label>
+            <p id="turn-files-help" class="setting-toggle-help">默认关闭。只影响之后的结果，已发送的卡片仍可翻页和发送文件。</p>
+          </fieldset>
+          <div class="session-access-footer">
+            <p id="turn-files-note" class="defaults-field-help" role="status"></p>
+            <div class="actions"><button id="turn-files-cancel" class="refresh" type="button" disabled>放弃修改</button><button id="turn-files-save" class="action primary" type="submit" disabled>保存配置</button></div>
           </div>
         </form>
     </section>

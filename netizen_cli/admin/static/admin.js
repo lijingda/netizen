@@ -16,7 +16,7 @@ function hideProviderElement(node) {
 }
 for (const [operation, id] of [
   ["side", "nav-temporary"], ["schedule", "nav-schedules"], ["progress", "nav-progress-card"],
-  ["worktrees", "nav-worktrees"], ["questions", "nav-question-notifications"], ["collaboration", "nav-session-tools"],
+  ["worktrees", "nav-worktrees"], ["questions", "nav-question-notifications"], ["files", "nav-turn-files"], ["collaboration", "nav-session-tools"],
 ]) {
   if (unavailableOperations.has(operation)) hideProviderElement(document.getElementById(id));
 }
@@ -138,6 +138,7 @@ function expireAdminSession() {
   window.NetizenGroupAccess?.expire();
   window.NetizenProgressCard?.expire();
   window.NetizenQuestionNotifications?.expire();
+  window.NetizenTurnFiles?.expire();
   window.NetizenWorktrees?.expire();
   window.NetizenProjectFiles?.expire();
   dispatchPageLifecycle("expire");
@@ -2873,7 +2874,8 @@ function confirmDiscardChanges(changed) {
 function hasUnsavedEditors({ includePageDrafts = true } = {}) {
   return projectEditorHasChanges() || sessionSettingsHasChanges() || defaultEditorHasChanges() || scheduleEditorHasChanges()
     || (includePageDrafts && (Boolean(window.NetizenSessionAccess?.dirty()) || Boolean(window.NetizenGroupAccess?.dirty())
-    || Boolean(window.NetizenWorkItems?.dirty() || window.NetizenProgressCard?.dirty() || window.NetizenQuestionNotifications?.dirty())))
+    || Boolean(window.NetizenWorkItems?.dirty() || window.NetizenProgressCard?.dirty() || window.NetizenQuestionNotifications?.dirty()
+      || window.NetizenTurnFiles?.dirty())))
     || Boolean(window.NetizenWorktrees?.dirty());
 }
 
@@ -2881,7 +2883,8 @@ function hasUnsavedEditors({ includePageDrafts = true } = {}) {
 // existing fail-closed boundary; this helper never cancels or repeats a POST.
 async function confirmDiscardEditors({ preservePageDrafts = false } = {}) {
   if (projectEditor?.saving || sessionSettingsEditor?.saving || sessionRenameEditor?.saving || defaultsBusy || (scheduleEditor && scheduleInput("fields").disabled)
-      || (!preservePageDrafts && (window.NetizenWorkItems?.busy() || window.NetizenSessionAccess?.busy() || window.NetizenGroupAccess?.busy() || window.NetizenProgressCard?.busy() || window.NetizenQuestionNotifications?.busy()))
+      || (!preservePageDrafts && (window.NetizenWorkItems?.busy() || window.NetizenSessionAccess?.busy() || window.NetizenGroupAccess?.busy() || window.NetizenProgressCard?.busy() || window.NetizenQuestionNotifications?.busy()
+        || window.NetizenTurnFiles?.busy()))
       || window.NetizenWorktrees?.busy()) return false;
   if ((hasUnsavedEditors({ includePageDrafts: !preservePageDrafts }) && !(await confirmDiscardChanges(true)))) return false;
   if (state.authExpired) return false;
@@ -2899,6 +2902,7 @@ async function confirmDiscardEditors({ preservePageDrafts = false } = {}) {
     window.NetizenGroupAccess?.discard();
     window.NetizenProgressCard?.discard();
     window.NetizenQuestionNotifications?.discard();
+    window.NetizenTurnFiles?.discard();
   }
   window.NetizenWorktrees?.discard();
   return true;
@@ -4384,9 +4388,11 @@ async function moveScheduleRunsPage(direction) {
 // keyset cursors stay in this document and are never restored as server facts.
 const adminPagePaths = { projects: "/projects", worktrees: "/worktrees", schedules: "/schedules", items: "/items", defaults: "/defaults",
   updates: "/maintenance", admins: "/admins", "group-access": "/group-access", "session-tools": "/session-tools",
-  "progress-card": "/progress-card", "question-notifications": "/question-notifications", attachments: "/attachments" };
+  "progress-card": "/progress-card", "question-notifications": "/question-notifications",
+  "turn-files": "/turn-files", attachments: "/attachments" };
 const configPageEditors = { "group-access": () => window.NetizenGroupAccess, "session-tools": () => window.NetizenSessionAccess,
-  "progress-card": () => window.NetizenProgressCard, "question-notifications": () => window.NetizenQuestionNotifications };
+  "progress-card": () => window.NetizenProgressCard, "question-notifications": () => window.NetizenQuestionNotifications,
+  "turn-files": () => window.NetizenTurnFiles };
 const sessionUrlKeys = ["project", "scopeKind", "inventoryState", "searchTerm", "current", "chatId", "topicId", "identity",
   "createdFrom", "createdBefore", "createdRange", "updatedFrom", "updatedBefore", "updatedRange", "pageSize", "sortBy", "sortDirection"];
 const sideUrlKeys = ["project", "state", "chatId", "createdFrom", "createdBefore", "createdRange", "pageSize", "sortBy", "sortDirection"];

@@ -13,6 +13,7 @@ from lark_channel import OutboundCard
 
 from netizen_cli.runtime.codex.status import codex_read_providers
 from netizen_cli.worktrees.policy import WorkspacePolicy
+from netizen_cli.turn_file_settings import TurnFilesConfigService, TurnFilesSettings
 from netizen_cli.backends import BackendPolicy
 from netizen_cli.bindings import BindingStore, BindingTaskFeedback
 from netizen_cli.cards import goal_card
@@ -49,6 +50,9 @@ class ChannelFixture:
     management: InstanceManagementService
     app: CodexTestChannel
     topic_reply_anchor: FakeTopicReplyAnchor | None
+
+    def enable_turn_files(self) -> None:
+        self.management._turn_files_config = TurnFilesConfigService(TurnFilesSettings(enabled=True))
 
     async def new(self, *, message_id: str = "om_new") -> FakeMessage:
         message = FakeMessage("/new", message_id=message_id)

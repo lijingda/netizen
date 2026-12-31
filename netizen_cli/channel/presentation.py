@@ -110,7 +110,11 @@ class CompletionPresentationChannel(ChannelReplies):
         if not self._policy.supports(CapabilityItem.PARTIAL_ANSWER):
             outcome = replace(outcome, partials=())
         self._progress_cards.process_result(outcome.target.key, outcome.process_reason, outcome.activity)
-        file_evidence = outcome.file_evidence if self._policy.supports(CapabilityItem.TURN_FILES) else FileEvidence
+        file_evidence = (
+            outcome.file_evidence
+            if self._policy.supports(CapabilityItem.TURN_FILES) and self._management.turn_files_enabled
+            else FileEvidence
+        )
         silent = (self._policy.supports(CapabilityItem.SILENCE) and outcome.allow_suppression and outcome.status == "completed"
                   and not outcome.final_response
                   and self._reply_suppression.is_suppressed(

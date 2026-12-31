@@ -115,6 +115,7 @@ from ..progress_card_config import ProgressCardConfigService
 from ..progress_card_settings import ProgressCardSettings
 from ..group_access import GroupAccessRule, GroupAccessService
 from ..question_notifications import QuestionNotificationConfigService, QuestionNotificationSettings
+from ..turn_file_settings import TurnFilesConfigService, TurnFilesSettings
 from ..sessions.policy import SessionAccessPolicy, SessionPolicyService
 
 
@@ -698,6 +699,7 @@ class InstanceManagementService:
         progress_card_config: ProgressCardConfigService | None = None,
         attachment_store: AttachmentStore | None = None,
         question_notification_config: QuestionNotificationConfigService | None = None,
+        turn_files_config: TurnFilesConfigService | None = None,
         policy: BackendPolicy,
         conversation_records: ConversationRecords | None = None,
         stored_models: StoredModelSettings | None = None,
@@ -728,6 +730,7 @@ class InstanceManagementService:
         self._question_notification_config = (
             question_notification_config or QuestionNotificationConfigService()
         )
+        self._turn_files_config = turn_files_config or TurnFilesConfigService()
         self._chat_labels = (
             ChatLabelResolver(chat_labels) if chat_labels is not None else None
         )
@@ -853,6 +856,23 @@ class InstanceManagementService:
             self._question_notification_config.update, settings, expected_revision=expected_revision,
         )
         return self.question_notification_settings()
+
+    def turn_files_settings(self) -> dict[str, Any]:
+        self.policy.require(OperationId.FILES)
+        return self._turn_files_config.view()
+
+    @property
+    def turn_files_enabled(self) -> bool:
+        return self._turn_files_config.current.enabled
+
+    async def update_turn_files_settings(
+        self, settings: TurnFilesSettings, *, expected_revision: str,
+    ) -> dict[str, Any]:
+        self.policy.require(OperationId.FILES)
+        await self.submit_config_write(
+            self._turn_files_config.update, settings, expected_revision=expected_revision,
+        )
+        return self.turn_files_settings()
 
     async def completion_thread_name(self, thread_id: str) -> str | None:
         """One bounded exact read; a timed-out SDK worker still occupies its slot."""
