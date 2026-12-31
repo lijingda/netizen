@@ -26,6 +26,9 @@ from netizen_cli.runtime.codex.thread_naming import (
     ThreadNamer,
 )
 
+# Only stops a hung test. A CI runner can stall for more than a second.
+HANG_GUARD_SECONDS = 30
+
 
 class NamingHandle:
     def __init__(self, events: list[tuple[str, str]]) -> None:
@@ -218,14 +221,14 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         if self.namer._tasks:
             await asyncio.wait_for(
                 asyncio.gather(*tuple(self.namer._tasks), return_exceptions=True),
-                timeout=1,
+                timeout=HANG_GUARD_SECONDS,
             )
 
     def start(self) -> None:
         self.namer.start("binding", self.parent, "parent-turn")
 
     async def running(self) -> None:
-        await asyncio.wait_for(self.codex.child.handle.running.wait(), timeout=1)
+        await asyncio.wait_for(self.codex.child.handle.running.wait(), timeout=HANG_GUARD_SECONDS)
 
     def assert_child_cleanup(self) -> None:
         mutations = [event for event in self.events if event[0] in {"clean", "unsubscribe"}]
@@ -269,7 +272,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         request = asyncio.create_task(self.namer.generate("binding", self.parent, settings))
         await self.running()
         self.codex.child.handle.finished.set()
-        self.assertEqual(await asyncio.wait_for(request, timeout=1), "会话自动命名")
+        self.assertEqual(await asyncio.wait_for(request, timeout=HANG_GUARD_SECONDS), "会话自动命名")
         await self.drain()
         self.assertEqual(self.parent.summary_read_count, 0)
         self.assertEqual(self.parent.full_read_count, 0)
@@ -318,7 +321,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         request = asyncio.create_task(self.namer.generate("binding", self.parent))
         await self.codex.fork_entered.wait()
         with self.assertRaisesRegex(ThreadNameGenerationError, "超时"):
-            await asyncio.wait_for(request, timeout=1)
+            await asyncio.wait_for(request, timeout=HANG_GUARD_SECONDS)
         with self.assertRaisesRegex(ThreadNameGenerationError, "仍在执行或收尾"):
             await self.namer.generate("binding", self.parent)
         self.assertFalse(self.codex.fork_cancelled)
@@ -350,7 +353,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         await self.codex.fork_entered.wait()
         self.namer.invalidate("binding")
         with self.assertRaisesRegex(ThreadNameGenerationError, "已失效"):
-            await asyncio.wait_for(request, timeout=1)
+            await asyncio.wait_for(request, timeout=HANG_GUARD_SECONDS)
         self.codex.fork_gate.set()
         await self.drain()
         self.assertEqual(self.codex.child.turn_calls, [])
@@ -448,7 +451,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         self.cleanup.gate = asyncio.Event()
         self.codex.child.handle.finished.set()
         self.assertEqual(await self.namer.generate("binding", self.parent), "会话自动命名")
-        await asyncio.wait_for(self.subscriptions.entered.wait(), timeout=1)
+        await asyncio.wait_for(self.subscriptions.entered.wait(), timeout=HANG_GUARD_SECONDS)
         with self.assertRaisesRegex(ThreadNameGenerationError, "仍在执行或收尾"):
             await self.namer.generate("binding", self.parent)
         self.cleanup.gate.set()
@@ -461,7 +464,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         await self.running()
         self.namer.close()
         with self.assertRaisesRegex(ThreadNameGenerationError, "服务正在停止"):
-            await asyncio.wait_for(request, timeout=1)
+            await asyncio.wait_for(request, timeout=HANG_GUARD_SECONDS)
         with self.assertRaisesRegex(ThreadNameGenerationError, "服务正在停止"):
             await self.namer.generate("binding", self.parent)
         await self.drain()
@@ -730,7 +733,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
             self.start()
             await self.codex.fork_entered.wait()
             elapsed = self.namer._timeout_seconds
-            await asyncio.wait_for(self.namer._jobs["binding"].invalidated.wait(), timeout=1)
+            await asyncio.wait_for(self.namer._jobs["binding"].invalidated.wait(), timeout=HANG_GUARD_SECONDS)
         self.start()
         self.assertEqual(len(self.codex.fork_calls), 1)
         self.assertFalse(self.codex.fork_cancelled)
@@ -980,7 +983,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         self.start()
         await self.running()
         self.namer.invalidate("binding")
-        await asyncio.wait_for(self.subscriptions.entered.wait(), timeout=1)
+        await asyncio.wait_for(self.subscriptions.entered.wait(), timeout=HANG_GUARD_SECONDS)
         self.assert_child_cleanup()
         self.assertFalse(self.codex.child.handle.run_cancelled)
         self.codex.child.handle.finished.set()
@@ -1017,7 +1020,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         self.start()
         await self.running()
         self.codex.child.handle.finished.set()
-        await asyncio.wait_for(self.subscriptions.entered.wait(), timeout=1)
+        await asyncio.wait_for(self.subscriptions.entered.wait(), timeout=HANG_GUARD_SECONDS)
         self.start()
         self.assertEqual(len(self.codex.fork_calls), 1)
         self.cleanup.gate.set()
@@ -1044,7 +1047,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         self.codex.child.handle.finished.set()
         await entered.wait()
         self.namer.invalidate("binding")
-        await asyncio.wait_for(self.subscriptions.entered.wait(), timeout=1)
+        await asyncio.wait_for(self.subscriptions.entered.wait(), timeout=HANG_GUARD_SECONDS)
         self.start()
         self.assertEqual(len(self.codex.fork_calls), 1)
         release.set()
@@ -1057,7 +1060,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         self.codex.fork_gate = asyncio.Event()
         self.start()
         await self.codex.fork_entered.wait()
-        await asyncio.wait_for(self.namer.shutdown(), timeout=0.5)
+        await asyncio.wait_for(self.namer.shutdown(), timeout=HANG_GUARD_SECONDS)
         self.assertFalse(self.codex.fork_cancelled)
         self.assertTrue(self.namer._jobs)
         self.start()
@@ -1073,7 +1076,7 @@ class ThreadNamerTest(unittest.IsolatedAsyncioTestCase):
         self.start()
         await self.running()
         self.namer.invalidate("binding")
-        await asyncio.wait_for(self.subscriptions.entered.wait(), timeout=1)
+        await asyncio.wait_for(self.subscriptions.entered.wait(), timeout=HANG_GUARD_SECONDS)
         self.start()
         self.assertEqual(len(self.codex.fork_calls), 1)
         self.assertFalse(handle.run_cancelled)
