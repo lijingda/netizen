@@ -232,7 +232,7 @@ COMMAND_SPECS = (
         ControlName.DELETE,
         CommandOwner.HYBRID,
         "/delete",
-        "永久删除当前会话及其 {backend} 历史",
+        "永久删除当前会话，无法恢复",
         group=CommandGroup.SESSION,
     ),
     CommandSpec(
